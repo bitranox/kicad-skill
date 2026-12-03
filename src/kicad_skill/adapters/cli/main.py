@@ -26,6 +26,7 @@ from .context import (
     restore_traceback_state,
     snapshot_traceback_state,
 )
+from .output import AnswerExit, render_error, wants_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -64,8 +65,7 @@ def _run_cli(argv: Sequence[str] | None, *, services_factory: Callable[[], AppSe
         )
         return exit_code if isinstance(exit_code, int) else 0
     except click.ClickException as exc:
-        exc.show()
-        return exc.exit_code
+        return _report_click_error(args, exc)
     except BaseException as exc:
         # Catch BaseException (not just Exception) to handle SystemExit, KeyboardInterrupt,
         # and all errors at the CLI boundary. This ensures consistent error formatting via
@@ -75,6 +75,23 @@ def _run_cli(argv: Sequence[str] | None, *, services_factory: Callable[[], AppSe
         length_limit = TRACEBACK_VERBOSE_LIMIT if tracebacks_enabled else TRACEBACK_SUMMARY_LIMIT
         lib_cli_exit_tools.print_exception_message(trace_back=tracebacks_enabled, length_limit=length_limit)
         return lib_cli_exit_tools.get_system_exit_code(exc)
+
+
+def _report_click_error(args: Sequence[str], exc: click.ClickException) -> int:
+    """Show a usage or parameter error; under ``--json``/``--json-bare`` also print it as JSON on stdout.
+
+    A caller that asked for JSON parses stdout whatever went wrong, so a bad option must not
+    leave it with usage text only. The usual message still goes to stderr.
+    """
+    mode = wants_json(args)
+    if mode is None:
+        exc.show()
+        return exc.exit_code
+    context = getattr(exc, "ctx", None)
+    path = context.command_path if isinstance(context, click.Context) else __init__conf__.shell_command
+    command = path.removeprefix(__init__conf__.shell_command).strip()
+    render_error(command, exc, mode)
+    return AnswerExit.ERROR
 
 
 def main(

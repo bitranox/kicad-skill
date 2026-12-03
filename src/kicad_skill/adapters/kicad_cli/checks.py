@@ -41,7 +41,7 @@ def erc(schematic: Path) -> ErcReport:
         return parse_erc_report(read_text(out))
 
 
-def drc(board: Path, *, schematic_parity: bool = True) -> DrcReport:
+def drc(board: Path, *, schematic_parity: bool = True, refill_zones: bool = False) -> DrcReport:
     """Run KiCad's design rules check on ``board``, every severity.
 
     Args:
@@ -49,6 +49,7 @@ def drc(board: Path, *, schematic_parity: bool = True) -> DrcReport:
         schematic_parity: also compare the board with ``<board>.kicad_sch`` beside it. Without
             that file nothing is compared, which :attr:`DrcReport.parity` records as
             ``NO_SCHEMATIC`` (kicad-cli would report the same empty list either way).
+        refill_zones: refill the copper zones before checking; the board file is not saved.
 
     Raises:
         KicadCliError: kicad-cli is missing or could not check the board.
@@ -60,6 +61,8 @@ def drc(board: Path, *, schematic_parity: bool = True) -> DrcReport:
     args = ["pcb", "drc", "--format", "json", "--severity-all"]
     if parity is ParityStatus.CHECKED:
         args.append("--schematic-parity")
+    if refill_zones:
+        args.append("--refill-zones")
     with tempfile.TemporaryDirectory(prefix="kicad_skill_drc_") as tmp:
         out = Path(tmp) / "drc.json"
         run_kicad_cli([*args, "-o", str(out), str(board)]).checked()

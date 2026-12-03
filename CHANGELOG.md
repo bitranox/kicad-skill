@@ -59,6 +59,19 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   untracked) gets a `.bak` first. `guarded_write` replaces the file atomically and reports bytes
   before and after and lines added and removed. git is run through the package's one process
   runner, with the caller's `GIT_*` variables removed.
+- CLI commands over KiCad's own tools: read - `version` (kicad-cli in use), `erc`, `drc`,
+  `netlist export`, `netlist same` (two of `.net`, `.kicad_sch`, `.kicad_pcb`, compared by the
+  pins each net joins; a board is read from its pads' nets) and `schematic check` (ERC plus the
+  schematic against `<name>.net` and `<name>.kicad_pcb` beside it, a missing one reported as
+  skipped); write - `fab export`, `bom`, `jlc`, `jobset run` and `drc --refill-zones
+  --save-board`. Every command takes `--json` (`{ok, command, answer, data, skipped}`, and
+  `error: {type, message}` when it cannot run, usage errors included) and `--json-bare` (the data
+  alone, or `{type, message}`); diagnostics go to stderr. Exit codes: 0 yes/clean, 1 no
+  (violations, differences, a refused write), 2 could not run. `--fail-on error|warning` sets
+  which violations make ERC/DRC answer no. A write that can hit a KiCad design file (zone refill,
+  a BOM path, a jobset whose DRC job saves the board) goes through the write guard and takes
+  `--force`; zone refill runs kicad-cli on a copy and replaces the board atomically.
+- `kicad_skill.domain.board.board_netlist`: a board's netlist from the nets its pads carry.
 
 ### Removed
 

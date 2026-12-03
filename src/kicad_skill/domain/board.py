@@ -10,12 +10,13 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef
 from kicad_skill.domain.sexpr import parse
 
 if TYPE_CHECKING:
     from kicad_skill.domain.sexpr import Node
 
-__all__ = ["COPPER_TYPES", "BoardFileError", "copper_layers", "fab_layers", "footprint_references"]
+__all__ = ["COPPER_TYPES", "BoardFileError", "board_netlist", "copper_layers", "fab_layers", "footprint_references"]
 
 #: Layer types KiCad gives copper layers; ``user`` layers are never copper.
 COPPER_TYPES = frozenset({"signal", "power", "mixed", "jumper"})
@@ -122,3 +123,63 @@ def footprint_references(text: str) -> dict[str, str]:
         if uuid:
             refs[uuid] = _reference(footprint)
     return refs
+
+
+def _pad_net(pad: list[Node]) -> str:
+    for node in pad:
+        match node:
+            case ["net", str(name)]:  # KiCad 10: (net "GND")
+                return name
+            case ["net", str(), str(name)]:  # KiCad 9 and older: (net 3 "GND")
+                return name
+            case _:
+                pass
+    return ""
+
+
+def _property(footprint: list[Node], name: str) -> str:
+    for node in footprint:
+        match node:
+            case ["property", str(key), str(value), *_] if key == name:
+                return value
+            case _:
+                pass
+    return ""
+
+
+def _board_part(footprint: list[Node], nets: dict[str, set[PinRef]]) -> Part:
+    ref = _reference(footprint)
+    pins: dict[str, str] = {}
+    for pad in _children(footprint, "pad"):
+        number = pad[1] if len(pad) > 1 and isinstance(pad[1], str) else ""
+        net = _pad_net(pad)
+        if number and net:
+            pins[number] = net
+            nets.setdefault(net, set()).add((ref, number))
+    fp_id = footprint[1] if len(footprint) > 1 and isinstance(footprint[1], str) else ""
+    return Part(ref=ref, value=_property(footprint, "Value"), footprint=fp_id, lib_id="", pins=pins)
+
+
+def board_netlist(text: str) -> Netlist:
+    """The board's own netlist: every footprint with a reference, and the pads each net joins.
+
+    Read from the nets the board file assigns to its pads, which is what KiCad compares with
+    the schematic; copper that is drawn but not assigned is DRC's business, not this list's.
+    Pads without a number (mounting holes) and pads on no net join nothing.
+
+    Raises:
+        BoardFileError: the text is not a whole board.
+
+    Example:
+        >>> board = '''(kicad_pcb (footprint "R" (property "Reference" "R1")
+        ...   (pad "1" smd (net "VIN")) (pad "2" smd (net 2 "OUT")) (pad "" np_thru_hole)))'''
+        >>> sorted(board_netlist(board).nets["OUT"])
+        [('R1', '2')]
+    """
+    parts: dict[str, Part] = {}
+    nets: dict[str, set[PinRef]] = {}
+    for footprint in _children(_board(text), "footprint"):
+        if _reference(footprint):
+            part = _board_part(footprint, nets)
+            parts[part.ref] = part
+    return Netlist(parts=parts, nets={name: frozenset(members) for name, members in nets.items()})

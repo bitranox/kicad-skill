@@ -56,8 +56,21 @@ RUNS_WITHOUT_CONFIG: dict[str, list[str]] = {
     "config-deploy": ["config-deploy", "--target", "user"],
     "info": ["info"],
 }
-#: Covered by its own test below: it writes into a directory.
-OTHER = ("config-generate-examples",)
+#: config-generate-examples is covered by its own test below: it writes into a directory. The KiCad
+#: commands never read the configuration; they need KiCad and design files, and
+#: tests/test_cli_kicad.py covers them.
+OTHER = (
+    "config-generate-examples",
+    "version",
+    "erc",
+    "drc",
+    "netlist",
+    "schematic",
+    "fab",
+    "bom",
+    "jlc",
+    "jobset",
+)
 
 
 def _failing_config(error: Exception) -> Callable[[], AppServices]:

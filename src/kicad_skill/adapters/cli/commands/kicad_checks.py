@@ -1,0 +1,227 @@
+"""The read commands: ``version``, ``erc``, ``drc``, ``netlist export``/``same`` and ``schematic check``.
+
+Each command runs one shared operation (:mod:`kicad_skill.adapters.operations`) and prints its
+outcome through :mod:`..output`; exit 0 means yes/clean, 1 no/violations/refused, 2 could not run.
+``drc --refill-zones --save-board`` writes the board, through the write guard.
+"""
+
+from __future__ import annotations
+
+from functools import partial
+
+import rich_click as click
+
+from kicad_skill.adapters.operations import (
+    check_netlist_same,
+    check_schematic,
+    export_netlist,
+    kicad_version,
+    run_drc,
+    run_erc,
+)
+from kicad_skill.adapters.operations import refill_zones as save_refilled_board
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.domain.check.report import Severity
+
+from ..constants import CLICK_CONTEXT_SETTINGS
+from ..output import output_mode, output_options, render_error, run_operation
+from ..typed_click import argument, get_current_context, option
+
+__all__ = ["cli_drc", "cli_erc", "cli_netlist", "cli_schematic", "cli_version"]
+
+_FAIL_ON = click.Choice([Severity.ERROR.value, Severity.WARNING.value])
+_FAIL_ON_HELP = "Which violations make the answer no: errors only, or errors and warnings."
+_FORCE_HELP = (
+    "Overwrite a tracked design file with uncommitted changes (a .bak keeps them); never overrides a KiCad lock."
+)
+
+
+@click.command("version", context_settings=CLICK_CONTEXT_SETTINGS)
+@output_options
+def cli_version(*, json_out: bool, json_bare: bool) -> None:
+    """Print which kicad-cli runs and the KiCad version it reports.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(
+        ...     cli, ["version", "--json-bare"], obj=build_testing, env={"KICAD_CLI": "no-such-kicad-cli"}
+        ... )
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'KicadCliError')
+    """
+    run_operation("version", output_mode(json_out=json_out, json_bare=json_bare), kicad_version)
+
+
+@click.command("erc", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("schematic")
+@option("--fail-on", type=_FAIL_ON, default="error", show_default=True, help=_FAIL_ON_HELP)
+@output_options
+def cli_erc(*, schematic: str, fail_on: str, json_out: bool, json_bare: bool) -> None:
+    """Run KiCad's electrical rules check on SCHEMATIC (the root .kicad_sch).
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["erc", "notes.txt", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    action = partial(run_erc, schematic, fail_on=Severity(fail_on))
+    run_operation("erc", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@click.command("drc", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option("--parity/--no-parity", default=True, show_default=True, help="Compare with <board>.kicad_sch beside it.")
+@option("--refill-zones", is_flag=True, default=False, help="Refill copper zones before checking.")
+@option("--save-board", is_flag=True, default=False, help="Save the refilled board (needs --refill-zones).")
+@option("--fail-on", type=_FAIL_ON, default="error", show_default=True, help=_FAIL_ON_HELP)
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_drc(
+    *,
+    board: str,
+    parity: bool,
+    refill_zones: bool,
+    save_board: bool,
+    fail_on: str,
+    force: bool,
+    json_out: bool,
+    json_bare: bool,
+) -> None:
+    """Run KiCad's design rules check on BOARD; with --refill-zones --save-board the board is written.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["drc", "board.kicad_pcb", "--save-board", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["message"]
+        (2, '--save-board needs --refill-zones, as in kicad-cli')
+    """
+    mode = output_mode(json_out=json_out, json_bare=json_bare)
+    severity = Severity(fail_on)
+    if save_board and not refill_zones:
+        code = render_error("drc", InputError("--save-board needs --refill-zones, as in kicad-cli"), mode)
+        get_current_context().exit(int(code))
+    if save_board:
+        save = partial(save_refilled_board, board, schematic_parity=parity, fail_on=severity, force=force)
+        run_operation("drc refill", mode, save)
+    action = partial(run_drc, board, schematic_parity=parity, refill_zones=refill_zones, fail_on=severity)
+    run_operation("drc", mode, action)
+
+
+@click.group("netlist", context_settings=CLICK_CONTEXT_SETTINGS)
+def cli_netlist() -> None:
+    """Export a schematic's netlist, or compare two netlists by the pins they join.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["netlist", "--help"], obj=build_testing)
+        >>> result.exit_code
+        0
+        >>> "same" in result.stdout and "export" in result.stdout
+        True
+    """
+
+
+@cli_netlist.command("export", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("schematic")
+@option("-o", "--output", required=True, help="The .net file to write.")
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_netlist_export(*, schematic: str, output: str, force: bool, json_out: bool, json_bare: bool) -> None:
+    """Write the netlist kicad-cli exports from SCHEMATIC (the whole hierarchy) to OUTPUT.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["netlist", "export", "notes.txt", "-o", "out.net", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    action = partial(export_netlist, schematic, output=output, force=force)
+    run_operation("netlist export", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_netlist.command("same", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("first")
+@argument("second")
+@output_options
+def cli_netlist_same(*, first: str, second: str, json_out: bool, json_bare: bool) -> None:
+    """Whether FIRST and SECOND join the same pins, net names ignored.
+
+    Each is a .net file, a .kicad_sch (its netlist from kicad-cli) or a .kicad_pcb (its pads' nets).
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["netlist", "same", "a.txt", "b.net", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    action = partial(check_netlist_same, first, second)
+    run_operation("netlist same", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@click.group("schematic", context_settings=CLICK_CONTEXT_SETTINGS)
+def cli_schematic() -> None:
+    """Check a schematic.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["schematic", "--help"], obj=build_testing)
+        >>> result.exit_code
+        0
+        >>> "check" in result.stdout
+        True
+    """
+
+
+@cli_schematic.command("check", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("schematic")
+@option("--netlist", default=None, help="The .net to compare with; by default <schematic>.net beside it.")
+@option("--fail-on", type=_FAIL_ON, default="error", show_default=True, help=_FAIL_ON_HELP)
+@output_options
+def cli_schematic_check(*, schematic: str, netlist: str | None, fail_on: str, json_out: bool, json_bare: bool) -> None:
+    """Run every check that applies to SCHEMATIC: ERC, and its pins against the netlist and the board.
+
+    A comparison whose file is missing is reported as skipped, never as passed.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["schematic", "check", "notes.txt", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    action = partial(check_schematic, schematic, netlist=netlist, fail_on=Severity(fail_on))
+    run_operation("schematic check", output_mode(json_out=json_out, json_bare=json_bare), action)

@@ -122,10 +122,19 @@ def cli(
 # modules import from package ancestors. This is the standard Click pattern.
 def _register_commands() -> None:
     from .commands import (  # noqa: PLC0415 - deferred: breaks the root<->commands circular import (see above)
+        cli_bom,
         cli_config,
         cli_config_deploy,
         cli_config_generate_examples,
+        cli_drc,
+        cli_erc,
+        cli_fab,
         cli_info,
+        cli_jlc,
+        cli_jobset,
+        cli_netlist,
+        cli_schematic,
+        cli_version,
     )
 
     for cmd in (
@@ -133,6 +142,15 @@ def _register_commands() -> None:
         cli_config,
         cli_config_deploy,
         cli_config_generate_examples,
+        cli_version,
+        cli_erc,
+        cli_drc,
+        cli_netlist,
+        cli_schematic,
+        cli_fab,
+        cli_bom,
+        cli_jlc,
+        cli_jobset,
     ):
         cli.add_command(cmd)
 
