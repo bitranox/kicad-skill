@@ -1,7 +1,10 @@
-"""The one place that runs kicad-cli: found, run with an argument list and a timeout, output captured.
+"""The package's one process runner: kicad-cli and git, found, run with an argument list and a timeout.
 
 kicad-cli prints its messages in the user's KiCad language, so nothing reads them for meaning:
-the exit code says whether a run worked, and the files it writes carry the results.
+the exit code says whether a run worked, and the files it writes carry the results. git is asked
+questions whose answer is its exit code or its machine-readable (``-z``) output; every ``GIT_*``
+variable is removed from its environment, so a caller running inside a git hook or a linked
+worktree cannot point it at another repository.
 """
 
 from __future__ import annotations
@@ -9,8 +12,8 @@ from __future__ import annotations
 import os
 import shutil
 
-# run_kicad_cli below is the package's only process start (bandit B404; the reason sits here because
-# bandit reads every word after "nosec" as a test id).
+# _run below is the package's only process start, for kicad-cli and git (bandit B404; the reason sits
+# here because bandit reads every word after "nosec" as a test id).
 import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +22,20 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-__all__ = ["DEFAULT_TIMEOUT", "KICAD_CLI_ENV", "CliResult", "KicadCliError", "find_kicad_cli", "run_kicad_cli"]
+__all__ = [
+    "DEFAULT_TIMEOUT",
+    "GIT_TIMEOUT",
+    "KICAD_CLI_ENV",
+    "CliResult",
+    "GitError",
+    "KicadCliError",
+    "ProcessError",
+    "find_git",
+    "find_kicad_cli",
+    "git_environment",
+    "run_git",
+    "run_kicad_cli",
+]
 
 #: The environment variable naming the kicad-cli executable to use instead of the one on PATH.
 KICAD_CLI_ENV = "KICAD_CLI"
@@ -28,8 +44,20 @@ KICAD_CLI_ENV = "KICAD_CLI"
 DEFAULT_TIMEOUT = 600.0
 
 
-class KicadCliError(RuntimeError):
+#: Seconds a git query may take; it reads one file's state, so a hang means a stuck repository.
+GIT_TIMEOUT = 60.0
+
+
+class ProcessError(RuntimeError):
+    """A program is missing, could not start, or did not finish in time."""
+
+
+class KicadCliError(ProcessError):
     """kicad-cli is missing, failed, or did not finish in time; the message carries its own output."""
+
+
+class GitError(ProcessError):
+    """git is missing, could not start, or did not finish in time."""
 
 
 @dataclass(frozen=True)
@@ -75,6 +103,29 @@ def find_kicad_cli(env: Mapping[str, str] = os.environ) -> str:
     return found
 
 
+def _run(
+    argv: tuple[str, ...], *, timeout: float, error: type[ProcessError], env: Mapping[str, str] | None = None
+) -> CliResult:
+    try:
+        # Trust boundary: argv[0] is kicad-cli or git, found by find_kicad_cli or find_git; every other
+        # element is built by this package from paths and options its caller passed; no shell parses any of it.
+        done = subprocess.run(  # noqa: S603  # nosec B603
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        raise error(f"{' '.join(argv[1:])} did not finish within {timeout:g} s") from None
+    except OSError as exc:
+        raise error(f"cannot start {argv[0]}: {exc}") from None
+    return CliResult(argv=argv, returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
+
+
 def run_kicad_cli(args: Sequence[str], *, timeout: float = DEFAULT_TIMEOUT, cli: str | None = None) -> CliResult:
     """Run kicad-cli with ``args`` (``["pcb", "drc", ...]``) and return what it did, success or not.
 
@@ -90,14 +141,42 @@ def run_kicad_cli(args: Sequence[str], *, timeout: float = DEFAULT_TIMEOUT, cli:
         KicadCliError: kicad-cli is not found, cannot be started, or runs past ``timeout``.
     """
     argv = (cli if cli is not None else find_kicad_cli(), *args)
-    try:
-        # Trust boundary: argv[0] is the kicad-cli found above, every other element is built by this
-        # package from paths and options its caller passed; no shell parses any of it.
-        done = subprocess.run(  # noqa: S603  # nosec B603
-            argv, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=timeout
-        )
-    except subprocess.TimeoutExpired:
-        raise KicadCliError(f"{' '.join(argv[1:])} did not finish within {timeout:g} s") from None
-    except OSError as error:
-        raise KicadCliError(f"cannot start {argv[0]}: {error}") from None
-    return CliResult(argv=argv, returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
+    return _run(argv, timeout=timeout, error=KicadCliError)
+
+
+def find_git(env: Mapping[str, str] = os.environ) -> str:
+    """The ``git`` on ``PATH``.
+
+    Raises:
+        GitError: no git is on ``PATH``.
+    """
+    found = shutil.which("git", path=env.get("PATH"))
+    if found is None:
+        raise GitError("git not found on PATH")
+    return found
+
+
+def git_environment(env: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """``env`` without any ``GIT_*`` variable, so git finds the repository from the folder it is run in.
+
+    Example:
+        >>> git_environment({"PATH": "/bin", "GIT_DIR": "/elsewhere/.git"})
+        {'PATH': '/bin'}
+    """
+    return {key: value for key, value in env.items() if not key.startswith("GIT_")}
+
+
+def run_git(args: Sequence[str], *, cwd: Path, timeout: float = GIT_TIMEOUT, git: str | None = None) -> CliResult:
+    """Run ``git -C <cwd> <args>`` and return what it did; the exit code is the caller's to read.
+
+    Args:
+        args: git's arguments after ``-C <cwd>``, each one list element.
+        cwd: the folder git runs in, which decides the repository.
+        timeout: seconds before the run is stopped.
+        git: the git executable; by default :func:`find_git`.
+
+    Raises:
+        GitError: git is not found, cannot be started, or runs past ``timeout``.
+    """
+    argv = (git if git is not None else find_git(), "-C", str(cwd), *args)
+    return _run(argv, timeout=timeout, error=GitError, env=git_environment())

@@ -50,6 +50,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `default_footprint_dirs` beside `default_symbol_dirs`: both read KiCad's `KICAD10_*_DIR` (and
   KiCad 9 and unversioned) variables first, then the platform's KiCad 10 install, on Windows the
   per-user install under `%LOCALAPPDATA%` before the machine-wide one.
+- `kicad_skill.guard`: the write guard every KiCad design file write goes through
+  (`.kicad_sch`, `.kicad_pcb`, `.kicad_pro`, `.kicad_mod`, `.kicad_sym`, `.kicad_dru`; generated
+  outputs are written freely). A KiCad lock beside the file (`~<name>.<ext>.lck`) or the project's
+  `~<project>.kicad_pro.lck` refuses the write even with `force`, naming the lock's owner and how
+  to clear a stale lock; a tracked file with uncommitted changes is refused unless `force` is set
+  (a `.bak` then keeps the uncommitted text); a file git cannot restore (outside a repository, or
+  untracked) gets a `.bak` first. `guarded_write` replaces the file atomically and reports bytes
+  before and after and lines added and removed. git is run through the package's one process
+  runner, with the caller's `GIT_*` variables removed.
 
 ### Removed
 
