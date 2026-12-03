@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for the CLI, module-entry and schematic tests.
+"""Shared pytest fixtures for the CLI, module-entry, schematic and footprint tests.
 
 Centralizes test infrastructure following clean architecture principles:
 - All shared fixtures live here
@@ -20,9 +20,10 @@ import lib_log_rich.runtime
 import pytest
 import rich_click.rich_click
 from click.testing import CliRunner
-from kicad_fixtures import divider_netlist
+from kicad_fixtures import SMALL, divider_netlist
 from lib_layered_config import Config
 
+from kicad_skill.footprint import Footprint
 from kicad_skill.schematic import Netlist, SymbolLibrary
 
 if TYPE_CHECKING:
@@ -671,3 +672,9 @@ def library() -> SymbolLibrary:
 def divider() -> Netlist:
     """VIN -> R1 -> OUT -> R2 -> GND, C1 from OUT to GND, U1 a 7805 fed from VIN."""
     return divider_netlist()
+
+
+@pytest.fixture
+def small() -> Footprint:
+    """A cut-down stock footprint with two leads and an unplated screw hole."""
+    return Footprint.parse(SMALL)

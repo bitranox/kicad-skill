@@ -7,7 +7,7 @@ Contents:
     * :mod:`.config` - Configuration loading, deployment, and display
     * :mod:`.logging` - Logging setup with lib_log_rich
     * :mod:`.cli` - Click CLI framework integration
-    * :mod:`.kicad_files` - KiCad files: symbol libraries, netlists, sheets
+    * :mod:`.kicad_files` - KiCad files: symbol libraries, netlists, sheets, footprints
 """
 
 from __future__ import annotations
