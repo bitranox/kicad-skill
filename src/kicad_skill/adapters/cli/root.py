@@ -19,6 +19,7 @@ from . import safe_console
 from .config_load import load_config, start_logging
 from .constants import CLICK_CONTEXT_SETTINGS
 from .context import apply_traceback_preferences, store_cli_context
+from .lazy_group import LazyGroup
 from .typed_click import option, version_option
 
 if TYPE_CHECKING:
@@ -27,7 +28,14 @@ if TYPE_CHECKING:
     from kicad_skill.composition import AppServices
 
 
+#: Commands imported only when they run or help lists them: ``mcp`` imports the MCP SDK, which
+#: every other command would otherwise pay for at start-up.
+LAZY_COMMANDS: dict[str, str] = {"mcp": "kicad_skill.adapters.cli.commands.mcp:cli_mcp"}
+
+
 @click.group(
+    cls=LazyGroup,
+    lazy_subcommands=LAZY_COMMANDS,
     help=__init__conf__.title,
     context_settings=CLICK_CONTEXT_SETTINGS,
     invoke_without_command=True,
@@ -132,7 +140,6 @@ def _register_commands() -> None:
         cli_info,
         cli_jlc,
         cli_jobset,
-        cli_mcp,
         cli_netlist,
         cli_schematic,
         cli_version,
@@ -152,7 +159,6 @@ def _register_commands() -> None:
         cli_bom,
         cli_jlc,
         cli_jobset,
-        cli_mcp,
     ):
         cli.add_command(cmd)
 
@@ -160,4 +166,4 @@ def _register_commands() -> None:
 _register_commands()
 
 
-__all__ = ["cli"]
+__all__ = ["LAZY_COMMANDS", "cli"]

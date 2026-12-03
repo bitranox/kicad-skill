@@ -24,11 +24,14 @@ KICAD_CLI = shutil.which("kicad-cli") or ""
 
 
 def run_tool(argv: list[str], *, timeout: float = 120) -> subprocess.CompletedProcess[str]:
-    """Run kicad-cli, KiCad's Python or a KiCad editor with arguments a test built; output is captured as text."""
-    # Trust boundary: argv[0] is kicad-cli (found by shutil.which), KICAD_PYTHON, or `timeout` (found by
-    # shutil.which) wrapping xvfb-run and a KiCad editor; every other argument is a literal or a path the
-    # test built under tmp_path; no user input reaches it.
-    return subprocess.run(  # noqa: S603 - argv[0] is kicad-cli, KICAD_PYTHON or timeout, the rest test-built
+    """Run kicad-cli, KiCad's Python, a KiCad editor or this package's CLI with arguments a test built.
+
+    Output is captured as text.
+    """
+    # Trust boundary: argv[0] is kicad-cli (found by shutil.which), KICAD_PYTHON, `timeout` (found by
+    # shutil.which) wrapping xvfb-run and a KiCad editor, or sys.executable running `-m kicad_skill`; every
+    # other argument is a literal or a path the test built under tmp_path; no user input reaches it.
+    return subprocess.run(  # noqa: S603 - argv[0] is kicad-cli, KICAD_PYTHON, timeout or sys.executable
         argv, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=timeout
     )
 

@@ -29,6 +29,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
+import click
 import pytest
 from lib_layered_config import Config, ConfigError, DeployPermissionsError, PermissionProblem
 
@@ -83,7 +84,9 @@ def _failing_config(error: Exception) -> Callable[[], AppServices]:
 
 @pytest.mark.os_agnostic
 def test_every_command_is_classified() -> None:
-    assert set(NEEDS_CONFIG) | set(RUNS_WITHOUT_CONFIG) | set(OTHER) == set(cli_mod.cli.commands)
+    assert set(NEEDS_CONFIG) | set(RUNS_WITHOUT_CONFIG) | set(OTHER) == set(
+        cli_mod.cli.list_commands(click.Context(cli_mod.cli))
+    )
 
 
 @pytest.mark.os_agnostic

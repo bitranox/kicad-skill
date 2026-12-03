@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import click
 from toml_files import read_toml
 
 from kicad_skill.adapters.cli.root import cli
@@ -20,4 +21,4 @@ def test_mcp_json_runs_the_packages_mcp_command_through_uvx() -> None:
     # uvx runs the console script named like the package, so both must be this project's name.
     assert package == project["name"]
     assert package in project["scripts"]
-    assert command in cli.commands
+    assert command in cli.list_commands(click.Context(cli))

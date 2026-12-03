@@ -20,9 +20,12 @@ from kicad_skill.adapters.cli.root import cli
 
 
 def _commands(group: click.Group) -> dict[str, click.Command]:
-    """The group itself plus every command under it, nested groups included."""
+    """The group itself plus every command under it, nested groups and lazily loaded ones included."""
     found: dict[str, click.Command] = {group.name or "cli": group}
-    for name, command in group.commands.items():
+    ctx = click.Context(group)
+    for name in group.list_commands(ctx):
+        command = group.get_command(ctx, name)
+        assert command is not None, f"{name} is listed but cannot be loaded"
         found[name] = command
         if isinstance(command, click.Group):
             found |= _commands(command)
