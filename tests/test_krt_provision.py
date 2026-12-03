@@ -6,14 +6,14 @@ The full build (uv environment, cargo) runs in ``test_krt_route_e2e.py`` under t
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 from toml_files import read_toml
 
-from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_git
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_git, run_tool
 from kicad_skill.adapters.krt.provision import (
     KrtBuildError,
     apply_patches,
@@ -39,9 +39,8 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not ins
 
 
 def _git(repo: Path, *args: str) -> str:
-    done = subprocess.run(  # noqa: S603 - argv[0] is git found on PATH; the rest are literals and tmp_path paths
-        [find_git(), "-C", str(repo), *args], capture_output=True, text=True, check=True
-    )
+    done = run_tool([find_git(), "-C", str(repo), *args], cwd=repo, env=dict(os.environ))
+    assert done.returncode == 0, done.stderr
     return done.stdout.strip()
 
 

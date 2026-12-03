@@ -6,7 +6,7 @@ octal ``\\101``; an unknown escape keeps its backslash), ``#`` starts a comment 
 first thing on its line, an unquoted atom ends only at whitespace, NUL or a parenthesis, and a
 quote starts a string only as a token's first character.
 
-Two views share it:
+Three views share it:
 
 * :func:`parse` (analysis): every atom is a ``str``; KiCad's brace escapes (``{slash}``) are
   decoded and the written form stays reachable through :func:`raw_text`; a quoted ``"hide"`` or
@@ -15,6 +15,11 @@ Two views share it:
 * :func:`loads` (editing): an unquoted atom is a :class:`Symbol`, a number ``int`` or ``float``,
   a quoted atom ``str`` with brace escapes kept as written, so :func:`dumps` writes them back
   unchanged. Any problem raises :class:`SexprError`.
+
+:func:`spans` (surgical editing): every list and atom with its place in the text, so a change
+  replaces exactly the characters of what it changes and leaves every other byte as written.
+  :func:`dumps` would rewrite a whole board and round its coordinates to 4 decimals, where KiCad
+  writes boards with 6.
 
 :func:`dumps` writes a tree tab-indented, the way KiCad 10 writes its files.
 """
@@ -37,6 +42,7 @@ __all__ = [
     "ParseResult",
     "QuotedKeyword",
     "SexprError",
+    "Span",
     "Symbol",
     "dumps",
     "head",
@@ -46,6 +52,7 @@ __all__ = [
     "number",
     "parse",
     "raw_text",
+    "spans",
     "unescape_string",
 ]
 
@@ -154,6 +161,12 @@ _KINDS = {
 
 def _tokens(text: str) -> Iterator[tuple[_Kind, str]]:
     """Every token of ``text`` in order; whitespace and line-start ``#`` comments are dropped."""
+    for kind, token, _, _ in _located_tokens(text):
+        yield kind, token
+
+
+def _located_tokens(text: str) -> Iterator[tuple[_Kind, str, int, int]]:
+    """Every token of ``text`` with where it starts and ends (quotes included for a quoted one)."""
     pos, at_line_start = 0, True
     # Every character starts one of the alternatives and none matches the empty string, so the
     # match fails exactly at the end of the text.
@@ -168,7 +181,7 @@ def _tokens(text: str) -> Iterator[tuple[_Kind, str]]:
             pos = len(text) if newline < 0 else newline
             continue
         at_line_start = False
-        yield _KINDS[group], token
+        yield _KINDS[group], token, found.start(), found.end()
 
 
 _C_ESCAPES = {"a": "\x07", "b": "\x08", "f": "\x0c", "n": "\n", "r": "\r", "t": "\t", "v": "\x0b", '"': '"', "\\": "\\"}
@@ -483,3 +496,70 @@ def head(node: object) -> str:
         if isinstance(first, Symbol):
             return str(first)
     return ""
+
+
+@dataclass(frozen=True)
+class Span:
+    """One list or atom of a text and where it sits: ``text[start:end]`` is exactly what was written.
+
+    Attributes:
+        start: the offset of its first character (an opening parenthesis or quote included).
+        end: the offset just past its last character.
+        text: an atom's value: an unquoted atom as written, a quoted one without its quotes and
+            with its C escapes decoded; empty for a list.
+        quoted: the atom was written in quotes.
+        items: a list's items in order; empty for an atom.
+        is_list: it is a list.
+    """
+
+    start: int
+    end: int
+    text: str = ""
+    quoted: bool = False
+    items: tuple[Span, ...] = ()
+    is_list: bool = False
+
+    @property
+    def head(self) -> str:
+        """The keyword a list starts with (``at`` for ``(at 1 2)``), else ``""``."""
+        if self.is_list and self.items and not self.items[0].is_list and not self.items[0].quoted:
+            return self.items[0].text
+        return ""
+
+
+def _span_close(stack: list[tuple[int, list[Span]]], end: int) -> None:
+    if len(stack) == 1:  # only the root holder is left: no list is open
+        raise SexprError(["a ')' closes no open list"])
+    start, items = stack.pop()
+    stack[-1][1].append(Span(start=start, end=end, items=tuple(items), is_list=True))
+
+
+def spans(text: str) -> Span:
+    """Every list and atom of ``text`` with its place in the text (see :class:`Span`).
+
+    Raises:
+        SexprError: the text is not exactly one well-formed expression.
+
+    Example:
+        >>> at = spans("(at 1.5 -2)")
+        >>> at.head, [item.text for item in at.items], (at.items[2].start, at.items[2].end)
+        ('at', ['at', '1.5', '-2'], (8, 10))
+    """
+    stack: list[tuple[int, list[Span]]] = [(0, [])]
+    for kind, token, start, end in _located_tokens(text):
+        if kind is _Kind.OPEN:
+            if len(stack) > MAX_NESTING:
+                raise SexprError([f"lists nest deeper than {MAX_NESTING} levels"])
+            stack.append((start, []))
+        elif kind is _Kind.CLOSE:
+            _span_close(stack, end)
+        elif kind is _Kind.UNTERMINATED:
+            raise SexprError(["a quoted string is never closed"])
+        else:
+            quoted = kind is _Kind.QUOTED
+            value = _unescape_quoted(token) if quoted else token
+            stack[-1][1].append(Span(start=start, end=end, text=value, quoted=quoted))
+    top = stack[0][1]
+    if len(stack) > 1 or len(top) != 1:
+        raise SexprError([f"expected one whole expression; {len(stack) - 1} list(s) left open, {len(top)} at the top"])
+    return top[0]

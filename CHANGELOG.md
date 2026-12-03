@@ -91,6 +91,19 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   reused only while that manifest still matches. Missing git, uv, cargo or rustc is reported by
   name with how to install it. KiCadRoutingTools' own `build_router.py`, which downloads
   unhashed binaries, is never run.
+- Footprint move at file level (`kicad_skill.domain.placement.move_footprint`, operation
+  `move_board_footprint`): turn one part by an angle and/or put its origin at x/y, written through the
+  write guard. It turns about the centre of the part's courtyard by default (taken in the part's own
+  frame; fallback the box around its drawings and pads), or about its origin as KiCad's rotate does.
+  The edit rewrites only the numbers that place the part: the footprint's `(at)`, the absolute
+  angles of its pads, properties and texts, and the board coordinates of zones inside it (keep-outs);
+  every other byte stays as KiCad wrote it. Locked parts, and parts holding a dimension, text box,
+  image, table or barcode, are refused. A test checks pad positions and angles, the part's placement
+  and its zone corners against pcbnew's own `FOOTPRINT.Rotate` within 2 nm, for stock parts, a part
+  on the bottom side and parts of the pwm THT board. KiCad flips a text that would read upside down
+  when it next saves the board; this edit leaves the text at the turned angle.
+- `kicad_skill.domain.sexpr.spans`: every list and atom of a KiCad file with its place in the text,
+  for edits that replace exactly the characters they change.
 - Routing operations (`kicad_skill.adapters.operations.routing`): `route_board` carries out a
   `RouteRequest` - route, undo (delete the copper of) or re-route every net, named nets or the nets
   of named components, with per-run rules (track width, clearance, via size and drill, power-net
