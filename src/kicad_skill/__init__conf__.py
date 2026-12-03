@@ -38,11 +38,14 @@ __all__ = [
 #: Distribution name declared in ``pyproject.toml``.
 name = "kicad-skill"
 #: Human-readable summary shown in CLI help output.
-title = "Template CLI application with configuration management and structured logging"
+title = (
+    "KiCad 10 boards as code on kicad-cli, without the SWIG bindings: checks, fab and JLCPCB output,"
+    " routing and guarded writes, as a CLI, an MCP server and a Claude Code skill"
+)
 #: Current release version pulled from ``pyproject.toml`` by automation.
-version = "2.4.5"
+version = "0.1.0"
 #: Repository homepage presented to users.
-homepage = "https://github.com/bitranox/kicad_skill"
+homepage = "https://github.com/bitranox/kicad-skill"
 #: Author attribution surfaced in CLI output.
 author = "bitranox"
 #: Contact email surfaced in CLI output.

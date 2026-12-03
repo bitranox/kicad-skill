@@ -1,7 +1,7 @@
 [project]
 name = "kicad-skill"
-version = "2.4.5"
-description = "Template CLI application with configuration management and structured logging"
+version = "0.1.0"
+description = "KiCad 10 boards as code on kicad-cli, without the SWIG bindings: checks, fab and JLCPCB output, routing and guarded writes, as a CLI, an MCP server and a Claude Code skill"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -28,7 +28,7 @@ dependencies = [
 license = { text = "MIT" }
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "bitranox", email = "bitranox@gmail.com" }]
-keywords = ["cli", "template", "config", "logging", "layered-config", "rich-click"]
+keywords = ["kicad", "pcb", "eda", "kicad-cli", "gerber", "jlcpcb", "routing", "mcp", "claude-code"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
@@ -60,9 +60,9 @@ os = ["ubuntu-latest", "windows-latest", "macos-latest"]
 free-threaded = ["3.14", "3.15"]
 
 [project.urls]
-Homepage = "https://github.com/bitranox/kicad_skill"
-Repository = "https://github.com/bitranox/kicad_skill.git"
-Issues = "https://github.com/bitranox/kicad_skill/issues"
+Homepage = "https://github.com/bitranox/kicad-skill"
+Repository = "https://github.com/bitranox/kicad-skill.git"
+Issues = "https://github.com/bitranox/kicad-skill/issues"
 
 [project.optional-dependencies]
 # orjson's fast path on 3.14+ GIL builds; a free-threaded build never imports it.

@@ -1,0 +1,16 @@
+{
+  "name": "kicad-skill",
+  "owner": {
+    "name": "bitranox"
+  },
+  "metadata": {
+    "description": "kicad-skill as a single Claude Code plugin: a skill and an MCP server for KiCad 10 boards as code."
+  },
+  "plugins": [
+    {
+      "name": "kicad-skill",
+      "source": ".",
+      "description": "Use the kicad-skill CLI, MCP tools and Python API: checks, fab and JLCPCB output, routing and re-routing, guarded writes."
+    }
+  ]
+}

@@ -2,8 +2,11 @@
   "mcpServers": {
     "kicad-skill": {
       "type": "stdio",
-      "command": "uvx",
+      "command": "uv",
       "args": [
+        "run",
+        "--project",
+        "${CLAUDE_PROJECT_DIR:-.}",
         "kicad-skill",
         "mcp"
       ],

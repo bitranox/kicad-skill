@@ -1608,7 +1608,7 @@ wheels = [
 
 [[package]]
 name = "kicad-skill"
-version = "2.4.5"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },

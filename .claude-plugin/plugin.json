@@ -1,0 +1,20 @@
+{
+  "name": "kicad-skill",
+  "description": "Design KiCad 10 boards as code from Claude Code without pcbnew: ERC, DRC, netlist comparison, fab and JLCPCB files, routing and re-routing selected nets with KiCadRoutingTools, and safe writes that never overwrite a file KiCad has open. Ships the kicad-skill skill and its MCP server.",
+  "version": "0.1.0",
+  "author": {
+    "name": "bitranox"
+  },
+  "homepage": "https://github.com/bitranox/kicad-skill",
+  "repository": "https://github.com/bitranox/kicad-skill",
+  "license": "MIT",
+  "mcpServers": {
+    "kicad-skill": {
+      "command": "uvx",
+      "args": [
+        "kicad-skill==0.1.0",
+        "mcp"
+      ]
+    }
+  }
+}
