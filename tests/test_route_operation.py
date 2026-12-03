@@ -50,6 +50,16 @@ def test_a_board_open_in_kicad_is_refused_before_the_router_is_built(tmp_path: P
     assert not cache.exists()
 
 
+def test_a_route_is_named_route_and_the_other_actions_by_their_verb(tmp_path: Path) -> None:
+    board = routed_board_file(tmp_path / "p")
+    (board.parent / "~b.kicad_pcb.lck").write_text("{}", encoding="utf-8")
+    names: list[str] = []
+    for action in RouteAction:
+        request = RouteRequest(action=action, scope=RouteScope(kind=ScopeKind.NETS, names=("A",)))
+        names.append(route_board(board, request=request, settings=KrtSettings(cache_dir=str(tmp_path / "c"))).command)
+    assert names == ["route", "route undo", "route reroute"]
+
+
 @pytest.mark.os_posix
 def test_a_failing_run_writes_nothing_and_says_which_run_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

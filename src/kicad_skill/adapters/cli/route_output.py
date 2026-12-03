@@ -28,7 +28,7 @@ def _build_lines(build: KrtBuildData) -> list[str]:
 
 
 def _widths(widths: list[float]) -> str:
-    return "/".join(f"{w:g}" for w in widths) or "-"
+    return "/".join(f"{w:g}" for w in widths) or "none"
 
 
 def _net_line(change: NetChange) -> str:

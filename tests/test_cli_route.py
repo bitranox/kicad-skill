@@ -57,7 +57,7 @@ def test_a_reroute_whose_router_run_fails_answers_no_and_writes_nothing(
     monkeypatch.setenv("FAKE_KRT_FAIL", "--track-width")
     args = ["route", "nets", str(board), "A", "B", "--reroute", "--track-width", "0.5", "--power-net", "VCC*=0.8"]
     code, envelope = _invoke([*args, "--json"], cache=cache)
-    assert code == 1
+    assert (code, envelope["command"]) == (1, "route reroute")
     data = envelope["data"]
     assert [run["args"] for run in data["runs"]] == [
         ["--nets", "A", "B", "--undo"],

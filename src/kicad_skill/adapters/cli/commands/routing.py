@@ -110,7 +110,7 @@ def _route(
         settings: KrtSettings = settings_from_config(section)
         return route_board(board, request=request, settings=settings, force=force)
 
-    run_operation(f"route {action.value}", mode, action_)
+    run_operation("route" if action is RouteAction.ROUTE else f"route {action.value}", mode, action_)
 
 
 @click.group("route", context_settings=CLICK_CONTEXT_SETTINGS)

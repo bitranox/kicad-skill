@@ -139,6 +139,11 @@ def _changes(before: Mapping[str, NetCopper], after: Mapping[str, NetCopper]) ->
     ]
 
 
+def _command(action: RouteAction) -> str:
+    """``route`` for a route, ``route undo`` and ``route reroute`` for the others."""
+    return "route" if action is RouteAction.ROUTE else f"route {action.value}"
+
+
 @dataclass(frozen=True)
 class _Routing:
     """One request and what came of it: the router build, the runs, and the board's copper before."""
@@ -150,7 +155,7 @@ class _Routing:
 
     @property
     def command(self) -> str:
-        return f"route {self.request.action.value}"
+        return _command(self.request.action)
 
 
 def _answer(routing: _Routing, summary: DrcSummary | None) -> Answer:
@@ -184,8 +189,7 @@ def route_board(
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
     decision = check_write(pcb, force=force)
     if not decision.allowed:
-        command = f"route {request.action.value}"
-        return Outcome(command=command, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
+        return Outcome(command=_command(request.action), answer=Answer.NO, data=RefusedData(write=write_data(decision)))
     built = provision(settings)
     before = net_copper(read_text(pcb))
     routed = route_copy(built.installation, pcb, request.runs())
