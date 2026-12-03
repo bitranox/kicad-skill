@@ -78,6 +78,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `drc_refill`. Each tool runs the same operation as the CLI command and returns the same
   envelope; a failure is a tool error naming its type. Writes are on and go through the write
   guard with a `force` parameter; read tools carry the read-only hint.
+- `.mcp.json` registers the server for Claude Code as `uvx kicad-skill mcp`.
 
 ### Removed
 

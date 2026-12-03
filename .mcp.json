@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "kicad-skill": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "kicad-skill",
+        "mcp"
+      ],
+      "env": {}
+    }
+  }
+}
