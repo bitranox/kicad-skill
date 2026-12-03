@@ -22,8 +22,9 @@ Example::
 
 from __future__ import annotations
 
+from kicad_skill.adapters.kicad_files.library_dirs import default_symbol_dirs
 from kicad_skill.adapters.kicad_files.schematic_files import Sheet, read_netlist
-from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolDirs, SymbolLibrary, default_symbol_dirs
+from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolDirs, SymbolLibrary
 from kicad_skill.domain.schematic.connectivity import Drawing, Group, NameTag, PinAt, Wire, check, connect
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, inside, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef, parse_netlist

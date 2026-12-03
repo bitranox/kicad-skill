@@ -1,33 +1,21 @@
-"""KiCad's installed symbol libraries: where they are, and a symbol library that reads them."""
+"""A symbol library that reads KiCad's installed ``.kicad_sym`` files.
+
+Where those files are is :func:`kicad_skill.adapters.kicad_files.library_dirs.default_symbol_dirs`.
+"""
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kicad_skill.adapters.kicad_files.library_dirs import default_symbol_dirs
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.domain.schematic import symbols
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
+    from pathlib import Path
 
-__all__ = ["SymbolDirs", "SymbolLibrary", "default_symbol_dirs"]
-
-_SYSTEM_DIRS = (
-    Path("/usr/share/kicad/symbols"),
-    Path("/Applications/KiCad/KiCad.app/Contents/SharedSupport/symbols"),
-    Path("C:/Program Files/KiCad/10.0/share/kicad/symbols"),
-)
-_ENV_VARS = ("KICAD10_SYMBOL_DIR", "KICAD9_SYMBOL_DIR", "KICAD_SYMBOL_DIR")
-
-
-def default_symbol_dirs(env: Mapping[str, str] = os.environ) -> list[Path]:
-    """Where KiCad's symbol libraries are: the first ``KICAD*_SYMBOL_DIR`` set, else the install dir."""
-    for var in _ENV_VARS:
-        if env.get(var):
-            return [Path(env[var])]
-    return [d for d in _SYSTEM_DIRS if d.is_dir()][:1]
+__all__ = ["SymbolDirs", "SymbolLibrary"]
 
 
 class SymbolDirs:

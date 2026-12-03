@@ -28,6 +28,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - A `kicad` pytest marker for tests that need KiCad itself (kicad-cli, the installed
   libraries, a Python importing pcbnew); they skip, naming what is missing, without it.
 - `THIRD_PARTY_NOTICES.md`, shipped in the sdist and the wheel.
+- `default_footprint_dirs` beside `default_symbol_dirs`: both read KiCad's `KICAD10_*_DIR` (and
+  KiCad 9 and unversioned) variables first, then the platform's KiCad 10 install, on Windows the
+  per-user install under `%LOCALAPPDATA%` before the machine-wide one.
 
 ### Removed
 

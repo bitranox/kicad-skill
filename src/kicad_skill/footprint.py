@@ -27,6 +27,7 @@ Example::
 from __future__ import annotations
 
 from kicad_skill.adapters.kicad_files.footprint_files import Footprint, write_footprint, write_fp_lib_table
+from kicad_skill.adapters.kicad_files.library_dirs import default_footprint_dirs
 from kicad_skill.domain.footprint.footprint import Box, FootprintError, Graphic, Pad, PadSpec, Point
 from kicad_skill.domain.footprint.heatsink import Heatsink, ViaGrid, heatsink_pad
 from kicad_skill.domain.footprint.library import fp_lib_table
@@ -41,6 +42,7 @@ __all__ = [
     "PadSpec",
     "Point",
     "ViaGrid",
+    "default_footprint_dirs",
     "fp_lib_table",
     "heatsink_pad",
     "write_footprint",
