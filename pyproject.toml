@@ -224,6 +224,7 @@ markers = [
   "os_linux: test exercises Linux-only behavior",
   "local_only: tests that require the local dev environment (external resources, script composition); skipped in CI",
   "integration: tests requiring external resources (databases, APIs); run via 'bmk ti' or 'mktesti.sh'",
+  "kicad: needs KiCad (kicad-cli, the installed symbol or footprint libraries, or a Python importing pcbnew via KICAD_PYTHON); skipped, naming what is missing, without it",
 ]
 testpaths = ["src", "tests"]
 

@@ -1,0 +1,553 @@
+"""A schematic sheet drawn by code: place parts, run wires, render a .kicad_sch.
+
+Every part comes from the board netlist (value, footprint, symbol), so the sheet can
+only show what the board has. ``problems()`` compares what the wires connect with that
+netlist, and ``text()`` refuses to render a sheet that disagrees.
+"""
+
+from __future__ import annotations
+
+import copy
+import uuid
+from collections import Counter
+from dataclasses import dataclass, field, replace
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any, Literal
+
+from kicad_skill.domain.schematic.connectivity import NameTag, PinAt, Wire, check, connect
+from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, to_sheet
+from kicad_skill.domain.sexpr import Symbol, dumps, number
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef
+    from kicad_skill.domain.schematic.symbols import LibSymbol, SymbolLibrary
+
+__all__ = ["PAPER", "Placed", "Sheet", "SheetError", "field_spots", "free_area", "notes_area", "stored_field"]
+
+FILE_VERSION = 20250114  # the schematic format KiCad 9 and 10 write
+FONT = 1.27
+_UPRIGHT = Orientation()
+
+
+class SheetError(ValueError):
+    """The drawing disagrees with the netlist; ``problems`` lists every disagreement."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("\n".join(problems))
+        self.problems = problems
+
+
+class Placed:
+    """One placed unit of a part; ``placed["IN"]`` or ``placed["1"]`` is that pin's sheet position."""
+
+    def __init__(self, ref: str, pins: Mapping[str, Point], names: Mapping[str, str]) -> None:
+        self.ref = ref
+        self.pins = dict(pins)  # pin number -> sheet point
+        self.names = dict(names)  # pin number -> pin name
+
+    def __getitem__(self, pin: str) -> Point:
+        if pin in self.pins:
+            return self.pins[pin]
+        numbers = [n for n, name in self.names.items() if name == pin and n in self.pins]
+        if len(numbers) == 1:
+            return self.pins[numbers[0]]
+        if numbers:
+            raise KeyError(f"{self.ref}: pin name {pin!r} is on pins {numbers}; use the number")
+        listing = ", ".join(f"{n} {self.names[n]}".strip() for n in sorted(self.pins))
+        raise KeyError(f"{self.ref} has no pin {pin!r}; it has: {listing}")
+
+
+@dataclass(frozen=True)
+class _Unit:
+    part: Part
+    unit: int
+    at: Point
+    rotation: int
+    mirror: bool
+    symbol: LibSymbol
+    placed: Placed
+    fields: str
+
+
+@dataclass(frozen=True)
+class _Instance:
+    """What a written symbol instance needs: a part's unit or a power symbol."""
+
+    lib: LibSymbol
+    at: Point
+    rotation: int
+    unit: int
+    ref: str
+    mirror: bool = False
+
+
+@dataclass(frozen=True)
+class _Tag:
+    name: str
+    at: Point
+    rotation: int
+    is_power: bool
+
+
+@dataclass
+class _Content:
+    units: list[_Unit] = field(default_factory=lambda: [])
+    wires: list[tuple[Point, Point]] = field(default_factory=lambda: [])
+    tags: list[_Tag] = field(default_factory=lambda: [])
+    frames: list[tuple[Point, Point, str]] = field(default_factory=lambda: [])
+    notes: tuple[str, list[str]] | None = None
+
+
+# KiCad's landscape page sizes in mm.
+PAPER = {"A5": (210.0, 148.0), "A4": (297.0, 210.0), "A3": (420.0, 297.0), "A2": (594.0, 420.0), "A1": (841.0, 594.0)}
+
+
+# KiCad's default drawing sheet, measured from kicad-cli's SVG (tests/test_kicad_oracle.py):
+# the inner border runs 12 mm inside the page edge, and the title block is 108 mm wide and
+# its top edge lies 44 mm above the bottom page edge, whatever the paper size.
+_BORDER = 12.0
+_TITLE_WIDTH = 108.0
+_TITLE_TOP_FROM_BOTTOM = 44.0
+_GAP_ABOVE = 5 / 11  # share of the free height above the frames: gaps above : below = 5 : 6
+_CHAR_WIDTH = FONT  # a generous estimate for KiCad's stroke font at 1.27 mm
+_LINE_PITCH = 2.2  # mm from one note line to the next
+_NOTE_PAD = 2.54
+
+
+def _paper(paper: str) -> tuple[float, float]:
+    if paper not in PAPER:
+        raise ValueError(f"paper {paper!r} is not one of {', '.join(PAPER)}")
+    return PAPER[paper]
+
+
+def free_area(paper: str) -> tuple[float, float, float, float]:
+    """left, top, right, bottom of the drawing space: inside the border, above the title block."""
+    width, height = _paper(paper)
+    return _BORDER, _BORDER, width - _BORDER, height - _TITLE_TOP_FROM_BOTTOM
+
+
+def notes_area(paper: str) -> tuple[float, float, float, float]:
+    """left, top, right, bottom of the space left of the title block, below the drawing space."""
+    width, height = _paper(paper)
+    return _BORDER, height - _TITLE_TOP_FROM_BOTTOM, width - _BORDER - _TITLE_WIDTH, height - _BORDER
+
+
+def _snap(value: float) -> float:
+    return round(value / GRID) * GRID
+
+
+def _move(p: Point, shift: Point) -> Point:
+    return key((p[0] + shift[0], p[1] + shift[1]))
+
+
+def _shifted(content: _Content, shift: Point) -> _Content:
+    for u in content.units:
+        u.placed.pins = {n: _move(at, shift) for n, at in u.placed.pins.items()}
+    return _Content(
+        units=[replace(u, at=_move(u.at, shift)) for u in content.units],
+        wires=[(_move(a, shift), _move(b, shift)) for a, b in content.wires],
+        tags=[replace(t, at=_move(t.at, shift)) for t in content.tags],
+        frames=[(_move(a, shift), _move(b, shift), title) for a, b, title in content.frames],
+        notes=content.notes,  # notes keep their place beside the title block
+    )
+
+
+def _require_grid(*points: Point) -> None:
+    for p in points:
+        if not on_grid(p):
+            raise ValueError(f"point ({number(p[0])}, {number(p[1])}) is off the 1.27 mm connection grid")
+
+
+def _segments(points: tuple[Point, ...], first: Literal["h", "v"]) -> list[tuple[Point, Point]]:
+    segments: list[tuple[Point, Point]] = []
+    for a, b in pairwise(map(key, points)):
+        if a[0] != b[0] and a[1] != b[1]:
+            corner = (b[0], a[1]) if first == "h" else (a[0], b[1])
+            segments += [(a, corner), (corner, b)]
+        elif a != b:
+            segments.append((a, b))
+    return segments
+
+
+class Sheet:
+    """One schematic sheet for the parts of ``netlist``."""
+
+    def __init__(
+        self,
+        netlist: Netlist,
+        library: SymbolLibrary,
+        *,
+        project: str = "schematic",
+        title: str = "",
+        paper: str = "A4",
+    ) -> None:
+        self.netlist = netlist
+        self.library = library
+        self.project, self.title, self.paper = project, title, paper
+        self.content = _Content()
+        self.offset: Point = (0.0, 0.0)  # how far position_on_page moved the drawing
+
+    def place(
+        self, ref: str, at: Point, *, orient: Orientation = _UPRIGHT, unit: int = 1, fields: str = "auto"
+    ) -> Placed:
+        """Put unit ``unit`` of part ``ref`` with its symbol origin at ``at``, oriented by ``orient``.
+
+        ``fields`` says where its reference and value go (see ``field_spots``).
+
+        Raises:
+            KeyError: ``ref`` is not in the netlist.
+            ValueError: ``at`` is off the grid or the unit does not exist.
+        """
+        if ref not in self.netlist.parts:
+            raise KeyError(f"{ref} is not in the netlist")
+        _require_grid(at)
+        part = self.netlist.parts[ref]
+        symbol = self.library.load(part.lib_id)
+        if not 1 <= unit <= symbol.units:
+            raise ValueError(f"{ref} ({part.lib_id}) has units 1..{symbol.units}, not {unit}")
+        pins = {p.number: to_sheet(at, orient.rotation, p.at, mirror=orient.mirror) for p in symbol.unit_pins(unit)}
+        placed = Placed(ref, pins, {p.number: p.name for p in symbol.unit_pins(unit)})
+        field_spots((0.0, 0.0, 0.0, 0.0), fields)  # refuse an unknown side now, not at write time
+        self.content.units.append(_Unit(part, unit, key(at), orient.rotation, orient.mirror, symbol, placed, fields))
+        return placed
+
+    def wire(self, *points: Point, first: Literal["h", "v"] = "h") -> None:
+        """Run a wire through ``points``; between two points not in line, one corner is added.
+
+        Args:
+            points: two or more grid points, pins included (``placed["1"]``).
+            first: for a corner, go horizontally first (``"h"``) or vertically first (``"v"``).
+        """
+        _require_grid(*points)
+        self.content.wires += _segments(points, first)
+
+    def wire_points(self) -> list[tuple[Point, Point]]:
+        """Every wire segment drawn so far, in drawing order."""
+        return list(self.content.wires)
+
+    def label(self, name: str, at: Point, *, rotation: int = 0) -> None:
+        """A net label at ``at``; its text runs right (0), up (90), left (180) or down (270)."""
+        _require_grid(at)
+        self.content.tags.append(_Tag(name, key(at), rotation, is_power=False))
+
+    def power(self, name: str, at: Point, *, rotation: int = 0) -> None:
+        """The power symbol ``power:<name>`` with its connection point at ``at``."""
+        _require_grid(at)
+        self.library.load(f"power:{name}")
+        self.content.tags.append(_Tag(name, key(at), rotation, is_power=True))
+
+    def frame(self, top_left: Point, bottom_right: Point, title: str) -> None:
+        """A dashed box around a functional block, with ``title`` inside its top-left corner."""
+        self.content.frames.append((key(top_left), key(bottom_right), title))
+
+    def position_on_page(self) -> None:
+        """Move the whole drawing into the space above the title block, on the grid.
+
+        Horizontally the frames are centred between the page borders. Vertically the gap
+        above them and the gap below them (down to the title block) are in the ratio 5 : 6,
+        which sets the block a little above the middle: at the exact middle it looks low.
+        Call it after drawing: pins already handed out by ``place`` move along, and
+        ``offset`` records the shift.
+
+        Raises:
+            ValueError: no frame is drawn, the paper size is unknown, or the frames do not
+                fit above the title block.
+        """
+        frames = self.content.frames
+        if not frames:
+            raise ValueError("position_on_page needs a frame around the drawing; draw one with frame()")
+        left, top, right, bottom = free_area(self.paper)
+        x0 = min(f[0][0] for f in frames)
+        y0 = min(f[0][1] for f in frames)
+        x1 = max(f[1][0] for f in frames)
+        y1 = max(f[1][1] for f in frames)
+        free_x, free_y = (right - left) - (x1 - x0), (bottom - top) - (y1 - y0)
+        if free_x < 2 * GRID or free_y < 2 * GRID:
+            raise ValueError(
+                f"the frames ({number(x1 - x0)} x {number(y1 - y0)} mm) do not fit inside the border and above "
+                f"the title block of {self.paper} ({number(right - left)} x {number(bottom - top)} mm); "
+                "use larger paper"
+            )
+        shift = (_snap(left + free_x / 2 - x0), _snap(top + free_y * _GAP_ABOVE - y0))
+        self.content = _shifted(self.content, shift)
+        self.offset = key((self.offset[0] + shift[0], self.offset[1] + shift[1]))
+
+    def notes(self, title: str, lines: list[str]) -> None:
+        """Explanatory text in the space left of the title block, below the drawing.
+
+        Raises:
+            ValueError: the paper size is unknown, or the text does not fit there.
+        """
+        left, top, right, bottom = notes_area(self.paper)
+        rows = [title, *lines]
+        width = max(len(r) for r in rows) * _CHAR_WIDTH
+        height = _NOTE_PAD + len(rows) * _LINE_PITCH
+        room_x, room_y = right - left - 2 * _NOTE_PAD, bottom - top
+        if width > room_x or height > room_y:
+            raise ValueError(
+                f"notes need about {number(width)} x {number(height)} mm; the space left of the title block "
+                f"is {number(room_x)} x {number(room_y)} mm"
+            )
+        self.content.notes = (title, list(lines))
+
+    def problems(self) -> list[str]:
+        """Every way the drawing disagrees with the netlist; empty when it matches."""
+        placed = Counter((u.part.ref, u.unit) for u in self.content.units)
+        found = [f"{ref} is placed twice (unit {unit})" for (ref, unit), n in sorted(placed.items()) if n > 1]
+        pins = [PinAt(at, (u.part.ref, n)) for u in self.content.units for n, at in u.placed.pins.items()]
+        sheet_pins: dict[PinRef, str | None] = {p.pin: self.netlist.parts[p.pin[0]].pins.get(p.pin[1]) for p in pins}
+        wires = [Wire(a, b) for a, b in self.content.wires]
+        tags = [NameTag(t.at, t.name, t.is_power) for t in self.content.tags]
+        return found + check(connect(wires, pins, tags), sheet_pins, self.netlist)
+
+    def text(self) -> str:
+        """The sheet as the text of a ``.kicad_sch`` file.
+
+        Raises:
+            SheetError: ``problems()`` is not empty.
+        """
+        problems = self.problems()
+        if problems:
+            raise SheetError(problems)
+        return dumps(_Writer(self).tree()) + "\n"
+
+
+def _effects(*, hide: bool = False, justify: str = "") -> list[Any]:
+    effects: list[Any] = [Symbol("effects"), [Symbol("font"), [Symbol("size"), FONT, FONT]]]
+    if justify:
+        effects.append([Symbol("justify"), *map(Symbol, justify.split())])
+    if hide:
+        effects.append([Symbol("hide"), Symbol("yes")])
+    return effects
+
+
+def _prop(name: str, value: str, at: Point, *, angle: int = 0, **effects: Any) -> list[Any]:
+    return [Symbol("property"), name, value, [Symbol("at"), at[0], at[1], angle], _effects(**effects)]
+
+
+_FLIP = {"left": "right", "right": "left", "": ""}
+
+
+def stored_field(rotation: int, *, mirror: bool, justify: str) -> tuple[int, str]:
+    """The angle and justify to store so a field reads level and runs to the ``justify`` side.
+
+    KiCad stores a symbol field's angle and justify in the symbol's own frame and turns and
+    mirrors them with the symbol (measured with kicad-cli, tests/test_kicad_oracle.py): a
+    field stored at 90 degrees reads level on a symbol turned 90 or 270, and the stored
+    left/right is swapped on the sheet when ``mirror`` differs from "turned 90 or 180".
+    """
+    turned = rotation % 360
+    angle = 90 if turned in (90, 270) else 0
+    swapped = mirror != (turned in (90, 180))
+    return angle, _FLIP[justify] if swapped else justify
+
+
+def _level(rotation: int, *, mirror: bool, justify: str) -> dict[str, Any]:
+    angle, stored = stored_field(rotation, mirror=mirror, justify=justify)
+    return {"angle": angle, "justify": stored}
+
+
+def _yes_no(*, flag: bool) -> Symbol:
+    return Symbol("yes" if flag else "no")
+
+
+class _Writer:
+    def __init__(self, sheet: Sheet) -> None:
+        self.sheet = sheet
+        self.root = self.uid("root")
+        self.power_count = 0
+
+    def uid(self, *parts: object) -> Symbol:
+        name = ":".join(map(str, ("kicad-schematic-builder", self.sheet.project, *parts)))
+        return Symbol(str(uuid.uuid5(uuid.NAMESPACE_URL, name)))
+
+    def instances(self, ref: str, unit: int) -> list[Any]:
+        path = [Symbol("path"), f"/{self.root}", [Symbol("reference"), ref], [Symbol("unit"), unit]]
+        return [Symbol("instances"), [Symbol("project"), self.sheet.project, path]]
+
+    def symbol(self, inst: _Instance, props: list[Any]) -> list[Any]:
+        is_power = inst.lib.is_power
+        node: list[Any] = [
+            Symbol("symbol"),
+            [Symbol("lib_id"), inst.lib.lib_id],
+            [Symbol("at"), inst.at[0], inst.at[1], inst.rotation],
+            *([[Symbol("mirror"), Symbol("y")]] if inst.mirror else []),
+            [Symbol("unit"), inst.unit],
+            [Symbol("exclude_from_sim"), _yes_no(flag=is_power)],
+            [Symbol("in_bom"), _yes_no(flag=not is_power)],
+            [Symbol("on_board"), Symbol("yes")],
+            [Symbol("dnp"), Symbol("no")],
+            [Symbol("uuid"), self.uid("symbol", inst.ref, inst.unit)],
+            *props,
+        ]
+        node += [
+            [Symbol("pin"), p.number, [Symbol("uuid"), self.uid("pin", inst.ref, inst.unit, p.number)]]
+            for p in inst.lib.unit_pins(inst.unit)
+        ]
+        node.append(self.instances(inst.ref, inst.unit))
+        return node
+
+    def part(self, u: _Unit) -> list[Any]:
+        (ref_at, ref_justify), (value_at, value_justify) = field_spots(_sheet_box(u), u.fields)
+        props = [
+            _prop("Reference", u.part.ref, ref_at, **_level(u.rotation, mirror=u.mirror, justify=ref_justify)),
+            _prop("Value", u.part.value, value_at, **_level(u.rotation, mirror=u.mirror, justify=value_justify)),
+            _prop("Footprint", u.part.footprint, u.at, hide=True),
+            _prop("Datasheet", "~", u.at, hide=True),
+        ]
+        return self.symbol(_Instance(u.symbol, u.at, u.rotation, u.unit, u.part.ref, u.mirror), props)
+
+    def power(self, tag: _Tag) -> list[Any]:
+        self.power_count += 1
+        ref = f"#PWR{self.power_count:02d}"
+        lib = self.sheet.library.load(f"power:{tag.name}")
+        value_at = to_sheet(tag.at, tag.rotation, lib.fields.get("Value", (0.0, 0.0)))
+        props = [
+            _prop("Reference", ref, tag.at, hide=True),
+            _prop("Value", tag.name, value_at, **_level(tag.rotation, mirror=False, justify="")),
+            _prop("Footprint", "", tag.at, hide=True),
+            _prop("Datasheet", "", tag.at, hide=True),
+        ]
+        return self.symbol(_Instance(lib, tag.at, tag.rotation, 1, ref), props)
+
+    def label(self, tag: _Tag, index: int) -> list[Any]:
+        justify = "left bottom" if tag.rotation in (0, 90) else "right bottom"
+        return [
+            Symbol("label"),
+            tag.name,
+            [Symbol("at"), tag.at[0], tag.at[1], tag.rotation],
+            _effects(justify=justify),
+            [Symbol("uuid"), self.uid("label", index)],
+        ]
+
+    def wire(self, a: Point, b: Point, index: int) -> list[Any]:
+        return [
+            Symbol("wire"),
+            [Symbol("pts"), [Symbol("xy"), a[0], a[1]], [Symbol("xy"), b[0], b[1]]],
+            [Symbol("stroke"), [Symbol("width"), 0], [Symbol("type"), Symbol("default")]],
+            [Symbol("uuid"), self.uid("wire", index)],
+        ]
+
+    def frame(self, top_left: Point, bottom_right: Point, title: str, index: int) -> list[list[Any]]:
+        rect = [
+            Symbol("rectangle"),
+            [Symbol("start"), top_left[0], top_left[1]],
+            [Symbol("end"), bottom_right[0], bottom_right[1]],
+            [Symbol("stroke"), [Symbol("width"), 0], [Symbol("type"), Symbol("dash")]],
+            [Symbol("fill"), [Symbol("type"), Symbol("none")]],
+            [Symbol("uuid"), self.uid("frame", index)],
+        ]
+        text = [
+            Symbol("text"),
+            title,
+            [Symbol("exclude_from_sim"), Symbol("no")],
+            [Symbol("at"), top_left[0] + FONT, top_left[1] + 3 * FONT, 0],
+            [
+                Symbol("effects"),
+                [Symbol("font"), [Symbol("size"), 2, 2], [Symbol("bold"), Symbol("yes")]],
+                [Symbol("justify"), Symbol("left"), Symbol("bottom")],
+            ],
+            [Symbol("uuid"), self.uid("frame-title", index)],
+        ]
+        return [rect, text]
+
+    def notes(self, title: str, lines: list[str]) -> list[list[Any]]:
+        left, top, _, _ = notes_area(self.sheet.paper)
+        x, y = left + _NOTE_PAD, top + _NOTE_PAD
+        heading = self.text(title, (x, y), size=1.524, bold=True, uid="notes-title")
+        body = self.text("\n".join(lines), (x, y + 2 * _LINE_PITCH), size=FONT, bold=False, uid="notes-body")
+        return [heading, body]
+
+    def text(self, value: str, at: Point, *, size: float, bold: bool, uid: str) -> list[Any]:
+        font: list[Any] = [Symbol("font"), [Symbol("size"), size, size]]
+        if bold:
+            font.append([Symbol("bold"), Symbol("yes")])
+        return [
+            Symbol("text"),
+            value,
+            [Symbol("exclude_from_sim"), Symbol("no")],
+            [Symbol("at"), at[0], at[1], 0],
+            [Symbol("effects"), font, [Symbol("justify"), Symbol("left"), Symbol("top")]],
+            [Symbol("uuid"), self.uid(uid)],
+        ]
+
+    def junction(self, p: Point) -> list[Any]:
+        return [
+            Symbol("junction"),
+            [Symbol("at"), p[0], p[1]],
+            [Symbol("diameter"), 0],
+            [Symbol("color"), 0, 0, 0, 0],
+            [Symbol("uuid"), self.uid("junction", p)],
+        ]
+
+    def tree(self) -> list[Any]:
+        content = self.sheet.content
+        libs = {u.symbol.lib_id: u.symbol for u in content.units}
+        for tag in content.tags:
+            if tag.is_power:
+                libs[f"power:{tag.name}"] = self.sheet.library.load(f"power:{tag.name}")
+        wires = [Wire(a, b) for a, b in content.wires]
+        pins = [PinAt(at, (u.part.ref, n)) for u in content.units for n, at in u.placed.pins.items()]
+        junctions = connect(wires, pins, [NameTag(t.at, t.name, t.is_power) for t in content.tags]).junctions
+        tree: list[Any] = [
+            Symbol("kicad_sch"),
+            [Symbol("version"), FILE_VERSION],
+            [Symbol("generator"), "kicad_schematic_builder"],
+            [Symbol("generator_version"), "0.1"],
+            [Symbol("uuid"), self.root],
+            [Symbol("paper"), self.sheet.paper],
+            [Symbol("title_block"), [Symbol("title"), self.sheet.title]],
+            [Symbol("lib_symbols"), *(copy.deepcopy(libs[k].definition) for k in sorted(libs))],
+        ]
+        for i, (top_left, bottom_right, title) in enumerate(content.frames):
+            tree += self.frame(top_left, bottom_right, title, i)
+        if content.notes is not None:
+            tree += self.notes(*content.notes)
+        tree += [self.junction(p) for p in junctions]
+        tree += [self.wire(a, b, i) for i, (a, b) in enumerate(content.wires)]
+        tree += [self.label(t, i) for i, t in enumerate(content.tags) if not t.is_power]
+        tree += [self.part(u) for u in content.units]
+        tree += [self.power(t) for t in content.tags if t.is_power]
+        tree.append([Symbol("sheet_instances"), [Symbol("path"), "/", [Symbol("page"), "1"]]])
+        tree.append([Symbol("embedded_fonts"), Symbol("no")])
+        return tree
+
+
+def _sheet_box(u: _Unit) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = u.symbol.body
+    corners = [to_sheet(u.at, u.rotation, c, mirror=u.mirror) for c in ((x0, y0), (x1, y1))]
+    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+Spot = tuple[Point, str]  # text position, KiCad justify ("" = centred)
+
+
+_TEXT_GAP = FONT  # between a part's outline and its reference / value text
+_HALF_LINE = FONT * 1.5  # from the outline to the centre of a text line above or below it
+
+
+def field_spots(box: tuple[float, float, float, float], side: str) -> tuple[Spot, Spot]:
+    """Where a part's reference and value go, given its outline ``box`` (sheet coordinates).
+
+    Args:
+        box: x0, y0, x1, y1 of the part outline, pins included.
+        side: ``"right"``, ``"left"``, ``"above"`` (both above), ``"below"`` (both below),
+            or ``"auto"``: beside an upright part, reference above and value below a lying one.
+    """
+    x0, y0, x1, y1 = box
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    if side == "auto":
+        side = "right" if (y1 - y0) > (x1 - x0) else "split"
+    if side in ("right", "left"):
+        x, justify = (x1 + _TEXT_GAP, "left") if side == "right" else (x0 - _TEXT_GAP, "right")
+        return (((x, cy - FONT), justify), ((x, cy + FONT), justify))
+    if side == "split":
+        return (((cx, y0 - _HALF_LINE), ""), ((cx, y1 + _HALF_LINE), ""))
+    if side == "above":
+        return (((cx, y0 - _HALF_LINE - 2 * FONT), ""), ((cx, y0 - _HALF_LINE), ""))
+    if side == "below":
+        return (((cx, y1 + _HALF_LINE), ""), ((cx, y1 + _HALF_LINE + 2 * FONT), ""))
+    raise ValueError(f"fields side {side!r} is not auto, right, left, above or below")

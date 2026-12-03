@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for CLI and module-entry tests.
+"""Shared pytest fixtures for the CLI, module-entry and schematic tests.
 
 Centralizes test infrastructure following clean architecture principles:
 - All shared fixtures live here
@@ -20,7 +20,10 @@ import lib_log_rich.runtime
 import pytest
 import rich_click.rich_click
 from click.testing import CliRunner
+from kicad_fixtures import divider_netlist
 from lib_layered_config import Config
+
+from kicad_skill.schematic import Netlist, SymbolLibrary
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -656,3 +659,15 @@ def config_cli_context(
         return lambda: test_services
 
     return _create
+
+
+@pytest.fixture(scope="session")
+def library() -> SymbolLibrary:
+    """KiCad's installed symbol libraries, parsed once per session."""
+    return SymbolLibrary()
+
+
+@pytest.fixture
+def divider() -> Netlist:
+    """VIN -> R1 -> OUT -> R2 -> GND, C1 from OUT to GND, U1 a 7805 fed from VIN."""
+    return divider_netlist()

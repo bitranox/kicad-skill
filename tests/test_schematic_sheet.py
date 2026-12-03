@@ -1,0 +1,260 @@
+"""Placing parts, drawing wires and writing the sheet."""
+
+from __future__ import annotations
+
+import os
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from kicad_fixtures import make_netlist, needs_library
+
+from kicad_skill.domain.sexpr import head, loads
+from kicad_skill.schematic import Netlist, Sheet, SheetError, SymbolLibrary, field_spots, free_area, notes_area
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = needs_library
+
+
+def _items(tree: Any, name: str) -> list[Any]:
+    return [x for x in tree if head(x) == name]
+
+
+def _prop(symbol: Any, name: str) -> str:
+    return next(str(p[2]) for p in _items(symbol, "property") if p[1] == name)
+
+
+def draw_divider(sheet: Sheet) -> None:
+    """A correct drawing of the ``divider`` netlist."""
+    u1 = sheet.place("U1", (50.8, 50.8))
+    r1 = sheet.place("R1", (76.2, 63.5))
+    r2 = sheet.place("R2", (76.2, 81.28))
+    c1 = sheet.place("C1", (88.9, 81.28))
+    sheet.wire(u1["IN"], (38.1, 50.8), (38.1, 55.88))
+    sheet.label("VIN", (38.1, 55.88), rotation=270)
+    sheet.wire(r1["1"], (76.2, 55.88))
+    sheet.label("VIN", (76.2, 55.88), rotation=90)
+    sheet.wire(r1["2"], r2["1"])
+    sheet.wire((76.2, 72.39), (88.9, 72.39), c1["1"])
+    for pin in (r2["2"], c1["2"], u1["GND"]):
+        sheet.wire(pin, (pin[0], 91.44))
+        sheet.power("GND", (pin[0], 91.44))
+    sheet.wire(u1["OUT"], (63.5, 50.8), (63.5, 45.72))
+    sheet.power("+5V", (63.5, 45.72))
+
+
+def test_pins_are_found_by_number_or_by_unique_name(divider: Netlist, library: SymbolLibrary) -> None:
+    u1 = Sheet(divider, library).place("U1", (50.8, 50.8))
+    assert u1["IN"] == u1["1"] == pytest.approx((43.18, 50.8))
+    assert u1["OUT"] == pytest.approx((58.42, 50.8))
+
+
+def test_an_unknown_pin_is_refused_with_the_pins_there_are(divider: Netlist, library: SymbolLibrary) -> None:
+    u1 = Sheet(divider, library).place("U1", (50.8, 50.8))
+    with pytest.raises(KeyError, match=r"U1 has no pin 'VCC'.*IN"):
+        u1["VCC"]
+
+
+def test_a_part_missing_from_the_netlist_is_refused(divider: Netlist, library: SymbolLibrary) -> None:
+    with pytest.raises(KeyError, match="R9 is not in the netlist"):
+        Sheet(divider, library).place("R9", (0.0, 0.0))
+
+
+def test_positions_off_the_connection_grid_are_refused(divider: Netlist, library: SymbolLibrary) -> None:
+    sheet = Sheet(divider, library)
+    with pytest.raises(ValueError, match="grid"):
+        sheet.place("R1", (10.0, 10.16))
+    with pytest.raises(ValueError, match="grid"):
+        sheet.wire((0.0, 0.0), (5.0, 0.0))
+
+
+def test_an_unaligned_wire_gets_one_corner_horizontal_first_by_default(
+    divider: Netlist, library: SymbolLibrary
+) -> None:
+    sheet = Sheet(divider, library)
+    sheet.wire((0.0, 0.0), (10.16, 5.08))
+    sheet.wire((0.0, 20.32), (10.16, 25.4), first="v")
+    assert sheet.wire_points() == [
+        ((0.0, 0.0), (10.16, 0.0)),
+        ((10.16, 0.0), (10.16, 5.08)),
+        ((0.0, 20.32), (0.0, 25.4)),
+        ((0.0, 25.4), (10.16, 25.4)),
+    ]
+
+
+def test_a_correct_drawing_has_no_problems_and_writes_a_readable_file(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path
+) -> None:
+    sheet = Sheet(divider, library, project="demo", title="Divider")
+    draw_divider(sheet)
+    assert sheet.problems() == []
+    out = sheet.write(tmp_path / "demo.kicad_sch")
+    tree = loads(out.read_text(encoding="utf-8"))
+    symbols = {_prop(s, "Reference"): s for s in _items(tree, "symbol")}
+    assert _prop(symbols["R2"], "Value") == "4k7"
+    assert _prop(symbols["R2"], "Footprint") == "FP:R2"
+    assert sorted(str(s[1]) for s in _items(_items(tree, "lib_symbols")[0], "symbol")) == [
+        "Device:C",
+        "Device:R",
+        "Regulator_Linear:L7805",
+        "power:+5V",
+        "power:GND",
+    ]
+    power_refs = [r for r in symbols if r.startswith("#PWR")]
+    assert len(power_refs) == 4
+    assert [tuple(map(float, j[1][1:])) for j in _items(tree, "junction")] == [(76.2, 72.39)]
+
+
+def test_a_wrong_drawing_is_refused_and_nothing_is_written(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path
+) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.wire(sheet.place("C1", (101.6, 81.28))["1"], (101.6, 91.44))
+    with pytest.raises(SheetError, match="C1 is placed twice"):
+        sheet.write(tmp_path / "x.kicad_sch")
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.wire((63.5, 45.72), (76.2, 45.72), (76.2, 55.88))
+    with pytest.raises(SheetError, match=r"joins nets \+5V and VIN"):
+        sheet.write(tmp_path / "x.kicad_sch")
+    assert not (tmp_path / "x.kicad_sch").exists()
+
+
+def test_a_unit_of_a_multi_unit_part_brings_only_its_own_pins(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"U3": ("74xx:74LS125", "74HCT125")}, {"A": {("U3", "2")}, "Y": {("U3", "3")}})
+    sheet = Sheet(netlist, library)
+    unit1 = sheet.place("U3", (50.8, 50.8), unit=1)
+    with pytest.raises(KeyError, match="no pin '5'"):
+        unit1["5"]
+    unit2 = sheet.place("U3", (50.8, 76.2), unit=2)
+    assert unit2["5"] != unit1["2"]
+
+
+VERTICAL = (-1.016, -3.81, 1.016, 3.81)  # a resistor standing upright, sheet coordinates around (0, 0)
+HORIZONTAL = (-3.81, -1.27, 3.81, 1.27)  # a diode lying down
+
+
+def test_fields_go_beside_an_upright_part_and_above_and_below_a_lying_one() -> None:
+    assert field_spots(VERTICAL, "auto") == (((2.286, -1.27), "left"), ((2.286, 1.27), "left"))
+    assert field_spots(HORIZONTAL, "auto") == (((0.0, -3.175), ""), ((0.0, 3.175), ""))
+
+
+def test_fields_can_be_put_on_a_chosen_side() -> None:
+    assert field_spots(VERTICAL, "left") == (((-2.286, -1.27), "right"), ((-2.286, 1.27), "right"))
+    (ref_at, _), (value_at, _) = field_spots(VERTICAL, "above")
+    assert value_at == pytest.approx((0.0, -5.715))  # value just above the part, reference a line higher
+    assert ref_at == pytest.approx((0.0, -8.255))
+
+
+def test_a_frame_and_its_title_are_written(divider: Netlist, library: SymbolLibrary, tmp_path: Path) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.frame((25.4, 38.1), (101.6, 96.52), "Power supply")
+    tree = loads(sheet.write(tmp_path / "f.kicad_sch").read_text(encoding="utf-8"))
+    rect = _items(tree, "rectangle")[0]
+    assert [list(map(float, x[1:])) for x in rect[1:3]] == [[25.4, 38.1], [101.6, 96.52]]
+    assert [t[1] for t in _items(tree, "text")] == ["Power supply"]
+
+
+def _frame_of(sheet: Sheet, tmp_path: Path) -> tuple[float, float, float, float]:
+    tree = loads(sheet.write(tmp_path / "f.kicad_sch").read_text(encoding="utf-8"))
+    (x0, y0), (x1, y1) = [tuple(map(float, x[1:])) for x in _items(tree, "rectangle")[0][1:3]]
+    return x0, y0, x1, y1
+
+
+@pytest.mark.parametrize("paper", ["A4", "A3"])
+def test_positioning_puts_the_frame_above_the_title_block_a_little_above_its_middle(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path, paper: str
+) -> None:
+    sheet = Sheet(divider, library, paper=paper)
+    draw_divider(sheet)
+    sheet.frame((25.4, 38.1), (101.6, 96.52), "Power supply")
+    sheet.position_on_page()
+    assert sheet.problems() == []
+    left, top, right, bottom = free_area(paper)
+    x0, y0, x1, y1 = _frame_of(sheet, tmp_path)
+    assert left < x0 and x1 < right and top < y0 and y1 < bottom  # inside the border, clear of the title block
+    assert abs((x0 + x1) / 2 - (left + right) / 2) <= 0.635
+    free = (bottom - top) - (y1 - y0)
+    assert abs((y0 - top) - free * 5 / 11) <= 0.635  # gap above : gap below = 5 : 6
+
+
+def test_everything_moves_by_one_grid_step_multiple(divider: Netlist, library: SymbolLibrary, tmp_path: Path) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.frame((25.4, 38.1), (101.6, 96.52), "Power supply")
+    (px, py), (qx, qy) = sheet.wire_points()[0]
+    sheet.position_on_page()
+    dx, dy = sheet.offset
+    assert _frame_of(sheet, tmp_path)[:2] == pytest.approx((25.4 + dx, 38.1 + dy))
+    (ax, ay), (bx, by) = sheet.wire_points()[0]
+    assert (ax, ay, bx, by) == pytest.approx((px + dx, py + dy, qx + dx, qy + dy))
+    assert abs(dx / 1.27 - round(dx / 1.27)) < 1e-6 and abs(dy / 1.27 - round(dy / 1.27)) < 1e-6
+
+
+def test_placed_pins_follow_the_move(divider: Netlist, library: SymbolLibrary) -> None:
+    sheet = Sheet(divider, library)
+    u1 = sheet.place("U1", (50.8, 50.8))
+    before = u1["IN"]
+    sheet.frame((25.4, 38.1), (101.6, 96.52), "Block")
+    sheet.position_on_page()
+    after = u1["IN"]
+    assert after != before
+    assert (after[0] - before[0], after[1] - before[1]) == pytest.approx(sheet.offset)
+
+
+def test_a_frame_too_tall_for_the_space_above_the_title_block_is_refused(
+    divider: Netlist, library: SymbolLibrary
+) -> None:
+    sheet = Sheet(divider, library)
+    sheet.frame((0.0, 0.0), (101.6, 160.02), "Tall")
+    with pytest.raises(ValueError, match="title block"):
+        sheet.position_on_page()
+
+
+def test_positioning_needs_a_frame_and_a_known_paper(divider: Netlist, library: SymbolLibrary) -> None:
+    with pytest.raises(ValueError, match="frame"):
+        Sheet(divider, library).position_on_page()
+    sheet = Sheet(divider, library, paper="Letter-ish")
+    sheet.frame((0.0, 0.0), (25.4, 25.4), "x")
+    with pytest.raises(ValueError, match="Letter-ish"):
+        sheet.position_on_page()
+
+
+def test_notes_are_written_as_a_heading_and_a_body_left_of_the_title_block(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path
+) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.notes("Notes", ["R1 and R2 halve VIN.", "C1 filters it."])
+    tree = loads(sheet.write(tmp_path / "n.kicad_sch").read_text(encoding="utf-8"))
+    texts = {str(t[1]): t for t in _items(tree, "text")}
+    assert set(texts) == {"Notes", "R1 and R2 halve VIN.\nC1 filters it."}
+    left, top, right, bottom = notes_area("A4")
+    for t in texts.values():
+        x, y = (float(v) for v in next(i for i in t if head(i) == "at")[1:3])
+        assert left < x < right and top < y < bottom
+
+
+def test_notes_that_do_not_fit_are_refused(divider: Netlist, library: SymbolLibrary) -> None:
+    sheet = Sheet(divider, library)
+    with pytest.raises(ValueError, match="left of the title block"):
+        sheet.notes("Notes", ["x" * 200])
+    with pytest.raises(ValueError, match="left of the title block"):
+        sheet.notes("Notes", ["line"] * 30)
+
+
+def test_writing_an_unchanged_sheet_again_leaves_the_file_untouched(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path
+) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    path = sheet.write(tmp_path / "same.kicad_sch")
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+    sheet.write(path)
+    assert path.stat().st_mtime_ns == 1_000_000_000
+    sheet.label("VIN", (38.1, 55.88), rotation=270)  # a second label on the same spot changes the text
+    sheet.write(path)
+    assert path.stat().st_mtime_ns != 1_000_000_000
