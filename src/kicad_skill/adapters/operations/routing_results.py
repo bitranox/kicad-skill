@@ -1,0 +1,171 @@
+"""What the routing and placement operations return inside their :class:`~.results.Outcome`.
+
+Same conventions as :mod:`.results`: paths as resolved strings, sizes in mm, every write's guard
+verdict in a :class:`~.results.WriteData`.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.operations.results import WriteData
+from kicad_skill.domain.routing.rules import Escalation, RouteAction, ScopeKind
+
+__all__ = [
+    "DrcSummary",
+    "KrtBuildData",
+    "KrtRunData",
+    "MoveData",
+    "NetChange",
+    "PlacementData",
+    "PowerNetData",
+    "RouteData",
+    "RouteRulesData",
+]
+
+
+class KrtBuildData(BaseModel, frozen=True):
+    """The router build in use: source, toolchain, module, and whether this call built it.
+
+    Attributes:
+        root: the build folder.
+        repository: where the source came from.
+        commit: the commit built (equal to the pin).
+        patches: the patch files applied, in order.
+        python_version: the Python of the router's environment.
+        module_version: the version the compiled module reports.
+        module_sha256: the compiled module's SHA-256.
+        reused: an existing build matched and nothing was built.
+        seconds: how long finding or building it took.
+        rebuilt_because: why an existing build was not reused (empty when none was found or it was).
+    """
+
+    root: str
+    repository: str
+    commit: str
+    patches: list[str]
+    python_version: str
+    module_version: str
+    module_sha256: str
+    reused: bool
+    seconds: float
+    rebuilt_because: str = ""
+
+
+class PowerNetData(BaseModel, frozen=True):
+    """A power-net pattern and its width in mm."""
+
+    pattern: str
+    width: float
+
+
+class RouteRulesData(BaseModel, frozen=True):
+    """The rules a routing run was given; ``None`` sizes kept the board's Default net class."""
+
+    track_width: float | None
+    clearance: float | None
+    via_size: float | None
+    via_drill: float | None
+    power_nets: list[PowerNetData]
+    escalation: Escalation
+    rip_existing: list[str]
+
+
+class KrtRunData(BaseModel, frozen=True):
+    """One ``route.py`` run: its arguments after the board, exit code and last output lines."""
+
+    args: list[str]
+    returncode: int
+    log: str
+
+
+class NetChange(BaseModel, frozen=True):
+    """One net whose copper the request changed: tracks, vias, widths and length before and after."""
+
+    net: str
+    tracks_before: int
+    tracks_after: int
+    vias_before: int
+    vias_after: int
+    widths_before: list[float]
+    widths_after: list[float]
+    length_before_mm: float
+    length_after_mm: float
+
+
+class DrcSummary(BaseModel, frozen=True):
+    """KiCad's DRC of the board after the write, zones refilled for the check (the file keeps its fill).
+
+    Attributes:
+        unconnected: unconnected items.
+        errors: rule violations rated error (unconnected items not counted).
+        warnings: rule violations rated warning.
+        errors_by_type: KiCad's untranslated violation type to how many errors it has.
+    """
+
+    unconnected: int
+    errors: int
+    warnings: int
+    errors_by_type: dict[str, int]
+
+
+class RouteData(BaseModel, frozen=True):
+    """A routing request on a board: what was asked, what the router did and what it changed.
+
+    Attributes:
+        board: the ``.kicad_pcb``.
+        action: route, undo or reroute.
+        scope: every net, named nets, or named components' nets.
+        names: the nets or components named.
+        rules: the rules the route run was given (an undo takes none).
+        krt: the router build.
+        runs: the ``route.py`` runs, in order; the request stops at the first that fails.
+        changed_nets: the nets whose tracks or vias differ after the request.
+        unchanged_nets: how many nets with copper kept it byte for byte.
+        drc: the DRC after the write; ``None`` when nothing was written.
+        write: the board write; ``None`` when a run failed and nothing was written.
+        seconds: wall time of the routing runs.
+    """
+
+    board: str
+    action: RouteAction
+    scope: ScopeKind
+    names: list[str]
+    rules: RouteRulesData
+    krt: KrtBuildData
+    runs: list[KrtRunData]
+    changed_nets: list[NetChange]
+    unchanged_nets: int
+    drc: DrcSummary | None
+    write: WriteData | None
+    seconds: float
+
+
+class PlacementData(BaseModel, frozen=True):
+    """Where a footprint sits: its origin in mm and its rotation in degrees."""
+
+    x: float
+    y: float
+    angle: float
+
+
+class MoveData(BaseModel, frozen=True):
+    """A footprint moved or turned at file level.
+
+    Attributes:
+        board: the ``.kicad_pcb``.
+        reference: the footprint's reference designator.
+        before: its placement before.
+        after: its placement after.
+        pivot: the point it was turned about, in mm.
+        about: ``centre`` (its courtyard's, or its outline's, centre) or ``origin`` (KiCad's own choice).
+        write: the board write.
+    """
+
+    board: str
+    reference: str
+    before: PlacementData
+    after: PlacementData
+    pivot: list[float]
+    about: str
+    write: WriteData

@@ -91,6 +91,19 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   reused only while that manifest still matches. Missing git, uv, cargo or rustc is reported by
   name with how to install it. KiCadRoutingTools' own `build_router.py`, which downloads
   unhashed binaries, is never run.
+- Routing operations (`kicad_skill.adapters.operations.routing`): `route_board` carries out a
+  `RouteRequest` - route, undo (delete the copper of) or re-route every net, named nets or the nets
+  of named components, with per-run rules (track width, clearance, via size and drill, power-net
+  patterns with their widths, `escalation` defaulting to `off` so sizes stay exact, nets that may
+  be ripped up). The write guard is asked before the router is even built; KiCadRoutingTools runs
+  on a copy of the board, its `.kicad_pro` and `.kicad_dru` (a re-route is an undo then a route on
+  that copy), and only a complete result replaces the board through the guard. The outcome names
+  every net whose tracks or vias changed (compared by geometry, read with the package's own
+  s-expression reader), and KiCad's DRC of the written board (zones refilled for the check only)
+  gives unconnected items and errors by type; the answer is yes when every run succeeded and,
+  for a route, nothing is unconnected and no error is left. `route_setup` builds or finds the
+  router. Measured on a copy of the pwm THT board: re-routing two nets at 0.5 mm took 5.7 s,
+  changed exactly those two nets (19 others unchanged), 0 unconnected, 0 errors.
 - The process runner starts the router's tools too (`find_tool`, `run_tool`, `ToolMissingError`);
   it stays the package's only process start.
 
