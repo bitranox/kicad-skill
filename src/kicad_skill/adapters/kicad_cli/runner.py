@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
+
+# run_kicad_cli below is the package's only process start (bandit B404; the reason sits here because
+# bandit reads every word after "nosec" as a test id).
+import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -90,7 +93,7 @@ def run_kicad_cli(args: Sequence[str], *, timeout: float = DEFAULT_TIMEOUT, cli:
     try:
         # Trust boundary: argv[0] is the kicad-cli found above, every other element is built by this
         # package from paths and options its caller passed; no shell parses any of it.
-        done = subprocess.run(  # noqa: S603 - argv[0] is the resolved kicad-cli, the rest built here from caller paths
+        done = subprocess.run(  # noqa: S603  # nosec B603
             argv, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=timeout
         )
     except subprocess.TimeoutExpired:
