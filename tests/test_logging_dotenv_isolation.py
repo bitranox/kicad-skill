@@ -27,8 +27,8 @@ import pytest
 from layer_roots import SYSTEM_LAYER_ROOT_VARIABLES
 from lib_layered_config import Config
 
-from bitranox_template_py_cli import __init__conf__
-from bitranox_template_py_cli.adapters.logging.setup import (
+from kicad_skill import __init__conf__
+from kicad_skill.adapters.logging.setup import (
     InvalidLoggingConfigError,
     check_logging_config,
     init_logging,
@@ -51,7 +51,7 @@ def _run(cwd: Path, *args: str, env: dict[str, str] | None = None) -> subprocess
     clean.update(dict.fromkeys(_HOMES, str(cwd)))
     clean.update(env or {})
     return subprocess.run(  # noqa: S603 - fixed argv: this interpreter running this package
-        [sys.executable, "-m", "bitranox_template_py_cli", *args],
+        [sys.executable, "-m", "kicad_skill", *args],
         cwd=cwd,
         env=clean,
         capture_output=True,
