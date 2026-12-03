@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from kicad_skill.check import BoardFileError, copper_layers, footprint_references
-from kicad_skill.domain.board import fab_layers
+from kicad_skill.fab import fab_layers
 
 FOUR_LAYERS = """(kicad_pcb (version 20260206)
 	(layers

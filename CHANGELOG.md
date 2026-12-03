@@ -35,6 +35,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   whether the board was compared with its schematic at all: kicad-cli reports an empty parity
   list, and exits 0, when there is no schematic. `netlist_equivalence` checks that a schematic
   joins exactly the pins of a netlist, net names ignored (`connectivity_diff`, `pin_groups`).
+- `kicad_skill.fab`: manufacturing files through kicad-cli. `export_fab` writes Gerbers for every
+  copper layer the board declares (inner layers included), Excellon drill files with Gerber drill
+  maps, the zip for the board house, the BOM (`bom_rows`: one row per value and footprint, R2
+  before R10, mounting holes left out), the schematic PDF, and optionally the pick-and-place file
+  and 3D renders; it refuses a netlist the schematic does not match. `export_jlc_assembly` writes
+  JLCPCB's BOM and CPL for the fitted parts only and names the parts without an LCSC number,
+  fitted parts without a position and placed parts that are not assembled. `JLCPCB` holds the
+  board house's limits and `dru_text` the KiCad custom rules written from them.
 - `KICAD_CLI` names the kicad-cli to run instead of the one on `PATH`; every kicad-cli call goes
   through one runner with a timeout.
 - `default_footprint_dirs` beside `default_symbol_dirs`: both read KiCad's `KICAD10_*_DIR` (and
