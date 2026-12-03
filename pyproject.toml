@@ -228,6 +228,7 @@ markers = [
   "local_only: tests that require the local dev environment (external resources, script composition); skipped in CI",
   "integration: tests requiring external resources (databases, APIs); run via 'bmk ti' or 'mktesti.sh'",
   "kicad: needs KiCad (kicad-cli, the installed symbol or footprint libraries, or a Python importing pcbnew via KICAD_PYTHON); skipped, naming what is missing, without it",
+  "krt: builds KiCadRoutingTools from source (git, uv, cargo, network) once per session and routes real boards; skipped, with the reason, only when cargo is missing",
 ]
 testpaths = ["src", "tests"]
 

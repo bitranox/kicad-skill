@@ -23,9 +23,18 @@ if TYPE_CHECKING:
 NETS = RouteScope(kind=ScopeKind.NETS, names=("LED_MOSI", "N$2"))
 
 
-def test_routing_every_net_names_no_scope_and_keeps_sizes_exact() -> None:
+def test_routing_every_net_names_no_scope_keeps_sizes_exact_and_rips_nothing() -> None:
     runs = krt_runs(RouteAction.ROUTE, RouteScope(kind=ScopeKind.ALL), RouteRules())
-    assert runs == (("--escalation", "off", "--no-fix-drc-settings"),)
+    assert runs == (("--max-ripup", "0", "--escalation", "off", "--no-fix-drc-settings"),)
+
+
+def test_only_named_nets_may_be_ripped() -> None:
+    # KRT rips up to 3 blocking nets by default, outside the scope too, and may not restore them
+    # (measured: a re-route of LED_MOSI and N$2 broke RESET). Without rip_existing nothing is ripped.
+    (run,) = krt_runs(RouteAction.ROUTE, NETS, RouteRules())
+    assert run[run.index("--max-ripup") + 1] == "0"
+    (ripping,) = krt_runs(RouteAction.ROUTE, NETS, RouteRules(rip_existing=("SIG*",)))
+    assert "--max-ripup" not in ripping
 
 
 def test_routing_nets_passes_them_after_one_nets_flag() -> None:

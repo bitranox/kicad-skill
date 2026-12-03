@@ -91,6 +91,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   reused only while that manifest still matches. Missing git, uv, cargo or rustc is reported by
   name with how to install it. KiCadRoutingTools' own `build_router.py`, which downloads
   unhashed binaries, is never run.
+- Routing rips no net outside the request by default: without `rip_existing` (`--rip-existing`)
+  every route run passes `--max-ripup 0`. KiCadRoutingTools otherwise rips up to 3 blocking nets
+  outside the scope and does not always restore them (measured on the pwm THT board: re-routing two
+  nets broke a third).
+- Test marker `krt`: builds KiCadRoutingTools from the pinned commit into a session temp cache
+  (about 31 s with warm cargo and uv caches) and routes real boards: a ring of four nets on stock
+  resistors is routed, a part turned, its nets' copper deleted and routed again at 0.5 mm (only those
+  nets change, 0 unconnected, 0 DRC errors), and R8 of the pwm THT board is turned and re-routed.
+  Skipped, with the reason, only when cargo is missing.
 - CLI `kicad-skill route setup|all|nets|component|undo` and `kicad-skill board move`, and MCP tools
   `route_setup`, `route`, `route_undo` and `footprint_move`: the same operations, the same envelope,
   exit codes 0/1/2, every board write through the guard with `--force`/`force`. Rules per run:

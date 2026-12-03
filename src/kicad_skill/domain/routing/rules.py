@@ -144,7 +144,8 @@ class RouteRules:
         via_drill: via drill.
         power_nets: power-net patterns, each routed at its own width.
         escalation: how far a failing net may be narrowed; :attr:`Escalation.OFF` keeps sizes exact.
-        rip_existing: patterns of already routed nets KRT may rip up and re-route when they block.
+        rip_existing: patterns of already routed nets KRT may rip up and re-route when they block;
+            with none, KRT rips no net at all (``--max-ripup 0``), so only the scope's copper changes.
 
     Raises:
         RouteRequestError: a size is not above 0, or the drill is not smaller than the via.
@@ -200,6 +201,10 @@ def _rule_args(rules: RouteRules) -> tuple[str, ...]:
         args += ("--power-nets", *patterns, "--power-nets-widths", *(_mm(p.width) for p in rules.power_nets))
     if rules.rip_existing:
         args += ("--rip-existing-nets", *(_name(p) for p in rules.rip_existing))
+    else:
+        # KRT rips up to 3 blocking nets by default, outside the scope too, and does not always put
+        # them back (measured: re-routing two nets broke a third). Only nets the caller names may go.
+        args += ("--max-ripup", "0")
     return (*args, "--escalation", rules.escalation.value, "--no-fix-drc-settings")
 
 

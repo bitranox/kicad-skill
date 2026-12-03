@@ -71,6 +71,8 @@ def test_a_reroute_whose_router_run_fails_answers_no_and_writes_nothing(
             "VCC*",
             "--power-nets-widths",
             "0.8",
+            "--max-ripup",
+            "0",
             "--escalation",
             "off",
             "--no-fix-drc-settings",
