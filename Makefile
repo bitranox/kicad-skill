@@ -1,4 +1,4 @@
-# BMK MAKEFILE 3.36.0
+# BMK MAKEFILE 3.37.0
 # do not alter this file - it might be overwritten on new versions of BMK
 # if You want to alter it, remove the first line # BMK MAKEFILE 1.0 - then it is a custom makefile and will not be overwritten
 # bmk Makefile - thin wrapper using `uv tool upgrade` for persistent bmk
@@ -188,7 +188,7 @@ endif
 # cooldown (below). The upgrade itself does not consult it: uv re-resolves the requirement
 # recorded in the receipt, which is itself a `bmk>=...`, so it always lands on the newest
 # release the cooldown admits and clears the floor anyway.
-BMK_MIN := 3.36.0
+BMK_MIN := 3.37.0
 
 # Absent env, missing check, or damaged env - all three mean "do not upgrade, rebuild".
 # `test -x` keeps a fresh machine quiet: there is no interpreter to run yet.
@@ -280,7 +280,7 @@ _ensure_bmk:
 # All targets that accept trailing arguments
 _BMK_TARGETS := test t test-all test-windows test-human th testintegration testi ti testintegration-human tih \
 	codecov coverage cov \
-	build bld clean cln cl clean-all run ensure \
+	build bld build-exe clean cln cl clean-all run ensure \
 	bump-major bump-minor bump-patch bump \
 	commit c push psh p release rel r ship sh \
 	dependencies deps d dependencies-update \
@@ -340,6 +340,10 @@ coverage cov: _ensure_bmk
 # ──────────────────────────────────────────────────────────────
 # Build & Clean
 # ──────────────────────────────────────────────────────────────
+
+.PHONY: build-exe
+build-exe: _ensure_bmk  ## Compile onefile executables with Nuitka (TARGET=linux-x86_64-debian: only those targets)
+	$(BMK) build-exe $(foreach t,$(TARGET),--target $(t)) $(ARGS)
 
 .PHONY: build bld
 build: _ensure_bmk  ## Build wheel and sdist artifacts [alias: bld]
