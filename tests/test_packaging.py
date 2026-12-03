@@ -29,6 +29,7 @@ ALLOWED_TOP_LEVEL = frozenset(
         "pyproject.toml",
         "README.md",
         "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
         "CHANGELOG.md",
         "CONFIG.md",
         ".gitignore",
@@ -55,7 +56,15 @@ def _copy_tree_with_decoys(destination: Path) -> Path:
     """Copy the buildable tree and plant the files a working tree carries but must not ship."""
     root = destination / "tree"
     root.mkdir()
-    for name in ("pyproject.toml", "README.md", "LICENSE", "CHANGELOG.md", "CONFIG.md", ".gitignore"):
+    for name in (
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "CHANGELOG.md",
+        "CONFIG.md",
+        ".gitignore",
+    ):
         shutil.copy2(PROJECT_ROOT / name, root / name)
     for name in ("src", "docs", "tests"):
         shutil.copytree(PROJECT_ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -135,3 +144,11 @@ def test_the_wheel_carries_the_package_data_the_runtime_loads(wheel_members: lis
     missing = [name for name in REQUIRED_WHEEL_DATA if name not in wheel_members]
 
     assert not missing, f"the wheel lacks package data: {missing}"
+
+
+@pytest.mark.os_agnostic
+def test_the_sdist_and_the_wheel_carry_the_third_party_notices(
+    sdist_members: list[str], wheel_members: list[str]
+) -> None:
+    assert "THIRD_PARTY_NOTICES.md" in sdist_members
+    assert [name for name in wheel_members if name.endswith(".dist-info/licenses/THIRD_PARTY_NOTICES.md")]

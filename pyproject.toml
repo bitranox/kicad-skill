@@ -23,6 +23,7 @@ dependencies = [
     "orjson>=3.13.0; python_version < \"3.14\"",
 ]
 license = { text = "MIT" }
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "bitranox", email = "bitranox@gmail.com" }]
 keywords = ["cli", "template", "config", "logging", "layered-config", "rich-click"]
 classifiers = [
@@ -139,6 +140,7 @@ include = [
     "/README.md",
     "/CONFIG.md",
     "/LICENSE",
+    "/THIRD_PARTY_NOTICES.md",
     "/CHANGELOG.md",
     "/pyproject.toml",
 ]
