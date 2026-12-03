@@ -1,0 +1,158 @@
+# Gotchas
+
+Traps met while building boards as code with KiCad, kicad-cli, Freerouting, SKiDL and parts APIs, each measured on
+KiCad 10.0.8. One entry each: the trap, the symptom, what to do.
+
+## kicad-cli
+
+### Messages and descriptions follow the locale
+
+- Trap: kicad-cli prints its status lines and writes each violation's `description` in the user's language.
+- Symptom: a script that matches English text ("violations found") finds nothing on a machine with another locale.
+- Do: branch on exit codes (`--exit-code-violations` gives 5) and on the JSON `type` field, never on message text.
+
+### A custom rules file with a syntax error is ignored without a message
+
+- Trap: `kicad-cli pcb drc` reads `<board>.kicad_dru` beside the board. A rule it cannot parse makes it drop the file,
+  print nothing about it, and exit as if the rules were met.
+- Symptom: DRC is clean on a board that breaks the custom rules.
+- Do: after changing a `.kicad_dru`, append a planted rule that must fire (for example `hole_size (min 20mm)`), run
+  DRC, confirm the violation appears in the JSON, then remove the planted rule.
+
+### fp export svg does not create its output folder and exits 0
+
+- Trap: `kicad-cli fp export svg --footprint NAME -o DIR LIBDIR` does not create `DIR`.
+- Symptom: with `DIR` missing it prints an error and still exits 0; nothing is written.
+- Do: create `DIR` first, and afterwards assert that `NAME.svg` exists and is not empty.
+
+### High-quality 3D renders are not bit-reproducible
+
+- Trap: `kicad-cli pcb render --quality high` of an unchanged board differs from the previous render; 4 to 13 % of the
+  pixels differed in a plain compare.
+- Symptom: every re-export shows the PNG renders as modified.
+- Do: compare with a tolerance (`magick compare -metric AE -fuzz 5% a.png b.png null:`, under 0.4 % of pixels left);
+  when the board did not change, restore the committed renders instead of committing new ones. The Gerbers of an
+  unchanged board differ only in their date lines; restore those too.
+
+### Schematic SVG shows ghost text when rasterised with ImageMagick
+
+- Trap: `kicad-cli sch export svg` writes every text twice: stroked glyphs, plus an invisible `<text opacity="0">` copy
+  that keeps the SVG searchable. ImageMagick ignores the opacity and paints the copy in white beside the real text.
+- Symptom: every label in the preview has a faint ghost, which looks like an overlap in the schematic.
+- Do: to look at a sheet, export a PDF (`kicad-cli sch export pdf`) and rasterise that (`pdftoppm -png`). The hidden
+  `<text>` elements are useful as data: they carry each field's text, rotation and centre.
+
+## Schematic generation
+
+### SKiDL keeps an unstable name when two named nets are merged
+
+- Trap: joining two nets that both have explicit names (`sck = Net("SCK"); adc = Net("ADC"); sck += adc`) keeps one
+  of the names, and which one survives changes between runs.
+- Symptom: every regenerated netlist, and the board built from it, diffs although nothing changed.
+- Do: give a pin that serves two roles one net named for both (`Net("ADC_SCK")`) and alias the second variable to it.
+  Check by running the design script twice and comparing the two netlists byte for byte.
+
+### schematizer's wired schematic can short nets while reporting 0 errors
+
+- Trap: SKiDL's `generate_schematic()` hands drawing to the `schematizer` package. In its wired mode with
+  `auto_stub=True` it stacked parts on top of each other, and the overlapping pins shorted supply nets to ground in the
+  drawing; its own output reported 0 errors. Without `auto_stub` it crashed on pin-less parts (mounting holes) and
+  failed routing on a 40-part board. Its labels mode is connection-correct but puts a label on every pin, which is not
+  readable.
+- Symptom: a schematic that looks finished shows connections the board does not have.
+- Do: draw readable sheets with `kicad_skill.schematic.Sheet` (placement and wires in code). Whatever drew a
+  schematic, export its netlist with `kicad-cli sch export netlist` and compare the joined pin groups with the board
+  netlist before publishing it.
+
+## Footprints
+
+### A pad's drill offset is relative; every other position is absolute
+
+- Trap: in a `.kicad_mod`, a pad's `(at x y)` and the `start`, `end`, `center`, `mid` and `xy` points of shapes are
+  footprint coordinates, but `(offset dx dy)` inside a pad's `(drill ...)` is the copper's offset from the hole.
+- Symptom: code that moves or merges footprint items and shifts the offset too detaches the hole from its copper.
+- Do: shift only the absolute position keys; never the drill offset. Test with a footprint that has an offset pad.
+
+### KiCad's stock lay-flat TO-220 has no copper under the tab
+
+- Trap: `Package_TO_SOT_THT:TO-220-3_Horizontal_TabDown` has three lead pads and one unplated 3.5 mm screw hole; there
+  is no copper under the tab on either layer.
+- Symptom: a regulator laid flat "for cooling" rests on bare FR4 and gets no heat spreading.
+- Do: use a heatsink variant: the screw hole as a plated pad on the tab's net, exposed copper under and around the tab,
+  and a field of plated thermal vias in that pad.
+
+## pcbnew (KiCad 10 and earlier, pcbnew SWIG)
+
+These apply to scripts that import `pcbnew`, which is removed in KiCad 11 (`kicad-versions-and-backends.md`).
+
+### The pcbnew module binds to the Python it links, not the one importing it
+
+- Trap: on Linux, `_pcbnew.so` carries no ABI tag and links one specific `libpython` (the distribution's). Another
+  Python version imports it without complaint and loads a second CPython runtime into the process.
+- Symptom: the import works; crashes or corrupted state appear later, far from the cause.
+- Do: run `ldd /usr/lib/python3/dist-packages/_pcbnew.so | grep python` and use exactly that interpreter, in a venv
+  made with `--system-site-packages` so `pcbnew` stays importable.
+
+### pcbnew.NewBoard, not BOARD(), so kicad-cli DRC sees the rules
+
+- Trap: `pcbnew.BOARD()` followed by `SaveBoard` writes the `.kicad_pcb` but no `.kicad_pro`; design settings such as
+  minimum track width live in the `.kicad_pro`, which is where `kicad-cli pcb drc` reads them.
+- Symptom: DRC from the command line checks against defaults, not against the rules the script set.
+- Do: create the board with `pcbnew.NewBoard(path)`, or load and save a board that already has its project file. Rules
+  the board settings cannot express go into `<board>.kicad_dru`.
+- Related SWIG traps: `LSET & LSET` raises `TypeError`, and `pcbnew.LSET(pcbnew.F_Cu)` fails with "Wrong number or type
+  of arguments". Build sets with `s = pcbnew.LSET(); s.AddLayer(layer)`.
+
+### Footprint library writes need the explicit KiCad plugin, and every save changes UUIDs
+
+- Trap: `pcbnew.FootprintSave(lib, fp)` guesses the I/O plugin from the library folder; on a new, still empty `.pretty`
+  the guess finds nothing and the call fails with `AttributeError: 'NoneType' object has no attribute
+  'FootprintSave'`. Every save also writes new UUIDs on graphic items and texts.
+- Symptom: the first write fails; later, re-running an unchanged generator changes every footprint file.
+- Do: use `pcbnew.PCB_IO_MGR.FindPlugin(pcbnew.PCB_IO_MGR.KICAD_SEXP).FootprintSave(...)` (and `FootprintLoad`). Write
+  to a temporary library, compare with the existing file with every `(uuid "...")` removed, and copy only on a real
+  change.
+
+### KiCad re-nets a floating track that touches another net
+
+- Trap: a track with no pad at either end that overlaps another net's copper is given that net when the board is saved
+  and loaded again.
+- Symptom: a test fixture of padless tracks reports both tracks on one net and no short; the code under test looks
+  broken.
+- Do: in fixtures, end every track on a pad of its own net (a one-pad footprint), and make an obstacle a pad, not a
+  floating track. Real boards end tracks on pads and are not affected.
+
+### Keep-outs live in board.Zones() and in every footprint's Zones()
+
+- Trap: rule areas (keep-outs) defined inside a footprint are listed by `fp.Zones()` only, not by `board.Zones()`. A
+  point test on a via's rim also misses a keep-out smaller than the via.
+- Symptom: a script that places vias drops one into a footprint's keep-out; DRC reports `items_not_allowed`.
+- Do: collect `[*board.Zones(), *(z for fp in board.GetFootprints() for z in fp.Zones())]` filtered on
+  `GetIsRuleArea()`, and test a via as a disc: `zone.Outline().Collide(pcbnew.VECTOR2I(x, y), radius)`. For a band
+  between two pads, test the segment between the pad centres with `Outline().Collide(pcbnew.SEG(a, b), 0)`.
+
+## Freerouting
+
+### Freerouting 2.6 thins stalled routes to the fab minimum
+
+- Trap: when the autorouter stalls with connections left, Freerouting 2.6's default fallback list ends in
+  `continue-auto-neck`, which narrows traces to the minimum width. Power nets came back at 0.15 mm although their net
+  class asked for 1.0 mm.
+- Symptom: the board routes completely, and power runs on hair-thin tracks.
+- Do: pass the fallback list without any neck strategy:
+  `--router.autorouter.fallback_strategies=direct-first,fanout-retry,short-escape,open-escape,no-fanout`. Then a stall
+  leaves connections unrouted, which DRC reports. After importing the session, refuse power tracks below a floor. Fix a
+  stall by placement, or route power at a width that fits a header pin's escape and widen afterwards. The pass limit is
+  spelled `--router.autorouter.max_passes=N`; `-mp` is deprecated. `-h` lists only the classic flags.
+
+## Parts APIs
+
+### jlcsearch: send a User-Agent, give ohms, read the per-row flags
+
+- Trap: the jlcsearch API (`https://jlcsearch.tscircuit.com/...`) answers Python urllib's default User-Agent with HTTP
+  403; `resistance=10k` is read as 10 ohm; the `is_basic=true` and `is_preferred=true` filters on category lists are
+  ignored for most categories; the search is fuzzy.
+- Symptom: every request fails, or returns wrong values, or lists that look filtered but are not.
+- Do: send a generic User-Agent (no personal data in it), pass resistance in plain ohms (`resistance=10000`), count the
+  per-row `is_basic` and `is_preferred` booleans yourself, and page past 100 rows. No hit is evidence, not proof, that
+  a part is absent.

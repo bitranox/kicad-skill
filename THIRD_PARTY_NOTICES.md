@@ -7,10 +7,12 @@ license, reproduced below.
 
 - Source: https://github.com/aklofas/kicad-happy
 - Commit: 6b9767e19979cdef91631573753b1547efdbeab9
-- File: `skills/kicad/scripts/kicad_core/sexp.py`
-- Used in: `src/kicad_skill/domain/sexpr.py` (the s-expression tokenizer rules: C escapes in quoted
-  tokens, `#` comments at line start, atom boundaries, the nesting cap, KiCad's brace-escape table
-  and `UnescapeString` behaviour)
+- Files:
+  - `skills/kicad/scripts/kicad_core/sexp.py`, used in `src/kicad_skill/domain/sexpr.py` (the
+    s-expression tokenizer rules: C escapes in quoted tokens, `#` comments at line start, atom
+    boundaries, the nesting cap, KiCad's brace-escape table and `UnescapeString` behaviour)
+  - `skills/kicad/SKILL.md`, sections "Design Review Contract", "Minimum Review Checklist" and
+    "Common Review Failure Modes", adapted in `skills/kicad-skill/references/design-review.md`
 - License: MIT
 
 ```text
@@ -37,15 +39,21 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## kicad-claude-skills: JLC assembly files
+## kicad-claude-skills
 
 - Source: https://github.com/forstnernoqq/kicad-claude-skills
 - Commit: 126bbd20234085bd42d25e310b1a764093e204e5
-- File: `skills/kicad-pcb-workflow/scripts/jlc_assembly.py`
-- Used in: `src/kicad_skill/domain/fab/jlc.py` (JLC's BOM and CPL columns, fitted parts only,
-  references in natural order, and the report of parts without an LCSC number, fitted parts
-  without a position and placed parts that are not assembled), driven by
-  `src/kicad_skill/adapters/kicad_cli/jlc_files.py`
+- Files:
+  - `skills/kicad-schematic/SKILL.md` (readability conventions, the restructuring procedure, the
+    schematic gotchas), adapted in `skills/kicad-skill/references/schematic-readability.md`
+  - `skills/kicad-pcb-workflow/reference_jlcpcb.md` (JLCPCB board rules, assembly and part
+    selection), adapted in `skills/kicad-skill/references/fab-jlcpcb.md`
+  - `skills/kicad-pcb-workflow/templates/jlcpcb_2layer.kicad_dru` and `jlcpcb_4layer.kicad_dru`,
+    copied to `skills/kicad-skill/templates/` with one added comment line naming the source
+  - `skills/kicad-pcb-workflow/scripts/jlc_assembly.py` (JLC's BOM and CPL columns, fitted parts
+    only, references in natural order, and the report of parts without an LCSC number, fitted
+    parts without a position and placed parts that are not assembled), adapted in
+    `src/kicad_skill/domain/fab/jlc.py`, driven by `src/kicad_skill/adapters/kicad_cli/jlc_files.py`
 - License: Unlicense
 
 ```text
