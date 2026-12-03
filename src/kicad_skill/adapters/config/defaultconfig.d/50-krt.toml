@@ -1,0 +1,35 @@
+# ==============================================================================
+# KiCadRoutingTools - the router behind `kicad-skill route` and the MCP route tools
+# ==============================================================================
+#
+# KiCadRoutingTools is built from source on first use (`kicad-skill route setup`): its repository
+# is fetched at one commit, local patches are applied, uv makes its Python environment from its
+# requirements.txt, and cargo builds its Rust core. That needs git, uv and a Rust toolchain
+# (https://rustup.rs). One build is kept per commit and patch set and reused while its manifest
+# still matches.
+#
+# Environment variables: KICAD_SKILL___KRT__<KEY>=value (for example KICAD_SKILL___KRT__COMMIT=...).
+# .env: KRT__<KEY>=value
+[krt]
+
+# Purpose: The git repository to build from: upstream, or your fork (a URL or a local folder)
+# Type: string
+repository = "https://github.com/drandyhaas/KiCadRoutingTools"
+
+# Purpose: The commit to build, as a full 40-digit sha (a tag or branch name could move; the sha is
+#          the content check). Default: the commit of release v0.24.3.
+# Type: string
+commit = "ecf659cb2ef255bb6d93e079eac89224492da40b"
+
+# Purpose: A folder of *.patch / *.diff files applied with `git apply`, in name order, after
+#          checkout; empty for none. The patches' SHA-256 are part of the build's identity.
+# Type: string (a folder path)
+patches = ""
+
+# Purpose: The Python version uv builds the router's environment with (uv downloads it if absent)
+# Type: string (a uv --python request)
+python = ">=3.10,<3.15"
+
+# Purpose: Where builds are kept; empty for the user's cache folder (Linux: ~/.cache/kicad-skill/krt)
+# Type: string (a folder path)
+cache_dir = ""

@@ -22,6 +22,8 @@ dependencies = [
     # publishes cp314t wheels.
     "orjson>=3.13.0; python_version < \"3.14\"",
     "mcp>=2.3.0",
+    # The router's build cache lives in the user's cache folder (adapters/krt/settings.py).
+    "platformdirs>=4.12.4",
 ]
 license = { text = "MIT" }
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]

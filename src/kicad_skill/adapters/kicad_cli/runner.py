@@ -1,10 +1,15 @@
-"""The package's one process runner: kicad-cli and git, found, run with an argument list and a timeout.
+"""The package's one process runner: kicad-cli, git and the routing tools, run with an argument list and a timeout.
 
 kicad-cli prints its messages in the user's KiCad language, so nothing reads them for meaning:
 the exit code says whether a run worked, and the files it writes carry the results. git is asked
 questions whose answer is its exit code or its machine-readable (``-z``) output; every ``GIT_*``
 variable is removed from its environment, so a caller running inside a git hook or a linked
 worktree cannot point it at another repository.
+
+The router's build and run go through here too (:func:`find_tool`, :func:`run_tool`): uv and
+cargo, which build KiCadRoutingTools from source, and the Python of the environment that build
+made. A tool that is not installed is a :class:`ToolMissingError` naming the tool and how to
+install it.
 """
 
 from __future__ import annotations
@@ -12,8 +17,8 @@ from __future__ import annotations
 import os
 import shutil
 
-# _run below is the package's only process start, for kicad-cli and git (bandit B404; the reason sits
-# here because bandit reads every word after "nosec" as a test id).
+# _run below is the package's only process start, for kicad-cli, git and the routing tools (bandit B404;
+# the reason sits here because bandit reads every word after "nosec" as a test id).
 import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,11 +35,15 @@ __all__ = [
     "GitError",
     "KicadCliError",
     "ProcessError",
+    "ToolError",
+    "ToolMissingError",
     "find_git",
     "find_kicad_cli",
+    "find_tool",
     "git_environment",
     "run_git",
     "run_kicad_cli",
+    "run_tool",
 ]
 
 #: The environment variable naming the kicad-cli executable to use instead of the one on PATH.
@@ -58,6 +67,24 @@ class KicadCliError(ProcessError):
 
 class GitError(ProcessError):
     """git is missing, could not start, or did not finish in time."""
+
+
+class ToolError(ProcessError):
+    """A build or routing tool (uv, cargo, the router's Python) could not start or did not finish in time."""
+
+
+class ToolMissingError(ToolError):
+    """A tool the package needs is not installed; the message names it and how to install it.
+
+    Attributes:
+        tool: the program's name, such as ``cargo``.
+        remedy: how to install it.
+    """
+
+    def __init__(self, tool: str, remedy: str) -> None:
+        super().__init__(f"{tool} not found on PATH; {remedy}")
+        self.tool = tool
+        self.remedy = remedy
 
 
 @dataclass(frozen=True)
@@ -104,11 +131,17 @@ def find_kicad_cli(env: Mapping[str, str] = os.environ) -> str:
 
 
 def _run(
-    argv: tuple[str, ...], *, timeout: float, error: type[ProcessError], env: Mapping[str, str] | None = None
+    argv: tuple[str, ...],
+    *,
+    timeout: float,
+    error: type[ProcessError],
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> CliResult:
     try:
-        # Trust boundary: argv[0] is kicad-cli or git, found by find_kicad_cli or find_git; every other
-        # element is built by this package from paths and options its caller passed; no shell parses any of it.
+        # Trust boundary: argv[0] is kicad-cli, git or a tool found by find_kicad_cli, find_git or find_tool,
+        # or the Python of the router environment this package built; every other element is built by this
+        # package from paths and options its caller passed; no shell parses any of it.
         done = subprocess.run(  # noqa: S603  # nosec B603
             argv,
             capture_output=True,
@@ -118,6 +151,7 @@ def _run(
             check=False,
             timeout=timeout,
             env=env,
+            cwd=cwd,
         )
     except subprocess.TimeoutExpired:
         raise error(f"{' '.join(argv[1:])} did not finish within {timeout:g} s") from None
@@ -180,3 +214,43 @@ def run_git(args: Sequence[str], *, cwd: Path, timeout: float = GIT_TIMEOUT, git
     """
     argv = (git if git is not None else find_git(), "-C", str(cwd), *args)
     return _run(argv, timeout=timeout, error=GitError, env=git_environment())
+
+
+def find_tool(name: str, *, remedy: str, env: Mapping[str, str] = os.environ, extra_dirs: Sequence[Path] = ()) -> str:
+    """The program ``name`` on ``PATH``, else in the first of ``extra_dirs`` that holds it.
+
+    ``extra_dirs`` covers installers that put a tool where a non-login shell's ``PATH`` does not
+    look, such as rustup's ``~/.cargo/bin``.
+
+    Args:
+        name: the program, such as ``cargo``.
+        remedy: how to install it, for the refusal.
+        env: the environment whose ``PATH`` is searched.
+        extra_dirs: folders searched after ``PATH``, in order.
+
+    Raises:
+        ToolMissingError: the program is in none of those places.
+    """
+    found = shutil.which(name, path=env.get("PATH"))
+    if found is None:
+        found = next((hit for folder in extra_dirs if (hit := shutil.which(name, path=str(folder)))), None)
+    if found is None:
+        raise ToolMissingError(name, remedy)
+    return found
+
+
+def run_tool(
+    argv: Sequence[str], *, cwd: Path, env: Mapping[str, str] | None, timeout: float = DEFAULT_TIMEOUT
+) -> CliResult:
+    """Run a build or routing tool in ``cwd`` and return what it did; the exit code is the caller's to read.
+
+    Args:
+        argv: the program (from :func:`find_tool`, or the router environment's Python) and its arguments.
+        cwd: the folder it runs in.
+        env: its whole environment; ``None`` passes this process's environment on.
+        timeout: seconds before the run is stopped.
+
+    Raises:
+        ToolError: the program cannot be started or runs past ``timeout``.
+    """
+    return _run(tuple(argv), timeout=timeout, error=ToolError, env=env, cwd=cwd)

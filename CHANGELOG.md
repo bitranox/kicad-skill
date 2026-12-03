@@ -81,6 +81,18 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   The root group loads the `mcp` command only when it runs or help lists it, so the other
   commands never import the MCP SDK.
 - `.mcp.json` registers the server for Claude Code as `uvx kicad-skill mcp`.
+- KiCadRoutingTools built from source (`kicad_skill.adapters.krt.provision`): the repository named
+  in the new `[krt]` configuration section is fetched at one full commit sha (default: upstream at
+  the commit of release v0.24.3; a fork works the same way), `git rev-parse HEAD` must equal the
+  pin, the `*.patch`/`*.diff` files of the optional `krt.patches` folder are applied with
+  `git apply`, uv makes the router's own environment from its `requirements.txt`, and
+  `cargo build --release --locked` builds its Rust core. A `manifest.json` records the commit,
+  patches, Python and package versions, toolchain and the built module's SHA-256; a build is
+  reused only while that manifest still matches. Missing git, uv, cargo or rustc is reported by
+  name with how to install it. KiCadRoutingTools' own `build_router.py`, which downloads
+  unhashed binaries, is never run.
+- The process runner starts the router's tools too (`find_tool`, `run_tool`, `ToolMissingError`);
+  it stays the package's only process start.
 
 ### Removed
 
