@@ -70,6 +70,7 @@ OTHER = (
     "bom",
     "jlc",
     "jobset",
+    "mcp",
 )
 
 

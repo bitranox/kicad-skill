@@ -21,6 +21,7 @@ dependencies = [
     # `orjson` extra and the code falls back to stdlib json. Drop the marker once orjson
     # publishes cp314t wheels.
     "orjson>=3.13.0; python_version < \"3.14\"",
+    "mcp>=2.3.0",
 ]
 license = { text = "MIT" }
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]

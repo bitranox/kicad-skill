@@ -72,6 +72,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   a BOM path, a jobset whose DRC job saves the board) goes through the write guard and takes
   `--force`; zone refill runs kicad-cli on a copy and replaces the board atomically.
 - `kicad_skill.domain.board.board_netlist`: a board's netlist from the nets its pads carry.
+- `kicad-skill mcp`: an MCP server on stdin/stdout (the official `mcp` SDK, `mcp>=2.3.0`, whose
+  `FastMCP` is called `MCPServer` from 2.0). Read tools `version`, `erc`, `drc`, `netlist_same`,
+  `schematic_check`; write tools `netlist_export`, `bom`, `fab_export`, `jlc`, `jobset_run`,
+  `drc_refill`. Each tool runs the same operation as the CLI command and returns the same
+  envelope; a failure is a tool error naming its type. Writes are on and go through the write
+  guard with a `force` parameter; read tools carry the read-only hint.
 
 ### Removed
 

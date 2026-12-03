@@ -132,6 +132,7 @@ def _register_commands() -> None:
         cli_info,
         cli_jlc,
         cli_jobset,
+        cli_mcp,
         cli_netlist,
         cli_schematic,
         cli_version,
@@ -151,6 +152,7 @@ def _register_commands() -> None:
         cli_bom,
         cli_jlc,
         cli_jobset,
+        cli_mcp,
     ):
         cli.add_command(cmd)
 

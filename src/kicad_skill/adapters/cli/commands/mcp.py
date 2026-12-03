@@ -1,0 +1,29 @@
+"""The ``mcp`` command: serve the KiCad tools to an MCP client over stdin/stdout."""
+
+from __future__ import annotations
+
+import rich_click as click
+
+from kicad_skill.adapters.mcp_server import serve
+
+from ..constants import CLICK_CONTEXT_SETTINGS
+
+__all__ = ["cli_mcp"]
+
+
+@click.command("mcp", context_settings=CLICK_CONTEXT_SETTINGS)
+def cli_mcp() -> None:
+    """Serve the KiCad tools over MCP on stdin/stdout (register it as `uvx kicad-skill mcp`).
+
+    The tools are the CLI's commands, returning the same JSON envelope; writes go through the
+    write guard. stdout carries only the MCP protocol; logs go to stderr.
+    \f
+    Example:
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["mcp", "--help"], obj=build_testing)
+        >>> result.exit_code, "stdin/stdout" in result.stdout
+        (0, True)
+    """
+    serve()

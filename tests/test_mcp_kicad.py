@@ -1,0 +1,97 @@
+"""Every MCP tool over a real stdio session against real boards; ERC and DRC equal direct kicad-cli runs.
+
+The small board (stock footprints) carries the DRC, zone refill and fab tools; a copy of the pwm
+THT board, with its schematic hierarchy, carries the schematic, BOM, JLC and jobset tools. Both
+live in tmp_path, outside git, so every design-file write leaves a ``.bak``.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from board_fixtures import HAVE_PWM, HAVE_STOCK_AXIAL, PWM_STEM, Placed, copy_pwm_board, write_board
+from cli_helpers import kicad_report, violation_keys, violation_kinds
+from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
+from mcp_helpers import ToolCall, ToolReply, mcp_session
+
+from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = [
+    pytest.mark.kicad,
+    pytest.mark.skipif(
+        not (HAVE_KICAD_CLI and HAVE_STOCK_AXIAL and HAVE_PWM),
+        reason="kicad-cli, the stock footprint libraries or the board-project THT board missing",
+    ),
+]
+
+
+def _jobset(folder: Path) -> Path:
+    job = {"id": "11111111-1111-1111-1111-111111111111", "type": "pcb_export_pos", "settings": {"format": "csv"}}
+    output = {"id": "22222222-2222-2222-2222-222222222222", "type": "folder", "settings": {"output_path": "out"}}
+    path = folder / "pos.kicad_jobset"
+    path.write_text(json.dumps({"jobs": [job], "outputs": [output], "meta": {"version": 1}}), encoding="utf-8")
+    return path
+
+
+def _calls(small: Path, pwm: Path, tmp_path: Path) -> list[ToolCall]:
+    sch = str(pwm.with_suffix(".kicad_sch"))
+    return [
+        ToolCall("version", {}),
+        ToolCall("erc", {"schematic": sch}),
+        ToolCall("drc", {"board": str(small), "schematic_parity": False}),
+        ToolCall("drc", {"board": str(pwm)}),
+        ToolCall("netlist_same", {"first": sch, "second": str(pwm)}),
+        ToolCall("schematic_check", {"schematic": sch}),
+        ToolCall("netlist_export", {"schematic": sch, "output": str(tmp_path / "exported.net")}),
+        ToolCall("bom", {"source": sch}),
+        ToolCall("fab_export", {"board": str(small), "render": "none"}),
+        ToolCall("jlc", {"board": str(pwm)}),
+        ToolCall("jobset_run", {"project": str(pwm.with_suffix(".kicad_pro")), "jobset": str(_jobset(pwm.parent))}),
+        ToolCall("drc_refill", {"board": str(small), "schematic_parity": False}),
+    ]
+
+
+def _sheet_violations(report: dict[str, Any]) -> list[dict[str, Any]]:
+    return [v for sheet in report["sheets"] for v in sheet["violations"]]
+
+
+def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path) -> None:
+    (tmp_path / "small").mkdir()
+    small = write_board(tmp_path / "small" / "p.kicad_pcb", [Placed("R1", 10, 10), Placed("R2", 10, 11)])
+    pwm = copy_pwm_board(tmp_path / "pwm")
+    direct_erc = kicad_report(tmp_path, "sch", "erc", str(pwm.with_suffix(".kicad_sch")))
+    direct_small = kicad_report(tmp_path, "pcb", "drc", str(small))
+    direct_pwm = kicad_report(tmp_path, "pcb", "drc", "--schematic-parity", str(pwm))
+    calls = _calls(small, pwm, tmp_path)
+    _, replies = mcp_session(calls, errlog=tmp_path / "server.err")
+    by_call: dict[str, ToolReply] = {}
+    for call, reply in zip(calls, replies, strict=True):
+        assert not reply.is_error, (call, reply.text)
+        assert reply.envelope["ok"] is True
+        by_call.setdefault(call.name, reply)
+    assert {call.name for call in calls} == set(READ_TOOLS) | set(WRITE_TOOLS)
+
+    assert by_call["version"].envelope["data"]["version"] == kicad_cli("version").stdout.strip()
+    erc = by_call["erc"].envelope["data"]["report"]
+    assert violation_keys(_sheet_violations(erc)) == violation_keys(_sheet_violations(direct_erc))
+    small_drc = by_call["drc"].envelope["data"]["report"]
+    assert violation_kinds(small_drc["violations"]) == violation_kinds(direct_small["violations"])
+    pwm_drc = replies[3].envelope["data"]["report"]
+    for key in ("violations", "unconnected_items", "schematic_parity"):
+        assert violation_keys(pwm_drc[key]) == violation_keys(direct_pwm[key]), key
+
+    assert by_call["netlist_same"].envelope["answer"] == "yes"
+    assert by_call["schematic_check"].envelope["data"]["board"]["same"] is True
+    assert (tmp_path / "exported.net").is_file()
+    assert (pwm.parent / "fab" / f"{PWM_STEM}_bom.csv").is_file()
+    assert (small.parent / "fab" / "p_gerbers.zip").is_file()
+    assert (pwm.parent / "fab" / f"{PWM_STEM}_CPL_JLC.csv").is_file()
+    assert by_call["jobset_run"].envelope["answer"] == "yes"
+    refill = by_call["drc_refill"].envelope["data"]["refill"]
+    assert refill["verdict"] == "allow_with_backup"
+    assert (small.parent / "p.kicad_pcb.bak").is_file()
