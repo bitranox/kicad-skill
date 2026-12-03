@@ -1,0 +1,203 @@
+---
+name: kicad-skill
+description: Use when working on KiCad schematics, boards or footprints from code or the command line - ERC, DRC, checking that a schematic and a board (or a .net) join the same pins, Gerbers, drill files, BOM, pick-and-place, JLCPCB BOM and CPL, routing a board or re-routing selected nets after moving or turning a part, deleting tracks of chosen nets, writing a .kicad_pcb or .kicad_sch that KiCad may have open or that has uncommitted changes, drawing a schematic sheet or deriving a footprint in Python, or when about to import pcbnew, which KiCad 11 removes.
+---
+
+# kicad-skill
+
+KiCad 10 boards as code, without `pcbnew`. Every electrical answer comes from KiCad itself
+(`kicad-cli`); every KiCad design file the CLI or the MCP tools write goes through one write guard
+(the Python builders' own `write` methods do not, see below); routing runs KiCadRoutingTools on a
+copy of the board. Every flag is in `kicad-skill <command> --help`; this page gives what `--help`
+cannot.
+
+## Run it
+
+```bash
+uvx kicad-skill --help          # or: uv tool install kicad-skill
+kicad-skill version --json      # which kicad-cli runs, and its KiCad version
+```
+
+Needs KiCad 10 with `kicad-cli` on `PATH` (or `KICAD_CLI=/path/to/kicad-cli`). Routing also needs
+git, uv and a Rust toolchain (`cargo`): `kicad-skill route setup` builds the router once from a
+pinned source commit (about a minute) and every later call reuses the build.
+
+## Pick the entry point
+
+| Task                                                      | Use                                                                                             |
+|-----------------------------------------------------------|-------------------------------------------------------------------------------------------------|
+| A check, an export or a routing step in a shell or script | the CLI, `--json` on every command                                                              |
+| The same from Claude Code with the MCP server connected   | the MCP tools (same operations, same envelope)                                                  |
+| Draw a schematic sheet, derive a footprint                | the Python API: `kicad_skill.schematic`, `kicad_skill.footprint` (no CLI or MCP tool does this) |
+| Checks and exports inside your own Python build script    | `kicad_skill.check`, `kicad_skill.fab`, `kicad_skill.guard`                                     |
+
+CLI command and MCP tool names: `erc`, `drc`, `netlist same` / `netlist_same`, `netlist export` /
+`netlist_export`, `schematic check` / `schematic_check`, `bom`, `fab export` / `fab_export`, `jlc`,
+`jobset run` / `jobset_run`, `drc --refill-zones --save-board` / `drc_refill`, `route setup` /
+`route_setup`, `route all|nets|component` / `route`, `route undo` / `route_undo`, `board move` /
+`footprint_move`. The MCP `route` tool takes `request: {scope: all|nets|components, names,
+reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
+rip_existing}}`; `footprint_move` takes `move: {reference, x, y, rotate, about}`.
+
+Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
+`pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
+version.
+
+## Read every answer the same way
+
+`--json` prints one envelope `{ok, command, answer, data, skipped}` (`--json-bare` prints `data`
+only); diagnostics go to stderr. The MCP tools return the same envelope.
+
+- `answer` is `yes` (clean, same, written) or `no` (violations, differences, a refused write).
+  Exit code 0 = yes, 1 = no, 2 = could not run (missing file, kicad-cli missing or failing,
+  usage error).
+- `skipped` lists checks that applied but could not run. A skipped check is never a pass: say so
+  when you report.
+- `--fail-on warning` makes ERC/DRC warnings answer `no` too (default: errors only).
+
+## The write guard
+
+Applies to `.kicad_sch`, `.kicad_pcb`, `.kicad_pro`, `.kicad_mod`, `.kicad_sym`, `.kicad_dru`.
+Generated outputs (Gerbers, BOM, CPL, PDF, renders) are overwritten freely.
+
+| Situation                                                                | Result                                                   |
+|--------------------------------------------------------------------------|----------------------------------------------------------|
+| A KiCad lock beside the file (`~<name>.<ext>.lck`) or the project's lock | refused, `--force` or not; the reason names who holds it |
+| Tracked, uncommitted changes                                             | refused; `--force` overwrites and keeps `<file>.bak`     |
+| Tracked and committed                                                    | written; git holds the old text                          |
+| Outside git, or untracked                                                | written after a `<file>.bak` copy                        |
+
+- A refusal is `answer: no`, exit 1, `data.write.verdict` (`refuse_locked`, `refuse_dirty`) and
+  `data.write.reason`. Nothing was written.
+- Never pass `--force` to get past a lock: it does not, by design. A lock means unsaved edits in an
+  open editor would be lost, or a crashed KiCad left it behind. Ask the person to close KiCad
+  there; only when they confirm KiCad no longer runs, delete the lock file the reason names, then
+  repeat the command.
+- Never hand-edit or `sed` a KiCad file to get around a refusal.
+- Every write reports `bytes_before/after`, `lines_added/removed` and the `.bak` it kept.
+
+## Change part of a board: move, then re-route only those nets
+
+Each command writes the board, so after a write the board has uncommitted changes and the next
+write is refused with `refuse_dirty`. Commit between steps (each step is then one undoable
+commit), or pass `--force` on the later steps and accept a `.bak` each time.
+
+```bash
+kicad-skill board move board.kicad_pcb R2 --rotate 90 --json   # turns about the courtyard centre
+git commit -m "Turn R2" board.kicad_pcb
+kicad-skill route component board.kicad_pcb R2 --reroute --track-width 0.5 --json
+```
+
+- `board move REFERENCE` takes `--rotate DEGREES` (counter-clockwise on screen), `--x/--y` (the new
+  origin in mm, both or neither) and `--about centre|origin` (default `centre`, the courtyard's
+  centre; `origin` turns as KiCad does). The part's old tracks stay where they were; re-route its
+  nets next, its power nets included.
+- `route component REFS... --reroute` deletes the copper of those parts' signal nets and routes
+  them again in one run. It leaves power nets such as GND alone, even when `--power-net` names
+  them. To re-route a power net too, name the nets: `kicad-skill route nets board.kicad_pcb GND
+  SDA SCL --reroute --power-net 'GND=0.6' --json` (`--power-net PATTERN=WIDTH` is repeatable; net
+  names or fnmatch patterns such as `'LED_*'`). A part's nets are listed per pin in the `.net`
+  file that `netlist export` writes. The DRC that decides the answer covers the whole board, so a moved
+  part's power pin left on a stale track counts as unconnected unless a copper zone reaches it.
+- `route undo` only deletes; `route all` routes what is not routed yet.
+- Sizes left out (`--track-width`, `--clearance`, `--via-size`, `--via-drill`) keep the board's
+  Default net class. `--escalation off` (the default) keeps them exact; `board` or `fab` let the
+  router narrow a net that does not fit.
+- Nothing outside the request is ripped up. Only `--rip-existing PATTERN` lets the router rip
+  routed nets matching it when they block.
+
+**Judge the result by the envelope, never by the router's exit.** KiCadRoutingTools exits 0 even
+when nets stay unrouted; `kicad-skill` therefore runs KiCad's DRC (zones refilled, not saved) on the
+written board and answers `yes` only when every router run exited 0 AND `data.drc` shows 0
+unconnected and 0 errors. Read:
+
+- `data.changed_nets`: every net whose copper changed, with tracks, vias, widths and length before
+  and after. It must hold only the nets you asked for; `data.unchanged_nets` counts the rest.
+- `data.drc`: `{unconnected, errors, warnings, errors_by_type}`.
+- `data.runs[].log`: the router's own output, for why a net failed.
+
+**An answer `no` after a write leaves the partial result on disk.** When the router runs but
+cannot connect every net, the board is still written (`data.write.verdict` is `allow`): with
+`--reroute` the scope's old copper is gone and `data.drc.unconnected` counts what is missing. Go
+back with `git checkout -- board.kicad_pcb` (why committing before each step pays) or the `.bak`
+the write named, then try other rules, another position, or `--rip-existing`. Only a router run
+that exits non-zero writes nothing.
+
+## Before calling a board done, or files ready to order
+
+```bash
+kicad-skill schematic check board.kicad_sch --json   # ERC; the sheet vs board.net and the board
+kicad-skill drc board.kicad_pcb --json               # with parity against board.kicad_sch
+kicad-skill netlist same board.kicad_sch board.kicad_pcb --json   # same pins joined, names ignored
+kicad-skill fab export board.kicad_pcb --positions --json
+kicad-skill jlc board.kicad_pcb --json               # JLCPCB BOM + CPL into fab/
+```
+
+- All five must answer `yes`, with nothing under `skipped`, before you say the files are ready.
+- `jlc` answers `no` while a fitted part has no LCSC number (`data.no_lcsc`) or no position
+  (`data.missing_position`); it still writes both files, so a written CSV is not a ready order.
+- Zones: `drc --refill-zones` refills for the check only; add `--save-board` to write the refilled
+  board (through the guard) before `fab export`, so the Gerbers carry the fills.
+- `fab export` takes the BOM from the schematic; with `--netlist board.net` (a board built from a
+  netlist file) it takes it from that file and refuses one the schematic does not match. Renders
+  are on by default (`--no-renders` skips them).
+- For a design review (what to check, what counts as evidence, how to report) read
+  [references/design-review.md](references/design-review.md).
+
+## Python API in one screen
+
+```python
+from pathlib import Path
+
+from kicad_skill.schematic import Orientation, Sheet, read_netlist
+
+sheet = Sheet(read_netlist(Path("board.net")), project="board", title="Power supply")
+r1 = sheet.place("R1", (50.8, 50.8), orient=Orientation(90))
+sheet.wire(r1["1"], (50.8, 40.64))
+sheet.power("+5V", (50.8, 40.64))
+sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while the wires disagree
+```
+
+- `Sheet` takes parts, values and footprints from the netlist and symbols from the installed
+  KiCad libraries, and refuses to write a sheet whose connections disagree with the netlist
+  (`SheetError` lists each problem with its position). Check the written sheet with
+  `kicad-skill schematic check`.
+- `kicad_skill.footprint`: `Footprint.load` a stock `.kicad_mod`, rename, replace or add pads,
+  `heatsink_pad` (a plated pad with a thermal-via grid in place of a screw hole),
+  `write_footprint`. The output is reproducible: building twice gives the same bytes.
+- `Sheet.write`, `write_footprint` and `write_fp_lib_table` write directly, WITHOUT the write
+  guard. Where the target may be open in KiCad or hold uncommitted work, write the text through
+  the guard instead: `guarded_write(path, sheet.text().encode(), force=False)` from
+  `kicad_skill.guard`, which raises `WriteRefusedError` (its `.decision` says why), or ask
+  `check_write(path).allowed` first.
+- Every module's docstring has a runnable example: `python -c "import kicad_skill.footprint as m;
+  help(m)"`.
+- How a readable sheet looks and how to restructure a netlist-style one:
+  [references/schematic-readability.md](references/schematic-readability.md).
+
+## Common mistakes
+
+| Mistake                                          | Instead                                                                                                         |
+|--------------------------------------------------|-----------------------------------------------------------------------------------------------------------------|
+| `--force` to get past "open in KiCad"            | it never does; close KiCad there, or delete a stale lock once the owner confirms                                |
+| `route undo` then `route nets` as two writes     | one `route ... --reroute`: one write, one commit; the second is refused as dirty                                |
+| Trusting a router exit code of 0                 | `answer`, `data.drc` and `data.changed_nets`                                                                    |
+| `import pcbnew` to find a part's nets or move it | `route component REF` finds its signal nets; `netlist export` lists each net's pins; `board move`               |
+| A skipped check reported as passed               | report `skipped` by name                                                                                        |
+| Copying JLCPCB limits by hand                    | `templates/jlcpcb_2layer.kicad_dru` (and `jlcpcb_4layer`) in this skill's folder, or `kicad_skill.fab.dru_text` |
+
+## References
+
+Use the Read tool to load the page a task needs.
+
+| Page                                                                                   | Read it for                                                                                                 |
+|----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
+| [references/kicad-versions-and-backends.md](references/kicad-versions-and-backends.md) | pcbnew vs IPC (kipy) vs kicad-cli, KiCad 11 changes, the kicad-cli commands and flags, file format versions |
+| [references/schematic-readability.md](references/schematic-readability.md)             | conventions for a readable sheet, drawing one from code, restructuring a netlist-style sheet                |
+| [references/fab-jlcpcb.md](references/fab-jlcpcb.md)                                   | JLCPCB board limits, assembly, part selection, the order checklist                                          |
+| [references/design-review.md](references/design-review.md)                             | the review contract, minimum checklist and report                                                           |
+| [references/gotchas.md](references/gotchas.md)                                         | measured traps: kicad-cli, schematic generation, footprints, pcbnew, Freerouting, parts APIs                |
+
+The router's source, commit and local patches are the `[krt]` configuration section
+(`kicad-skill config --section krt`); override one with `kicad-skill --set krt.commit=<sha>
+route setup`.
