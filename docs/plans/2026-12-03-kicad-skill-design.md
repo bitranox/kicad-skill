@@ -20,9 +20,11 @@ designing KiCad boards as code, safe for KiCad 11 (no `pcbnew` SWIG anywhere).
   - `parse()`: analysis view, every atom a `str`, brace escapes (`{slash}` ...) decoded, the written form kept.
   - `loads()`: editing view, unquoted atoms are `Symbol`, numbers `int`/`float`, quoted atoms `str` with brace
     escapes kept as written so a write reproduces them.
-  - One writer, tab-indented as KiCad 10 writes. `sexpdata` is no longer a dependency.
-  - Measured: both readers parse all 18 KiCad files of board-project; the writer reproduces only files it wrote
-    (2 of 18), so it is a generator, not a format-preserving editor. Editing files KiCad wrote is the live path's job.
+  - One writer, tab-indented as KiCad 10 writes. The builders' `sexpdata` dependency is not carried over.
+  - Measured: both readers parse all 18 KiCad files of board-project; `loads()` builds the same tree as
+    sexpdata on those 18, on 223 installed symbol libraries and on 15468 installed footprints. The writer reproduces
+    only the files it wrote itself (4 of 18, modulo indentation), so it is a generator, not a format-preserving
+    editor. Editing files KiCad wrote is the live path's job.
 - D6 Electrical truth comes from KiCad: `kicad-cli sch export netlist` across the hierarchy is the oracle for every
   connectivity check. kicad-happy's own connectivity engine (1438 lines plus reader/project/model) is not copied for
   v0.1; it is reconsidered for offline analysis later.
