@@ -1,4 +1,4 @@
-"""Check a design with KiCad's own tools: ERC, DRC and netlist equivalence.
+"""Check a design with KiCad's own tools: ERC, DRC, netlist equivalence, courtyard overlaps.
 
 Every check that needs KiCad runs ``kicad-cli`` (found on ``PATH`` or through ``KICAD_CLI``) and
 reads its JSON report into typed results. kicad-cli writes descriptions in the user's KiCad
@@ -8,7 +8,7 @@ Example::
 
     from pathlib import Path
 
-    from kicad_skill.check import Severity, drc, erc, netlist_equivalence
+    from kicad_skill.check import Severity, courtyard_overlaps, drc, erc, netlist_equivalence
 
     report = drc(Path("board.kicad_pcb"))  # compares with board.kicad_sch when it exists
     print(report.counts()[Severity.ERROR], report.parity.value)
@@ -16,14 +16,16 @@ Example::
         print(violation.severity.value, [item.uuid for item in violation.items])
     print(erc(Path("board.kicad_sch")).errors)
     print(netlist_equivalence(Path("board.kicad_sch"), Path("board.net")).matches)
+    print(courtyard_overlaps(Path("board.kicad_pcb")).pairs)
 """
 
 from __future__ import annotations
 
-from kicad_skill.adapters.kicad_cli.checks import drc, erc, netlist_equivalence, schematic_netlist
+from kicad_skill.adapters.kicad_cli.checks import courtyard_overlaps, drc, erc, netlist_equivalence, schematic_netlist
 from kicad_skill.adapters.kicad_cli.runner import CliResult, KicadCliError, find_kicad_cli, run_kicad_cli
 from kicad_skill.domain.board import BoardFileError, copper_layers, footprint_references
 from kicad_skill.domain.check.connectivity import ConnectivityDiff, PinGroup, connectivity_diff, pin_groups
+from kicad_skill.domain.check.courtyard import COURTYARDS_OVERLAP, CourtyardReport, RefPair, courtyard_report
 from kicad_skill.domain.check.report import (
     CheckReport,
     DrcReport,
@@ -41,10 +43,12 @@ from kicad_skill.domain.check.report import (
 )
 
 __all__ = [
+    "COURTYARDS_OVERLAP",
     "BoardFileError",
     "CheckReport",
     "CliResult",
     "ConnectivityDiff",
+    "CourtyardReport",
     "DrcReport",
     "ErcReport",
     "ErcSheet",
@@ -52,12 +56,15 @@ __all__ = [
     "ParityStatus",
     "PinGroup",
     "Position",
+    "RefPair",
     "ReportError",
     "ReportItem",
     "Severity",
     "Violation",
     "connectivity_diff",
     "copper_layers",
+    "courtyard_overlaps",
+    "courtyard_report",
     "drc",
     "erc",
     "find_kicad_cli",

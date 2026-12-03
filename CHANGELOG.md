@@ -34,7 +34,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   by UUID, so a KiCad running in any language gives the same result. `DrcReport.parity` says
   whether the board was compared with its schematic at all: kicad-cli reports an empty parity
   list, and exits 0, when there is no schematic. `netlist_equivalence` checks that a schematic
-  joins exactly the pins of a netlist, net names ignored (`connectivity_diff`, `pin_groups`).
+  joins exactly the pins of a netlist, net names ignored (`connectivity_diff`, `pin_groups`), and
+  `courtyard_overlaps` names the parts whose courtyards collide, matched by footprint UUID read
+  from the board file.
 - `kicad_skill.fab`: manufacturing files through kicad-cli. `export_fab` writes Gerbers for every
   copper layer the board declares (inner layers included), Excellon drill files with Gerber drill
   maps, the zip for the board house, the BOM (`bom_rows`: one row per value and footprint, R2

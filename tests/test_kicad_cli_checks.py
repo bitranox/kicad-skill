@@ -17,6 +17,7 @@ from board_fixtures import (
     PWM_THT,
     Placed,
     copy_pwm_board,
+    footprint_uuid,
     move_pin,
     write_board,
 )
@@ -25,6 +26,8 @@ from kicad_fixtures import HAVE_KICAD_CLI
 from kicad_skill.check import (
     KicadCliError,
     ParityStatus,
+    RefPair,
+    courtyard_overlaps,
     drc,
     erc,
     netlist_equivalence,
@@ -40,6 +43,21 @@ small_board = pytest.mark.skipif(not HAVE_STOCK_AXIAL, reason="the stock footpri
 pwm_board = pytest.mark.skipif(
     not HAVE_PWM, reason=f"the board-project THT board is missing (looked in {PWM_THT}; set KICAD_SKILL_REAL_THT_BOARD)"
 )
+
+
+@small_board
+def test_kicad_finds_the_overlapping_courtyards_and_not_the_clear_one(tmp_path: Path) -> None:
+    board = write_board(tmp_path / "p.kicad_pcb", [Placed("R1", 10, 10), Placed("R2", 10, 11), Placed("R3", 10, 30)])
+    report = courtyard_overlaps(board)
+    assert report.pairs == (RefPair("R1", "R2"),)
+    assert report.unresolved == ()
+    assert footprint_uuid("R1") in board.read_text(encoding="utf-8")
+
+
+@small_board
+def test_parts_far_apart_have_clear_courtyards(tmp_path: Path) -> None:
+    board = write_board(tmp_path / "p.kicad_pcb", [Placed("R1", 10, 10), Placed("R2", 10, 30)])
+    assert courtyard_overlaps(board).clear
 
 
 @small_board

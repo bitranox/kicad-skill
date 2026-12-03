@@ -1,4 +1,4 @@
-"""KiCad's own checks run through kicad-cli: ERC, DRC and the schematic's netlist.
+"""KiCad's own checks run through kicad-cli: ERC, DRC, the schematic's netlist, courtyard overlaps.
 
 Reports are written to a temporary folder and read back, never beside the design. kicad-cli itself
 writes a ``<name>.kicad_prl`` (local project settings) beside the file it checks when there is
@@ -13,7 +13,9 @@ from pathlib import Path
 from kicad_skill.adapters.kicad_cli.runner import run_kicad_cli
 from kicad_skill.adapters.kicad_files.schematic_files import read_netlist
 from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.domain.board import footprint_references
 from kicad_skill.domain.check.connectivity import ConnectivityDiff, connectivity_diff
+from kicad_skill.domain.check.courtyard import CourtyardReport, courtyard_report
 from kicad_skill.domain.check.report import (
     DrcReport,
     ErcReport,
@@ -23,7 +25,7 @@ from kicad_skill.domain.check.report import (
 )
 from kicad_skill.domain.schematic.netlist import Netlist, parse_netlist
 
-__all__ = ["drc", "erc", "netlist_equivalence", "schematic_netlist"]
+__all__ = ["courtyard_overlaps", "drc", "erc", "netlist_equivalence", "schematic_netlist"]
 
 
 def erc(schematic: Path) -> ErcReport:
@@ -87,3 +89,16 @@ def netlist_equivalence(schematic: Path, netlist: Path) -> ConnectivityDiff:
     """
     return connectivity_diff(read_netlist(netlist), schematic_netlist(schematic))
 
+
+def courtyard_overlaps(board: Path) -> CourtyardReport:
+    """Which parts' courtyards collide on ``board``, from KiCad's DRC, named by reference.
+
+    DRC items are matched to footprints by UUID, read from the board file itself; the DRC's
+    descriptions are in the user's language and are never parsed.
+
+    Raises:
+        KicadCliError: kicad-cli is missing or could not check the board.
+        BoardFileError: the board file does not parse whole.
+    """
+    report = drc(board, schematic_parity=False)
+    return courtyard_report(report, footprint_references(read_text(board)))
