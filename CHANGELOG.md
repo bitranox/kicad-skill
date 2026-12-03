@@ -91,6 +91,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   reused only while that manifest still matches. Missing git, uv, cargo or rustc is reported by
   name with how to install it. KiCadRoutingTools' own `build_router.py`, which downloads
   unhashed binaries, is never run.
+- CLI `kicad-skill route setup|all|nets|component|undo` and `kicad-skill board move`, and MCP tools
+  `route_setup`, `route`, `route_undo` and `footprint_move`: the same operations, the same envelope,
+  exit codes 0/1/2, every board write through the guard with `--force`/`force`. Rules per run:
+  `--track-width`, `--clearance`, `--via-size`, `--via-drill`, `--power-net PATTERN=WIDTH`,
+  `--escalation off|board|fab` (default `off`), `--rip-existing PATTERN`; `nets` and `component`
+  take `--reroute` (delete that copper first). The loop after turning a part:
+  `board move BOARD R8 --rotate 90`, then `route component BOARD R8 --reroute`. The router build
+  comes from the new `[krt]` configuration section (documented in CONFIG.md); `kicad-skill mcp`
+  reads it at start, so a configuration that does not load stops it with exit 78. `route` and
+  `board` load lazily.
 - Footprint move at file level (`kicad_skill.domain.placement.move_footprint`, operation
   `move_board_footprint`): turn one part by an angle and/or put its origin at x/y, written through the
   write guard. It turns about the centre of the part's courtyard by default (taken in the part's own

@@ -14,7 +14,9 @@ import pytest
 from board_fixtures import HAVE_PWM, HAVE_STOCK_AXIAL, PWM_STEM, Placed, copy_pwm_board, write_board
 from cli_helpers import kicad_report, violation_keys, violation_kinds
 from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
+from krt_fixtures import fake_build
 from mcp_helpers import ToolCall, ToolReply, mcp_session
+from test_route_operation import routed_board_file
 
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
 
@@ -23,6 +25,7 @@ if TYPE_CHECKING:
 
 pytestmark = [
     pytest.mark.kicad,
+    pytest.mark.os_posix,  # the stand-in router build links this interpreter, which needs a POSIX symlink
     pytest.mark.skipif(
         not (HAVE_KICAD_CLI and HAVE_STOCK_AXIAL and HAVE_PWM),
         reason="kicad-cli, the stock footprint libraries or the board-project THT board missing",
@@ -36,6 +39,16 @@ def _jobset(folder: Path) -> Path:
     path = folder / "pos.kicad_jobset"
     path.write_text(json.dumps({"jobs": [job], "outputs": [output], "meta": {"version": 1}}), encoding="utf-8")
     return path
+
+
+def _route_calls(board: Path) -> list[ToolCall]:
+    request = {"scope": "nets", "names": ["A"], "reroute": True, "rules": {"track_width": 0.5}}
+    return [
+        ToolCall("route_setup", {}),
+        ToolCall("footprint_move", {"board": str(board), "move": {"reference": "R1", "rotate": 90}}),
+        ToolCall("route", {"board": str(board), "request": request}),
+        ToolCall("route_undo", {"board": str(board), "scope": "nets", "names": ["B"]}),
+    ]
 
 
 def _calls(small: Path, pwm: Path, tmp_path: Path) -> list[ToolCall]:
@@ -67,8 +80,12 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     direct_erc = kicad_report(tmp_path, "sch", "erc", str(pwm.with_suffix(".kicad_sch")))
     direct_small = kicad_report(tmp_path, "pcb", "drc", str(small))
     direct_pwm = kicad_report(tmp_path, "pcb", "drc", "--schematic-parity", str(pwm))
-    calls = _calls(small, pwm, tmp_path)
-    _, replies = mcp_session(calls, errlog=tmp_path / "server.err")
+    routed = routed_board_file(tmp_path / "routed", with_parts=True)
+    cache = tmp_path / "krt-cache"
+    fake_build(cache)
+    calls = _calls(small, pwm, tmp_path) + _route_calls(routed)
+    env = {"KICAD_SKILL___KRT__CACHE_DIR": str(cache)}
+    _, replies = mcp_session(calls, errlog=tmp_path / "server.err", extra_env=env)
     by_call: dict[str, ToolReply] = {}
     for call, reply in zip(calls, replies, strict=True):
         assert not reply.is_error, (call, reply.text)
@@ -95,3 +112,9 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     refill = by_call["drc_refill"].envelope["data"]["refill"]
     assert refill["verdict"] == "allow_with_backup"
     assert (small.parent / "p.kicad_pcb.bak").is_file()
+
+    assert by_call["route_setup"].envelope["data"]["root"].startswith(str(cache))
+    assert by_call["footprint_move"].envelope["data"]["after"]["angle"] == 90
+    rerouted = by_call["route"].envelope["data"]
+    assert [(c["net"], c["widths_after"]) for c in rerouted["changed_nets"]] == [("A", [0.5])]
+    assert [c["net"] for c in by_call["route_undo"].envelope["data"]["changed_nets"]] == ["B"]

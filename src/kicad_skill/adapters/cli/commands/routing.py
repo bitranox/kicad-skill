@@ -1,0 +1,311 @@
+"""The routing commands (``route setup|all|nets|component|undo``) and ``board move``.
+
+Each runs one shared operation (:mod:`kicad_skill.adapters.operations.routing` and
+:mod:`~kicad_skill.adapters.operations.placement`). Every board write goes through the write
+guard and takes ``--force``. The router build comes from the ``[krt]`` configuration section
+(``--set krt.commit=...``, ``--set krt.cache_dir=...``). The root group loads this module only
+when one of these commands runs (see ``root.LAZY_COMMANDS``).
+
+The typical loop after turning or moving a part: ``board move BOARD R8 --rotate 90``, then
+``route component BOARD R8 --reroute`` deletes that part's tracks and routes them again.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import rich_click as click
+
+from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
+from kicad_skill.adapters.operations.routing_inputs import footprint_move
+from kicad_skill.domain.placement import Pivot
+from kicad_skill.domain.routing.rules import (
+    Escalation,
+    RouteAction,
+    RouteRequest,
+    RouteRules,
+    RouteScope,
+    ScopeKind,
+    parse_power_net,
+)
+
+from ..config_load import require_config
+from ..constants import CLICK_CONTEXT_SETTINGS
+from ..context import get_cli_context
+from ..output import output_mode, output_options, run_operation
+from ..typed_click import argument, get_current_context, option
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from kicad_skill.adapters.krt.settings import KrtSettings
+    from kicad_skill.adapters.operations.results import Outcome
+
+__all__ = ["cli_board", "cli_route"]
+
+_FORCE_HELP = "Overwrite a board with uncommitted changes (a .bak keeps them); never overrides a KiCad lock."
+_REROUTE_HELP = (
+    "Delete the scope's tracks and vias first, then route it again (after moving a part, or with new rules)."
+)
+
+
+def _config_section() -> object:
+    """The ``[krt]`` section of the loaded configuration; exits 78 when the configuration did not load."""
+    ctx = get_current_context()
+    return require_config(ctx, get_cli_context(ctx)).get("krt")
+
+
+def _rule_options(command: Callable[..., Any]) -> Callable[..., Any]:
+    """The per-run rule options every routing command shares."""
+    decorators = [
+        option(
+            "--track-width", type=float, default=None, help="Track width in mm (default: the board's Default class)."
+        ),
+        option("--clearance", type=float, default=None, help="Copper clearance in mm."),
+        option("--via-size", type=float, default=None, help="Via outer diameter in mm."),
+        option("--via-drill", type=float, default=None, help="Via drill in mm."),
+        option(
+            "--power-net", "power_nets", multiple=True, metavar="PATTERN=WIDTH", help="Route matching nets at WIDTH mm."
+        ),
+        option(
+            "--escalation",
+            type=click.Choice([e.value for e in Escalation]),
+            default=Escalation.OFF.value,
+            show_default=True,
+            help="off keeps sizes exact; board or fab let the router narrow a net that does not fit.",
+        ),
+        option(
+            "--rip-existing", multiple=True, metavar="PATTERN", help="Routed nets the router may rip up when blocked."
+        ),
+        option("--force", is_flag=True, default=False, help=_FORCE_HELP),
+    ]
+    for decorate in reversed(decorators):
+        command = decorate(command)
+    return command
+
+
+def _rules(options: dict[str, Any]) -> RouteRules:
+    return RouteRules(
+        track_width=options["track_width"],
+        clearance=options["clearance"],
+        via_size=options["via_size"],
+        via_drill=options["via_drill"],
+        power_nets=tuple(parse_power_net(text) for text in options["power_nets"]),
+        escalation=Escalation(options["escalation"]),
+        rip_existing=tuple(options["rip_existing"]),
+    )
+
+
+def _route(
+    board: str, *, kind: ScopeKind, names: tuple[str, ...], action: RouteAction, options: dict[str, Any]
+) -> None:
+    """Run one route request; every check that can refuse it runs inside the operation (exit 2)."""
+    section = _config_section()
+    mode = output_mode(json_out=options.pop("json_out"), json_bare=options.pop("json_bare"))
+    force = options.pop("force")
+
+    def action_() -> Outcome:
+        request = RouteRequest(action=action, scope=RouteScope(kind=kind, names=names), rules=_rules(options))
+        settings: KrtSettings = settings_from_config(section)
+        return route_board(board, request=request, settings=settings, force=force)
+
+    run_operation(f"route {action.value}", mode, action_)
+
+
+@click.group("route", context_settings=CLICK_CONTEXT_SETTINGS)
+def cli_route() -> None:
+    """Route a board with KiCadRoutingTools: all nets, named nets, or a component's nets; undo; re-route.
+
+    The router runs on a copy; only a complete result replaces the board, through the write guard.
+    The answer is yes when every net is connected and the DRC finds no error.
+
+    \f
+    Example:
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["route", "--help"], obj=build_testing)
+        >>> result.exit_code, "component" in result.stdout
+        (0, True)
+    """
+
+
+@cli_route.command("setup", context_settings=CLICK_CONTEXT_SETTINGS)
+@output_options
+def cli_route_setup(*, json_out: bool, json_bare: bool) -> None:
+    """Build the router from the configured source commit, or report the build already made.
+
+    The first build fetches the source, makes the router's own Python environment and compiles
+    its Rust core (git, uv and cargo needed); later calls find the build in the cache.
+
+    \f
+    Example:
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["route", "setup", "--help"], obj=build_testing)
+        >>> result.exit_code, "source commit" in result.stdout
+        (0, True)
+    """
+    section = _config_section()
+    run_operation(
+        "route setup",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: route_setup(settings=settings_from_config(section)),
+    )
+
+
+@cli_route.command("all", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@_rule_options
+@output_options
+def cli_route_all(*, board: str, **options: Any) -> None:
+    """Route every net of BOARD that is not routed yet.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["route", "all", "notes.txt", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    _route(board, kind=ScopeKind.ALL, names=(), action=RouteAction.ROUTE, options=options)
+
+
+@cli_route.command("nets", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@argument("nets", nargs=-1, required=True)
+@option("--reroute", is_flag=True, default=False, help=_REROUTE_HELP)
+@_rule_options
+@output_options
+def cli_route_nets(*, board: str, nets: tuple[str, ...], reroute: bool, **options: Any) -> None:
+    """Route the NETS of BOARD (names or fnmatch patterns such as 'LED_*').
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["route", "nets", "notes.txt", "GND", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    action = RouteAction.REROUTE if reroute else RouteAction.ROUTE
+    _route(board, kind=ScopeKind.NETS, names=nets, action=action, options=options)
+
+
+@cli_route.command("component", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@argument("references", nargs=-1, required=True)
+@option("--reroute", is_flag=True, default=False, help=_REROUTE_HELP)
+@_rule_options
+@output_options
+def cli_route_component(*, board: str, references: tuple[str, ...], reroute: bool, **options: Any) -> None:
+    """Route the nets of the parts REFERENCES (power nets such as GND only when named with --power-net).
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["route", "component", "notes.txt", "R8", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    action = RouteAction.REROUTE if reroute else RouteAction.ROUTE
+    _route(board, kind=ScopeKind.COMPONENTS, names=references, action=action, options=options)
+
+
+@cli_route.command("undo", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@argument("names", nargs=-1, required=True)
+@option("--components", is_flag=True, default=False, help="NAMES are component references, not nets.")
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_route_undo(*, board: str, names: tuple[str, ...], components: bool, force: bool, **options: Any) -> None:
+    """Delete the tracks and vias of the nets NAMES (or of the nets of components NAMES).
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["route", "undo", "notes.txt", "GND", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    kind = ScopeKind.COMPONENTS if components else ScopeKind.NETS
+    rules = {"track_width": None, "clearance": None, "via_size": None, "via_drill": None}
+    defaults = {**rules, "power_nets": (), "escalation": Escalation.OFF.value, "rip_existing": ()}
+    _route(board, kind=kind, names=names, action=RouteAction.UNDO, options={**defaults, **options, "force": force})
+
+
+@click.group("board", context_settings=CLICK_CONTEXT_SETTINGS)
+def cli_board() -> None:
+    """Edit a board file: move or turn parts.
+
+    \f
+    Example:
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["board", "--help"], obj=build_testing)
+        >>> result.exit_code, "move" in result.stdout
+        (0, True)
+    """
+
+
+@cli_board.command("move", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@argument("reference")
+@option("--x", "x", type=float, default=None, help="New origin x in mm (with --y).")
+@option("--y", "y", type=float, default=None, help="New origin y in mm (with --x).")
+@option("--rotate", type=float, default=0.0, show_default=True, help="Degrees, counter-clockwise on screen.")
+@option(
+    "--about",
+    type=click.Choice([p.value for p in Pivot]),
+    default=Pivot.CENTRE.value,
+    show_default=True,
+    help="Turn about the courtyard's centre, or about the origin as KiCad does.",
+)
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_move(
+    *,
+    board: str,
+    reference: str,
+    x: float | None,
+    y: float | None,
+    rotate: float,
+    about: str,
+    force: bool,
+    json_out: bool,
+    json_bare: bool,
+) -> None:
+    """Turn part REFERENCE of BOARD and/or put its origin at --x/--y; only the numbers that place it change.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "move", "notes.txt", "R8", "--rotate", "90", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+
+    def action() -> Outcome:
+        move = footprint_move(reference=reference, x=x, y=y, rotate=rotate, about=Pivot(about))
+        return move_board_footprint(board, move=move, force=force)
+
+    run_operation("board move", output_mode(json_out=json_out, json_bare=json_bare), action)

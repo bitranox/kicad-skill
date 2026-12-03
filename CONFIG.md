@@ -50,12 +50,12 @@ fallback: it is read only when no `.env` is found in the working directory or on
 
 ### Path Placeholders
 
-| Placeholder  | Linux                      | macOS / Windows            |
-|--------------|----------------------------|----------------------------|
-| `{slug}`     | `kicad-skill` | -                          |
-| `{vendor}`   | -                          | `bitranox`                 |
-| `{app}`      | -                          | `kicad_skill` |
-| `{hostname}` | System hostname            | System hostname            |
+| Placeholder  | Linux           | macOS / Windows |
+|--------------|-----------------|-----------------|
+| `{slug}`     | `kicad-skill`   | -               |
+| `{vendor}`   | -               | `bitranox`      |
+| `{app}`      | -               | `kicad_skill`   |
+| `{hostname}` | System hostname | System hostname |
 
 ### Concrete Examples
 
@@ -113,11 +113,11 @@ Display the merged configuration from all sources (defaults -> app -> host -> us
 
 #### Options Reference
 
-| Option           | Required | Description                                                   |
-|------------------|:--------:|---------------------------------------------------------------|
-| `--format`       | No       | Output format: `human` (default) or `json`.                   |
-| `--section NAME` | No       | Show only a specific section (e.g., `lib_log_rich`).          |
-| `--profile NAME` | No       | Load configuration for a specific profile.                    |
+| Option           | Required | Description                                          |
+|------------------|:--------:|------------------------------------------------------|
+| `--format`       | No       | Output format: `human` (default) or `json`.          |
+| `--section NAME` | No       | Show only a specific section (e.g., `lib_log_rich`). |
+| `--profile NAME` | No       | Load configuration for a specific profile.           |
 
 #### Examples
 
@@ -512,6 +512,29 @@ The file must exist and be readable; Click validates this before the command run
 ## Default Configuration
 
 The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the package) provide baseline values. These serve as the fallback when no external configuration files are deployed.
+
+### `[krt]`: the router build
+
+`kicad-skill route ...` and the MCP tools `route_setup`, `route` and `route_undo` run
+KiCadRoutingTools, built from source on first use (`kicad-skill route setup`). The build needs
+git, uv and a Rust toolchain (`cargo`, `rustc`: <https://rustup.rs>); a missing tool is reported
+by name with how to install it. One build is kept per commit and patch set and reused while its
+manifest (commit, patches, module SHA-256) still matches.
+
+| Key          | Default                                           | Meaning                                                                     |
+|--------------|---------------------------------------------------|-----------------------------------------------------------------------------|
+| `repository` | `https://github.com/drandyhaas/KiCadRoutingTools` | The git repository to build from: upstream or a fork (URL or local folder). |
+| `commit`     | `ecf659cb2ef255bb6d93e079eac89224492da40b`        | The full 40-digit sha to build (the commit of release v0.24.3).             |
+| `patches`    | empty                                             | A folder of `*.patch` / `*.diff` files applied with `git apply`, in order.  |
+| `python`     | `>=3.10,<3.15`                                    | The Python uv builds the router's environment with.                         |
+| `cache_dir`  | empty (Linux: `~/.cache/kicad-skill/krt`)         | Where builds are kept.                                                      |
+
+```bash
+# Build a fork at one commit, with local patches
+kicad-skill --set krt.repository=https://github.com/me/KiCadRoutingTools \
+  --set krt.commit=0123456789abcdef0123456789abcdef01234567 \
+  --set krt.patches=/home/me/krt-patches route setup
+```
 
 ---
 

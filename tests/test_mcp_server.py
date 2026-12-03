@@ -93,3 +93,31 @@ def test_a_missing_kicad_cli_is_a_typed_tool_error(tmp_path: Path) -> None:
     _, (reply,) = mcp_session(calls, errlog=tmp_path / "server.err", extra_env={"KICAD_CLI": str(tmp_path / "none")})
     assert reply.is_error
     assert reply.text.startswith("Error executing tool version: KicadCliError: ")
+
+
+def test_routing_and_move_tools_are_refused_on_a_board_open_in_kicad(tmp_path: Path) -> None:
+    board = tmp_path / "b.kicad_pcb"
+    board.write_text("(kicad_pcb\n\t(version 20260206)\n)\n", encoding="utf-8")
+    (tmp_path / "~b.kicad_pcb.lck").write_text(LOCK, encoding="utf-8")
+    cache = tmp_path / "krt-cache"
+    calls = [
+        ToolCall("route_undo", {"board": str(board), "scope": "components", "names": ["U1"], "force": True}),
+        ToolCall("route", {"board": str(board), "request": {"scope": "all"}, "force": True}),
+        ToolCall("footprint_move", {"board": str(board), "move": {"reference": "U1", "rotate": 90}, "force": True}),
+    ]
+    _, replies = mcp_session(
+        calls, errlog=tmp_path / "server.err", extra_env={"KICAD_SKILL___KRT__CACHE_DIR": str(cache)}
+    )
+    for reply in replies:
+        assert not reply.is_error, reply.text
+        assert (reply.envelope["answer"], reply.envelope["data"]["write"]["verdict"]) == ("no", "refuse_locked")
+    assert not cache.exists()
+
+
+def test_a_bad_route_request_is_a_typed_tool_error(tmp_path: Path) -> None:
+    board = tmp_path / "b.kicad_pcb"
+    board.write_text("(kicad_pcb)\n", encoding="utf-8")
+    request: dict[str, object] = {"scope": "nets", "names": [], "rules": {"track_width": 0}}
+    _, replies = mcp_session([ToolCall("route", {"board": str(board), "request": request})], errlog=tmp_path / "e")
+    assert replies[0].is_error
+    assert "RouteRequestError" in replies[0].text

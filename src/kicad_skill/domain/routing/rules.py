@@ -36,6 +36,7 @@ __all__ = [
     "RouteScope",
     "ScopeKind",
     "krt_runs",
+    "parse_power_net",
 ]
 
 
@@ -113,6 +114,23 @@ class PowerNet:
             raise RouteRequestError("a power net pattern is empty")
         if not self.width > 0:
             raise RouteRequestError(f"the width of power net {self.pattern} must be above 0 mm, got {self.width:g}")
+
+
+def parse_power_net(text: str) -> PowerNet:
+    """A power net written ``PATTERN=WIDTH`` (the last ``=`` splits, so a pattern may hold one).
+
+    Raises:
+        RouteRequestError: the text is not ``PATTERN=WIDTH`` with a width above 0.
+
+    Example:
+        >>> parse_power_net("VCC*=0.8")
+        PowerNet(pattern='VCC*', width=0.8)
+    """
+    pattern, _, width = text.rpartition("=")
+    try:
+        return PowerNet(pattern=pattern, width=float(width))
+    except (ValueError, RouteRequestError):
+        raise RouteRequestError(f"a power net is written PATTERN=WIDTH in mm, such as VCC*=0.8; got {text!r}") from None
 
 
 @dataclass(frozen=True)

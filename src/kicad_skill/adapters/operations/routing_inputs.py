@@ -1,0 +1,120 @@
+"""What an MCP client sends to ask for a route or a footprint move, checked at the boundary.
+
+The CLI reads the same values from its options; both end in the domain's
+:class:`~kicad_skill.domain.routing.rules.RouteRequest` and
+:class:`~kicad_skill.domain.placement.FootprintMove`, whose own checks (sizes above 0, a drill
+smaller than its via, a move that moves something) apply to both.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from kicad_skill.domain.placement import FootprintMove, Pivot, PlacementError
+from kicad_skill.domain.routing.rules import (
+    Escalation,
+    PowerNet,
+    RouteAction,
+    RouteRequest,
+    RouteRules,
+    RouteScope,
+    ScopeKind,
+)
+
+__all__ = ["FootprintMoveInput", "RouteRequestInput", "RouteRulesInput", "footprint_move"]
+
+#: Room for any reference designator or net pattern a board holds; a longer value is refused.
+_NAME = 256
+
+
+class RouteRulesInput(BaseModel, frozen=True, extra="forbid"):
+    """Per-run rules in mm; a size left out keeps the board's Default net class value.
+
+    Attributes:
+        track_width: track width.
+        clearance: copper clearance.
+        via_size: via outer diameter.
+        via_drill: via drill.
+        power_nets: power-net pattern (fnmatch, such as ``VCC*``) to its track width.
+        escalation: ``off`` keeps every size exact; ``board`` or ``fab`` let the router narrow a
+            net that does not fit, down to the board's or the fab's minimum.
+        rip_existing: patterns of routed nets the router may rip up when they block.
+    """
+
+    track_width: float | None = None
+    clearance: float | None = None
+    via_size: float | None = None
+    via_drill: float | None = None
+    power_nets: dict[str, float] = Field(default_factory=dict[str, float], max_length=64)
+    escalation: Escalation = Escalation.OFF
+    rip_existing: list[str] = Field(default_factory=list[str], max_length=256)
+
+    def to_rules(self) -> RouteRules:
+        """The domain's rules; raises ``RouteRequestError`` for a size that is not above 0."""
+        return RouteRules(
+            track_width=self.track_width,
+            clearance=self.clearance,
+            via_size=self.via_size,
+            via_drill=self.via_drill,
+            power_nets=tuple(PowerNet(pattern=p, width=w) for p, w in self.power_nets.items()),
+            escalation=self.escalation,
+            rip_existing=tuple(self.rip_existing),
+        )
+
+
+class RouteRequestInput(BaseModel, frozen=True, extra="forbid"):
+    """Which nets to route and how.
+
+    Attributes:
+        scope: ``all`` nets, the ``nets`` named, or the nets of the ``components`` named.
+        names: net names or patterns, or component references; empty for ``all``.
+        reroute: delete the scope's tracks and vias first, then route it again (after moving a
+            part, or to route it with other rules).
+        rules: the rules of the route run.
+    """
+
+    scope: ScopeKind = ScopeKind.ALL
+    names: list[str] = Field(default_factory=list[str], max_length=1024)
+    reroute: bool = False
+    rules: RouteRulesInput = Field(default_factory=RouteRulesInput)
+
+    def to_request(self) -> RouteRequest:
+        """The domain's request; raises ``RouteRequestError`` for an empty scope or a bad size."""
+        action = RouteAction.REROUTE if self.reroute else RouteAction.ROUTE
+        scope = RouteScope(kind=self.scope, names=tuple(self.names))
+        return RouteRequest(action=action, scope=scope, rules=self.rules.to_rules())
+
+
+class FootprintMoveInput(BaseModel, frozen=True, extra="forbid"):
+    """Turn a footprint, then put its origin somewhere.
+
+    Attributes:
+        reference: the footprint's reference designator, such as ``R8``.
+        x: the new origin's x in mm; give it with ``y``, or neither.
+        y: the new origin's y in mm.
+        rotate: degrees, positive counter-clockwise on screen.
+        about: ``centre`` turns about the courtyard's centre; ``origin`` about the footprint's
+            origin, as KiCad's own rotate does.
+    """
+
+    reference: str = Field(max_length=_NAME)
+    x: float | None = None
+    y: float | None = None
+    rotate: float = 0.0
+    about: Pivot = Pivot.CENTRE
+
+    def to_move(self) -> FootprintMove:
+        """The domain's move; raises ``PlacementError`` for x without y, or a move that moves nothing."""
+        return footprint_move(reference=self.reference, x=self.x, y=self.y, rotate=self.rotate, about=self.about)
+
+
+def footprint_move(*, reference: str, x: float | None, y: float | None, rotate: float, about: Pivot) -> FootprintMove:
+    """The domain's move from separate coordinates, refusing one coordinate without the other.
+
+    Raises:
+        PlacementError: only one of ``x`` and ``y`` is given, or nothing would move.
+    """
+    if (x is None) != (y is None):
+        raise PlacementError("give x and y together (the new origin), or neither")
+    to = (x, y) if x is not None and y is not None else None
+    return FootprintMove(reference=reference, to=to, rotate=rotate, about=about)

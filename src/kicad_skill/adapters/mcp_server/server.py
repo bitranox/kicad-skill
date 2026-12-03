@@ -37,7 +37,11 @@ from kicad_skill.adapters.operations import (
     run_erc,
     run_jobset,
 )
+from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
+from kicad_skill.adapters.operations.routing_inputs import FootprintMoveInput, RouteRequestInput
 from kicad_skill.domain.check.report import Severity
+from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,9 +54,23 @@ __all__ = ["READ_TOOLS", "WRITE_TOOLS", "build_server", "serve"]
 READ_TOOLS = ("version", "erc", "drc", "netlist_same", "schematic_check")
 
 #: Tools that write files, every design-file write through the write guard.
-WRITE_TOOLS = ("netlist_export", "bom", "fab_export", "jlc", "jobset_run", "drc_refill")
+WRITE_TOOLS = (
+    "netlist_export",
+    "bom",
+    "fab_export",
+    "jlc",
+    "jobset_run",
+    "drc_refill",
+    "route_setup",
+    "route",
+    "route_undo",
+    "footprint_move",
+)
 
-INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets.
+INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
+routing with KiCadRoutingTools (route_setup builds it once; route, route_undo) and footprint_move.
+To improve part of a board: footprint_move the part, then route with scope "components", its reference
+and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
 Every tool returns {ok, command, answer, data, skipped}; answer is "yes" (clean, same, written) or "no"
 (violations, differences, a refused write). skipped names checks that applied but could not run.
 Writes go through a guard: a file open in KiCad is always refused; a tracked file with uncommitted changes
@@ -63,6 +81,11 @@ _WRITE_OUTPUTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, i
 _WRITE_DESIGN = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False)
 
 FailOn = Literal["error", "warning"]
+
+# The SDK reads each tool's annotations at run time to build its input schema, so the argument
+# models are bound here, at run time, rather than imported for type checking only.
+RouteArgs = RouteRequestInput
+MoveArgs = FootprintMoveInput
 
 
 def _envelope(action: Callable[[], Outcome]) -> dict[str, Any]:
@@ -157,15 +180,56 @@ def _register_design_tools(server: MCPServer[Any]) -> None:
         )
 
 
-def build_server() -> MCPServer[Any]:
-    """The MCP server with every KiCad tool registered."""
+def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None:
+    @server.tool(name="route_setup", annotations=_WRITE_OUTPUTS)
+    def build_router() -> dict[str, Any]:
+        """Build KiCadRoutingTools from the configured source commit (git, uv and cargo needed; the first build
+        takes a minute or more), or find the build already made. route and route_undo build it when needed."""
+        return _envelope(lambda: route_setup(settings=settings_from_config(krt_section)))
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def route(*, board: str, request: RouteArgs, force: bool = False) -> dict[str, Any]:
+        """Route all nets, named nets or the nets of named components on a copy of the board and write the result
+        through the write guard. reroute=true deletes the scope's copper first. Answer yes: every run worked, nothing
+        unconnected, no DRC error."""
+        return _envelope(
+            lambda: route_board(
+                board, request=request.to_request(), settings=settings_from_config(krt_section), force=force
+            )
+        )
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def route_undo(
+        *, board: str, scope: Literal["nets", "components"], names: list[str], force: bool = False
+    ) -> dict[str, Any]:
+        """Delete the tracks and vias of the named nets, or of the nets of the named components."""
+        target = RouteScope(kind=ScopeKind(scope), names=tuple(names))
+        return _envelope(
+            lambda: route_board(
+                board,
+                request=RouteRequest(action=RouteAction.UNDO, scope=target),
+                settings=settings_from_config(krt_section),
+                force=force,
+            )
+        )
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def footprint_move(*, board: str, move: MoveArgs, force: bool = False) -> dict[str, Any]:
+        """Turn a footprint (about its courtyard's centre by default) and/or put its origin at x/y, through the write
+        guard. Its tracks stay where they were: re-route its nets next."""
+        return _envelope(lambda: move_board_footprint(board, move=move.to_move(), force=force))
+
+
+def build_server(*, krt_section: object = None) -> MCPServer[Any]:
+    """The MCP server with every KiCad tool registered; ``krt_section`` is the configuration's ``[krt]`` table."""
     server: MCPServer[Any] = MCPServer(name="kicad-skill", instructions=INSTRUCTIONS, version=__init__conf__.version)
     _register_read_tools(server)
     _register_output_tools(server)
     _register_design_tools(server)
+    _register_routing_tools(server, krt_section)
     return server
 
 
-def serve() -> None:
+def serve(*, krt_section: object = None) -> None:
     """Serve the KiCad tools over stdin/stdout until the client closes the connection."""
-    build_server().run("stdio")
+    build_server(krt_section=krt_section).run("stdio")

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from enum import Enum, IntEnum
+from functools import partial
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from kicad_skill.adapters.operations.results import (
@@ -35,6 +36,7 @@ from kicad_skill.adapters.operations.results import (
 )
 
 from . import safe_console
+from .route_output import routing_lines
 from .typed_click import get_current_context, option
 
 if TYPE_CHECKING:
@@ -144,7 +146,7 @@ def _same_lines(data: NetlistSameData) -> list[str]:
     return lines
 
 
-def _data_lines(data: BaseModel) -> list[str]:
+def _check_data_lines(data: BaseModel) -> list[str] | None:
     if isinstance(data, ErcData | DrcData):
         lines = _check_lines(data, _violation_text(data))
         return lines + (_write_lines(data.refill) if isinstance(data, DrcData) and data.refill else [])
@@ -154,10 +156,23 @@ def _data_lines(data: BaseModel) -> list[str]:
         sides = [side for side in (data.netlist, data.board) if side is not None]
         compared = [line for side in sides for line in _same_lines(side)]
         return _check_lines(data.erc, _violation_text(data.erc)) + compared
+    return None
+
+
+def _output_data_lines(data: BaseModel) -> list[str] | None:
     if isinstance(data, RefusedData | NetlistExportData | BomData):
         return _write_lines(data.write)
     if isinstance(data, JobsetData):
         return [data.log, f"kicad-cli exited {data.returncode}"]
+    return None
+
+
+def _data_lines(data: BaseModel) -> list[str]:
+    renderers = (_check_data_lines, _output_data_lines, partial(routing_lines, write_lines=_write_lines))
+    for render in renderers:
+        lines = render(data)
+        if lines is not None:
+            return lines
     return [json.dumps(data.model_dump(mode="json"), ensure_ascii=False, indent=2)]
 
 

@@ -52,6 +52,8 @@ UNREADABLE = PermissionError(13, "Permission denied", "/etc/xdg/app/config.toml"
 #: that silently reads an empty configuration after a load failure.
 NEEDS_CONFIG: dict[str, list[str]] = {
     "config": ["config"],
+    "mcp": ["mcp"],
+    "route": ["route", "setup"],
 }
 RUNS_WITHOUT_CONFIG: dict[str, list[str]] = {
     "config-deploy": ["config-deploy", "--target", "user"],
@@ -59,7 +61,8 @@ RUNS_WITHOUT_CONFIG: dict[str, list[str]] = {
 }
 #: config-generate-examples is covered by its own test below: it writes into a directory. The KiCad
 #: commands never read the configuration; they need KiCad and design files, and
-#: tests/test_cli_kicad.py covers them.
+#: tests/test_cli_kicad.py covers them. ``route`` and ``mcp`` read the ``[krt]`` section (the router
+#: build), so a configuration that did not load stops them before they start.
 OTHER = (
     "config-generate-examples",
     "version",
@@ -71,7 +74,7 @@ OTHER = (
     "bom",
     "jlc",
     "jobset",
-    "mcp",
+    "board",
 )
 
 

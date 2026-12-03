@@ -30,7 +30,11 @@ if TYPE_CHECKING:
 
 #: Commands imported only when they run or help lists them: ``mcp`` imports the MCP SDK, which
 #: every other command would otherwise pay for at start-up.
-LAZY_COMMANDS: dict[str, str] = {"mcp": "kicad_skill.adapters.cli.commands.mcp:cli_mcp"}
+LAZY_COMMANDS: dict[str, str] = {
+    "mcp": "kicad_skill.adapters.cli.commands.mcp:cli_mcp",
+    "route": "kicad_skill.adapters.cli.commands.routing:cli_route",
+    "board": "kicad_skill.adapters.cli.commands.routing:cli_board",
+}
 
 
 @click.group(
