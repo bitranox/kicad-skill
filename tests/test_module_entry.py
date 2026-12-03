@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import lib_cli_exit_tools
 import pytest
 
 from kicad_skill import __init__conf__, entry
@@ -47,46 +46,24 @@ def test_module_entry_executes_cli_and_shows_help(
 
 
 @pytest.mark.os_agnostic
-def test_module_entry_formats_exceptions_via_exit_helpers(
+def test_module_entry_exits_with_the_cli_exit_code(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     strip_ansi: Callable[[str], str],
 ) -> None:
-    """Exceptions during module entry are formatted by lib_cli_exit_tools."""
-    monkeypatch.setattr(sys, "argv", ["kicad_skill", "fail"], raising=False)
-    monkeypatch.setattr(lib_cli_exit_tools.config, "traceback", False, raising=False)
-    monkeypatch.setattr(lib_cli_exit_tools.config, "traceback_force_color", False, raising=False)
+    """python -m hands the CLI's own exit code to SystemExit (a usage error is 2).
+
+    The generic crash handler itself is covered through ``main`` in test_cli_core.py, where a
+    crashing port can be injected; ``__main__`` only wires the production services into it.
+    """
+    monkeypatch.setattr(sys, "argv", ["kicad_skill", "does-not-exist"], raising=False)
 
     with pytest.raises(SystemExit) as exc:
         runpy.run_module("kicad_skill.__main__", run_name="__main__")
 
     plain_err = strip_ansi(capsys.readouterr().err)
-    assert exc.value.code != 0
-    assert "RuntimeError" in plain_err or "I should fail" in plain_err
-
-
-@pytest.mark.os_agnostic
-def test_module_entry_traceback_flag_prints_full_traceback(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    strip_ansi: Callable[[str], str],
-) -> None:
-    """--traceback via module entry prints complete traceback on error."""
-    monkeypatch.setattr(sys, "argv", ["kicad_skill", "--traceback", "fail"])
-    monkeypatch.setattr(lib_cli_exit_tools.config, "traceback", False, raising=False)
-    monkeypatch.setattr(lib_cli_exit_tools.config, "traceback_force_color", False, raising=False)
-
-    with pytest.raises(SystemExit) as exc:
-        runpy.run_module("kicad_skill.__main__", run_name="__main__")
-
-    plain_err = strip_ansi(capsys.readouterr().err)
-
-    assert exc.value.code != 0
-    assert "Traceback (most recent call last)" in plain_err
-    assert "RuntimeError: I should fail" in plain_err
-    assert "[TRUNCATED" not in plain_err
-    assert lib_cli_exit_tools.config.traceback is False
-    assert lib_cli_exit_tools.config.traceback_force_color is False
+    assert exc.value.code == 2
+    assert "No such command" in plain_err
 
 
 @pytest.mark.os_agnostic
@@ -96,15 +73,10 @@ def test_module_entry_cli_exports_all_registered_commands() -> None:
         "cli_config",
         "cli_config_deploy",
         "cli_config_generate_examples",
-        "cli_fail",
-        "cli_hello",
         "cli_info",
-        "cli_logdemo",
-        "cli_send_email",
-        "cli_send_notification",
     }
     exported = {name for name in dir(cli_mod) if name.startswith("cli_")}
-    assert expected_commands.issubset(exported)
+    assert exported == expected_commands
 
 
 @pytest.mark.os_agnostic
@@ -170,13 +142,11 @@ def test_entry_main_returns_nonzero_on_error(
     capsys: pytest.CaptureFixture[str],
     strip_ansi: Callable[[str], str],
 ) -> None:
-    """entry.main() returns non-zero exit code on CLI errors."""
-    monkeypatch.setattr(sys, "argv", ["kicad_skill", "fail"])
-    monkeypatch.setattr(lib_cli_exit_tools.config, "traceback", False)
-    monkeypatch.setattr(lib_cli_exit_tools.config, "traceback_force_color", False)
+    """entry.main() returns the CLI's non-zero exit code on a CLI error."""
+    monkeypatch.setattr(sys, "argv", ["kicad_skill", "does-not-exist"])
 
     exit_code = entry.main()
 
     plain_err = strip_ansi(capsys.readouterr().err)
-    assert exit_code != 0
-    assert "RuntimeError" in plain_err or "I should fail" in plain_err
+    assert exit_code == 2
+    assert "No such command" in plain_err

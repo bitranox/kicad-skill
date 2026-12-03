@@ -174,12 +174,14 @@ def _value(shown: dict[str, Any], dotted: str) -> object:
 def test_config_shows_the_logging_key_counts_and_still_redacts_the_password(
     tmp_path: Path, options: tuple[str, ...]
 ) -> None:
-    """``*_max_keys`` are counts whose names only look secret; the SMTP password stays hidden."""
+    """``*_max_keys`` are counts whose names only look secret; a real password stays hidden."""
+    (tmp_path / ".env").write_text("MY_SECTION__PASSWORD=not-for-display\n", encoding="utf-8")
+
     shown = _config_json(tmp_path, *options)
 
     assert _value(shown, "lib_log_rich.payload_limits.context_max_keys") == (30 if options else 20)
     assert _value(shown, "lib_log_rich.payload_limits.extra_max_keys") == 25
-    assert _value(shown, "email.smtp_password") == "***REDACTED***"
+    assert _value(shown, "my_section.password") == "***REDACTED***"
 
 
 @pytest.mark.os_agnostic

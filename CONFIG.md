@@ -95,11 +95,11 @@ kicad-skill --profile production config
 
 # Override settings at runtime (repeatable)
 kicad-skill --set lib_log_rich.console_level=DEBUG config
-kicad-skill --set email.from_address=test@example.com --set email.smtp_hosts='["smtp.example.com:587"]' send-email ...
+kicad-skill --set my_section.timeout=60 --set my_section.hosts='["host1.example.com"]' config
 
 # Load configuration from an explicit .env file
 kicad-skill --env-file /etc/myapp/.env config
-kicad-skill --env-file ./environments/production.env send-notification ...
+kicad-skill --env-file ./environments/production.env info
 
 # Show full traceback for debugging
 kicad-skill --traceback config-deploy --target user
@@ -116,7 +116,7 @@ Display the merged configuration from all sources (defaults -> app -> host -> us
 | Option           | Required | Description                                                   |
 |------------------|:--------:|---------------------------------------------------------------|
 | `--format`       | No       | Output format: `human` (default) or `json`.                   |
-| `--section NAME` | No       | Show only a specific section (e.g., `lib_log_rich`, `email`). |
+| `--section NAME` | No       | Show only a specific section (e.g., `lib_log_rich`).          |
 | `--profile NAME` | No       | Load configuration for a specific profile.                    |
 
 #### Examples
@@ -135,7 +135,7 @@ kicad-skill config --section lib_log_rich
 kicad-skill config --profile production
 
 # Combine options
-kicad-skill config --profile staging --format json --section email
+kicad-skill config --profile staging --format json --section lib_log_rich
 ```
 
 ### Deploy Configuration Files
@@ -179,8 +179,8 @@ kicad-skill config-deploy --target user --profile production
 kicad-skill config-deploy --target user --profile production --force
 ```
 
-Every target receives `config.toml` plus `config.d/40-layered-config.toml`, `config.d/50-mail.toml`
-and `config.d/90-logging.toml` (the host target writes `hosts/{hostname}.toml` and
+Every target receives `config.toml` plus `config.d/40-layered-config.toml` and
+`config.d/90-logging.toml` (the host target writes `hosts/{hostname}.toml` and
 `hosts/{hostname}.d/`). With `--force`, a file whose content differs from the bundled one is
 replaced and the old file is kept as `<name>.bak` (numbered, `<name>.bak.1` and so on, when a
 backup already exists); a file whose content is already identical is left as it is, mode
@@ -368,11 +368,10 @@ kicad-skill --set lib_log_rich.console_level=DEBUG config
 kicad-skill --set lib_log_rich.console_level=DEBUG --set lib_log_rich.console_format_preset=short config
 
 # Override nested values
-kicad-skill --set email.attachments.max_size_bytes=10485760 config
+kicad-skill --set lib_log_rich.payload_limits.context_max_keys=30 config
 
 # Override with JSON arrays/objects (use single quotes around the value)
-kicad-skill --set email.smtp_hosts='["smtp.example.com:587"]' config
-kicad-skill --set email.recipients='["admin@example.com", "ops@example.com"]' config
+kicad-skill --set my_section.hosts='["host1.example.com", "host2.example.com"]' config
 
 # Combine with profile
 kicad-skill --profile production --set lib_log_rich.console_level=DEBUG config
@@ -458,8 +457,8 @@ Configuration can be overridden via environment variables using two methods:
 For logging configuration, use the native `LOG_*` variables (highest precedence):
 
 ```bash
-LOG_CONSOLE_LEVEL=DEBUG kicad-skill hello
-LOG_ENABLE_GRAYLOG=true LOG_GRAYLOG_ENDPOINT="logs.example.com:12201" kicad-skill hello
+LOG_CONSOLE_LEVEL=DEBUG kicad-skill info
+LOG_ENABLE_GRAYLOG=true LOG_GRAYLOG_ENDPOINT="logs.example.com:12201" kicad-skill info
 ```
 
 ### Method 2: Application-Prefixed Variables
@@ -467,8 +466,8 @@ LOG_ENABLE_GRAYLOG=true LOG_GRAYLOG_ENDPOINT="logs.example.com:12201" kicad-skil
 For any configuration section, use the format: `<PREFIX>___<SECTION>__<KEY>=value`
 
 ```bash
-KICAD_SKILL___LIB_LOG_RICH__CONSOLE_LEVEL=DEBUG kicad-skill hello
-KICAD_SKILL___EMAIL__SMTP_HOSTS='["smtp.example.com:587"]' kicad-skill hello
+KICAD_SKILL___LIB_LOG_RICH__CONSOLE_LEVEL=DEBUG kicad-skill info
+KICAD_SKILL___MY_SECTION__HOSTS='["host1.example.com"]' kicad-skill config
 ```
 
 **Separator reference:**
@@ -503,7 +502,7 @@ To load a specific `.env` file instead, use `--env-file`:
 ```bash
 # Load from an explicit path (skips upward directory search)
 kicad-skill --env-file /opt/myapp/config/.env config
-kicad-skill --env-file ./environments/staging.env send-notification ...
+kicad-skill --env-file ./environments/staging.env info
 ```
 
 The file must exist and be readable; Click validates this before the command runs.
@@ -547,7 +546,7 @@ only `config.toml` plus its `config.d/` files.
 **Why this works:**
 - Files in each layer's `config.d/` directory are loaded in lexical order after `config.toml`
 - Higher-numbered files (e.g., `999-`) load last and override earlier values, including the
-  deployed `40-`, `50-` and `90-` files
+  deployed `40-` and `90-` files
 - `config-deploy` never writes a `999-myconfig.toml`, so a redeploy leaves your file alone
 
 **Example `999-myconfig.toml`:**
@@ -558,8 +557,8 @@ only `config.toml` plus its `config.d/` files.
 [lib_log_rich]
 console_level = "DEBUG"
 
-[email]
-smtp_hosts = ["smtp.mycompany.com:587"]
+[my_section]
+hosts = ["host1.mycompany.com"]
 ```
 
 This approach keeps your customizations separate and safe from updates while still benefiting from new default values added in future versions.
@@ -579,5 +578,5 @@ print(config.as_dict())
 
 # Access specific sections
 log_config = config.get("lib_log_rich", default={})
-email_config = config.get("email", default={})
+my_config = config.get("my_section", default={})
 ```

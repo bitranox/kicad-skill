@@ -1,4 +1,4 @@
-"""CLI core stories: traceback, main entry, help, hello, fail, info, unknown command."""
+"""CLI core stories: traceback, main entry, help, crash handling, info, unknown command."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 import lib_cli_exit_tools
 import lib_log_rich.runtime
 import pytest
-from lib_log_rich.domain import ConsoleTheme
 
 from kicad_skill import __init__conf__
 from kicad_skill.adapters import cli as cli_mod
@@ -17,6 +16,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from click.testing import CliRunner, Result
+
+    from kicad_skill.composition import AppServices
 
 
 @pytest.mark.os_agnostic
@@ -139,9 +140,10 @@ def test_traceback_flag_displays_full_exception_traceback(
     managed_traceback_state: None,
     capsys: pytest.CaptureFixture[str],
     strip_ansi: Callable[[str], str],
+    crashing_services: Callable[[], AppServices],
 ) -> None:
     """--traceback prints the complete traceback on failure."""
-    exit_code = cli_mod.main(["--traceback", "fail"], services_factory=build_production)
+    exit_code = cli_mod.main(["--traceback", "config"], services_factory=crashing_services)
 
     plain_err = strip_ansi(capsys.readouterr().err)
 
@@ -154,27 +156,31 @@ def test_traceback_flag_displays_full_exception_traceback(
 
 
 @pytest.mark.os_agnostic
-def test_hello_command_outputs_greeting(
+def test_an_unexpected_error_escapes_the_click_group_as_itself(
     cli_runner: CliRunner,
-    production_factory: Callable[[], Any],
+    crashing_services: Callable[[], AppServices],
 ) -> None:
-    """hello command outputs Hello World greeting."""
-    result: Result = cli_runner.invoke(cli_mod.cli, ["hello"], obj=production_factory)
-
-    assert result.exit_code == 0
-    assert "Hello World" in result.output
-
-
-@pytest.mark.os_agnostic
-def test_fail_command_raises_runtime_error(
-    cli_runner: CliRunner,
-    production_factory: Callable[[], Any],
-) -> None:
-    """fail command raises RuntimeError."""
-    result: Result = cli_runner.invoke(cli_mod.cli, ["fail"], obj=production_factory)
+    """The group does not wrap an unexpected error; only ``main`` turns it into an exit code."""
+    result: Result = cli_runner.invoke(cli_mod.cli, ["config"], obj=crashing_services)
 
     assert result.exit_code != 0
     assert isinstance(result.exception, RuntimeError)
+
+
+@pytest.mark.os_agnostic
+def test_main_reports_an_unexpected_error_in_one_line_and_exits_1(
+    managed_traceback_state: None,
+    capsys: pytest.CaptureFixture[str],
+    strip_ansi: Callable[[str], str],
+    crashing_services: Callable[[], AppServices],
+) -> None:
+    """Without --traceback the generic handler prints the error, not a traceback."""
+    exit_code = cli_mod.main(["config"], services_factory=crashing_services)
+
+    plain_err = strip_ansi(capsys.readouterr().err)
+    assert exit_code == 1
+    assert "I should fail" in plain_err
+    assert "Traceback (most recent call last)" not in plain_err
 
 
 @pytest.mark.os_agnostic
@@ -209,57 +215,10 @@ def test_restore_traceback_false_keeps_flags_enabled(
     """restore_traceback=False leaves traceback flags enabled after command."""
     cli_mod.apply_traceback_preferences(False)
 
-    cli_mod.main(["--traceback", "hello"], restore_traceback=False, services_factory=build_production)
+    cli_mod.main(["--traceback", "info"], restore_traceback=False, services_factory=build_production)
 
     assert lib_cli_exit_tools.config.traceback is True
     assert lib_cli_exit_tools.config.traceback_force_color is True
-
-
-@pytest.mark.os_agnostic
-def test_when_logdemo_is_invoked_it_completes_successfully(
-    cli_runner: CliRunner,
-    production_factory: Callable[[], Any],
-) -> None:
-    """Verify logdemo command runs and exits with code 0."""
-    result: Result = cli_runner.invoke(cli_mod.cli, ["logdemo"], obj=production_factory)
-
-    assert result.exit_code == 0
-    assert "Log demo completed" in result.output
-
-
-@pytest.mark.os_agnostic
-@pytest.mark.parametrize("theme", [theme.value for theme in ConsoleTheme])
-def test_logdemo_accepts_every_theme_lib_log_rich_ships(
-    cli_runner: CliRunner, production_factory: Callable[[], Any], theme: str
-) -> None:
-    result: Result = cli_runner.invoke(cli_mod.cli, ["logdemo", "--theme", theme], obj=production_factory)
-
-    assert result.exit_code == 0, result.output
-    assert f"Log demo completed (theme: {theme})" in result.output
-
-
-@pytest.mark.os_agnostic
-def test_an_unknown_logdemo_theme_is_a_usage_error_on_every_os(capsys: pytest.CaptureFixture[str]) -> None:
-    """Exit 2 from click, not the catch-all's OS errno (22 on POSIX, 87 on Windows) for the library's ValueError."""
-    exit_code = cli_mod.main(["logdemo", "--theme", "nope"], services_factory=build_production)
-
-    assert exit_code == 2
-    assert "Invalid value for '--theme'" in capsys.readouterr().err
-
-
-@pytest.mark.os_agnostic
-def test_a_log_variable_lib_log_rich_refuses_ends_logdemo_with_exit_78_on_every_os(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Exit 78 and lib_log_rich's own line, as ``config`` refuses it, not the catch-all's OS errno."""
-    monkeypatch.setenv("LOG_CONSOLE_LEVEL", "bogus")
-
-    exit_code = cli_mod.main(["logdemo"], services_factory=build_production)
-
-    err = capsys.readouterr().err
-    assert exit_code == 78, err
-    assert "Error: lib_log_rich: Invalid runtime settings: LOG_CONSOLE_LEVEL: Unknown log level: 'bogus'" in err
-    assert "Traceback" not in err
 
 
 @pytest.mark.os_agnostic

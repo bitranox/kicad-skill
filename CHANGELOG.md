@@ -6,6 +6,17 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Removed
+
+- The template's email subsystem: the `send-email` and `send-notification` commands, the `[email]`
+  configuration (`config.d/50-mail.toml`), the email ports and adapters, and the `btx_lib_mail`
+  dependency, with the exit codes 69 and 77 that only email used.
+- The template's demo commands `hello`, `fail` and `logdemo`, and the greeting behaviour.
+
+### Changed
+
+- Runtime dependency floors raised: `lib_layered_config` >=8.1.0 -> >=9.0.3, `pydantic` >=2.14.3 -> >=2.14.4.
+
 ## [2.4.5] - 2026-11-18
 
 ### Added
