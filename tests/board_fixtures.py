@@ -1,0 +1,155 @@
+"""Boards for the kicad-cli tests: a small board built from stock footprints, and copies of a real one.
+
+The small board is written as text from KiCad's stock footprint library (no pcbnew): parts at
+chosen positions, any number of copper layers, an outline. The real board is the two-layer THT
+board of board-project, a sibling checkout; tests copy it into ``tmp_path`` and never write
+into the original. ``KICAD_SKILL_REAL_THT_BOARD`` names another folder holding that board.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+from kicad_fixtures import HAVE_KICAD_CLI
+
+from kicad_skill.domain.sexpr import Symbol, dumps, head, loads
+from kicad_skill.footprint import default_footprint_dirs
+
+STOCK_DIRS = default_footprint_dirs()
+AXIAL = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
+_SIBLING_PWM = Path(__file__).resolve().parents[2] / "board-project" / "attiny" / "tht"
+PWM_THT = Path(os.environ.get("KICAD_SKILL_REAL_THT_BOARD") or _SIBLING_PWM)
+PWM_STEM = "pwm_attiny_tht"
+
+
+def _stock_file(fp_id: str) -> Path | None:
+    lib, name = fp_id.split(":", 1)
+    found = [d / f"{lib}.pretty" / f"{name}.kicad_mod" for d in STOCK_DIRS]
+    return next((p for p in found if p.is_file()), None)
+
+
+HAVE_STOCK_AXIAL = _stock_file(AXIAL) is not None
+HAVE_PWM = (PWM_THT / f"{PWM_STEM}.kicad_pcb").is_file() and (PWM_THT / f"{PWM_STEM}.net").is_file()
+
+needs_cli_and_footprints = [
+    pytest.mark.kicad,
+    pytest.mark.skipif(
+        not (HAVE_KICAD_CLI and HAVE_STOCK_AXIAL), reason="kicad-cli or the stock footprint libraries missing"
+    ),
+]
+needs_pwm_board = [
+    pytest.mark.kicad,
+    pytest.mark.skipif(
+        not (HAVE_KICAD_CLI and HAVE_PWM),
+        reason=f"kicad-cli or the board-project THT board missing (looked in {PWM_THT}; set KICAD_SKILL_REAL_THT_BOARD)",
+    ),
+]
+
+
+@dataclass(frozen=True)
+class Placed:
+    """A stock footprint to put on the small board: reference, position in mm, footprint id."""
+
+    ref: str
+    x: float
+    y: float
+    fp_id: str = AXIAL
+
+
+def footprint_uuid(ref: str) -> str:
+    """The UUID the small board gives the footprint ``ref``, so tests can name it."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"kicad_skill-test/{ref}"))
+
+
+def _footprint(part: Placed) -> list[Any]:
+    stock = _stock_file(part.fp_id)
+    assert stock is not None, f"stock footprint {part.fp_id} not installed"
+    tree = cast("list[Any]", loads(stock.read_text(encoding="utf-8")))
+    body = [c for c in tree[2:] if head(c) not in ("version", "generator", "generator_version")]
+    for child in body:
+        if head(child) == "property" and child[1] == "Reference":
+            child[2] = part.ref
+    layer, rest = body[0], body[1:]
+    placed = [[Symbol("uuid"), footprint_uuid(part.ref)], [Symbol("at"), part.x, part.y]]
+    return [Symbol("footprint"), part.fp_id, layer, *placed, *rest]
+
+
+def _layers(inner: int) -> list[Any]:
+    copper = [[0, "F.Cu", Symbol("signal")]]
+    copper += [[4 + 2 * i, f"In{i + 1}.Cu", Symbol("signal")] for i in range(inner)]
+    copper.append([2, "B.Cu", Symbol("signal")])
+    user = [
+        (1, "F.Mask"),
+        (3, "B.Mask"),
+        (13, "F.Paste"),
+        (15, "B.Paste"),
+        (5, "F.SilkS"),
+        (7, "B.SilkS"),
+        (25, "Edge.Cuts"),
+        (31, "F.CrtYd"),
+        (29, "B.CrtYd"),
+        (35, "F.Fab"),
+        (33, "B.Fab"),
+    ]
+    return [Symbol("layers"), *copper, *[[number, name, Symbol("user")] for number, name in user]]
+
+
+def board_text(parts: list[Placed], *, inner_layers: int = 0) -> str:
+    """A ``.kicad_pcb`` holding ``parts`` inside a 60 x 50 mm outline, with ``inner_layers`` inner copper layers."""
+    outline = [
+        Symbol("gr_rect"),
+        [Symbol("start"), 0, 0],
+        [Symbol("end"), 60, 50],
+        [Symbol("stroke"), [Symbol("width"), 0.05], [Symbol("type"), Symbol("default")]],
+        [Symbol("fill"), Symbol("no")],
+        [Symbol("layer"), "Edge.Cuts"],
+        [Symbol("uuid"), str(uuid.uuid5(uuid.NAMESPACE_URL, "kicad_skill-test/outline"))],
+    ]
+    board = [
+        Symbol("kicad_pcb"),
+        [Symbol("version"), 20260206],
+        [Symbol("generator"), "kicad_skill_tests"],
+        [Symbol("generator_version"), "10.0"],
+        [Symbol("general"), [Symbol("thickness"), 1.6]],
+        [Symbol("paper"), "A4"],
+        _layers(inner_layers),
+        [Symbol("setup")],
+        [Symbol("net"), 0, ""],
+        *[_footprint(part) for part in parts],
+        outline,
+    ]
+    return dumps(board) + "\n"
+
+
+def write_board(path: Path, parts: list[Placed], *, inner_layers: int = 0) -> Path:
+    """Write :func:`board_text` to ``path`` and return it."""
+    path.write_text(board_text(parts, inner_layers=inner_layers), encoding="utf-8")
+    return path
+
+
+def move_pin(netlist_text: str, ref: str, pin: str) -> str:
+    """The netlist text with pin ``pin`` of ``ref`` renamed to ``999``, so its net loses that pin.
+
+    KiCad writes a node over one line or several, so the match allows any whitespace between its parts.
+    """
+    pattern = rf'(\(node\s*\(ref "{re.escape(ref)}"\)\s*\(pin )"{re.escape(pin)}"\)'
+    moved, count = re.subn(pattern, r'\1"999")', netlist_text)
+    assert count == 1, f"node {ref}.{pin} found {count} times"
+    return moved
+
+
+def copy_pwm_board(dest: Path) -> Path:
+    """Copy the pwm THT board, its schematics, project, rules and netlist into ``dest``; returns the board."""
+    dest.mkdir(parents=True, exist_ok=True)
+    patterns = ("*.kicad_pcb", "*.kicad_sch", "*.kicad_pro", "*.kicad_dru", "*.net", "fp-lib-table")
+    for pattern in patterns:
+        for source in PWM_THT.glob(pattern):
+            shutil.copy2(source, dest / source.name)
+    return dest / f"{PWM_STEM}.kicad_pcb"

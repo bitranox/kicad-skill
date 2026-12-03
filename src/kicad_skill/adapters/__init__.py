@@ -8,6 +8,7 @@ Contents:
     * :mod:`.logging` - Logging setup with lib_log_rich
     * :mod:`.cli` - Click CLI framework integration
     * :mod:`.kicad_files` - KiCad files: symbol libraries, netlists, sheets, footprints
+    * :mod:`.kicad_cli` - kicad-cli: ERC and DRC
 """
 
 from __future__ import annotations

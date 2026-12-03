@@ -28,6 +28,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - A `kicad` pytest marker for tests that need KiCad itself (kicad-cli, the installed
   libraries, a Python importing pcbnew); they skip, naming what is missing, without it.
 - `THIRD_PARTY_NOTICES.md`, shipped in the sdist and the wheel.
+- `kicad_skill.check`: KiCad's own checks through kicad-cli. `erc` and `drc` return typed reports
+  (`ErcReport` per sheet; `DrcReport` with rule violations, unconnected items and schematic
+  parity) with counts per severity, violations found by KiCad's untranslated type keys and items
+  by UUID, so a KiCad running in any language gives the same result. `DrcReport.parity` says
+  whether the board was compared with its schematic at all: kicad-cli reports an empty parity
+  list, and exits 0, when there is no schematic. `netlist_equivalence` checks that a schematic
+  joins exactly the pins of a netlist, net names ignored (`connectivity_diff`, `pin_groups`).
+- `KICAD_CLI` names the kicad-cli to run instead of the one on `PATH`; every kicad-cli call goes
+  through one runner with a timeout.
 - `default_footprint_dirs` beside `default_symbol_dirs`: both read KiCad's `KICAD10_*_DIR` (and
   KiCad 9 and unversioned) variables first, then the platform's KiCad 10 install, on Windows the
   per-user install under `%LOCALAPPDATA%` before the machine-wide one.
