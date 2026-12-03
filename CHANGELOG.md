@@ -6,6 +6,29 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `kicad_skill.schematic`: draw a KiCad schematic sheet from code. Parts, values and footprints
+  come from the board netlist (`read_netlist`), symbols and pins from the installed KiCad symbol
+  libraries (`SymbolLibrary`, `default_symbol_dirs`); `Sheet` places units, runs wires, labels,
+  power symbols, frames and notes, positions the drawing on the page, and `Sheet.write` refuses
+  to write a sheet whose connections disagree with the netlist (`SheetError` lists every
+  problem). An unchanged `.kicad_sch` is left untouched.
+- `kicad_skill.footprint`: derive footprints from KiCad's stock library. `Footprint` reads a
+  `.kicad_mod`, renames it, picks, replaces and adds pads, swaps outlines and merges a second
+  footprint; its text is reproducible (UUIDs derived from the name and item position).
+  `heatsink_pad` turns a screw hole into a plated heatsink pad with a grid of thermal vias.
+  `write_footprint` and `write_fp_lib_table` leave an unchanged file untouched.
+- `kicad_skill.domain.sexpr`: one KiCad s-expression tokenizer following KiCad's lexer rules
+  (C escapes in quoted tokens, `#` comments only at line start, atoms ending only at
+  whitespace, NUL or a parenthesis) with two views: `parse` for analysis (brace escapes such as
+  `{slash}` decoded, the written form kept, problems such as a truncated file or lists nested
+  deeper than 200 levels reported rather than raised) and `loads` for editing (`Symbol`, numbers,
+  quoted strings as written). `dumps` writes tab-indented, as KiCad 10 does.
+- A `kicad` pytest marker for tests that need KiCad itself (kicad-cli, the installed
+  libraries, a Python importing pcbnew); they skip, naming what is missing, without it.
+- `THIRD_PARTY_NOTICES.md`, shipped in the sdist and the wheel.
+
 ### Removed
 
 - The template's email subsystem: the `send-email` and `send-notification` commands, the `[email]`

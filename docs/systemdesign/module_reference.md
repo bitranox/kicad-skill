@@ -12,6 +12,9 @@ moves or removes a module, a CLI option or a public name.
 ### Domain Layer
 - `src/kicad_skill/domain/enums.py`  -  Type-safe enums (OutputFormat, DeployTarget)
 - `src/kicad_skill/domain/errors.py`  -  Domain exceptions (ConfigurationError)
+- `src/kicad_skill/domain/sexpr.py`  -  The one KiCad s-expression tokenizer: `parse` (analysis view, brace escapes decoded, problems reported), `loads` (editing view: `Symbol`, numbers, quoted text as written), `dumps` (tab-indented writer)
+- `src/kicad_skill/domain/schematic/`  -  Schematic sheets drawn by code, without file access: `geometry.py` (grid, symbol transforms), `netlist.py` (parse a `.net`), `symbols.py` (library symbols from a `SymbolSource`), `connectivity.py` (what the wires connect, checked against the netlist), `sheet.py` (place, wire, render `.kicad_sch` text)
+- `src/kicad_skill/domain/footprint/`  -  Footprints derived in code, without file access: `footprint.py` (a `.kicad_mod` as an editable tree, reproducible text), `heatsink.py` (screw hole to plated heatsink pad with thermal vias), `library.py` (`fp-lib-table` text)
 
 ### Application Layer
 - `src/kicad_skill/application/ports.py`  -  Callable Protocol definitions for adapter functions
@@ -35,6 +38,8 @@ moves or removes a module, a CLI option or a public name.
   - `commands/info.py`  -  info command
   - `commands/config.py`  -  config, config-deploy, config-generate-examples commands
 
+- `src/kicad_skill/adapters/kicad_files/`  -  KiCad files on disk: `text_files.py` (write only when the text changes), `symbol_dirs.py` (KiCad's symbol library directories, `SymbolLibrary` reading them), `schematic_files.py` (`read_netlist`, `Sheet.write`), `footprint_files.py` (`Footprint.load`, `write_footprint`, `write_fp_lib_table`)
+
 ### Adapters Layer (In-Memory / Testing)
 - `src/kicad_skill/adapters/memory/__init__.py`  -  Public facade + Protocol conformance assertions
 - `src/kicad_skill/adapters/memory/config.py`  -  In-memory config adapters
@@ -48,6 +53,8 @@ moves or removes a module, a CLI option or a public name.
 - `src/kicad_skill/__main__.py`  -  Thin shim for `python -m`
 - `src/kicad_skill/__init__.py`  -  Public API exports
 - `src/kicad_skill/__init__conf__.py`  -  Package metadata constants
+- `src/kicad_skill/schematic.py`  -  Public schematic API (`Sheet`, `read_netlist`, `SymbolLibrary`, ...), the domain with file access wired in
+- `src/kicad_skill/footprint.py`  -  Public footprint API (`Footprint`, `heatsink_pad`, `write_footprint`, ...), the domain with file access wired in
 
 ### Configuration Defaults
 - `src/kicad_skill/adapters/config/defaultconfig.toml`  -  Base defaults
@@ -58,6 +65,7 @@ moves or removes a module, a CLI option or a public name.
 - `conftest.py` (repository root)  -  The two configuration-layer redirects; at the root so they also reach the doctests `--doctest-modules` collects from `src/`
 - `tests/conftest.py`  -  Shared fixtures (see Test Fixtures below)
 - `tests/layer_roots.py`  -  The environment variables that place each configuration layer, shared by both conftests and the subprocess tests
+- `tests/kicad_fixtures.py`  -  What the schematic and footprint tests share: KiCad's presence (the `kicad` marker and its skip reasons), a netlist builder, a small footprint, the kicad-cli runner
 - `tests/test_cache_effectiveness.py`  -  Configuration loading returns consistent (cached) results
 - `tests/test_cli_config.py`  -  `config`, `config-deploy`, `config-generate-examples` commands
 - `tests/test_cli_config_errors.py`  -  A configuration that cannot be loaded: who reports it, and who still runs
@@ -91,15 +99,17 @@ moves or removes a module, a CLI option or a public name.
 
 ### Layer Assignments
 
-| Directory/Module       | Layer       | Responsibility                                |
-|------------------------|-------------|-----------------------------------------------|
-| `domain/`              | Domain      | Pure logic  -  no I/O, logging, or frameworks |
-| `application/ports.py` | Application | Protocol definitions for adapters             |
-| `adapters/config/`     | Adapters    | Configuration loading, deployment, display    |
-| `adapters/logging/`    | Adapters    | lib_log_rich initialization                   |
-| `adapters/cli/`        | Adapters    | Click CLI framework integration               |
-| `adapters/memory/`     | Adapters    | In-memory implementations for testing         |
-| `composition/`         | Composition | Wires adapters to ports                       |
+| Directory/Module               | Layer       | Responsibility                                        |
+|--------------------------------|-------------|-------------------------------------------------------|
+| `domain/`                      | Domain      | Pure logic  -  no I/O, logging, or frameworks         |
+| `schematic.py`, `footprint.py` | Public API  | Re-export the domain with the file adapters wired in  |
+| `application/ports.py`         | Application | Protocol definitions for adapters                     |
+| `adapters/config/`             | Adapters    | Configuration loading, deployment, display            |
+| `adapters/logging/`            | Adapters    | lib_log_rich initialization                           |
+| `adapters/cli/`                | Adapters    | Click CLI framework integration                       |
+| `adapters/memory/`             | Adapters    | In-memory implementations for testing                 |
+| `adapters/kicad_files/`        | Adapters    | KiCad libraries, netlists, sheets, footprints on disk |
+| `composition/`                 | Composition | Wires adapters to ports                               |
 
 ### Import Enforcement
 
@@ -115,18 +125,18 @@ Run `lint-imports` to verify compliance.
 
 POSIX-conventional exit codes defined in `adapters/cli/exit_codes.py`:
 
-| Code | Name                 | Usage                                                                                                                  |
-|------|----------------------|------------------------------------------------------------------------------------------------------------------------|
-| 0    | `SUCCESS`            | Command completed successfully                                                                                         |
-| 1    | `GENERAL_ERROR`      | Unhandled exception, general failure                                                                                   |
-| 2    | `FILE_NOT_FOUND`     | File not found; also click's usage error (bad option value, malformed `--set`, invalid `--profile` name) |
-| 13   | `PERMISSION_DENIED`  | Cannot write to target directory                                                                                       |
-| 22   | `INVALID_ARGUMENT`   | Invalid CLI argument or section not found                                                                              |
-| 78   | `CONFIG_ERROR`       | Configuration missing, not loadable or invalid                                                                         |
-| 110  | `TIMEOUT`            | Operation timed out                                                                                                    |
-| 130  | `SIGNAL_INT`         | Interrupted (SIGINT/Ctrl+C)                                                                                            |
-| 141  | `BROKEN_PIPE`        | Output pipe closed                                                                                                     |
-| 143  | `SIGNAL_TERM`        | Terminated (SIGTERM)                                                                                                   |
+| Code | Name                | Usage                                                                                                    |
+|------|---------------------|----------------------------------------------------------------------------------------------------------|
+| 0    | `SUCCESS`           | Command completed successfully                                                                           |
+| 1    | `GENERAL_ERROR`     | Unhandled exception, general failure                                                                     |
+| 2    | `FILE_NOT_FOUND`    | File not found; also click's usage error (bad option value, malformed `--set`, invalid `--profile` name) |
+| 13   | `PERMISSION_DENIED` | Cannot write to target directory                                                                         |
+| 22   | `INVALID_ARGUMENT`  | Invalid CLI argument or section not found                                                                |
+| 78   | `CONFIG_ERROR`      | Configuration missing, not loadable or invalid                                                           |
+| 110  | `TIMEOUT`           | Operation timed out                                                                                      |
+| 130  | `SIGNAL_INT`        | Interrupted (SIGINT/Ctrl+C)                                                                              |
+| 141  | `BROKEN_PIPE`       | Output pipe closed                                                                                       |
+| 143  | `SIGNAL_TERM`       | Terminated (SIGTERM)                                                                                     |
 
 ---
 
