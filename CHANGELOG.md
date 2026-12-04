@@ -18,13 +18,20 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   Without `around` such a pin is still refused.
 - lint rule `decoupling-order` (warning): a capacitor drawn nearer the supply pin or power output
   it serves than a smaller capacitor serving the same pin.
+- `Layout.power_pin(..., level=y)` and `Layout.chain(..., ground_level=y)` set the height of the
+  power symbol or the ground bus, so the symbols of neighbouring groups can stand level. A height
+  nearer the part than its own stub or bus would end is refused with `ValueError`.
 
 ### Changed
 
 - Skill text (schematic readability): a clamp pair stands 2.54 mm apart across its line; parts that
   belong to an MCU pin on the same sheet are wired to it rather than joined by labels; new
-  alignment rules 29-31 (ground and supply symbols of neighbouring groups at one height, signal
-  labels and input pin ends in one column per side, stacked groups sharing columns).
+  alignment rules 29-33 (ground and supply symbols of neighbouring groups at one height, signal
+  labels and input pin ends in one column per side, stacked groups and alternative inputs sharing
+  columns, wires into one part from above and below in one column, even spacing), each applied
+  only where it adds no crossing.
+- `Layout.chain` hangs the ground symbol straight under the ground bus's last column instead of
+  on a stub one gap past it.
 - `Layout.chain` draws the single capacitors hung after a part smallest nearest that part when its
   pin on the net is a power pin (a regulator's OUT), else nearest the next part when its pin is (a
   regulator's IN). Other columns keep their places; `hang(..., keep_order=True)` keeps the order

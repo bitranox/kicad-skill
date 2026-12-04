@@ -141,6 +141,37 @@ def test_columns_hang_on_their_net_left_to_right_and_the_ground_bus_runs_below_e
     assert line.ground.y > lowest
 
 
+def test_the_ground_symbol_sits_under_the_last_column_not_beside_it(library: SymbolLibrary) -> None:
+    sheet, _, line = _power(library)
+    assert line.ground is not None
+    ground_pins = [
+        p for ref, part in line.parts.items() for n, p in part.pins.items() if "GND" in _names(sheet, f"{ref}.{n}")
+    ]
+    assert ground_pins
+    # the bus ends at the rightmost column dropping to it, and the GND symbol hangs there
+    assert line.ground.x1 == max(p[0] for p in ground_pins)
+    symbols = [p.at for p in sheet.geometry().powers if p.name == "GND" and not p.flag]
+    assert (line.ground.x1, line.ground.y) in symbols
+
+
+def test_chain_ground_level_lowers_the_ground_bus(library: SymbolLibrary) -> None:
+    _, _, line = _power(library)
+    assert line.ground is not None
+    lower = line.ground.y + 7.62
+    sheet = Sheet(power_block(), library)
+    moved = Layout(sheet).chain(POWER_ITEMS, start=(0.0, 0.0), ground_level=lower)
+    assert moved.ground is not None
+    assert moved.ground.y == lower
+    assert sheet.problems() == []
+
+
+def test_chain_refuses_a_ground_level_above_the_lowest_part(library: SymbolLibrary) -> None:
+    _, _, line = _power(library)
+    assert line.ground is not None
+    with pytest.raises(ValueError, match=r"GND bus at y 0 would sit above .* \(lowest it can go: "):
+        Layout(Sheet(power_block(), library)).chain(POWER_ITEMS, start=(0.0, 0.0), ground_level=0.0)
+
+
 def test_power_symbols_sit_on_their_rails_and_ground(library: SymbolLibrary) -> None:
     sheet, _, _ = _power(library)
     names = {pin: _names(sheet, pin) for pin in ("C3.1", "C1.2", "C1.1")}
@@ -358,6 +389,31 @@ def test_power_pin_on_a_side_pin_steps_out_before_turning_to_its_symbol(library:
     assert symbol[1] > pin[1]  # the ground symbol hangs below
     assert symbol[0] != pin[0]  # on a stub that left the pin's tip first, clear of the pins above and below
     assert not [p for p in sheet.problems() if "joins" in p]
+
+
+def test_power_pin_level_sets_the_height_of_the_ground_symbol(library: SymbolLibrary) -> None:
+    # Ground symbols of neighbouring groups stand at one height: the pin's stub runs on down to it.
+    sheet, layout, u3 = _spare_gate(library)
+    gnd = u3["5"]
+    end = layout.power_pin("U3", "4", around="right", level=gnd[1] - 7.62)
+    assert end[1] == gnd[1] - 7.62
+    netlist = make_netlist({"U3": ("74xx:74LS125", "74HCT125")}, {"GND": {("U3", "5")}})
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    u3 = layout.part("U3", (0.0, 0.0), unit=2)
+    end = layout.power_pin("U3", "5", level=u3["5"][1] + 12.7)
+    assert end[1] == u3["5"][1] + 12.7  # the input pin steps out left first, then runs down to the level
+    assert [p.at for p in sheet.geometry().powers] == [end]
+    assert sheet.problems() == []
+
+
+def test_power_pin_refuses_a_level_nearer_the_pin_than_its_stub(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"U3": ("74xx:74LS125", "74HCT125")}, {"GND": {("U3", "5")}})
+    layout = Layout(Sheet(netlist, library))
+    u3 = layout.part("U3", (0.0, 0.0), unit=2)
+    refusal = r"U3 pin 5: GND symbol at y 0 would sit nearer the pin than the stub's end at 2\.54"
+    with pytest.raises(ValueError, match=refusal):
+        layout.power_pin("U3", "5", level=u3["5"][1])
 
 
 def test_power_pin_refuses_a_supply_pin_facing_down_instead_of_wiring_back_through_the_body(

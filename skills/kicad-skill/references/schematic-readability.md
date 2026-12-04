@@ -209,20 +209,21 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
 
 ### Alignment
 
-These three make a block read as a grid. Each holds where it adds no crossing; the helpers do not apply them, and
-`lint()` does not report them.
+These make a block read as a grid. Each holds only where it adds no crossing: an alignment that needs a crossing
+is skipped, not forced. The helpers do not apply them, and `lint()` does not report them.
 
 29. Ground and supply symbols of neighbouring groups stand at one height. Where a part's ground pin ends higher than
     the ground symbol of the group beside it, run its wire down to that height and put the symbol there; the same for
     supplies upward. Within one group, give the parts that end at different heights one level the same way (a shunt
     regulator's anode level with the capacitor next to it: place it with `ByPin(anode, (x, capacitor_bottom))`).
-    **drawer**.
+    Take the height from the group that hangs lowest; one that would cross a wire or land on a part to reach it
+    stays where it is. **Layout** `power_pin(ref, pin, level=y)` and `chain(..., ground_level=y)` put the symbol
+    or the ground bus at that height, and refuse one nearer the part than its own stub would end (`ValueError`);
+    **drawer** for choosing the height.
 
     ```python
-    gnd = j2["3"]  # the connector's return, above the divider's ground bus
-    drop = (gnd[0] + 4 * GRID, divider.ground.y)  # divider: the Line that chain() returned
-    layout.wire(gnd, (drop[0], gnd[1]), drop)
-    sheet.power("GNDA", drop)
+    divider = layout.chain(["R2", hang("R3")], start=start, ground="GNDA")
+    layout.power_pin("J2", "3", level=divider.ground.y)  # the connector's return, level with R3's symbol
     ```
 30. Where signals enter and leave, they line up. The hierarchical labels leaving one side of a block end in one
     column: end the shorter lines where the longest one ends (`layout.rail(net, start, (right, y))`, then
@@ -231,7 +232,17 @@ These three make a block read as a grid. Each holds where it adds no crossing; t
     `layout.part(ref, ByPin(pin, (x, y)))`). **drawer**.
 31. Groups stacked in one block share columns: a part of the lower group stands under the part of the upper group
     with the same role, a resistor under a resistor, a capacitor under a capacitor, an IC under the series part
-    before it. Give both groups the same x for each column instead of spacing each group on its own. **drawer**.
+    before it. Give both groups the same x for each column instead of spacing each group on its own. Parts that are
+    alternatives for one input (an on-board trimmer and the terminal for a panel pot, where one of them is fitted)
+    stand in one column, one above the other, with their supply symbols in one column and their ground symbols in
+    one column: route the pins of the one whose pins point elsewhere out to that column. **drawer**.
+32. Two wires that enter one part from above and from below (a line coming down to a jumper's top pin and another
+    coming up to its bottom pin) run in one column. The wire to the middle pin between them stays clear, since the
+    two stop at their own pins. **drawer**.
+33. Spacing is even. Where the sheet has room, the columns of a group stand at one pitch, the groups of a block are
+    the same distance apart, and the rows of stacked groups too, in both directions; a cramped corner beside an
+    empty half of the frame reads as an afterthought. Spread the parts over the room the frame has instead of
+    packing them at the left and top. **drawer**.
 
 ## Drawing a design from code
 
@@ -314,14 +325,14 @@ The `Layout` helpers (`help(Layout)` has every argument):
 
 | Helper | Draws |
 |---|---|
-| `chain(items, start=, ground="GND", flags=False)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus; `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`, and `flags`: the points where a flag went) |
+| `chain(items, start=, ground="GND", flags=False, ground_level=None)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus, whose ground symbol hangs under its last column (`ground_level=y` puts the bus at that height, rule 29); `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`, and `flags`: the points where a flag went) |
 | `rail(net, start, end)`, `shunt(refs, x=, top=, bottom=)` | a horizontal wire ending in its power symbol or a label; upright parts between two such `Rail`s |
 | `decouple(ref, pin, caps, side="right")` | capacitors beside a supply pin toward `side`, each wired to the pin, smallest capacitance nearest, each to its own ground symbol |
 | `pull(ref, at)` | a resistor from the line at `at` up to its supply, or down to its ground |
 | `part(ref, at, facing={pin: side}, unit=1)`, `pins(ref, side)` | an anchor part (or one unit of it) turned so the named pins face the named sides (without `facing` it keeps its library orientation), its symbol origin at `at`, or with `at=ByPin(pin, point)` that pin's end at `point` (`ByPin("K", (50.8, 30.48))`: a TL431's cathode on a line; `pin` a number or a unique pin name as a string, `KeyError` otherwise; `ByPin` from `kicad_skill.schematic`); the pin numbers facing a side |
 | `wire(*points)` | a wire through the points, counted in the room `frame()` encloses: draw hand-made branches and bends with it, not with `sheet.wire` |
 | `edge_label(net, at, side=None, hierarchical=True, shape=None)` | a stub from a pin or wire end (`side=None`: the way that pin faces), ending in a hierarchical label (`shape=None`: from the pin's electrical type, `passive` for a point that is no pin) or a local one; the label reads level |
-| `power_pin(ref, pin, around=None)`, `frame(title)` | a pin to its net's power symbol on a stub, returning where the symbol sits, first one step outward from a pin facing left or right (`ValueError` when the net has none, or when the pin faces away from its symbol, a supply pin facing down or a ground pin facing up: turn the part with `part(..., facing=)`, or pass `around="left"` or `"right"` to run the wire out past the part's body, pins and text on that side to a symbol the right way up there, for a gate whose input and output must stay left and right); a dashed frame around everything the layout drew |
+| `power_pin(ref, pin, around=None, level=None)`, `frame(title)` | a pin to its net's power symbol on a stub, returning where the symbol sits, first one step outward from a pin facing left or right (`ValueError` when the net has none, or when the pin faces away from its symbol, a supply pin facing down or a ground pin facing up: turn the part with `part(..., facing=)`, or pass `around="left"` or `"right"` to run the wire out past the part's body, pins and text on that side to a symbol the right way up there, for a gate whose input and output must stay left and right); `level=y` puts the symbol at that height (rule 29); a dashed frame around everything the layout drew |
 
 The netlist decides which pin of a part faces where, so polarity follows the board: a diode's cathode and an
 electrolytic's + face the net the netlist puts them on. A pin faces the way its line points, from the body to its tip,

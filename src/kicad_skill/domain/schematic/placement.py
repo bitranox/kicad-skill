@@ -290,11 +290,23 @@ class Layout:
             self.sheet.label(net, at, rotation=rotation)
         self._claim(f"label {net}", [_label_box(at, side, len(net) * CHAR_WIDTH + extra)])
 
-    def _power_end(self, net: str, at: Point, side: Facing) -> Point:
-        """A stub from ``at`` to ``net``'s power symbol (supplies up, grounds down) or to a label toward ``side``."""
+    def _power_end(self, net: str, at: Point, side: Facing, *, level: tuple[str, float | None] = ("", None)) -> Point:
+        """A stub from ``at`` to ``net``'s power symbol (supplies up, grounds down) or to a label toward ``side``.
+
+        ``level`` names the pin and the symbol's y, when the stub is to run on to a set height.
+        """
         if self.power_symbol(net) is not None:
             side = "down" if self._hangs_down(net) else "up"
         end = _step(at, side, self.gap)
+        who, y = level
+        if y is not None:
+            _require_grid((end[0], y))
+            if (y < end[1]) if side == "down" else (y > end[1]):
+                raise ValueError(
+                    f"{who}: {net} symbol at y {number(y)} would sit nearer the pin than "
+                    f"the stub's end at {number(end[1])}"
+                )
+            end = (end[0], y)
         self._wire(at, end)
         self._tag(net, end, side)
         return end
@@ -451,7 +463,9 @@ class Layout:
                     return ref, n, spot.facings[n]
         return None
 
-    def power_pin(self, ref: str, pin: str, *, around: Literal["left", "right"] | None = None) -> Point:
+    def power_pin(
+        self, ref: str, pin: str, *, around: Literal["left", "right"] | None = None, level: float | None = None
+    ) -> Point:
         """Pin ``pin`` of ``ref`` to its net's power symbol on a stub: a ground symbol below, a supply above.
 
         From a pin facing left or right the stub first runs one ``gap`` outward, clear of the part's
@@ -459,6 +473,9 @@ class Layout:
         tied low on top of the gate, a spare gate's enable tied high below it) is refused unless
         ``around`` names a side: the wire then leaves the pin one ``gap``, runs past the part's
         body and pins on that side, and the symbol stands there the right way up.
+
+        ``level`` sets the symbol's y, so it stands level with the symbols of a group beside it:
+        the stub runs on to that height. ``None`` keeps it one ``gap`` from where the stub turns.
 
         ``ref`` must have been placed with :meth:`part`.
 
@@ -469,7 +486,7 @@ class Layout:
             KeyError: ``ref`` holds no placed unit with ``pin``.
             ValueError: the pin's net has no symbol in the ``power`` library, or the pin faces away
                 from its symbol and ``around`` is not given: the stub would run back over the
-                pin into the part.
+                pin into the part; or ``level`` is off the grid or nearer the pin than the stub's end.
             OverlapError: the symbol would cover something placed earlier.
         """
         spot, number_ = self._spot(ref, pin)
@@ -486,18 +503,18 @@ class Layout:
                 )
             # past the part's text too: a field at the corner the wire turns around would sit on it
             room = spot.room
-            level = -snap_up(-(room.y0 - self.gap)) if facing == "up" else snap_up(room.y1 + self.gap)
+            bend = -snap_up(-(room.y0 - self.gap)) if facing == "up" else snap_up(room.y1 + self.gap)
             side = snap_up(room.x1 + self.gap) if around == "right" else -snap_up(-(room.x0 - self.gap))
-            out = (at[0], level)
+            out = (at[0], bend)
             self._wire(at, out, (side, out[1]))
-            return self._power_end(net, (side, out[1]), around)
+            return self._power_end(net, (side, out[1]), around, level=(f"{ref} pin {pin}", level))
         if facing in ("left", "right"):
             # straight up or down from the tip would run along the part's other pin tips (a
             # connector's neighbours) and could land on one; step out first, as decouple does
             out = _step(at, facing, self.gap)
             self._wire(at, out)
             at = out
-        return self._power_end(net, at, facing)
+        return self._power_end(net, at, facing, level=(f"{ref} pin {pin}", level))
 
     # ---- rails and shunts --------------------------------------------------------------------
 
@@ -591,7 +608,15 @@ class Layout:
 
     # ---- chains ------------------------------------------------------------------------------
 
-    def chain(self, items: Sequence[str | Hang], *, start: Point, ground: str = "GND", flags: bool = False) -> Line:
+    def chain(
+        self,
+        items: Sequence[str | Hang],
+        *,
+        start: Point,
+        ground: str = "GND",
+        flags: bool = False,
+        ground_level: float | None = None,
+    ) -> Line:
         """Series parts left to right on one line, with columns hanging from it down to a ground bus.
 
         Each part is turned so its pin on the incoming net faces left and its pin on the
@@ -599,8 +624,8 @@ class Layout:
         below the whole block. After a part, a :func:`hang` group puts upright columns on the
         net leaving it, left to right. A net of the line that the ``power`` library has a symbol
         for gets that symbol on a stub just after the part that drives it; any other net with
-        pins outside this chain gets a label on the line there. The ground bus ends in the
-        ground symbol on its right. Every distance follows from the parts' sizes and ``gap``.
+        pins outside this chain gets a label on the line there. The ground symbol hangs under the
+        bus's last column. Every distance follows from the parts' sizes and ``gap``.
 
         Args:
             items: references of the series parts, each optionally followed by a ``hang(...)``.
@@ -613,6 +638,8 @@ class Layout:
                 on the ground bus at its left end pointing down. Use it on the one sheet where such
                 a net enters the design (through a connector); a net driven on another sheet needs
                 no flag here.
+            ground_level: the ground bus's y, to stand level with the ground symbols of a group
+                beside the chain; ``None`` puts it one ``gap`` below the lowest part.
 
         Returns:
             The parts placed, the line's nets, the ground bus and where the flags went.
@@ -620,10 +647,11 @@ class Layout:
         Raises:
             KeyError: a reference is not in the netlist.
             ValueError: ``start`` is off the grid, the chain does not follow the netlist (see
-                :func:`~kicad_skill.domain.schematic.placement_nets.plan_chain`), or a ground pin faces up.
+                :func:`~kicad_skill.domain.schematic.placement_nets.plan_chain`), a ground pin faces up,
+                or ``ground_level`` is off the grid or above the lowest place the bus can go.
             OverlapError: something would cover a part placed earlier.
         """
-        _require_grid(start)
+        _require_grid(start, (start[0], start[1] if ground_level is None else ground_level))
         links = plan_chain(self.sheet.netlist, items, ground=ground)
         block = {link.ref for link in links} | {s.ref for link in links for c in link.columns for s in c}
         run = _Run(y=start[1], cursor=start[0], bottom=start[1], flags=flags)
@@ -642,7 +670,7 @@ class Layout:
                     # each column added its tee as the line's latest point
                     self._chain_flag(run, run.pending[len(run.pending) - len(link.columns) :])
         self._close(run, rails)
-        bus = self._bus(run, ground) if run.drops else None
+        bus = self._bus(run, ground, ground_level) if run.drops else None
         if bus is not None:
             rails[ground] = bus
         return Line(parts, rails, bus, tuple(run.flagged))
@@ -781,16 +809,28 @@ class Layout:
         run.bottom = max(run.bottom, room.y1)
         return {step.ref: p for step, p in zip(steps, placed, strict=True)}
 
-    def _bus(self, run: _Run, ground: str) -> Rail:
-        """The ground bus under the block: every drop wired down to it, the ground symbol at its right end."""
+    def _bus(self, run: _Run, ground: str, level: float | None) -> Rail:
+        """The ground bus under the block: every drop wired down to it, the ground symbol under its last drop.
+
+        The symbol hangs straight below the rightmost column, so a reader sees which part it
+        grounds; a stub past that column would set it beside the parts instead.
+        """
         xs = sorted(p[0] for p in run.drops)
         if len(set(xs)) != len(xs):
             raise ValueError(f"two wires would drop to {ground} at the same x; give the parts more room")
         y = snap_up(max(run.bottom, *(p[1] for p in run.drops)) + self.gap)
+        if level is not None:
+            if level < y:
+                raise ValueError(
+                    f"{ground} bus at y {number(level)} would sit above the chain's parts "
+                    f"(lowest it can go: {number(y)})"
+                )
+            y = level
         for p in run.drops:
             self._wire(p, (p[0], y))
-        end = key((xs[-1] + self.gap, y))
-        self._wire(*[(x, y) for x in xs], end)
+        end = key((xs[-1], y))
+        if len(xs) > 1:
+            self._wire(*[(x, y) for x in xs])
         self._tag(ground, end, "right")
         if run.flags and self._needs_flag(ground):
             if not self._flag(ground, (xs[0], y), 180):
