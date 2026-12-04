@@ -205,10 +205,17 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
 
     @server.tool(annotations=_WRITE_DESIGN)
     def route_undo(
-        *, board: str, scope: Literal["nets", "components"], names: list[str], force: bool = False
+        *,
+        board: str,
+        scope: Literal["nets", "components"],
+        names: list[str],
+        power_nets: list[str] | None = None,
+        force: bool = False,
     ) -> dict[str, Any]:
-        """Delete the tracks and vias of the named nets, or of the nets of the named components."""
-        target = RouteScope(kind=ScopeKind(scope), names=tuple(names))
+        """Delete the tracks and vias of the named nets, or of the nets of the named components. The router leaves
+        GND/VCC/VDD-like nets out of a component's nets: power_nets (fnmatch patterns, components scope only) deletes
+        each of the parts' nets they match too, the whole net."""
+        target = RouteScope(kind=ScopeKind(scope), names=tuple(names), power_nets=tuple(power_nets or ()))
         return _envelope(
             lambda: route_board(
                 board,

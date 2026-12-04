@@ -37,7 +37,8 @@ CLI command and MCP tool names: `erc`, `drc`, `netlist same` / `netlist_same`, `
 `route_setup`, `route all|nets|component` / `route`, `route undo` / `route_undo`, `board move` /
 `footprint_move`. The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
-rip_existing}}`; `footprint_move` takes `move: {reference, x, y, rotate, about}`.
+rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and
+`power_nets` (patterns); `footprint_move` takes `move: {reference, x, y, rotate, about}`.
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
@@ -92,13 +93,17 @@ kicad-skill route component board.kicad_pcb R2 --reroute --track-width 0.5 --jso
   origin in mm, both or neither) and `--about centre|origin` (default `centre`, the courtyard's
   centre; `origin` turns as KiCad does). The part's old tracks stay where they were; re-route its
   nets next, its power nets included.
-- `route component REFS... --reroute` deletes the copper of those parts' signal nets and routes
-  them again in one run. It leaves power nets such as GND alone, even when `--power-net` names
-  them. To re-route a power net too, name the nets: `kicad-skill route nets board.kicad_pcb GND
-  SDA SCL --reroute --power-net 'GND=0.6' --json` (`--power-net PATTERN=WIDTH` is repeatable; net
-  names or fnmatch patterns such as `'LED_*'`). A part's nets are listed per pin in the `.net`
-  file that `netlist export` writes. The DRC that decides the answer covers the whole board, so a moved
-  part's power pin left on a stale track counts as unconnected unless a copper zone reaches it.
+- `route component REFS... --reroute` deletes the copper of those parts' nets and routes them
+  again. The router leaves power nets such as GND out of a part's nets; a power net comes along
+  when a `--power-net PATTERN=WIDTH` matches it, as a whole net across the board, at that width:
+  `kicad-skill route component board.kicad_pcb R2 --reroute --power-net 'GND=0.6' --json`.
+  `kicad-skill route undo board.kicad_pcb R2 --components --power-net GND` deletes that whole net
+  the same way (an undo needs no width).
+  `--power-net` is repeatable and takes fnmatch patterns such as `'VCC*'`; one that matches none
+  of the parts' nets adds nothing. A part's nets are listed per pin in the `.net` file that
+  `netlist export` writes. The DRC that decides the answer and the write covers the whole board,
+  so a moved part's power pin left on a stale track counts as unconnected, and holds the result
+  back, unless a copper zone reaches it or a `--power-net` brings its net along.
 - `route undo` only deletes; `route all` routes what is not routed yet.
 - Sizes left out (`--track-width`, `--clearance`, `--via-size`, `--via-drill`) keep the board's
   Default net class. `--escalation off` (the default) keeps them exact; `board` or `fab` let the
@@ -186,7 +191,7 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
 | `--force` to get past "open in KiCad"            | it never does; close KiCad there, or delete a stale lock once the owner confirms                                |
 | `route undo` then `route nets` as two writes     | one `route ... --reroute`: one write, one commit; the second is refused as dirty                                |
 | Trusting a router exit code of 0                 | `answer`, `data.drc` and `data.changed_nets`                                                                    |
-| `import pcbnew` to find a part's nets or move it | `route component REF` finds its signal nets; `netlist export` lists each net's pins; `board move`               |
+| `import pcbnew` to find a part's nets or move it | `route component REF` finds its nets; `netlist export` lists each net's pins; `board move`                      |
 | A skipped check reported as passed               | report `skipped` by name                                                                                        |
 | Copying JLCPCB limits by hand                    | `templates/jlcpcb_2layer.kicad_dru` (and `jlcpcb_4layer`) in this skill's folder, or `kicad_skill.fab.dru_text` |
 

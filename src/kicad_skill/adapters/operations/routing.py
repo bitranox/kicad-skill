@@ -38,10 +38,11 @@ from kicad_skill.adapters.operations.routing_results import (
     RouteData,
     RouteRulesData,
 )
+from kicad_skill.domain.board import board_netlist
 from kicad_skill.domain.check.report import Severity
 from kicad_skill.domain.routing.copper import NetCopper, changed_nets, net_copper
 from kicad_skill.domain.routing.krt import KrtSourceError
-from kicad_skill.domain.routing.rules import RouteAction
+from kicad_skill.domain.routing.rules import RouteAction, component_power_nets
 
 if TYPE_CHECKING:
     from kicad_skill.adapters.krt.provision import ProvisionResult
@@ -206,6 +207,14 @@ def _routed_drc(pcb: Path, content: bytes) -> DrcSummary:
         return drc_summary(drc(staged, schematic_parity=False, refill_zones=True))
 
 
+def _power_nets(board_text: str, request: RouteRequest) -> tuple[str, ...]:
+    """The nets of a components scope's parts that its power-net patterns add (none for another scope)."""
+    patterns = request.power_patterns
+    if not patterns:
+        return ()
+    return component_power_nets(board_netlist(board_text), request.scope.names, patterns)
+
+
 def route_board(
     board: str | Path,
     *,
@@ -222,6 +231,11 @@ def route_board(
     ``data.drc`` describe the result that was held back. ``keep_partial`` writes such a result
     anyway, through the guard, and the answer stays ``no``. An undo is written once its run
     succeeded and answers ``yes``. A failed run writes nothing.
+
+    With a components scope, each of the parts' nets that a power-net pattern matches (the
+    request's :attr:`~kicad_skill.domain.routing.rules.RouteRequest.power_patterns`) is undone and
+    routed too, the whole net: KiCadRoutingTools leaves GND/VCC/VDD-like nets out of a component
+    scope otherwise.
 
     Args:
         board: the ``.kicad_pcb``.
@@ -241,8 +255,9 @@ def route_board(
     if not decision.allowed:
         return Outcome(command=_command(request.action), answer=Answer.NO, data=RefusedData(write=write_data(decision)))
     built = provision(settings)
-    before = net_copper(read_text(pcb))
-    routed = route_copy(built.installation, pcb, request.runs())
+    text = read_text(pcb)
+    before = net_copper(text)
+    routed = route_copy(built.installation, pcb, request.runs(_power_nets(text, request)))
     routing = _Routing(request=request, built=built, routed=routed, before=before)
     return _finish(pcb, routing, force=force, keep_partial=keep_partial)
 

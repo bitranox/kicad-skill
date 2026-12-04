@@ -15,6 +15,13 @@ Defaults that differ from KiCadRoutingTools' own:
 A re-route is an undo of the scope followed by a route of the same scope, on the same copy of the
 board: the measured way to delete and re-lay a few nets after a part was moved or turned.
 
+KRT's ``--component`` leaves GND/VCC/VDD-like power nets out of a component scope. A power-net
+pattern given with a components scope (its rules' ``--power-net`` patterns, or the scope's own
+``power_nets`` for an undo) adds each of the parts' nets it matches: :func:`component_power_nets`
+finds them in the board's netlist, and each action gets a second run with ``--component REFS
+--nets NAMES`` (KRT intersects the two and excludes nothing then). A pattern matching none of the
+parts' nets adds nothing, because KRT exits 1 on an empty selection (measured at the pinned commit).
+
 Example:
     >>> scope = RouteScope(kind=ScopeKind.NETS, names=("LED_MOSI",))
     >>> krt_runs(RouteAction.REROUTE, scope, RouteRules(track_width=0.5))[1][:4]
@@ -25,6 +32,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from fnmatch import fnmatchcase
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from kicad_skill.domain.schematic.netlist import Netlist
 
 __all__ = [
     "Escalation",
@@ -35,8 +49,10 @@ __all__ = [
     "RouteRules",
     "RouteScope",
     "ScopeKind",
+    "component_power_nets",
     "krt_runs",
     "parse_power_net",
+    "power_net_pattern",
 ]
 
 
@@ -75,15 +91,24 @@ class RouteScope:
     ``names`` are net names or fnmatch patterns for :attr:`ScopeKind.NETS`, and references or
     patterns for :attr:`ScopeKind.COMPONENTS` (KRT then acts on every net touching those parts,
     except GND/VCC/VDD-like power nets, which it leaves out of a component scope).
+    ``power_nets`` are fnmatch patterns, for a components scope only: each of the parts' nets
+    one matches is acted on too, the whole net (an undo takes its patterns from here; a route's
+    power-net rules add theirs, see :attr:`RouteRequest.power_patterns`).
 
     Raises:
-        RouteRequestError: a named scope without names, an empty name, or names for every net.
+        RouteRequestError: a named scope without names, an empty name, names for every net, or
+            power-net patterns for a scope that is not a components scope.
     """
 
     kind: ScopeKind
     names: tuple[str, ...] = ()
+    power_nets: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.power_nets and self.kind is not ScopeKind.COMPONENTS:
+            raise RouteRequestError("power nets are added to a components scope only; name them as nets instead")
+        if any(not pattern.strip() for pattern in self.power_nets):
+            raise RouteRequestError("a power net pattern is empty")
         if self.kind is ScopeKind.ALL and self.names:
             raise RouteRequestError("a scope of every net takes no names")
         if self.kind is not ScopeKind.ALL and not self.names:
@@ -114,6 +139,21 @@ class PowerNet:
             raise RouteRequestError("a power net pattern is empty")
         if not self.width > 0:
             raise RouteRequestError(f"the width of power net {self.pattern} must be above 0 mm, got {self.width:g}")
+
+
+def power_net_pattern(text: str) -> str:
+    """The pattern of a power net written ``PATTERN`` or ``PATTERN=WIDTH`` (an undo needs no width).
+
+    Example:
+        >>> power_net_pattern("GND=0.6"), power_net_pattern("VCC*"), power_net_pattern("A=B")
+        ('GND', 'VCC*', 'A=B')
+    """
+    pattern, equals, width = text.rpartition("=")
+    try:
+        float(width)
+    except ValueError:
+        return text
+    return pattern if equals else text
 
 
 def parse_power_net(text: str) -> PowerNet:
@@ -208,20 +248,60 @@ def _rule_args(rules: RouteRules) -> tuple[str, ...]:
     return (*args, "--escalation", rules.escalation.value, "--no-fix-drc-settings")
 
 
-def krt_runs(action: RouteAction, scope: RouteScope, rules: RouteRules) -> tuple[tuple[str, ...], ...]:
+def _reference_matches(reference: str, pattern: str) -> bool:
+    """KRT's ``--component`` matching: any case; a pattern with ``*?[`` globs, a bare one is exact."""
+    if any(c in pattern for c in "*?["):
+        return fnmatchcase(reference.upper(), pattern.upper())
+    return reference.upper() == pattern.upper()
+
+
+def component_power_nets(netlist: Netlist, references: Sequence[str], patterns: Sequence[str]) -> tuple[str, ...]:
+    """The nets of the parts ``references`` name that one of ``patterns`` matches, sorted.
+
+    References match as KRT's ``--component`` matches them; nets match a pattern as KRT's power-net
+    widths do (``fnmatchcase`` on the whole name).
+
+    Example:
+        >>> from kicad_skill.domain.schematic.netlist import Netlist, Part
+        >>> r1 = Part(ref="R1", value="", footprint="", lib_id="", pins={"1": "GND", "2": "A"})
+        >>> component_power_nets(Netlist(parts={"R1": r1}, nets={}), ("R1",), ("GND", "VCC*"))
+        ('GND',)
+    """
+    nets = {
+        net
+        for reference, part in netlist.parts.items()
+        if any(_reference_matches(reference, wanted) for wanted in references)
+        for net in part.pins.values()
+    }
+    return tuple(sorted(net for net in nets if any(fnmatchcase(net, pattern) for pattern in patterns)))
+
+
+def krt_runs(
+    action: RouteAction, scope: RouteScope, rules: RouteRules, *, power_nets: Sequence[str] = ()
+) -> tuple[tuple[str, ...], ...]:
     """The ``route.py`` argument lists, after the board and ``--overwrite``, that carry out the request.
+
+    Args:
+        action: route, undo or re-route.
+        scope: the nets acted on.
+        rules: the route run's rules (an undo ignores them).
+        power_nets: for a components scope, net names to act on as well (from
+            :func:`component_power_nets`); each action gets a second run for them.
 
     Example:
         >>> krt_runs(RouteAction.UNDO, RouteScope(kind=ScopeKind.COMPONENTS, names=("R8",)), RouteRules())
         (('--component', 'R8', '--undo'),)
     """
-    undo = (*_scope_args(scope), "--undo")
-    route = (*_scope_args(scope), *_rule_args(rules))
+    scopes = [_scope_args(scope)]
+    if power_nets and scope.kind is ScopeKind.COMPONENTS:
+        scopes.append((*_scope_args(scope), "--nets", *(_name(net) for net in power_nets)))
+    undo = tuple((*args, "--undo") for args in scopes)
+    route = tuple((*args, *_rule_args(rules)) for args in scopes)
     if action is RouteAction.UNDO:
-        return (undo,)
+        return undo
     if action is RouteAction.REROUTE:
-        return (undo, route)
-    return (route,)
+        return (*undo, *route)
+    return route
 
 
 @dataclass(frozen=True)
@@ -232,6 +312,14 @@ class RouteRequest:
     scope: RouteScope
     rules: RouteRules = RouteRules()
 
-    def runs(self) -> tuple[tuple[str, ...], ...]:
-        """The ``route.py`` runs that carry it out (see :func:`krt_runs`)."""
-        return krt_runs(self.action, self.scope, self.rules)
+    @property
+    def power_patterns(self) -> tuple[str, ...]:
+        """The power-net patterns that add nets to a components scope: the scope's, then the rules'."""
+        if self.scope.kind is not ScopeKind.COMPONENTS:
+            return ()
+        patterns = (*self.scope.power_nets, *(p.pattern for p in self.rules.power_nets))
+        return tuple(dict.fromkeys(patterns))
+
+    def runs(self, power_nets: Sequence[str] = ()) -> tuple[tuple[str, ...], ...]:
+        """The ``route.py`` runs that carry it out, ``power_nets`` added (see :func:`krt_runs`)."""
+        return krt_runs(self.action, self.scope, self.rules, power_nets=power_nets)

@@ -12,7 +12,7 @@ import os
 from typing import TYPE_CHECKING
 
 import pytest
-from board_fixtures import HAVE_PWM, copy_pwm_board, needs_cli_and_footprints, ring_board
+from board_fixtures import HAVE_PWM, RING_NETS, copy_pwm_board, needs_cli_and_footprints, ring_board
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.provision import find_build_tools
@@ -21,7 +21,7 @@ from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.routing import route_board, route_setup
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.placement import FootprintMove
-from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteRules, RouteScope, ScopeKind
+from kicad_skill.domain.routing.rules import PowerNet, RouteAction, RouteRequest, RouteRules, RouteScope, ScopeKind
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -106,3 +106,23 @@ def test_turning_r8_on_the_pwm_board_and_rerouting_it_changes_only_its_nets(krt:
     assert changed, "the re-route changed nothing"
     for change in changed.values():
         assert set(change.widths_after) <= {0.5}, change
+
+
+#: The ring with net D named GND, a net KRT leaves out of a component scope unless it is named.
+GND_RING = {pad: "GND" if net == "D" else net for pad, net in RING_NETS.items()}
+
+
+def test_a_component_reroute_takes_the_power_nets_its_power_net_patterns_match(
+    krt: KrtSettings, tmp_path: Path
+) -> None:
+    board = ring_board(tmp_path / "gnd" / "ring.kicad_pcb", nets=GND_RING)
+    _route(board, RouteRequest(action=RouteAction.ROUTE, scope=RouteScope(kind=ScopeKind.ALL)), krt)
+    r1 = RouteScope(kind=ScopeKind.COMPONENTS, names=("R1",))
+    rules = RouteRules(track_width=0.5, power_nets=(PowerNet(pattern="GND", width=0.6),))
+    rerouted = _route(board, RouteRequest(action=RouteAction.REROUTE, scope=r1, rules=rules), krt)
+    assert {c.net: c.widths_after for c in rerouted.changed_nets} == {"A": [0.5], "GND": [0.6]}
+    assert rerouted.write is not None
+
+    with_gnd = RouteScope(kind=ScopeKind.COMPONENTS, names=("R1",), power_nets=("GND",))
+    undone = _route(board, RouteRequest(action=RouteAction.UNDO, scope=with_gnd), krt)
+    assert [(c.net, c.tracks_after) for c in undone.changed_nets] == [("A", 0), ("GND", 0)]

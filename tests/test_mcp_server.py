@@ -121,3 +121,10 @@ def test_a_bad_route_request_is_a_typed_tool_error(tmp_path: Path) -> None:
     _, replies = mcp_session([ToolCall("route", {"board": str(board), "request": request})], errlog=tmp_path / "e")
     assert replies[0].is_error
     assert "RouteRequestError" in replies[0].text
+
+
+def test_route_takes_keep_partial_and_route_undo_takes_power_nets(tmp_path: Path) -> None:
+    tools, _ = mcp_session([], errlog=tmp_path / "server.err")
+    schemas = {tool.name: tool.input_schema["properties"] for tool in tools}
+    assert schemas["route"]["keep_partial"]["default"] is False
+    assert "power_nets" in schemas["route_undo"]

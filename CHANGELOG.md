@@ -119,6 +119,9 @@ write, the schematic and footprint builders as a Python API, an MCP server and a
   `--escalation off|board|fab` (default `off`), `--rip-existing PATTERN`; `nets` and `component`
   take `--reroute` (delete that copper first); `all`, `nets` and `component` take `--keep-partial`
   (MCP `route`: `keep_partial`) to write a result that leaves nets unconnected or DRC errors.
+  KiCadRoutingTools leaves GND/VCC/VDD-like nets out of a component scope; in `route component`
+  each `--power-net` pattern that matches one of the parts' nets adds that whole net to the run,
+  and `route undo --components --power-net PATTERN` (MCP `route_undo`: `power_nets`) deletes it.
   The loop after turning a part: `board move BOARD R8 --rotate 90`, a commit (or `--force` on the next write), then
   `route component BOARD R8 --reroute`. The router build
   comes from the new `[krt]` configuration section (documented in CONFIG.md); `kicad-skill mcp`

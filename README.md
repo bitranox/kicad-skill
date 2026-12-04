@@ -97,8 +97,9 @@ git commit -m "Turn R2" board.kicad_pcb
 kicad-skill route component board.kicad_pcb R2 --reroute --track-width 0.5 --json
 ```
 
-`route component ... --reroute` deletes the copper of R2's signal nets and routes them again at
-0.5 mm. Nothing else changes. On a small test board the result looks like this (shortened):
+`route component ... --reroute` deletes the copper of R2's nets and routes them again at 0.5 mm.
+The router leaves power nets such as GND out of a part's nets; add `--power-net 'GND=0.6'` to
+re-route a matching one too, as a whole net. Nothing else changes. On a small test board the result looks like this (shortened):
 
 ```json
 {

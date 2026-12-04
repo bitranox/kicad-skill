@@ -35,7 +35,8 @@ class RouteRulesInput(BaseModel, frozen=True, extra="forbid"):
         clearance: copper clearance.
         via_size: via outer diameter.
         via_drill: via drill.
-        power_nets: power-net pattern (fnmatch, such as ``VCC*``) to its track width.
+        power_nets: power-net pattern (fnmatch, such as ``VCC*``) to its track width; with the
+            ``components`` scope, each of the parts' nets a pattern matches is routed too.
         escalation: ``off`` keeps every size exact; ``board`` or ``fab`` let the router narrow a
             net that does not fit, down to the board's or the fab's minimum.
         rip_existing: patterns of routed nets the router may rip up when they block.

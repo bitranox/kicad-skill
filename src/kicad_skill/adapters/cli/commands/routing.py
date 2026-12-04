@@ -28,6 +28,7 @@ from kicad_skill.domain.routing.rules import (
     RouteScope,
     ScopeKind,
     parse_power_net,
+    power_net_pattern,
 )
 
 from ..config_load import require_config
@@ -70,7 +71,11 @@ def _rule_options(command: Callable[..., Any]) -> Callable[..., Any]:
         option("--via-size", type=float, default=None, help="Via outer diameter in mm."),
         option("--via-drill", type=float, default=None, help="Via drill in mm."),
         option(
-            "--power-net", "power_nets", multiple=True, metavar="PATTERN=WIDTH", help="Route matching nets at WIDTH mm."
+            "--power-net",
+            "power_nets",
+            multiple=True,
+            metavar="PATTERN=WIDTH",
+            help="Route matching nets at WIDTH mm; with component, a matching net of the parts is routed too.",
         ),
         option(
             "--escalation",
@@ -103,16 +108,22 @@ def _rules(options: dict[str, Any]) -> RouteRules:
 
 
 def _route(
-    board: str, *, kind: ScopeKind, names: tuple[str, ...], action: RouteAction, options: dict[str, Any]
+    board: str,
+    *,
+    scope: tuple[ScopeKind, tuple[str, ...], tuple[str, ...]],
+    action: RouteAction,
+    options: dict[str, Any],
 ) -> None:
-    """Run one route request; every check that can refuse it runs inside the operation (exit 2)."""
+    """Run one route request; ``scope`` is (kind, names, power-net patterns); every refusal is exit 2."""
+    kind, names, power_nets = scope
     section = _config_section()
     mode = output_mode(json_out=options.pop("json_out"), json_bare=options.pop("json_bare"))
     force = options.pop("force")
     keep_partial = options.pop("keep_partial")
 
     def action_() -> Outcome:
-        request = RouteRequest(action=action, scope=RouteScope(kind=kind, names=names), rules=_rules(options))
+        target = RouteScope(kind=kind, names=names, power_nets=power_nets)
+        request = RouteRequest(action=action, scope=target, rules=_rules(options))
         settings: KrtSettings = settings_from_config(section)
         return route_board(board, request=request, settings=settings, force=force, keep_partial=keep_partial)
 
@@ -181,7 +192,7 @@ def cli_route_all(*, board: str, **options: Any) -> None:
         >>> result.exit_code, json.loads(result.stdout)["type"]
         (2, 'InputError')
     """
-    _route(board, kind=ScopeKind.ALL, names=(), action=RouteAction.ROUTE, options=options)
+    _route(board, scope=(ScopeKind.ALL, (), ()), action=RouteAction.ROUTE, options=options)
 
 
 @cli_route.command("nets", context_settings=CLICK_CONTEXT_SETTINGS)
@@ -204,7 +215,7 @@ def cli_route_nets(*, board: str, nets: tuple[str, ...], reroute: bool, **option
         (2, 'InputError')
     """
     action = RouteAction.REROUTE if reroute else RouteAction.ROUTE
-    _route(board, kind=ScopeKind.NETS, names=nets, action=action, options=options)
+    _route(board, scope=(ScopeKind.NETS, nets, ()), action=action, options=options)
 
 
 @cli_route.command("component", context_settings=CLICK_CONTEXT_SETTINGS)
@@ -214,7 +225,10 @@ def cli_route_nets(*, board: str, nets: tuple[str, ...], reroute: bool, **option
 @_rule_options
 @output_options
 def cli_route_component(*, board: str, references: tuple[str, ...], reroute: bool, **options: Any) -> None:
-    """Route the nets of the parts REFERENCES (power nets such as GND only when named with --power-net).
+    """Route the nets of the parts REFERENCES; a power net such as GND only when a --power-net pattern matches it.
+
+    The router leaves GND/VCC/VDD-like nets out of a part's nets. Each of the parts' nets that a
+    --power-net pattern matches is undone and routed too, as a whole net, at that pattern's width.
 
     \f
     Example:
@@ -228,17 +242,35 @@ def cli_route_component(*, board: str, references: tuple[str, ...], reroute: boo
         (2, 'InputError')
     """
     action = RouteAction.REROUTE if reroute else RouteAction.ROUTE
-    _route(board, kind=ScopeKind.COMPONENTS, names=references, action=action, options=options)
+    _route(board, scope=(ScopeKind.COMPONENTS, references, ()), action=action, options=options)
 
 
 @cli_route.command("undo", context_settings=CLICK_CONTEXT_SETTINGS)
 @argument("board")
 @argument("names", nargs=-1, required=True)
 @option("--components", is_flag=True, default=False, help="NAMES are component references, not nets.")
+@option(
+    "--power-net",
+    "undo_power_nets",
+    multiple=True,
+    metavar="PATTERN",
+    help="With --components: also delete the whole net of each part's net matching PATTERN (=WIDTH is ignored).",
+)
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
-def cli_route_undo(*, board: str, names: tuple[str, ...], components: bool, force: bool, **options: Any) -> None:
+def cli_route_undo(
+    *,
+    board: str,
+    names: tuple[str, ...],
+    components: bool,
+    undo_power_nets: tuple[str, ...],
+    force: bool,
+    **options: Any,
+) -> None:
     """Delete the tracks and vias of the nets NAMES (or of the nets of components NAMES).
+
+    The router leaves GND/VCC/VDD-like nets out of a part's nets; --power-net names those to
+    delete too, so the options of the re-route that follows can be passed unchanged.
 
     \f
     Example:
@@ -251,10 +283,11 @@ def cli_route_undo(*, board: str, names: tuple[str, ...], components: bool, forc
         (2, 'InputError')
     """
     kind = ScopeKind.COMPONENTS if components else ScopeKind.NETS
+    power_nets = tuple(power_net_pattern(text) for text in undo_power_nets)
     rules = {"track_width": None, "clearance": None, "via_size": None, "via_drill": None}
     defaults = {**rules, "power_nets": (), "escalation": Escalation.OFF.value, "rip_existing": ()}
     undo = {**defaults, **options, "force": force, "keep_partial": False}
-    _route(board, kind=kind, names=names, action=RouteAction.UNDO, options=undo)
+    _route(board, scope=(kind, names, power_nets), action=RouteAction.UNDO, options=undo)
 
 
 @click.group("board", context_settings=CLICK_CONTEXT_SETTINGS)
