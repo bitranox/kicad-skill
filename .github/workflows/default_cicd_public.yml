@@ -208,10 +208,13 @@ jobs:
           # A run started by hand installs exactly the tree uv.lock pins - versions
           # plus file hashes, which uv verifies - so CI tests what the lock ships and no
           # release published upstream since the last lock refresh can enter the build.
-          # The nightly schedule run resolves afresh instead (still inside the project's
-          # [tool.uv] exclude-newer cooldown, which uv honours here): it is the canary
-          # that reports upstream breakage before a lock refresh adopts it. A project
-          # without a uv.lock keeps the unlocked install.
+          # The nightly schedule run resolves afresh instead: it is the canary that
+          # reports upstream breakage before a lock refresh or a deployed host adopts it.
+          # Its window is 2 days, shorter than the project's own [tool.uv] cooldown and
+          # than the deployed hosts' (7 days test, 14 days production), so a breaking
+          # release fails here first. The CLI value overrides the project's
+          # exclude-newer; its exclude-newer-package exemptions still apply. A project
+          # without a uv.lock keeps the unlocked install, in its own cooldown.
           with open("pyproject.toml", "rb") as f:
               data = tomllib.load(f)
           # Asking uv for an extra the project does not declare is a hard error.
@@ -219,7 +222,8 @@ jobs:
           # The job runs no venv: install into the interpreter running this step, which is
           # setup-python's. --system would take the first python on PATH instead.
           target = ["--python", sys.executable]
-          locked = Path("uv.lock").is_file() and os.environ["GITHUB_EVENT_NAME"] != "schedule"
+          canary = ["--exclude-newer", "2 days"] if os.environ["GITHUB_EVENT_NAME"] == "schedule" else []
+          locked = Path("uv.lock").is_file() and not canary
           if locked:
               req = Path(tempfile.mkdtemp()) / "locked-requirements.txt"
               # --locked fails when pyproject.toml changed without a lock refresh.
@@ -227,7 +231,7 @@ jobs:
               subprocess.check_call(["uv", "pip", "install", *target, "-r", str(req)])
               subprocess.check_call(["uv", "pip", "install", *target, "--no-deps", "-e", "."])
           else:
-              subprocess.check_call(["uv", "pip", "install", *target, "-e", ".[dev]" if extra else "."])
+              subprocess.check_call(["uv", "pip", "install", *target, *canary, "-e", ".[dev]" if extra else "."])
 
       - name: Assert the matrix interpreter
         shell: python
@@ -483,7 +487,7 @@ jobs:
         shell: bash
         env:
           TEST_VERBOSE: "1"
-          # Write coverage SQLite database to local disk — network mounts
+          # Write coverage SQLite database to local disk - network mounts
           # and stale journal files cause "database is locked" errors.
           COVERAGE_FILE: "${{ runner.temp }}/.coverage"
           # From the environment, so a quote in a project's expression cannot end the word early.
@@ -526,8 +530,11 @@ jobs:
         shell: python
         run: |
           import os, subprocess, sys, tempfile
-          import rtoml
           from pathlib import Path
+          try:
+              import tomllib
+          except ModuleNotFoundError:  # Python 3.10: pip vendors tomli, as Install dev deps uses
+              import pip._vendor.tomli as tomllib
 
           # Audit the project's OWN resolved dependency tree, not the ambient
           # environment. "Install dev deps" installs into setup-python's interpreter,
@@ -537,7 +544,8 @@ jobs:
           # exposed to, and a scan that is permanently yellow is a scan everyone
           # learns to ignore. Resolving pyproject.toml here keeps the result
           # identical on every OS/python and dependent only on what we declare.
-          data = rtoml.load(Path("pyproject.toml"))
+          with open("pyproject.toml", "rb") as f:
+              data = tomllib.load(f)
 
           # Not every project declares dev dependencies, and those that do may use
           # either an extra or a PEP 735 group. Asking uv for one that does not
@@ -554,15 +562,17 @@ jobs:
           req = tmp / "compiled-requirements.txt"
           # With a uv.lock the install step put exactly the locked tree on the
           # runner, so audit that tree; the schedule canary and lock-less
-          # projects resolve pyproject.toml afresh, as their install did.
-          if Path("uv.lock").is_file() and os.environ["GITHUB_EVENT_NAME"] != "schedule":
+          # projects resolve pyproject.toml afresh, as their install did, the
+          # canary in the same 2-day window (see Install dev deps).
+          canary = ["--exclude-newer", "2 days"] if os.environ["GITHUB_EVENT_NAME"] == "schedule" else []
+          if Path("uv.lock").is_file() and not canary:
               subprocess.check_call(
                   ["uv", "export", "--locked", "--no-emit-project", "--no-hashes", *selector,
                    "-o", str(req), "--quiet"]
               )
           else:
               subprocess.check_call(
-                  ["uv", "pip", "compile", *selector, "pyproject.toml", "-o", str(req), "--quiet"]
+                  ["uv", "pip", "compile", *selector, *canary, "pyproject.toml", "-o", str(req), "--quiet"]
               )
 
           # Drop direct URL references ("pkg @ git+https://...") before auditing.
