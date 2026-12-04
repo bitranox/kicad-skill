@@ -77,6 +77,20 @@ class LibSymbol:
             max(b[3] for b in boxes),
         )
 
+    def unit_body(self, unit: int) -> tuple[float, float, float, float]:
+        """x0, y0, x1, y1 of what ``unit`` draws, its graphics and its pins, library coordinates.
+
+        ``body`` spans every unit, so a gate of a quad buffer would be measured as tall as the
+        unit holding the package's power pins. A one-unit symbol, or one whose unit graphics
+        are unknown, is its ``body``.
+        """
+        graphics = self.unit_outline(unit)
+        if self.units == 1 or graphics is None:
+            return self.body
+        points = [p.at for p in self.unit_pins(unit)] + [(graphics[0], graphics[1]), (graphics[2], graphics[3])]
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        return (min(xs), min(ys), max(xs), max(ys))
+
 
 class SymbolSource(Protocol):
     """Where a :class:`SymbolLibrary` gets the text of a library file such as ``Device.kicad_sym``."""

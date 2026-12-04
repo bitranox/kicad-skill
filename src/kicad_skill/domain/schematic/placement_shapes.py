@@ -79,26 +79,13 @@ def snap_up(value: float) -> float:
     return key((whole * GRID, 0.0))[0]
 
 
-def _unit_body(symbol: LibSymbol, unit: int) -> tuple[float, float, float, float]:
-    """Library box of what ``unit`` draws: its graphics and its pins (a symbol's ``body`` spans every unit).
-
-    A one-unit symbol, or one whose unit graphics are unknown, is its ``body``.
-    """
-    graphics = symbol.unit_outline(unit)
-    if symbol.units == 1 or graphics is None:
-        return symbol.body
-    points = [p.at for p in symbol.unit_pins(unit)] + [(graphics[0], graphics[1]), (graphics[2], graphics[3])]
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
-    return (min(xs), min(ys), max(xs), max(ys))
-
-
 def outline(symbol: LibSymbol, at: Point, orient: Orientation, unit: int = 1) -> Box:
     """The sheet box of ``unit``'s body and pins when ``symbol``'s origin is at ``at``.
 
-    Each unit of a multi-unit part is measured on its own: a gate is not as tall as the unit
-    holding the package's power pins.
+    Each unit of a multi-unit part is measured on its own (``LibSymbol.unit_body``): a gate is
+    not as tall as the unit holding the package's power pins.
     """
-    x0, y0, x1, y1 = _unit_body(symbol, unit)
+    x0, y0, x1, y1 = symbol.unit_body(unit)
     corners = [to_sheet(at, orient.rotation, c, mirror=orient.mirror) for c in ((x0, y0), (x1, y1))]
     xs, ys = [c[0] for c in corners], [c[1] for c in corners]
     return Box(min(xs), min(ys), max(xs), max(ys))

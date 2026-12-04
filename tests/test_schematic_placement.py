@@ -6,7 +6,18 @@ import pytest
 from kicad_fixtures import make_netlist, needs_library
 from placement_fixtures import mcu_block, power_block
 
-from kicad_skill.schematic import Layout, Line, Netlist, OverlapError, Placed, Rail, Sheet, SymbolLibrary, hang
+from kicad_skill.schematic import (
+    ByPin,
+    Layout,
+    Line,
+    Netlist,
+    OverlapError,
+    Placed,
+    Rail,
+    Sheet,
+    SymbolLibrary,
+    hang,
+)
 
 pytestmark = needs_library
 
@@ -363,6 +374,76 @@ def test_power_pin_refuses_a_supply_pin_facing_down_instead_of_wiring_back_throu
     assert u3["4"] == (0.0, 6.35)
 
 
+def _spare_gate(library: SymbolLibrary) -> tuple[Sheet, Layout, Placed]:
+    netlist = make_netlist({"U3": ("74xx:74LS125", "74HCT125")}, {"+5V": {("U3", "4")}, "GND": {("U3", "5")}})
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    u3 = layout.part("U3", (0.0, 0.0), unit=2)
+    layout.power_pin("U3", "5")
+    return sheet, layout, u3
+
+
+def test_power_pin_around_right_routes_a_supply_pin_facing_down_past_the_part_to_a_symbol_above(
+    library: SymbolLibrary,
+) -> None:
+    sheet, layout, u3 = _spare_gate(library)
+    end = layout.power_pin("U3", "4", around="right")
+    body = sheet.geometry().parts[0].outline
+    assert body is not None
+    assert end[0] > body[2]  # beside the gate, not over it
+    assert end[1] < u3["4"][1] + 5.08  # the supply symbol stands above the bend below the gate
+    assert sheet.problems() == []
+    assert [f.message for f in sheet.lint() if f.severity != "info"] == []
+
+
+def test_power_pin_around_left_takes_the_other_side(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"U3": ("74xx:74LS125", "74HCT125")}, {"+5V": {("U3", "4")}})
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    layout.part("U3", (0.0, 0.0), unit=2)
+    end = layout.power_pin("U3", "4", around="left")
+    body = sheet.geometry().parts[0].outline
+    assert body is not None
+    assert end[0] < body[0]
+    assert [f.message for f in sheet.lint() if f.severity != "info"] == []
+
+
+def test_power_pin_around_routes_a_ground_pin_facing_up_to_a_symbol_below(library: SymbolLibrary) -> None:
+    netlist = make_netlist(
+        {"U3": ("74xGxx:74AHCT1G125", "74AHCT1G125")},
+        {"GND": {("U3", "1"), ("U3", "3")}, "+5V": {("U3", "5")}},
+    )
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    layout.part("U3", (0.0, 0.0))
+    for pin in ("3", "5"):
+        layout.power_pin("U3", pin)
+    layout.power_pin("U3", "1", around="right")
+    assert sheet.problems() == []
+    assert [f.message for f in sheet.lint() if f.severity != "info"] == []
+
+
+def test_a_wire_drawn_through_the_layout_counts_toward_its_frame(library: SymbolLibrary) -> None:
+    sheet = Sheet(make_netlist({"R1": ("Device:R", "10k")}, {"A": {("R1", "1")}, "B": {("R1", "2")}}), library)
+    layout = Layout(sheet)
+    r1 = layout.part("R1", (0.0, 0.0))
+    layout.wire(r1["2"], (r1["2"][0], 50.8))
+    assert layout.frame("R1").y1 > 50.8
+    with pytest.raises(ValueError, match="grid"):
+        layout.wire((0.0, 0.0), (1.0, 0.0))
+
+
+def test_part_anchor_puts_the_named_pin_where_asked(library: SymbolLibrary) -> None:
+    netlist = make_netlist(
+        {"U4": ("Reference_Voltage:TL431DBZ", "TL431")}, {"V": {("U4", "1"), ("U4", "2")}, "GND": {("U4", "3")}}
+    )
+    layout = Layout(Sheet(netlist, library))
+    u4 = layout.part("U4", ByPin("K", (10.16, 20.32)), facing={"K": "up", "A": "down"})
+    assert u4["1"] == (10.16, 20.32)
+    with pytest.raises(KeyError, match="NOPE"):
+        layout.part("U4", ByPin("NOPE", (0.0, 0.0)))
+
+
 def test_a_unit_of_a_multi_unit_part_takes_only_its_own_room(library: SymbolLibrary) -> None:
     # The 74125's power unit is 25.4 mm tall; a gate unit is far smaller, so the ground symbol
     # on the gate's enable pin, and a second gate below it, fit where the power unit would reach.
@@ -376,6 +457,19 @@ def test_a_unit_of_a_multi_unit_part_takes_only_its_own_room(library: SymbolLibr
     assert layout.power_pin("U3", "1") == (u3["1"][0], u3["1"][1] + 2.54)
     gate2 = layout.part("U3", (0.0, 20.32), unit=2, facing={"4": "up"})
     assert gate2["4"][1] < 20.32
+
+
+def test_a_gate_units_text_is_written_where_the_layout_measured_it(library: SymbolLibrary) -> None:
+    # The sheet put a unit's reference and value beside the whole package's box (the 25.4 mm
+    # power unit), far above a gate, while the layout had claimed the room beside the gate.
+    netlist = make_netlist({"U3": ("74xx:74LS125", "74HCT125")}, {"A": {("U3", "2")}, "Y": {("U3", "3")}})
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    layout.part("U3", (0.0, 0.0), unit=1, fields="above")
+    (view,) = sheet.geometry().parts
+    assert view.outline is not None
+    reference = next(f for f in view.fields if f.text.startswith("U3"))
+    assert view.outline[1] - 5.08 < reference.at[1] < view.outline[1]  # two text lines above the gate
 
 
 def test_a_net_tie_between_two_grounds_stays_level_with_each_ground_below_its_pin(library: SymbolLibrary) -> None:

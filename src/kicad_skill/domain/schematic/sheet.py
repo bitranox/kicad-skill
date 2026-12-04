@@ -805,7 +805,8 @@ def _outline(
 
 
 def _sheet_box(u: _Unit) -> tuple[float, float, float, float]:
-    x0, y0, x1, y1 = u.symbol.body
+    """The unit's own box on the sheet, the one its reference and value are set beside."""
+    x0, y0, x1, y1 = u.symbol.unit_body(u.unit)
     corners = [to_sheet(u.at, u.rotation, c, mirror=u.mirror) for c in ((x0, y0), (x1, y1))]
     xs, ys = [c[0] for c in corners], [c[1] for c in corners]
     return min(xs), min(ys), max(xs), max(ys)

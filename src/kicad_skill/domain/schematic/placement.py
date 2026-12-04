@@ -59,14 +59,13 @@ if TYPE_CHECKING:
     from kicad_skill.domain.schematic.sheet_symbol import LabelShape
     from kicad_skill.domain.schematic.symbols import LibSymbol
 
-__all__ = ["Facing", "Hang", "Layout", "Line", "OverlapError", "Rail", "hang"]
+__all__ = ["ByPin", "Facing", "Hang", "Layout", "Line", "OverlapError", "Rail", "hang"]
 
 _STEP = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "up": (0.0, -1.0), "down": (0.0, 1.0)}
 _LABEL_ROTATION = {"right": 0, "up": 90, "left": 180, "down": 270}
 _POWER_FLAG = "power:PWR_FLAG"
 _POWER_KINDS = frozenset({"power_in", "power_out"})
 _CAPACITOR = re.compile(r"C\d")  # reference prefix of a capacitor
-_TWO = 2
 # A pin's electrical type -> the shape of the hierarchical label that carries its net off the sheet.
 _SHAPE_OF_KIND: dict[str, LabelShape] = {
     "input": "input",
@@ -93,6 +92,19 @@ class Rail:
     y: float
     x0: float
     x1: float
+
+
+@dataclass(frozen=True)
+class ByPin:
+    """Where to place a part by one of its pins: pin ``pin`` (number or unique name) ends at ``at``.
+
+    Examples:
+        >>> ByPin("K", (10.16, 20.32)).pin
+        'K'
+    """
+
+    pin: str
+    at: Point
 
 
 @dataclass(frozen=True)
@@ -292,13 +304,13 @@ class Layout:
     def part(
         self,
         ref: str,
-        at: Point,
+        at: Point | ByPin,
         *,
         facing: Mapping[str, Facing] | None = None,
         unit: int = 1,
         fields: str | None = None,
     ) -> Placed:
-        """Place ``ref`` with its symbol origin at ``at``, turned so each pin of ``facing`` faces its side.
+        """Place ``ref`` with its origin (or a pin, :class:`ByPin`) at ``at``, each pin of ``facing`` toward its side.
 
         Pins on a ground net are kept low when several orientations satisfy ``facing``; without
         ``facing`` the part keeps its library orientation. With
@@ -306,7 +318,8 @@ class Layout:
 
         Args:
             ref: the part.
-            at: the symbol origin, on the grid.
+            at: the symbol origin, on the grid; or ``ByPin(pin, point)`` to place the part by
+                where that pin ends (a cathode on a line, an input on a wire end).
             facing: pin number or unique pin name -> ``"left"``, ``"right"``, ``"up"`` or ``"down"``.
             unit: the unit to place.
             fields: ``"auto"``, ``"right"``, ``"left"``, ``"above"``, ``"below"`` or ``"corner"``.
@@ -315,16 +328,32 @@ class Layout:
             The placed unit; ``placed["VCC"]`` is that pin's sheet position.
 
         Raises:
-            KeyError: ``ref`` or a pin of ``facing`` does not exist.
+            KeyError: ``ref``, a pin of ``facing`` or the pin of ``at`` does not exist.
             ValueError: ``at`` is off the grid, or no orientation satisfies ``facing``.
             OverlapError: the part or its text would cover something placed earlier.
         """
+        point = at.at if isinstance(at, ByPin) else at
+        _require_grid(point)
         symbol = self._symbol(ref)
         asked: Mapping[str, Facing] = facing or {}
         want: dict[str, Facing] = {self._number(symbol, unit, pin): side for pin, side in asked.items()}
         low = [n for n, net in self._part(ref).pins.items() if self._hangs_down(net)]
         orient = choose_orientation(symbol, unit, want, low=[n for n in low if n in self._unit_pins(symbol, unit)])
-        return self._place(ref, at, orient, unit=unit, fields=fields).placed
+        if isinstance(at, ByPin):
+            point = self._origin(ref, orient, self._number(symbol, unit, at.pin), point, unit)
+        return self._place(ref, point, orient, unit=unit, fields=fields).placed
+
+    def wire(self, *points: Point) -> None:
+        """A wire through ``points`` (each on the grid), counted in the room :meth:`frame` draws around.
+
+        Use it, rather than the sheet's own ``wire``, for the connections a block draws by hand
+        between what the layout placed (a branch to a pin, a bend into a connector).
+
+        Raises:
+            ValueError: a point is off the grid.
+        """
+        _require_grid(*points)
+        self._wire(*points)
 
     @staticmethod
     def _unit_pins(symbol: LibSymbol, unit: int) -> set[str]:
@@ -422,11 +451,14 @@ class Layout:
                     return ref, n, spot.facings[n]
         return None
 
-    def power_pin(self, ref: str, pin: str) -> Point:
+    def power_pin(self, ref: str, pin: str, *, around: Literal["left", "right"] | None = None) -> Point:
         """Pin ``pin`` of ``ref`` to its net's power symbol on a stub: a ground symbol below, a supply above.
 
         From a pin facing left or right the stub first runs one ``gap`` outward, clear of the part's
-        other pins, then turns to the symbol.
+        other pins, then turns to the symbol. A pin facing away from its symbol (a gate's enable
+        tied low on top of the gate, a spare gate's enable tied high below it) is refused unless
+        ``around`` names a side: the wire then leaves the pin one ``gap``, runs past the part's
+        body and pins on that side, and the symbol stands there the right way up.
 
         ``ref`` must have been placed with :meth:`part`.
 
@@ -436,8 +468,9 @@ class Layout:
         Raises:
             KeyError: ``ref`` holds no placed unit with ``pin``.
             ValueError: the pin's net has no symbol in the ``power`` library, or the pin faces away
-                from its symbol (a supply pin facing down, a ground pin facing up): the stub would
-                run back over the pin into the part.
+                from its symbol and ``around`` is not given: the stub would run back over the
+                pin into the part.
+            OverlapError: the symbol would cover something placed earlier.
         """
         spot, number_ = self._spot(ref, pin)
         net = self._part(ref).pins.get(number_, "")
@@ -445,10 +478,19 @@ class Layout:
             raise ValueError(f"{ref} pin {pin} is on net {net or '(none)'}, which has no power symbol")
         at, facing = spot.placed.pins[number_], spot.facings[number_]
         if facing == ("up" if self._hangs_down(net) else "down"):
-            raise ValueError(
-                f"{ref} pin {pin} on {net} faces {facing}; turn the part so it faces "
-                f"{'down' if facing == 'up' else 'up'} (part(..., facing={{{pin!r}: ...}}))"
-            )
+            if around is None:
+                raise ValueError(
+                    f"{ref} pin {pin} on {net} faces {facing}; turn the part so it faces "
+                    f"{'down' if facing == 'up' else 'up'} (part(..., facing={{{pin!r}: ...}})), "
+                    "or pass around='left' or 'right'"
+                )
+            # past the part's text too: a field at the corner the wire turns around would sit on it
+            room = spot.room
+            level = -snap_up(-(room.y0 - self.gap)) if facing == "up" else snap_up(room.y1 + self.gap)
+            side = snap_up(room.x1 + self.gap) if around == "right" else -snap_up(-(room.x0 - self.gap))
+            out = (at[0], level)
+            self._wire(at, out, (side, out[1]))
+            return self._power_end(net, (side, out[1]), around)
         if facing in ("left", "right"):
             # straight up or down from the tip would run along the part's other pin tips (a
             # connector's neighbours) and could land on one; step out first, as decouple does
@@ -616,7 +658,7 @@ class Layout:
         columns = link.columns
         side = self._served(link, after)
         slots = [i for i, column in enumerate(columns) if len(column) == 1 and _CAPACITOR.match(column[0].ref)]
-        if link.keep_order or side is None or len(slots) < _TWO:
+        if link.keep_order or side is None or len(slots) < _TWO_PINS:
             return columns
         nearest_first = sorted((columns[i] for i in slots), key=lambda column: self._size_order(column[0].ref))
         caps = nearest_first if side == "driver" else nearest_first[::-1]
