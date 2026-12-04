@@ -46,10 +46,17 @@ class Sheet(sheet.Sheet):
             netlist, library if library is not None else SymbolLibrary(), project=project, title=title, paper=paper
         )
 
-    def write(self, path: Path) -> Path:
-        """Write the sheet to ``path`` (a ``.kicad_sch``); an unchanged file is left untouched.
+    def write(self, path: Path, *, force: bool = False) -> Path:
+        """Write the sheet to ``path`` (a ``.kicad_sch``) through the write guard; an unchanged file is left untouched.
+
+        Args:
+            path: the ``.kicad_sch`` to write.
+            force: overwrite a tracked file with uncommitted changes (a ``.bak`` keeps them); a
+                KiCad lock on the sheet or its project refuses the write whatever ``force`` says.
+                Outside git a ``.bak`` is written first.
 
         Raises:
             SheetError: ``problems()`` is not empty; nothing is written then.
+            WriteRefusedError: the guard refused; nothing was written.
         """
-        return write_if_changed(path, self.text())
+        return write_if_changed(path, self.text(), force=force)

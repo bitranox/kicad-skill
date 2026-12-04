@@ -75,8 +75,9 @@ sheet.write(Path("power.kicad_sch"))  # raises SheetError while problems() is no
 - `position_on_page()` moves the whole drawing above the title block, centred, on the grid; call it after drawing.
 - `problems()` lists every way the drawing disagrees with the netlist: a wire joining two nets, a net drawn in two
   pieces, a pin left unconnected, a label naming the wrong net, a part placed twice, a loose wire end.
-- `write(path)` writes the `.kicad_sch` and raises `SheetError` with every problem while the list is not empty. An
-  unchanged file is left untouched.
+- `write(path, force=False)` writes the `.kicad_sch` through the write guard and raises `SheetError` with every
+  problem while the list is not empty. An unchanged file is left untouched; a changed one is refused while KiCad has
+  it open, or while it holds uncommitted changes and `force` is not set (`WriteRefusedError`).
 
 What `Sheet` does not do yet: hierarchical sheets, hierarchical and global labels, no-connect flags, `PWR_FLAG`
 symbols. A design that needs them is split by hand or finished in KiCad. Without a `PWR_FLAG` (or a part whose output

@@ -4,7 +4,8 @@
 outlines, merge a second footprint) and writes reproducible text: every item UUID is derived from
 the footprint's name and the item's position, so building the same footprint twice gives the same
 bytes. :func:`heatsink_pad` turns a part's screw hole into a plated heatsink pad with a grid of
-thermal vias.
+thermal vias. :func:`write_footprint` and :func:`write_fp_lib_table` write through the write
+guard (:mod:`kicad_skill.guard`); uncommitted changes need ``force=True``.
 
 Example::
 

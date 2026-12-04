@@ -16,6 +16,7 @@ from kicad_skill.guard import (
     change_summary,
     decide,
     is_design_file,
+    is_project_file,
     parse_lock,
 )
 
@@ -99,6 +100,15 @@ def test_exactly_the_six_kicad_design_suffixes_are_guarded() -> None:
         ".kicad_sym",
     ]
     assert all(is_design_file(PurePath(f"x{suffix}")) for suffix in DESIGN_SUFFIXES)
+
+
+def test_a_projects_library_tables_are_guarded_project_files() -> None:
+    # fp-lib-table and sym-lib-table have no suffix; KiCad keeps them beside the project it locks.
+    for name in ("fp-lib-table", "sym-lib-table"):
+        assert is_design_file(PurePath("p") / name)
+        assert is_project_file(PurePath("p") / name)
+    assert not is_design_file(PurePath("p") / "fp-lib-table.txt")
+    assert not is_project_file(PurePath("p") / "x.kicad_mod")
 
 
 @pytest.mark.parametrize(

@@ -174,11 +174,13 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
 - `kicad_skill.footprint`: `Footprint.load` a stock `.kicad_mod`, rename, replace or add pads,
   `heatsink_pad` (a plated pad with a thermal-via grid in place of a screw hole),
   `write_footprint`. The output is reproducible: building twice gives the same bytes.
-- `Sheet.write`, `write_footprint` and `write_fp_lib_table` write directly, WITHOUT the write
-  guard. Where the target may be open in KiCad or hold uncommitted work, write the text through
-  the guard instead: `guarded_write(path, sheet.text().encode(), force=False)` from
-  `kicad_skill.guard`, which raises `WriteRefusedError` (its `.decision` says why), or ask
-  `check_write(path).allowed` first.
+- `Sheet.write`, `write_footprint` and `write_fp_lib_table` write through the write guard, like
+  the commands: a file open in KiCad raises `WriteRefusedError` (its `.decision` says why) even
+  with `force=True`; a tracked file with uncommitted changes raises it too unless `force=True`,
+  and then `<file>.bak` keeps those changes; a file outside git or untracked gets a `.bak` first.
+  An unchanged file is left as it is, lock or not. Ask `check_write(path, force=...).allowed` from
+  `kicad_skill.guard` before a build that writes many files; it does not see the new content, so
+  it also flags a file the build would leave unchanged.
 - Every module's docstring has a runnable example: `python -c "import kicad_skill.footprint as m;
   help(m)"`.
 - How a readable sheet looks and how to restructure a netlist-style one:

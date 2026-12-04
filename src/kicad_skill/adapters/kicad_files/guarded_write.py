@@ -18,7 +18,6 @@ from pathlib import Path
 
 from kicad_skill.adapters.kicad_cli.runner import GitError, run_git
 from kicad_skill.domain.write_guard import (
-    PROJECT_SUFFIXES,
     ChangeSummary,
     Decision,
     GitState,
@@ -27,6 +26,7 @@ from kicad_skill.domain.write_guard import (
     Verdict,
     change_summary,
     decide,
+    is_project_file,
     lock_name,
     parse_lock,
 )
@@ -80,7 +80,7 @@ def _project_folder(target: Path) -> Path | None:
 
 def _lock_candidates(target: Path) -> list[Path]:
     candidates = [target.parent / lock_name(target)]
-    if target.suffix in PROJECT_SUFFIXES:
+    if is_project_file(target):
         project = _project_folder(target)
         if project is not None:
             candidates += sorted(project.glob("~*.kicad_pro.lck"))

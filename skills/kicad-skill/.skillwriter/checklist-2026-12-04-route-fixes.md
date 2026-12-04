@@ -50,3 +50,28 @@ Decisions: d-20261204-42a7af64
 Tiers: opus and haiku, quote-back 2 cells.
 
 Decisions: d-20261204-da71e6a5
+
+## Builders write through the guard (OPEN-WORK [53])
+
+- [x] Changed text: the builders bullet in "Python API" (was "write directly, WITHOUT the write
+      guard" with `guarded_write` as the workaround; now the guard's rules as they apply to
+      `Sheet.write`, `write_footprint` and `write_fp_lib_table`, the unchanged-file case, and
+      `check_write(path, force=...)` before a long build).
+- [x] Every behaviour the text names was run with `write_footprint` in a scratch git repository:
+      a committed `.kicad_mod` edited by hand refused with `refuse_dirty`; `force=True` wrote it
+      and left `<file>.bak`; a `~<name>.lck` lock refused it with `refuse_locked` even with
+      `force=True`; `check_write(path).allowed` was false under the lock.
+- [x] Quote-back (opus at medium effort, haiku), five questions: open in KiCad with and without
+      force, uncommitted hand edits and how to keep them, unchanged file under a lock, outside
+      git, finding a refusal before a build. Both tiers quoted the governing sentences verbatim
+      and answered correctly.
+- [x] Gaps reported: the exception for the uncommitted case and the `.bak` name - closed ("raises
+      it too unless `force=True`, and then `<file>.bak` keeps those changes"). Whether
+      `check_write` knows the new content - closed (it does not, so it also flags a file the
+      build would leave unchanged; it takes `force`). The order of `SheetError` against the guard,
+      and what a second forced write does to an earlier `.bak` - declined, the guard section of
+      the skill and `SheetError` (nothing written) cover them.
+
+Tiers: opus and haiku, quote-back 2 cells.
+
+Decisions: d-20261204-7b7e60ca

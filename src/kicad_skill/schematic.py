@@ -5,7 +5,9 @@ that KiCad opens and edits like any hand-drawn sheet. Symbols, pins and units co
 installed KiCad symbol libraries, and every part's reference, value and footprint from the
 board's netlist. Before anything is written, the drawn connections are checked against that
 netlist: a wire that joins two nets, a net drawn in two pieces, a pin left unconnected or a
-label naming the wrong net is refused with its position.
+label naming the wrong net is refused with its position. The file is written through the write
+guard (:mod:`kicad_skill.guard`): a sheet open in KiCad is refused, and uncommitted changes need
+``force=True``.
 
 Example::
 

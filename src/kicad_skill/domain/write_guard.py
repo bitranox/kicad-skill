@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DESIGN_SUFFIXES",
+    "LIBRARY_TABLES",
     "PROJECT_SUFFIXES",
     "ChangeSummary",
     "Decision",
@@ -48,6 +49,7 @@ __all__ = [
     "change_summary",
     "decide",
     "is_design_file",
+    "is_project_file",
     "lock_name",
     "parse_lock",
 ]
@@ -58,6 +60,10 @@ DESIGN_SUFFIXES = frozenset({".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_m
 #: Design files that belong to a project, so the project's own lock covers them too. KiCad 10 locks
 #: only the root sheet and the project when it opens a schematic, never a sub-sheet (measured).
 PROJECT_SUFFIXES = frozenset({".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_dru"})
+
+#: A project's library tables: design files without a suffix, read and written with the project,
+#: so the project's lock covers them too.
+LIBRARY_TABLES = frozenset({"fp-lib-table", "sym-lib-table"})
 
 
 class GitState(str, Enum):
@@ -159,14 +165,27 @@ class ChangeSummary:
 
 
 def is_design_file(path: PurePath) -> bool:
-    """True for KiCad design files, which the guard protects.
+    """True for KiCad design files, which the guard protects: the design suffixes and the library tables.
 
     Example:
         >>> from pathlib import PurePath
-        >>> is_design_file(PurePath("a.kicad_pcb")), is_design_file(PurePath("a-F_Cu.gtl"))
+        >>> is_design_file(PurePath("a.kicad_pcb")), is_design_file(PurePath("fp-lib-table"))
+        (True, True)
+        >>> is_design_file(PurePath("a-F_Cu.gtl"))
+        False
+    """
+    return path.suffix in DESIGN_SUFFIXES or path.name in LIBRARY_TABLES
+
+
+def is_project_file(path: PurePath) -> bool:
+    """True for design files of a project, which the project's own lock covers too.
+
+    Example:
+        >>> from pathlib import PurePath
+        >>> is_project_file(PurePath("a.kicad_sch")), is_project_file(PurePath("a.kicad_mod"))
         (True, False)
     """
-    return path.suffix in DESIGN_SUFFIXES
+    return path.suffix in PROJECT_SUFFIXES or path.name in LIBRARY_TABLES
 
 
 def lock_name(path: PurePath) -> str:

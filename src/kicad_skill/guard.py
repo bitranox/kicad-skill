@@ -36,6 +36,7 @@ from kicad_skill.adapters.kicad_files.guarded_write import (
 )
 from kicad_skill.domain.write_guard import (
     DESIGN_SUFFIXES,
+    LIBRARY_TABLES,
     PROJECT_SUFFIXES,
     ChangeSummary,
     Decision,
@@ -48,12 +49,14 @@ from kicad_skill.domain.write_guard import (
     change_summary,
     decide,
     is_design_file,
+    is_project_file,
     lock_name,
     parse_lock,
 )
 
 __all__ = [
     "DESIGN_SUFFIXES",
+    "LIBRARY_TABLES",
     "PROJECT_SUFFIXES",
     "ChangeSummary",
     "Decision",
@@ -76,6 +79,7 @@ __all__ = [
     "guard_input",
     "guarded_write",
     "is_design_file",
+    "is_project_file",
     "lock_name",
     "parse_lock",
 ]
