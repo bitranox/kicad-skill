@@ -6,6 +6,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+
+## [0.2.0] - 2026-12-04
+
 ### Added
 
 - Hierarchical designs: `kicad_skill.schematic.Schematic` holds a root sheet, and `new_sheet()`
