@@ -6,8 +6,8 @@ designing KiCad boards as code, safe for KiCad 11 (no `pcbnew` SWIG anywhere).
 ## Decisions
 
 - D1 Public repo `bitranox/kicad-skill`, PyPI `kicad-skill`; the repo is also its own Claude Code marketplace.
-- D2 kicad-schematic-builder and kicad-footprint-builder are merged in as `kicad_skill.schematic` and
-  `kicad_skill.footprint`. The schematic builder is the core and is improved here.
+- D2 Two earlier unpublished builders, one for schematics and one for footprints, are merged in as
+  `kicad_skill.schematic` and `kicad_skill.footprint`. The schematic builder is the core and is improved here.
 - D3 Own thin MCP server inside the package; no third-party MCP dependency. Live editing through the official IPC
   client (`kicad-python`, import `kipy`) is a committed later phase.
 - D4 The MCP writes by default, through one write router:
@@ -21,7 +21,7 @@ designing KiCad boards as code, safe for KiCad 11 (no `pcbnew` SWIG anywhere).
   - `loads()`: editing view, unquoted atoms are `Symbol`, numbers `int`/`float`, quoted atoms `str` with brace
     escapes kept as written so a write reproduces them.
   - One writer, tab-indented as KiCad 10 writes. The builders' `sexpdata` dependency is not carried over.
-  - Measured: both readers parse all 18 KiCad files of board-project; `loads()` builds the same tree as
+  - Measured: both readers parse all 18 KiCad files of an existing board project; `loads()` builds the same tree as
     sexpdata on those 18, on 223 installed symbol libraries and on 15468 installed footprints. The writer reproduces
     only the files it wrote itself (4 of 18, modulo indentation), so it is a generator, not a format-preserving
     editor. Editing files KiCad wrote is the live path's job.
@@ -44,5 +44,5 @@ designing KiCad boards as code, safe for KiCad 11 (no `pcbnew` SWIG anywhere).
 1. v0.1: package scaffold, merged builders, one lexer, kicad-cli checks, fab export, write router, CLI, MCP, skill.
 2. v0.2: schematic builder: hierarchical sheets, KiCad 10 format (20260306), readability lint, wiring recipes.
 3. v0.3: live editing over IPC (KiCad 10 PCB editor; KiCad 11 schematic + headless `kicad-cli api-server`);
-   placement, pour and stitching move from board-project's `build_pcb.py` onto it.
+   placement, pour and stitching move from the first consumer project's board build script onto it.
 4. Later: offline analysis, EMC screening, routed-board review, stackup.

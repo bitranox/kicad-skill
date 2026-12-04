@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 from board_fixtures import (
-    HAVE_PWM,
+    HAVE_REAL_BOARD,
     HAVE_STOCK_AXIAL,
-    PWM_STEM,
-    PWM_THT,
+    REAL_BOARD_SKIP_REASON,
+    REAL_BOARD_STEM,
     Placed,
-    copy_pwm_board,
+    copy_real_board,
     move_pin,
     write_board,
 )
@@ -36,9 +36,7 @@ if TYPE_CHECKING:
 
 pytestmark = [pytest.mark.kicad, pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing")]
 small_board = pytest.mark.skipif(not HAVE_STOCK_AXIAL, reason="the stock footprint libraries are missing")
-pwm_board = pytest.mark.skipif(
-    not HAVE_PWM, reason=f"the board-project THT board is missing (looked in {PWM_THT}; set KICAD_SKILL_REAL_THT_BOARD)"
-)
+real_board = pytest.mark.skipif(not HAVE_REAL_BOARD, reason=REAL_BOARD_SKIP_REASON)
 FAST = FabOptions(positions=True, render_quality=RenderQuality.BASIC, render_size=(320, 240))
 PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -114,10 +112,10 @@ def test_positions_can_include_through_hole_parts(tmp_path: Path) -> None:
     assert out.read_text(encoding="utf-8").splitlines()[1].startswith('"R1"')
 
 
-@pwm_board
+@real_board
 def test_a_real_board_gets_every_file_and_the_bom_from_its_netlist(tmp_path: Path) -> None:
-    board = copy_pwm_board(tmp_path)
-    netlist = tmp_path / f"{PWM_STEM}.net"
+    board = copy_real_board(tmp_path)
+    netlist = tmp_path / f"{REAL_BOARD_STEM}.net"
     done = export_fab(board, netlist=netlist, folder=tmp_path / "out", options=FAST)
     assert done.bom_rows == len(bom_rows(read_netlist(netlist).parts.values()))
     assert done.bom is not None
@@ -132,17 +130,17 @@ def test_a_real_board_gets_every_file_and_the_bom_from_its_netlist(tmp_path: Pat
         assert sorted(archive.namelist()) == _names(done.gerbers)
 
 
-@pwm_board
+@real_board
 def test_without_a_netlist_the_bom_comes_from_the_schematic(tmp_path: Path) -> None:
-    board = copy_pwm_board(tmp_path)
+    board = copy_real_board(tmp_path)
     done = export_fab(board, options=FabOptions(renders=False))
-    assert done.bom_rows == len(bom_rows(read_netlist(tmp_path / f"{PWM_STEM}.net").parts.values()))
+    assert done.bom_rows == len(bom_rows(read_netlist(tmp_path / f"{REAL_BOARD_STEM}.net").parts.values()))
 
 
-@pwm_board
+@real_board
 def test_a_netlist_the_schematic_does_not_match_is_refused_before_anything_is_written(tmp_path: Path) -> None:
-    board = copy_pwm_board(tmp_path)
-    netlist = tmp_path / f"{PWM_STEM}.net"
+    board = copy_real_board(tmp_path)
+    netlist = tmp_path / f"{REAL_BOARD_STEM}.net"
     text = netlist.read_text(encoding="utf-8")
     joined = next(m for m in read_netlist(netlist).nets.values() if len(m) > 1)
     ref, pin = sorted(joined)[0]
@@ -166,9 +164,9 @@ def _mark_dnp(folder: Path, ref: str) -> None:
     sheets[0].write_text(f"{head[:flag]}(dnp yes){head[flag + len('(dnp no)') :]}{anchor}{tail}", encoding="utf-8")
 
 
-@pwm_board
+@real_board
 def test_jlc_files_leave_out_a_part_marked_do_not_populate(tmp_path: Path) -> None:
-    board = copy_pwm_board(tmp_path)
+    board = copy_real_board(tmp_path)
     before = export_jlc_assembly(board, folder=tmp_path / "before").assembly
     target = before.placements[0].designator
     _mark_dnp(tmp_path, target)

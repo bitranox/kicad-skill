@@ -24,7 +24,7 @@ def test_an_erc_report_holds_every_sheet_and_counts_its_violations_per_severity(
     assert [sheet.path for sheet in report.sheets][:2] == ["/", "/adc_frontend1/"]
     assert (report.errors, report.warnings) == (3, 2)
     assert report.counts()[Severity.EXCLUSION] == 0
-    assert (report.source, report.kicad_version) == ("pwm_attiny_tht.kicad_sch", "10.0.8")
+    assert (report.source, report.kicad_version) == ("demo_tht.kicad_sch", "10.0.8")
     assert report.coordinate_units == "mm"
 
 

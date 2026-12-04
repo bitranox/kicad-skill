@@ -1,7 +1,7 @@
 """kicad-cli runs the checks on real files and the results arrive typed.
 
-The small board is built from stock footprints; the pwm board is a copy of a real two-layer board
-in tmp_path. Counts on the pwm board change with that project, so only shapes are asserted there.
+The small board is built from stock footprints; the real board is a copy of a real two-layer board
+in tmp_path. Counts on the real board change with that project, so only shapes are asserted there.
 """
 
 from __future__ import annotations
@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 from board_fixtures import (
-    HAVE_PWM,
+    HAVE_REAL_BOARD,
     HAVE_STOCK_AXIAL,
-    PWM_STEM,
-    PWM_THT,
+    REAL_BOARD_SKIP_REASON,
+    REAL_BOARD_STEM,
     Placed,
-    copy_pwm_board,
+    copy_real_board,
     footprint_uuid,
     move_pin,
     write_board,
@@ -40,9 +40,7 @@ if TYPE_CHECKING:
 
 pytestmark = [pytest.mark.kicad, pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing")]
 small_board = pytest.mark.skipif(not HAVE_STOCK_AXIAL, reason="the stock footprint libraries are missing")
-pwm_board = pytest.mark.skipif(
-    not HAVE_PWM, reason=f"the board-project THT board is missing (looked in {PWM_THT}; set KICAD_SKILL_REAL_THT_BOARD)"
-)
+real_board = pytest.mark.skipif(not HAVE_REAL_BOARD, reason=REAL_BOARD_SKIP_REASON)
 
 
 @small_board
@@ -77,23 +75,23 @@ def test_a_missing_file_is_a_kicad_cli_error(tmp_path: Path) -> None:
         drc(tmp_path / "nope.kicad_pcb", schematic_parity=False)
 
 
-@pwm_board
+@real_board
 def test_erc_on_a_real_hierarchy_reports_every_sheet_with_typed_violations(tmp_path: Path) -> None:
-    board = copy_pwm_board(tmp_path)
+    board = copy_real_board(tmp_path)
     report = erc(board.with_suffix(".kicad_sch"))
-    assert report.source == f"{PWM_STEM}.kicad_sch"
+    assert report.source == f"{REAL_BOARD_STEM}.kicad_sch"
     assert report.sheets[0].path == "/"
     assert len(report.sheets) == len(list(tmp_path.glob("*.kicad_sch")))
     assert sum(report.counts().values()) == len(report.all_violations())
     assert all(re.fullmatch(r"[a-z_0-9]+", v.type) for v in report.all_violations())
 
 
-@pwm_board
+@real_board
 def test_drc_on_a_real_board_compares_it_with_the_schematic_beside_it(tmp_path: Path) -> None:
-    board = copy_pwm_board(tmp_path)
+    board = copy_real_board(tmp_path)
     report = drc(board)
     assert report.parity is ParityStatus.CHECKED
-    assert report.source == f"{PWM_STEM}.kicad_pcb"
+    assert report.source == f"{REAL_BOARD_STEM}.kicad_pcb"
     assert all(item.uuid for v in report.all_violations() for item in v.items)
 
 
@@ -102,9 +100,9 @@ def _export_netlist(schematic: Path, out: Path) -> str:
     return out.read_text(encoding="utf-8")
 
 
-@pwm_board
+@real_board
 def test_netlist_equivalence_ignores_net_names_and_catches_a_moved_pin(tmp_path: Path) -> None:
-    board = copy_pwm_board(tmp_path / "board")
+    board = copy_real_board(tmp_path / "board")
     schematic = board.with_suffix(".kicad_sch")
     text = _export_netlist(schematic, tmp_path / "own.net")
     assert netlist_equivalence(schematic, tmp_path / "own.net").matches

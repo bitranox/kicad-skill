@@ -12,7 +12,14 @@ import os
 from typing import TYPE_CHECKING
 
 import pytest
-from board_fixtures import HAVE_PWM, RING_NETS, copy_pwm_board, needs_cli_and_footprints, ring_board
+from board_fixtures import (
+    HAVE_REAL_BOARD,
+    REAL_BOARD_SKIP_REASON,
+    RING_NETS,
+    copy_real_board,
+    needs_cli_and_footprints,
+    ring_board,
+)
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.provision import find_build_tools
@@ -91,9 +98,9 @@ def test_route_turn_undo_and_reroute_wider_changes_only_that_parts_nets(krt: Krt
     assert (rerouted.drc.unconnected, rerouted.drc.errors) == (0, 0)
 
 
-@pytest.mark.skipif(not HAVE_PWM, reason="the board-project THT board is not available")
-def test_turning_r8_on_the_pwm_board_and_rerouting_it_changes_only_its_nets(krt: KrtSettings, tmp_path: Path) -> None:
-    board = copy_pwm_board(tmp_path / "pwm")
+@pytest.mark.skipif(not HAVE_REAL_BOARD, reason=REAL_BOARD_SKIP_REASON)
+def test_turning_r8_on_the_real_board_and_rerouting_it_changes_only_its_nets(krt: KrtSettings, tmp_path: Path) -> None:
+    board = copy_real_board(tmp_path / "real")
     move_board_footprint(board, move=FootprintMove("R8", rotate=180))
     request = RouteRequest(
         action=RouteAction.REROUTE,

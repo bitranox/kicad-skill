@@ -1,6 +1,6 @@
 """Every MCP tool over a real stdio session against real boards; ERC and DRC equal direct kicad-cli runs.
 
-The small board (stock footprints) carries the DRC, zone refill and fab tools; a copy of the pwm
+The small board (stock footprints) carries the DRC, zone refill and fab tools; a copy of the real
 THT board, with its schematic hierarchy, carries the schematic, BOM, JLC and jobset tools. Both
 live in tmp_path, outside git, so every design-file write leaves a ``.bak``.
 """
@@ -11,7 +11,16 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from board_fixtures import HAVE_PWM, HAVE_STOCK_AXIAL, PWM_STEM, Placed, copy_pwm_board, ring_board, write_board
+from board_fixtures import (
+    HAVE_REAL_BOARD,
+    HAVE_STOCK_AXIAL,
+    REAL_BOARD_SKIP_REASON,
+    REAL_BOARD_STEM,
+    Placed,
+    copy_real_board,
+    ring_board,
+    write_board,
+)
 from cli_helpers import kicad_report, violation_keys, violation_kinds
 from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
 from krt_fixtures import fake_build
@@ -27,9 +36,10 @@ pytestmark = [
     pytest.mark.kicad,
     pytest.mark.os_posix,  # the stand-in router build links this interpreter, which needs a POSIX symlink
     pytest.mark.skipif(
-        not (HAVE_KICAD_CLI and HAVE_STOCK_AXIAL and HAVE_PWM),
-        reason="kicad-cli, the stock footprint libraries or the board-project THT board missing",
+        not (HAVE_KICAD_CLI and HAVE_STOCK_AXIAL),
+        reason="kicad-cli or the stock footprint libraries missing",
     ),
+    pytest.mark.skipif(not HAVE_REAL_BOARD, reason=REAL_BOARD_SKIP_REASON),
 ]
 
 
@@ -54,20 +64,20 @@ def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
     ]
 
 
-def _calls(small: Path, pwm: Path, tmp_path: Path) -> list[ToolCall]:
-    sch = str(pwm.with_suffix(".kicad_sch"))
+def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
+    sch = str(real.with_suffix(".kicad_sch"))
     return [
         ToolCall("version", {}),
         ToolCall("erc", {"schematic": sch}),
         ToolCall("drc", {"board": str(small), "schematic_parity": False}),
-        ToolCall("drc", {"board": str(pwm)}),
-        ToolCall("netlist_same", {"first": sch, "second": str(pwm)}),
+        ToolCall("drc", {"board": str(real)}),
+        ToolCall("netlist_same", {"first": sch, "second": str(real)}),
         ToolCall("schematic_check", {"schematic": sch}),
         ToolCall("netlist_export", {"schematic": sch, "output": str(tmp_path / "exported.net")}),
         ToolCall("bom", {"source": sch}),
         ToolCall("fab_export", {"board": str(small), "render": "none"}),
-        ToolCall("jlc", {"board": str(pwm)}),
-        ToolCall("jobset_run", {"project": str(pwm.with_suffix(".kicad_pro")), "jobset": str(_jobset(pwm.parent))}),
+        ToolCall("jlc", {"board": str(real)}),
+        ToolCall("jobset_run", {"project": str(real.with_suffix(".kicad_pro")), "jobset": str(_jobset(real.parent))}),
         ToolCall("drc_refill", {"board": str(small), "schematic_parity": False}),
     ]
 
@@ -79,16 +89,16 @@ def _sheet_violations(report: dict[str, Any]) -> list[dict[str, Any]]:
 def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path) -> None:
     (tmp_path / "small").mkdir()
     small = write_board(tmp_path / "small" / "p.kicad_pcb", [Placed("R1", 10, 10), Placed("R2", 10, 11)])
-    pwm = copy_pwm_board(tmp_path / "pwm")
-    direct_erc = kicad_report(tmp_path, "sch", "erc", str(pwm.with_suffix(".kicad_sch")))
+    real = copy_real_board(tmp_path / "real")
+    direct_erc = kicad_report(tmp_path, "sch", "erc", str(real.with_suffix(".kicad_sch")))
     direct_small = kicad_report(tmp_path, "pcb", "drc", str(small))
-    direct_pwm = kicad_report(tmp_path, "pcb", "drc", "--schematic-parity", str(pwm))
+    direct_real = kicad_report(tmp_path, "pcb", "drc", "--schematic-parity", str(real))
     routed = routed_board_file(tmp_path / "routed", with_parts=True)
     cache = tmp_path / "krt-cache"
     fake_build(cache)
     ring = ring_board(tmp_path / "ring" / "ring.kicad_pcb")
     ring_before = ring.read_bytes()
-    calls = _calls(small, pwm, tmp_path) + _route_calls(routed, ring)
+    calls = _calls(small, real, tmp_path) + _route_calls(routed, ring)
     env = {"KICAD_SKILL___KRT__CACHE_DIR": str(cache)}
     _, replies = mcp_session(calls, errlog=tmp_path / "server.err", extra_env=env)
     by_call: dict[str, ToolReply] = {}
@@ -103,16 +113,16 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     assert violation_keys(_sheet_violations(erc)) == violation_keys(_sheet_violations(direct_erc))
     small_drc = by_call["drc"].envelope["data"]["report"]
     assert violation_kinds(small_drc["violations"]) == violation_kinds(direct_small["violations"])
-    pwm_drc = replies[3].envelope["data"]["report"]
+    real_drc = replies[3].envelope["data"]["report"]
     for key in ("violations", "unconnected_items", "schematic_parity"):
-        assert violation_keys(pwm_drc[key]) == violation_keys(direct_pwm[key]), key
+        assert violation_keys(real_drc[key]) == violation_keys(direct_real[key]), key
 
     assert by_call["netlist_same"].envelope["answer"] == "yes"
     assert by_call["schematic_check"].envelope["data"]["board"]["same"] is True
     assert (tmp_path / "exported.net").is_file()
-    assert (pwm.parent / "fab" / f"{PWM_STEM}_bom.csv").is_file()
+    assert (real.parent / "fab" / f"{REAL_BOARD_STEM}_bom.csv").is_file()
     assert (small.parent / "fab" / "p_gerbers.zip").is_file()
-    assert (pwm.parent / "fab" / f"{PWM_STEM}_CPL_JLC.csv").is_file()
+    assert (real.parent / "fab" / f"{REAL_BOARD_STEM}_CPL_JLC.csv").is_file()
     assert by_call["jobset_run"].envelope["answer"] == "yes"
     refill = by_call["drc_refill"].envelope["data"]["refill"]
     assert refill["verdict"] == "allow_with_backup"

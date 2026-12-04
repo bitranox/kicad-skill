@@ -1,7 +1,7 @@
 """kicad-cli JSON reports captured from real runs, cut down to one violation per type.
 
 Captured with kicad-cli 10.0.8 running in German, so every description is localised text: the
-parsers must not need it. ERC and DRC come from the two-layer THT board of board-project
+parsers must not need it. ERC and DRC come from a real two-layer THT board
 (``--severity-all``, DRC with ``--schematic-parity``); the courtyard DRC from a small board like
 the one ``board_fixtures`` builds, R1 and R2 overlapping, footprint UUIDs ...0001 and ...0002.
 The reports are kept as Python data so the lines stay short; ``*_JSON`` is the JSON text.
@@ -119,7 +119,7 @@ ERC_REPORT: dict[str, Any] = {
             ],
         },
     ],
-    "source": "pwm_attiny_tht.kicad_sch",
+    "source": "demo_tht.kicad_sch",
 }
 
 DRC_REPORT: dict[str, Any] = {
@@ -172,7 +172,7 @@ DRC_REPORT: dict[str, Any] = {
             "type": "net_conflict",
         },
     ],
-    "source": "pwm_attiny_tht.kicad_pcb",
+    "source": "demo_tht.kicad_pcb",
     "unconnected_items": [],
     "violations": [
         {

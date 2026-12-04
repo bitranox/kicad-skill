@@ -205,5 +205,9 @@ CLAUDE.local.md
 # Autonomous-execution decision log (never committed)
 EXECUTION-USER-REVIEW.md
 
+# Local session notes and backlog (never committed)
+handover*.md
+OPEN-WORK*.md
+
 # Project-local git worktrees
 .worktrees/

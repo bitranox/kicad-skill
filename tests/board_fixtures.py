@@ -1,9 +1,11 @@
 """Boards for the kicad-cli tests: a small board built from stock footprints, and copies of a real one.
 
 The small board is written as text from KiCad's stock footprint library (no pcbnew): parts at
-chosen positions, any number of copper layers, an outline. The real board is the two-layer THT
-board of board-project, a sibling checkout; tests copy it into ``tmp_path`` and never write
-into the original. ``KICAD_SKILL_REAL_THT_BOARD`` names another folder holding that board.
+chosen positions, any number of copper layers, an outline. The real board is a two-layer THT
+board from an existing project, found only through the ``KICAD_SKILL_REAL_THT_BOARD`` environment
+variable: a folder holding exactly one ``.kicad_pcb`` with a ``.net`` of the same name, plus its
+schematics and project. The tests that need it skip when the variable is unset. Tests copy the
+board into ``tmp_path`` and never write into the original.
 """
 
 from __future__ import annotations
@@ -24,9 +26,8 @@ from kicad_skill.footprint import default_footprint_dirs
 
 STOCK_DIRS = default_footprint_dirs()
 AXIAL = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
-_SIBLING_PWM = Path(__file__).resolve().parents[2] / "board-project" / "attiny" / "tht"
-PWM_THT = Path(os.environ.get("KICAD_SKILL_REAL_THT_BOARD") or _SIBLING_PWM)
-PWM_STEM = "pwm_attiny_tht"
+REAL_BOARD_ENV = "KICAD_SKILL_REAL_THT_BOARD"
+REAL_BOARD_DIR = Path(_folder) if (_folder := os.environ.get(REAL_BOARD_ENV)) else None
 
 
 def _stock_file(fp_id: str) -> Path | None:
@@ -35,8 +36,26 @@ def _stock_file(fp_id: str) -> Path | None:
     return next((p for p in found if p.is_file()), None)
 
 
+def _real_board_stem(folder: Path | None) -> str:
+    """Return the stem of the folder's only board when its netlist sits beside it, else ``""``."""
+    if folder is None:
+        return ""
+    boards = list(folder.glob("*.kicad_pcb"))
+    if len(boards) != 1 or not boards[0].with_suffix(".net").is_file():
+        return ""
+    return boards[0].stem
+
+
+def _real_board_skip_reason() -> str:
+    if REAL_BOARD_DIR is None:
+        return f"no real THT board: set {REAL_BOARD_ENV} to a folder holding one .kicad_pcb and its .net"
+    return f"{REAL_BOARD_ENV}={REAL_BOARD_DIR} holds no single .kicad_pcb with a .net of the same name"
+
+
 HAVE_STOCK_AXIAL = _stock_file(AXIAL) is not None
-HAVE_PWM = (PWM_THT / f"{PWM_STEM}.kicad_pcb").is_file() and (PWM_THT / f"{PWM_STEM}.net").is_file()
+REAL_BOARD_STEM = _real_board_stem(REAL_BOARD_DIR)
+HAVE_REAL_BOARD = bool(REAL_BOARD_STEM)
+REAL_BOARD_SKIP_REASON = _real_board_skip_reason()
 
 needs_cli_and_footprints = [
     pytest.mark.kicad,
@@ -44,12 +63,10 @@ needs_cli_and_footprints = [
         not (HAVE_KICAD_CLI and HAVE_STOCK_AXIAL), reason="kicad-cli or the stock footprint libraries missing"
     ),
 ]
-needs_pwm_board = [
+needs_real_board = [
     pytest.mark.kicad,
-    pytest.mark.skipif(
-        not (HAVE_KICAD_CLI and HAVE_PWM),
-        reason=f"kicad-cli or the board-project THT board missing (looked in {PWM_THT}; set KICAD_SKILL_REAL_THT_BOARD)",
-    ),
+    pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing"),
+    pytest.mark.skipif(not HAVE_REAL_BOARD, reason=REAL_BOARD_SKIP_REASON),
 ]
 
 
@@ -188,11 +205,12 @@ def move_pin(netlist_text: str, ref: str, pin: str) -> str:
     return moved
 
 
-def copy_pwm_board(dest: Path) -> Path:
-    """Copy the pwm THT board, its schematics, project, rules and netlist into ``dest``; returns the board."""
+def copy_real_board(dest: Path) -> Path:
+    """Copy the real THT board, its schematics, project, rules and netlist into ``dest``; returns the board."""
+    assert REAL_BOARD_DIR is not None and HAVE_REAL_BOARD, REAL_BOARD_SKIP_REASON
     dest.mkdir(parents=True, exist_ok=True)
     patterns = ("*.kicad_pcb", "*.kicad_sch", "*.kicad_pro", "*.kicad_dru", "*.net", "fp-lib-table")
     for pattern in patterns:
-        for source in PWM_THT.glob(pattern):
+        for source in REAL_BOARD_DIR.glob(pattern):
             shutil.copy2(source, dest / source.name)
-    return dest / f"{PWM_STEM}.kicad_pcb"
+    return dest / f"{REAL_BOARD_STEM}.kicad_pcb"

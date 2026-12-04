@@ -12,7 +12,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from board_fixtures import HAVE_PWM, Placed, copy_pwm_board, write_board
+from board_fixtures import HAVE_REAL_BOARD, REAL_BOARD_SKIP_REASON, Placed, copy_real_board, write_board
 from kicad_fixtures import KICAD_PYTHON, needs_kicad, run_tool
 
 from kicad_skill.domain.placement import Pivot, move_footprint
@@ -105,7 +105,7 @@ def test_a_part_on_the_bottom_side_lands_where_pcbnew_puts_it(tmp_path: Path) ->
     _check(flipped, "R1", rotate=60.0, about=Pivot.CENTRE, to=None)
 
 
-@pytest.mark.skipif(not HAVE_PWM, reason="the board-project THT board is not available")
+@pytest.mark.skipif(not HAVE_REAL_BOARD, reason=REAL_BOARD_SKIP_REASON)
 @pytest.mark.parametrize(
     ("ref", "rotate", "to"),
     [("R8", 180.0, None), ("RV1", 30.0, None), ("D1", 45.0, (30.0, 40.0))],
@@ -113,5 +113,5 @@ def test_a_part_on_the_bottom_side_lands_where_pcbnew_puts_it(tmp_path: Path) ->
 def test_parts_of_a_real_board_land_where_pcbnew_puts_them(
     tmp_path: Path, ref: str, rotate: float, to: tuple[float, float] | None
 ) -> None:
-    board = copy_pwm_board(tmp_path / "pwm")
+    board = copy_real_board(tmp_path / "real")
     _check(board, ref, rotate=rotate, about=Pivot.CENTRE, to=to)
