@@ -7,12 +7,19 @@ runs in the folder and environment it is given, and how a missing or hung tool i
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from kicad_skill.adapters.kicad_cli.runner import ToolError, ToolMissingError, find_tool, run_tool
+from kicad_skill.adapters.kicad_cli.runner import (
+    ToolError,
+    ToolMissingError,
+    child_environment,
+    find_tool,
+    run_tool,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,3 +73,30 @@ def test_a_tool_past_its_timeout_is_reported(tmp_path: Path) -> None:
 def test_a_tool_that_cannot_start_is_reported(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="cannot start"):
         run_tool([str(tmp_path / "no-such-tool")], cwd=tmp_path, env=None, timeout=60)
+
+
+def test_a_windows_child_given_its_own_environment_keeps_systemroot() -> None:
+    child = child_environment({"PYO3_PYTHON": "/x/python"}, platform="win32", parent={"SystemRoot": "C:/Windows"})
+    assert child == {"PYO3_PYTHON": "/x/python", "SYSTEMROOT": "C:/Windows"}
+
+
+def test_a_systemroot_the_caller_set_wins_and_is_not_doubled() -> None:
+    child = child_environment({"SystemRoot": "D:/Win"}, platform="win32", parent={"SYSTEMROOT": "C:/Windows"})
+    assert child == {"SystemRoot": "D:/Win"}
+
+
+def test_a_posix_child_gets_exactly_the_environment_it_was_given() -> None:
+    child = child_environment({"PATH": "/bin"}, platform="linux", parent={"SYSTEMROOT": "C:/Windows"})
+    assert child == {"PATH": "/bin"}
+
+
+def test_no_environment_means_the_child_inherits_this_process() -> None:
+    assert child_environment(None, platform="win32", parent={"SYSTEMROOT": "C:/Windows"}) is None
+
+
+@pytest.mark.os_windows
+def test_a_tool_run_with_its_own_environment_on_windows_sees_systemroot(tmp_path: Path) -> None:
+    script = "import os; print(os.environ.get('SYSTEMROOT', ''))"
+    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env={"PYO3_PYTHON": "/x/python"}, timeout=60)
+    assert done.ok, done.stderr
+    assert done.stdout.strip() == os.environ["SYSTEMROOT"]

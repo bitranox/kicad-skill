@@ -10,6 +10,10 @@ The router's build and run go through here too (:func:`find_tool`, :func:`run_to
 cargo, which build KiCadRoutingTools from source, and the Python of the environment that build
 made. A tool that is not installed is a :class:`ToolMissingError` naming the tool and how to
 install it.
+
+A caller may hand a run its own environment. On Windows, the variables a program needs to start
+at all (:data:`WINDOWS_REQUIRED_VARIABLES`) are taken from this process when that environment
+lacks them, so no caller can start a program that dies before its first line.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import shutil
 # _run below is the package's only process start, for kicad-cli, git and the routing tools (bandit B404;
 # the reason sits here because bandit reads every word after "nosec" as a test id).
 import subprocess  # nosec B404
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,12 +36,14 @@ __all__ = [
     "DEFAULT_TIMEOUT",
     "GIT_TIMEOUT",
     "KICAD_CLI_ENV",
+    "WINDOWS_REQUIRED_VARIABLES",
     "CliResult",
     "GitError",
     "KicadCliError",
     "ProcessError",
     "ToolError",
     "ToolMissingError",
+    "child_environment",
     "find_git",
     "find_kicad_cli",
     "find_tool",
@@ -55,6 +62,13 @@ DEFAULT_TIMEOUT = 600.0
 
 #: Seconds a git query may take; it reads one file's state, so a hang means a stuck repository.
 GIT_TIMEOUT = 60.0
+
+#: Variables a Windows program cannot start without. The subprocess documentation asks for
+#: SYSTEMROOT in an environment passed to a child; a Python 3.10 child on Windows exits 1 before
+#: running any code without it ("_Py_HashRandomization_Init: failed to get random numbers").
+#: 3.11 moved os.urandom from CryptGenRandom to BCryptGenRandom and starts without it, so only a
+#: 3.10 child shows the fault.
+WINDOWS_REQUIRED_VARIABLES = ("SYSTEMROOT",)
 
 
 class ProcessError(RuntimeError):
@@ -130,6 +144,42 @@ def find_kicad_cli(env: Mapping[str, str] = os.environ) -> str:
     return found
 
 
+def child_environment(
+    env: Mapping[str, str] | None, *, platform: str = sys.platform, parent: Mapping[str, str] = os.environ
+) -> dict[str, str] | None:
+    """The environment a child is started with: ``env``, plus what Windows needs to start any program.
+
+    On Windows each of :data:`WINDOWS_REQUIRED_VARIABLES` that ``env`` lacks is copied from
+    ``parent``; Windows reads variable names without regard to case, so a ``SystemRoot`` the
+    caller set is kept and not doubled. On every other platform ``env`` is passed on as it is.
+
+    Args:
+        env: the environment the caller built; ``None`` means the child inherits ``parent`` whole.
+        platform: the ``sys.platform`` to build for.
+        parent: the environment the required variables are taken from.
+
+    Returns:
+        A copy of ``env`` with the required variables, or ``None`` when ``env`` is ``None``.
+
+    Example:
+        >>> child_environment({"PYO3_PYTHON": "py"}, platform="win32", parent={"SYSTEMROOT": "C:/Windows"})
+        {'PYO3_PYTHON': 'py', 'SYSTEMROOT': 'C:/Windows'}
+        >>> child_environment({"PYO3_PYTHON": "py"}, platform="linux", parent={"SYSTEMROOT": "C:/Windows"})
+        {'PYO3_PYTHON': 'py'}
+    """
+    if env is None:
+        return None
+    child = dict(env)
+    if platform != "win32":
+        return child
+    present = {key.upper() for key in child}
+    inherited = {key.upper(): value for key, value in parent.items()}
+    for name in WINDOWS_REQUIRED_VARIABLES:
+        if name not in present and name in inherited:
+            child[name] = inherited[name]
+    return child
+
+
 def _run(
     argv: tuple[str, ...],
     *,
@@ -150,7 +200,7 @@ def _run(
             errors="replace",
             check=False,
             timeout=timeout,
-            env=env,
+            env=child_environment(env),
             cwd=cwd,
         )
     except subprocess.TimeoutExpired:
@@ -247,7 +297,8 @@ def run_tool(
     Args:
         argv: the program (from :func:`find_tool`, or the router environment's Python) and its arguments.
         cwd: the folder it runs in.
-        env: its whole environment; ``None`` passes this process's environment on.
+        env: its environment, which :func:`child_environment` completes on Windows; ``None`` passes this
+            process's environment on.
         timeout: seconds before the run is stopped.
 
     Raises:
