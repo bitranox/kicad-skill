@@ -54,11 +54,14 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
 5. Decoupling capacitors sit at the supply pin they serve, wired: the 100 nF capacitor nearest the pin, then the bulk
    capacitor, each wired to ground; every supply pin gets its own, the pins taken in pin order. For a multi-unit part
    they sit at the unit that holds the supply pins (`place(ref, at, unit=n)`). Never grouped in a corner or on another
-   sheet. **Layout** `decouple(ref, pin, caps)`: smallest capacitance nearest the pin, each capacitor to its own ground
-   symbol. **lint()** `decoupling-distance`: a capacitor `C<n>` between a ground net and the net of a `power_in` pin of
-   an IC `U<n>` on the sheet, farther than 12.7 mm from the nearest such pin (warning; `lint(decoupling_distance=...)`
-   sets the limit in mm), or on a rail with no IC supply pin on the sheet (info). **drawer** for a capacitor on every
-   supply pin.
+   sheet. **Layout** `decouple(ref, pin, caps)`: each capacitor wired to the pin, smallest capacitance nearest, each to
+   its own ground symbol. **lint()** `decoupling-distance`: the pins a capacitor `C<n>` between a ground net (a name
+   holding `GND` or starting with `VSS`) and another net serves are the pins on that net, on the same sheet, that are a
+   `power_in` pin of any IC (any reference `U<n>`) or a `power_out` pin of any part (a regulator's output). A capacitor
+   joined to one of them by wires passes whatever the wire's length; one reached only through a label or a power symbol,
+   whose non-ground pin lies farther than 12.7 mm in a straight line from the nearest of them, is a warning ("wire it to
+   the pin or keep it within 12.7 mm"; `lint(decoupling_distance=...)` sets the limit in mm); one on a rail with no such
+   pin on the sheet is an info. **drawer** for a capacitor on every supply pin.
 6. A pull-up sits above the line it pulls, a pull-down below it. Series resistors and RC filters sit at the pin or
    label they belong to, wired. **Layout** `pull(ref, at)`: above when the resistor's rail pin is a supply, below when
    it is a ground. **drawer** for series parts and filters.
@@ -87,7 +90,9 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     10.0.8).
 14. No wire runs through a pin or a part's body, and no wire end is left loose. **problems()**: "pin ... lies on the
     middle of a wire", "wire end ... is connected to nothing". **lint()** `wire-through-body` (error): a wire entering
-    a part's body outline, or touching a pin's line anywhere but its end.
+    a part's body outline or a sheet symbol's box, or touching a pin's line anywhere but its end. A wire that leaves
+    a pin straight outward is not reported when the part's graphics beside the pin (an LED's light arrows) reach past
+    its end.
 15. A wire never joins two nets, and a net on one sheet is one connected piece. **problems()**.
 
 ### Labels and power symbols
@@ -102,7 +107,9 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     - Between the sheets of a design: hierarchical labels (`sheet.hierarchical_label(name, at, shape=...)`, or
       **Layout** `edge_label(net, at)`, hierarchical by default). **lint()** `hierarchical-label-once` (warning): a
       hierarchical label whose name no sheet pin and no other label carries. Global labels are not drawn.
-    - A label reads level: rotation 0 or 180. **lint()** `text-not-level` (warning): a label at 90 or 270.
+    - A label reads level: rotation 0 or 180. **Layout** `edge_label` draws the label at the end of a stub running
+      up or down at rotation 0; the stub still leaves the pin the way the pin faces. **lint()** `text-not-level`
+      (warning): a label at 90 or 270.
 17. A label carries its net's name from the netlist. **problems()**: "label ... sits on net ...". A net that continues
     on another sheet carries a label on this one: **problems()** ("net ... continues off this sheet but carries no
     label here"). A label that leads nowhere is reported like KiCad's `label_dangling`: **problems()** ("label ...
@@ -119,9 +126,11 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     connected pin; **ERC** (`pin_not_connected`) for a missing flag, since `problems()` accepts a pin the netlist
     leaves open.
 21. A rail that enters through a connector gets a `PWR_FLAG` (`sheet.power_flag(at)`): only a power-output pin drives a
-    rail for ERC, and a connector's passive pin does not, so without the flag ERC reports `power_pin_not_driven`
-    there. **problems()** for a flag that touches nothing or sits on the middle of a wire; **ERC** for a missing one.
-    The finished sheet has 0 ERC errors.
+    rail for ERC, and a connector's passive pin does not, so without the flag ERC reports `power_pin_not_driven` there.
+    **Layout** `chain(..., flags=True)` puts a flag on each net of the line, its ground bus included, that holds a power
+    input and no power output (use it on the sheet where the rail enters; off by default). **problems()** for a flag
+    that touches nothing or sits on the middle of a wire; **ERC** for a missing one. The finished sheet has 0 ERC
+    errors.
 22. Each unit of a part is placed once. **problems()** for a unit placed twice, and for a part on two sheets or on
     none of a design; **refused** for a reference the netlist lacks (`KeyError`) or a unit the symbol lacks
     (`ValueError`).
@@ -139,19 +148,22 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     `sheet.power("3V3", at)` raises `LookupError` ("no symbol '3V3' in library 'power'"); **drawer** for choosing
     `+3V3` over `+3.3V`, which the library also has.
 26. One ground domain is `GND`. A design that splits grounds names each domain, instead of `GND`, with the library's
-    symbols `GNDA` (analog), `GNDD` (digital) and `GNDPWR` (power), and joins them at exactly one point, drawn as a
-    net tie (`Device:NetTie_2`, a part of the netlist placed with `place()` like any other) with a note saying why
-    there. `GNDA` and `GNDD` are KiCad's names for the analog and digital grounds that most guides call `AGND` and
-    `DGND`. **refused** for `AGND`, `DGND` and `PGND`: the stock library has no such symbols, and
+    symbols `GNDA` (analog), `GNDD` (digital) and `GNDPWR` (power), and joins them at exactly one point, drawn as a net
+    tie (`Device:NetTie_2`, a part of the netlist placed with `place()` or `Layout.part()` like any other) with a note
+    saying why there. `GNDA` and `GNDD` are KiCad's names for the analog and digital grounds that most guides call
+    `AGND` and `DGND`. **refused** for `AGND`, `DGND` and `PGND`: the stock library has no such symbols, and
     `sheet.power("AGND", at)` raises `LookupError` ("no symbol 'AGND' in library 'power'"); **problems()** for a wire
     drawn from one ground to another ("a wire joins nets ..."); **drawer** for one tie and its note.
 27. Values in RKM notation (IEC 60062): `4k7`, `10k`, `100n`, `2R2`, `1M`. A rating only where it matters: `47u/50V`,
     the 1 % tolerance of a divider resistor. RKM covers resistance and capacitance; a fuse's value is its current
     rating (`0.5A`). **drawer**.
 28. Reference and value stay next to their part, never over a wire, another part or other text: choose the side with
-    `place(..., fields="right" | "left" | "above" | "below" | "auto")`. **built in**: the text reads level whatever the
+    `place(..., fields="right" | "left" | "above" | "below" | "corner" | "auto")`; `"corner"` puts the reference above
+    the top-right corner and the value below the bottom-right one; `"auto"`, the default, puts both beside an upright
+    part and the reference above and the value below a lying one. **built in**: the text reads level whatever the
     part's rotation, in 1.27 mm characters; **refused** for an unknown side; **Layout**: a helper puts the text on a
-    side the part's pins do not use and refuses (`OverlapError`) text that would cover something it placed before;
+    side the part's pins do not use, or `"corner"` for a part with pins on all four sides, and refuses
+    (`OverlapError`) text that would cover something it placed before;
     **lint()** `text-overlap` (warning): reference or value text over other text, another part's body, a wire, a label
     or a power symbol. The netlist's other fields reach the sheet as hidden properties (`LCSC`, MPN and the like; the
     `Datasheet` field when the netlist has one), so a BOM KiCad takes from the sheet keeps them. Part selection: see
@@ -163,20 +175,26 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
 from the netlist and the installed KiCad symbol libraries. `Schematic` is a root sheet with child sheets; `Sheet` is one
 sheet; `Layout(sheet)` places parts on a sheet by role, so the script gives one point per block (a chain's `start`, an
 anchor part's position) and every other position in the block follows. Sheet boxes on the root, and anything drawn by
-hand (a power flag), still get their points from the script.
+hand with a `Sheet` call (`no_connect`, `power_flag`), still get their points from the script. `Part.sheetpath` holds
+the sheet path the netlist puts a part on (`"/power1/"`: SKiDL writes each `Group` there, KiCad each sheet; `""` when
+the netlist gives none), so a script can pick one block's parts:
+`[p.ref for p in netlist.parts.values() if p.sheetpath == "/power1/"]`.
 
 1. `design = Schematic(netlist, project=..., title=...)`, then one `design.new_sheet(title=...)` per function.
 2. Per sheet, `layout = Layout(sheet)` and the helpers below; where a net leaves the sheet, a hierarchical label
    (`edge_label`). `layout.frame(title)`, then `sheet.position_on_page()` last.
 3. `design.add_sheet(child, name=..., file=..., at=...)` draws the child's sheet symbol on the root, one sheet pin per
    hierarchical label the child has at that moment, so draw the labels first (`shape="input"` and `"passive"` on the
-   left edge; `"output"`, `"bidirectional"` and `"tri_state"` on the right). It returns the box:
-   `box["PWM_OUT"]` is that sheet pin's point; wire it on `design.root`.
+   left edge; `"output"`, `"bidirectional"` and `"tri_state"` on the right). `edge_label` takes the shape from the
+   electrical type of the pin in its library symbol (`input`, `bidirectional` and `tri_state` give their own shape,
+   `output` and `power_out` give `"output"`, every other type and a point that is no pin `"passive"`), so an output's
+   sheet pin lands on the right edge; pass `shape=` only to override it. It returns the box: `box["PWM_OUT"]` is that
+   sheet pin's point; wire it on `design.root`.
 4. `design.problems()` must be `[]`: fix every line.
 5. `design.lint()`: fix each finding, or accept it and name the reason in your report. Findings name their sheet
    (`root sheet: `, `sheet <name>: `, `design: `).
-6. `design.write(path)` writes the root file and one file per sheet beside it, through the write guard. The folder
-   must exist.
+6. `design.write(path)` writes the root file and one file per sheet beside it, through the write guard. A missing
+   folder is created once the guard allows the write.
 7. Look at every sheet, and check the drawer rules there: `kicad-cli sch export pdf -o board.pdf sheets/board.kicad_sch`
    (one page per sheet), then `pdftoppm -png -r 100 board.pdf board` and read each PNG. Then prove the connections
    (step 4 of "Restructuring a netlist-style schematic").
@@ -191,10 +209,10 @@ design = Schematic(read_netlist(Path("board.net")), project="board", title="PWM 
 power = design.new_sheet(title="Power supply")
 layout = Layout(power)
 line = layout.chain(  # J1 -> F1 -> D1 -> U1 left to right; the hang() columns drop to one ground bus
-    ["J1", "F1", "D1", hang("D2", "C1", "C2"), "U1", hang("C3", "C4", ("R1", "D3"))], start=(0.0, 0.0)
+    ["J1", "F1", "D1", hang("D2", "C1", "C2"), "U1", hang("C3", "C4", ("R1", "D3"))],
+    start=(0.0, 0.0),
+    flags=True,  # VIN and GND enter through J1: a PWR_FLAG on each, listed in line.flags
 )
-power.power_flag((line.parts["D2"]["K"][0], line.rails["VIN"].y))  # VIN and GND enter through J1
-power.power_flag((line.ground.x0, line.ground.y), rotation=180)
 layout.frame("Power supply")
 power.position_on_page()
 
@@ -205,7 +223,7 @@ layout.decouple("U2", "VCC", ["C5", "C6"], side="left")  # 100n nearest the pin,
 layout.power_pin("U2", "GND")
 layout.pull("R4", u2["5"])  # to +5V: drawn above the line
 layout.pull("R5", u2["1"])  # to GND: drawn below it
-layout.edge_label("PWM_OUT", u2["6"], shape="output")  # the net leaves this sheet
+layout.edge_label("PWM_OUT", u2["6"])  # leaves the sheet; PB1 is bidirectional: sheet pin on the right
 for pin in ("2", "3", "7"):
     mcu.no_connect(u2[pin])
 layout.frame("MCU")
@@ -226,19 +244,22 @@ design.write(Path("sheets/board.kicad_sch"))  # board, power and mcu .kicad_sch
 
 The `Layout` helpers (`help(Layout)` has every argument):
 
-| Helper                                                             | Draws                                                                                                                                                                                                    |
-|--------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `chain(items, start=, ground="GND")`                               | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net; ground pins drop to one ground bus; returns a `Line` |
-| `rail(net, start, end)`, `shunt(refs, x=, top=, bottom=)`          | a horizontal wire ending in its power symbol or a label; upright parts between two such `Rail`s                                                                                                          |
-| `decouple(ref, pin, caps, side="right")`                           | capacitors beside a supply pin toward `side`, smallest capacitance nearest, each capacitor to its own ground symbol                                                                                      |
-| `pull(ref, at)`                                                    | a resistor from the line at `at` up to its supply, or down to its ground                                                                                                                                 |
-| `part(ref, at, facing={pin: side})`, `pins(ref, side)`             | an anchor part turned so the named pins face the named sides; the pin numbers facing a side                                                                                                              |
-| `edge_label(net, at, side=None, hierarchical=True, shape="input")` | a stub from a pin or wire end (`side=None`: the way that pin faces), ending in a hierarchical label of that `shape` (or a local one)                                                                     |
-| `power_pin(ref, pin)`, `frame(title)`                              | a pin to its net's power symbol on a stub (`ValueError` when the net has none); a dashed frame around everything the layout drew                                                                         |
+| Helper | Draws |
+|---|---|
+| `chain(items, start=, ground="GND", flags=False)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net; ground pins drop to one ground bus; `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`, and `flags`: the points where a flag went) |
+| `rail(net, start, end)`, `shunt(refs, x=, top=, bottom=)` | a horizontal wire ending in its power symbol or a label; upright parts between two such `Rail`s |
+| `decouple(ref, pin, caps, side="right")` | capacitors beside a supply pin toward `side`, each wired to the pin, smallest capacitance nearest, each to its own ground symbol |
+| `pull(ref, at)` | a resistor from the line at `at` up to its supply, or down to its ground |
+| `part(ref, at, facing={pin: side})`, `pins(ref, side)` | an anchor part turned so the named pins face the named sides (without `facing` it keeps its library orientation); the pin numbers facing a side |
+| `edge_label(net, at, side=None, hierarchical=True, shape=None)` | a stub from a pin or wire end (`side=None`: the way that pin faces), ending in a hierarchical label (`shape=None`: from the pin's electrical type, `passive` for a point that is no pin) or a local one; the label reads level |
+| `power_pin(ref, pin)`, `frame(title)` | a pin to its net's power symbol on a stub, first one step outward from a pin facing left or right (`ValueError` when the net has none, or when the pin faces away from its symbol, a supply pin facing down or a ground pin facing up: turn the part with `part(..., facing=)`); a dashed frame around everything the layout drew |
 
 The netlist decides which pin of a part faces where, so polarity follows the board: a diode's cathode and an
-electrolytic's + face the net the netlist puts them on. Every helper refuses a point off the grid (`ValueError`) and a
-part, text or symbol that would cover something the same `Layout` placed before (`OverlapError`).
+electrolytic's + face the net the netlist puts them on. A pin faces the way its line points, from the body to its tip,
+whatever graphics reach past the tip (an LED's light arrows). Each unit of a multi-unit part is measured on its own, so
+a gate takes the room of its own graphics, not that of the unit with the power pins. Every helper refuses a point off
+the grid (`ValueError`) and a part, text or symbol that would cover something the same `Layout` placed before
+(`OverlapError`).
 
 A one-sheet design uses `Sheet` alone, placed by hand or with a `Layout`:
 
@@ -256,7 +277,7 @@ sheet.power("GND", (50.8, 55.88))
 sheet.frame((40.64, 35.56), (63.5, 63.5), "Output")
 sheet.position_on_page()
 print(sheet.problems())  # []
-print([(f.rule, f.severity) for f in sheet.lint()])  # [('decoupling-distance', 'info')]: no IC on +5V here
+print([(f.rule, f.severity) for f in sheet.lint()])  # [('decoupling-distance', 'info')]: no pin on +5V it serves
 sheet.write(Path("output.kicad_sch"))  # raises SheetError while problems() is not empty
 ```
 
@@ -283,10 +304,11 @@ sheet.write(Path("output.kicad_sch"))  # raises SheetError while problems() is n
   the connections of all sheets together (sheet pins followed, power symbols global) against the netlist.
 - `lint(decoupling_distance=12.7)` returns `Finding(rule, severity, message, at)` records; `RULES` lists the rule ids
   in report order.
-- `write(path, force=False)` writes through the write guard and raises `SheetError` with every problem while the list
-  is not empty. An unchanged file is left untouched; a changed one is refused while KiCad has it open, or while it
-  holds uncommitted changes and `force` is not set (`WriteRefusedError`). `design.write` checks every file before it
-  writes any, and a lock on the root refuses a change to any sheet.
+- `write(path, force=False)` writes through the write guard and raises `SheetError` with every problem while the list is
+  not empty. An unchanged file is left untouched; a changed one is refused while KiCad has it open, or while it holds
+  uncommitted changes and `force` is not set (`WriteRefusedError`). A missing folder is created once the guard allows
+  the write. `design.write` checks every file before it writes any, and a lock on the root refuses a change to any
+  sheet.
 
 What the builder does not do yet: global labels; more than two levels (the root and the sheets on it); the KiCad 10
 file format (it writes version 20250114, the KiCad 9 form, which KiCad 10 reads and upgrades when it saves the sheet).

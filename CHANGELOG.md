@@ -22,26 +22,50 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `Sheet.lint()` and `Schematic.lint()` report what makes a sheet hard to read, as
   `Finding(rule, severity, message, at)` records with stable rule ids (`RULES`):
   `four-way-junction`, `wire-through-body`, `text-overlap`, `power-orientation`,
-  `text-not-level`, `label-anchor`, `decoupling-distance` (the limit is
-  `lint(decoupling_distance=...)`, 12.7 mm by default), `crossings`, `flow-direction`,
+  `text-not-level`, `label-anchor`, `decoupling-distance`, `crossings`, `flow-direction`,
   `net-name-case` and `hierarchical-label-once`. Findings never block `write()`.
+  `decoupling-distance` passes a capacitor wired to a pin it serves (an IC `power_in` pin or any
+  `power_out` pin on its net, such as a regulator's output) whatever the wire's length, and warns
+  about one reached only through a label or a power symbol that sits farther than
+  `lint(decoupling_distance=...)` (12.7 mm by default) from the nearest such pin: "wire it to the
+  pin or keep it within ...". `wire-through-body` covers sheet symbol boxes as well as part
+  bodies, and passes a wire that leaves a pin straight outward past graphics beside the pin (an
+  LED's light arrows).
   `Sheet.geometry()` returns the `SheetGeometry` the rules read; text sizes follow KiCad's stroke
   font.
 - `Layout(sheet)` places parts by rule, so a drawing script names parts and anchors instead of
   coordinates: `chain()` with `hang()` columns (series parts left to right, columns down to one
   ground bus), `rail()`, `shunt()`, `decouple()` (smallest capacitance nearest the supply pin),
   `pull()` (pull-up above, pull-down below), `part()`, `pins()`, `edge_label()`, `power_pin()`
-  and `frame()`. The netlist decides which pin of a part faces where. Every helper refuses an
-  off-grid point (`ValueError`) and a part, text or symbol that would cover something placed
-  before (`OverlapError`).
+  and `frame()`. The netlist decides which pin of a part faces where; a pin faces the way its line
+  points, from the body to its tip, and each unit of a multi-unit part is measured on its own.
+  Every helper refuses an off-grid point (`ValueError`) and a part, text or symbol that would
+  cover something placed before (`OverlapError`).
+  `chain(..., flags=True)` puts a `PWR_FLAG` on each net of the line, the ground bus included,
+  that holds a power input and no power output, and `Line.flags` lists where they went.
+  `edge_label()` takes the hierarchical label's shape from the pin's electrical type (`passive`
+  for a point that is no pin), so an output's sheet pin lands on the right edge, and draws the
+  label level (rotation 0) at the end of a stub running up or down. `power_pin()` steps one gap
+  out from a pin facing left or right before turning to the power symbol, and refuses
+  (`ValueError`) a pin facing away from its symbol. `part()` without `facing` keeps the library
+  orientation. A part with pins on all four sides gets its reference and value at its right
+  corners.
 - `problems()` reports a local label whose net reaches no pin on its sheet and a hierarchical
   label that connects to nothing, as KiCad's ERC reports `label_dangling`.
 - Netlist fields on drawn sheets: `read_netlist` keeps each part's fields (`Part.fields`), and a
   drawn sheet writes every field other than Reference, Value, Footprint and Datasheet as a hidden
   property, and the Datasheet field from the netlist when it has one, so a BOM KiCad takes from
   the sheet keeps `LCSC`, MPN and the like.
+- `Part.sheetpath`: the sheet path the netlist puts a part on (`(sheetpath (names "/power1/"))`,
+  where SKiDL writes each `Group` and KiCad each sheet; `""` when the netlist gives none), so a
+  drawing script can pick one block's parts from the netlist.
+- `Sheet.place(..., fields="corner")` puts the reference above the part's top-right corner and
+  the value below its bottom-right one.
 
 ### Changed
+
+- `guarded_write`, and through it `Sheet.write`, `Schematic.write`, `write_footprint` and
+  `write_fp_lib_table`, create a missing parent folder once the write guard allows the write.
 
 - When `position_on_page()` refuses a drawing too large for the paper, its message says to split
   the drawing over more sheets of the same size, or to draw it smaller, in line with the rule of
@@ -49,6 +73,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - The skill's schematic reference tags each readability rule with what checks it (a refusing
   call, `problems()`, a `lint()` rule id, a `Layout` helper, KiCad's ERC, or the drawer) and
   describes the drawing workflow from `Schematic` to a rendered PDF.
+
+### Fixed
+
+- A new file written through the write guard gets the mode any new file in its folder gets (the
+  umask and the folder's default ACL decide), not the owner-only 0600 of a temporary file.
 
 
 ## [0.1.2] - 2026-12-04
