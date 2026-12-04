@@ -106,14 +106,16 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
 24. Active-low signals carry KiCad's overbar: `~{RESET}`, `~{CS}`; not an `n` prefix or an `_N` suffix, which reads as
     the negative half of a differential pair (`USB_P` / `USB_N`). **drawer**.
 25. Rail names as the KiCad `power` library spells them, with the unit as the decimal point: `+5V`, `+3V3`, `+1V8`,
-    `+24V`; not `+3.3V`. **refused** for a name the library lacks (`sheet.power("3V3", at)` raises `LookupError`);
-    **drawer** for choosing `+3V3` over `+3.3V`, which the library also has.
+    `+24V`; not `+3.3V`. **refused** for a name the library lacks: the stock library has no `3V3` symbol, and
+    `sheet.power("3V3", at)` raises `LookupError` ("no symbol '3V3' in library 'power'"); **drawer** for choosing
+    `+3V3` over `+3.3V`, which the library also has.
 26. One ground domain is `GND`. A design that splits grounds names each domain, instead of `GND`, with the library's
     symbols `GNDA` (analog), `GNDD` (digital) and `GNDPWR` (power), and joins them at exactly one point, drawn as a
     net tie (`Device:NetTie_2`, a part of the netlist placed with `place()` like any other) with a note saying why
-    there. **refused** for `AGND`, `DGND` and `PGND`, which the library
-    lacks; **problems()** for a wire drawn from one ground to another ("a wire joins nets ..."); **drawer** for one tie
-    and its note.
+    there. `GNDA` and `GNDD` are KiCad's names for the analog and digital grounds that most guides call `AGND` and
+    `DGND`. **refused** for `AGND`, `DGND` and `PGND`: the stock library has no such symbols, and
+    `sheet.power("AGND", at)` raises `LookupError` ("no symbol 'AGND' in library 'power'"); **problems()** for a wire
+    drawn from one ground to another ("a wire joins nets ..."); **drawer** for one tie and its note.
 27. Values in RKM notation (IEC 60062): `4k7`, `10k`, `100n`, `2R2`, `1M`. A rating only where it matters: `47u/50V`,
     the 1 % tolerance of a divider resistor. RKM covers resistance and capacitance; a fuse's value is its current
     rating (`0.5A`). **drawer**.
