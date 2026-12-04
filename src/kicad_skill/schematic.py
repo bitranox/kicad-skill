@@ -9,6 +9,12 @@ label naming the wrong net is refused with its position. The file is written thr
 guard (:mod:`kicad_skill.guard`): a sheet open in KiCad is refused, and uncommitted changes need
 ``force=True``.
 
+A design of several sheets is a :class:`Schematic`: draw each child :class:`Sheet` with
+``hierarchical_label`` where a net leaves it, put it on the root with ``add_sheet`` (its sheet
+pins come from those labels), and wire the sheet pins on ``design.root``. ``write`` checks every
+sheet, the sheet pins against the labels, and the connections of all sheets together against
+the netlist, then writes the root file and one file per sheet.
+
 Example::
 
     from pathlib import Path
@@ -20,14 +26,22 @@ Example::
     sheet.wire(r1["1"], (50.8, 40.64))
     sheet.power("+5V", (50.8, 40.64))
     sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while the wires disagree
+
+    design = Schematic(read_netlist(Path("board.net")), project="board")
+    supply = design.new_sheet(title="Power supply")
+    u1 = supply.place("U1", (50.8, 50.8))
+    supply.hierarchical_label("VIN", u1["IN"], rotation=180)
+    box = design.add_sheet(supply, name="supply", file="supply.kicad_sch", at=(25.4, 25.4))
+    design.root.wire(box["VIN"], (12.7, 27.94))  # and on to where VIN comes from
+    design.write(Path("sheets/board.kicad_sch"))  # the root, and supply.kicad_sch beside it
 """
 
 from __future__ import annotations
 
 from kicad_skill.adapters.kicad_files.library_dirs import default_symbol_dirs
-from kicad_skill.adapters.kicad_files.schematic_files import Sheet, read_netlist
+from kicad_skill.adapters.kicad_files.schematic_files import Schematic, Sheet, read_netlist
 from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolDirs, SymbolLibrary
-from kicad_skill.domain.schematic.connectivity import Drawing, Group, NameTag, PinAt, Wire, check, connect
+from kicad_skill.domain.schematic.connectivity import Drawing, Group, NameTag, PinAt, Port, Wire, check, connect
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, inside, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef, parse_netlist
 from kicad_skill.domain.schematic.sheet import (
@@ -39,13 +53,24 @@ from kicad_skill.domain.schematic.sheet import (
     notes_area,
     stored_field,
 )
+from kicad_skill.domain.schematic.sheet_symbol import (
+    SHAPES,
+    LabelShape,
+    SheetLayout,
+    SheetPin,
+    SheetSymbol,
+    Side,
+    name_problems,
+)
 from kicad_skill.domain.schematic.symbols import LibPin, LibSymbol, SymbolSource
 
 __all__ = [
     "GRID",
     "PAPER",
+    "SHAPES",
     "Drawing",
     "Group",
+    "LabelShape",
     "LibPin",
     "LibSymbol",
     "NameTag",
@@ -56,8 +81,14 @@ __all__ = [
     "PinRef",
     "Placed",
     "Point",
+    "Port",
+    "Schematic",
     "Sheet",
     "SheetError",
+    "SheetLayout",
+    "SheetPin",
+    "SheetSymbol",
+    "Side",
     "SymbolDirs",
     "SymbolLibrary",
     "SymbolSource",
@@ -69,6 +100,7 @@ __all__ = [
     "free_area",
     "inside",
     "key",
+    "name_problems",
     "notes_area",
     "on_grid",
     "parse_netlist",

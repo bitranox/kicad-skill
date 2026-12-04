@@ -14,17 +14,30 @@ from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Literal
 
-from kicad_skill.domain.schematic.connectivity import NameTag, PinAt, Wire, check, connect
+from kicad_skill.domain.schematic.connectivity import Drawing, NameTag, PinAt, Port, Wire, check, connect
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.sheet_symbol import SHAPES, LabelShape, SheetSymbol
 from kicad_skill.domain.sexpr import Symbol, dumps, number
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef
+    from kicad_skill.domain.schematic.sheet_symbol import SheetPin
     from kicad_skill.domain.schematic.symbols import LibSymbol, SymbolLibrary
 
-__all__ = ["PAPER", "Placed", "Sheet", "SheetError", "field_spots", "free_area", "notes_area", "stored_field"]
+__all__ = [
+    "PAPER",
+    "Placed",
+    "Sheet",
+    "SheetError",
+    "SheetScope",
+    "SheetWriter",
+    "field_spots",
+    "free_area",
+    "notes_area",
+    "stored_field",
+]
 
 # The KiCad 9 schematic format, which is the form the writer below produces. KiCad 10.0.8 writes
 # 20260306 and adds fields this writer does not emit (body_style and in_pos_files on each symbol);
@@ -93,6 +106,7 @@ class _Tag:
     at: Point
     rotation: int
     is_power: bool
+    shape: LabelShape | None = None  # set for a hierarchical label
 
 
 @dataclass
@@ -104,6 +118,7 @@ class _Content:
     notes: tuple[str, list[str]] | None = None
     no_connects: list[Point] = field(default_factory=lambda: [])
     flags: list[tuple[Point, int]] = field(default_factory=lambda: [])  # power flag point, rotation
+    sheets: list[SheetSymbol] = field(default_factory=lambda: [])  # child sheets drawn on this (root) sheet
 
 
 # KiCad's landscape page sizes in mm.
@@ -120,6 +135,9 @@ _GAP_ABOVE = 5 / 11  # share of the free height above the frames: gaps above : b
 _CHAR_WIDTH = FONT  # a generous estimate for KiCad's stroke font at 1.27 mm
 _LINE_PITCH = 2.2  # mm from one note line to the next
 _NOTE_PAD = 2.54
+# Where KiCad puts a sheet symbol's name above its box and its file name below it, in mm.
+_SHEET_NAME_RISE = 0.7116
+_SHEET_FILE_DROP = 0.5842
 
 
 def _paper(paper: str) -> tuple[float, float]:
@@ -151,6 +169,8 @@ def _move(p: Point, shift: Point) -> Point:
 def _shifted(content: _Content, shift: Point) -> _Content:
     for u in content.units:
         u.placed.pins = {n: _move(at, shift) for n, at in u.placed.pins.items()}
+    for s in content.sheets:
+        s.move(shift)  # in place, so a SheetSymbol the caller holds follows
     return _Content(
         units=[replace(u, at=_move(u.at, shift)) for u in content.units],
         wires=[(_move(a, shift), _move(b, shift)) for a, b in content.wires],
@@ -159,6 +179,7 @@ def _shifted(content: _Content, shift: Point) -> _Content:
         notes=content.notes,  # notes keep their place beside the title block
         no_connects=[_move(p, shift) for p in content.no_connects],
         flags=[(_move(p, shift), rotation) for p, rotation in content.flags],
+        sheets=content.sheets,
     )
 
 
@@ -240,6 +261,29 @@ class Sheet:
         _require_grid(at)
         self.content.tags.append(_Tag(name, key(at), rotation, is_power=False))
 
+    def hierarchical_label(self, name: str, at: Point, *, shape: LabelShape = "input", rotation: int = 0) -> None:
+        """A hierarchical label at ``at``: the net there leaves this sheet through the sheet pin ``name``.
+
+        It connects on this sheet like a label (labels of the same name are one net), and its
+        sheet symbol on the root gets a sheet pin ``name`` of this ``shape``. Like a label, it
+        must name the net it sits on. Its text runs right (0), up (90), left (180) or down (270).
+
+        Raises:
+            ValueError: ``at`` is off the grid or ``shape`` is not one of :data:`SHAPES`.
+        """
+        _require_grid(at)
+        if shape not in SHAPES:
+            raise ValueError(f"shape {shape!r} is not one of {', '.join(SHAPES)}")
+        self.content.tags.append(_Tag(name, key(at), rotation, is_power=False, shape=shape))
+
+    def hierarchical_labels(self) -> dict[str, LabelShape]:
+        """Each hierarchical label's name with its shape, in drawing order; a repeated name keeps its first shape."""
+        labels: dict[str, LabelShape] = {}
+        for tag in self.content.tags:
+            if tag.shape is not None:
+                labels.setdefault(tag.name, tag.shape)
+        return labels
+
     def power(self, name: str, at: Point, *, rotation: int = 0) -> None:
         """The power symbol ``power:<name>`` with its connection point at ``at``."""
         _require_grid(at)
@@ -320,17 +364,28 @@ class Sheet:
             )
         self.content.notes = (title, list(lines))
 
+    def placed_units(self) -> list[tuple[str, int]]:
+        """Each placed unit as ``(reference, unit)``, in placing order."""
+        return [(u.part.ref, u.unit) for u in self.content.units]
+
+    def _pins(self) -> list[PinAt]:
+        return [PinAt(at, (u.part.ref, n)) for u in self.content.units for n, at in u.placed.pins.items()]
+
+    def drawing(self) -> Drawing:
+        """What the wires connect: the groups of pins, labels, power symbols and sheet pins."""
+        wires = [Wire(a, b) for a, b in self.content.wires]
+        tags = [NameTag(t.at, t.name, t.is_power) for t in self.content.tags]
+        flags = [at for at, _ in self.content.flags]
+        ports = [Port(p.at, s.name, p.name) for s in self.content.sheets for p in s.pins]
+        return connect(wires, self._pins(), tags, flags=flags, ports=ports)
+
     def problems(self) -> list[str]:
         """Every way the drawing disagrees with the netlist; empty when it matches."""
         placed = Counter((u.part.ref, u.unit) for u in self.content.units)
         found = [f"{ref} is placed twice (unit {unit})" for (ref, unit), n in sorted(placed.items()) if n > 1]
-        pins = [PinAt(at, (u.part.ref, n)) for u in self.content.units for n, at in u.placed.pins.items()]
+        pins = self._pins()
         sheet_pins: dict[PinRef, str | None] = {p.pin: self.netlist.parts[p.pin[0]].pins.get(p.pin[1]) for p in pins}
-        wires = [Wire(a, b) for a, b in self.content.wires]
-        tags = [NameTag(t.at, t.name, t.is_power) for t in self.content.tags]
-        flags = [at for at, _ in self.content.flags]
-        drawing = connect(wires, pins, tags, flags=flags)
-        return found + check(drawing, sheet_pins, self.netlist) + self._no_connect_problems(pins)
+        return found + check(self.drawing(), sheet_pins, self.netlist) + self._no_connect_problems(pins)
 
     def _no_connect_problems(self, pins: list[PinAt]) -> list[str]:
         at_pin = {p.at: p.pin for p in pins}
@@ -354,7 +409,7 @@ class Sheet:
         problems = self.problems()
         if problems:
             raise SheetError(problems)
-        return dumps(_Writer(self).tree()) + "\n"
+        return dumps(SheetWriter(self).tree()) + "\n"
 
 
 def _effects(*, hide: bool = False, justify: str = "") -> list[Any]:
@@ -396,18 +451,51 @@ def _yes_no(*, flag: bool) -> Symbol:
     return Symbol("yes" if flag else "no")
 
 
-class _Writer:
-    def __init__(self, sheet: Sheet) -> None:
+def _uuid(project: str, *parts: object) -> Symbol:
+    name = ":".join(map(str, ("kicad-schematic-builder", project, *parts)))
+    return Symbol(str(uuid.uuid5(uuid.NAMESPACE_URL, name)))
+
+
+@dataclass(frozen=True)
+class SheetScope:
+    """Where a written sheet sits in its design.
+
+    Attributes:
+        name: the sheet's name in the design; empty for the root sheet or a sheet on its own.
+        power_start: the number of power symbols written on earlier sheets; this sheet's
+            ``#PWR`` references continue after it, so none repeats in the design.
+        flag_start: the same for power flags (``#FLG``).
+    """
+
+    name: str = ""
+    power_start: int = 0
+    flag_start: int = 0
+
+
+class SheetWriter:
+    """Renders a sheet as the s-expression tree of a ``.kicad_sch`` file; nothing is checked here.
+
+    Every UUID is derived from the project name and what the item is, so writing the same
+    drawing again gives the same file. A sheet below the root takes its UUIDs from a space of
+    its own, and its symbols' instance paths run through the root and its sheet symbol there.
+    """
+
+    def __init__(self, sheet: Sheet, scope: SheetScope | None = None) -> None:
         self.sheet = sheet
-        self.root = self.uid("root")
-        self.power_count = 0
+        self.scope = scope or SheetScope()
+        self.root = _uuid(sheet.project, "root")
+        self.prefix: tuple[str, ...] = ("in", self.scope.name) if self.scope.name else ()
+        self.file = self.uid("file") if self.scope.name else self.root
+        self.path = (
+            f"/{self.root}/{_uuid(sheet.project, 'sheet', self.scope.name)}" if self.scope.name else f"/{self.root}"
+        )
+        self.power_count = self.scope.power_start
 
     def uid(self, *parts: object) -> Symbol:
-        name = ":".join(map(str, ("kicad-schematic-builder", self.sheet.project, *parts)))
-        return Symbol(str(uuid.uuid5(uuid.NAMESPACE_URL, name)))
+        return _uuid(self.sheet.project, *self.prefix, *parts)
 
     def instances(self, ref: str, unit: int) -> list[Any]:
-        path = [Symbol("path"), f"/{self.root}", [Symbol("reference"), ref], [Symbol("unit"), unit]]
+        path = [Symbol("path"), self.path, [Symbol("reference"), ref], [Symbol("unit"), unit]]
         return [Symbol("instances"), [Symbol("project"), self.sheet.project, path]]
 
     def symbol(self, inst: _Instance, props: list[Any]) -> list[Any]:
@@ -461,6 +549,8 @@ class _Writer:
         return [Symbol("no_connect"), [Symbol("at"), at[0], at[1]], [Symbol("uuid"), self.uid("no_connect", at)]]
 
     def label(self, tag: _Tag, index: int) -> list[Any]:
+        if tag.shape is not None:
+            return self.hierarchical_label(tag, tag.shape, index)
         justify = "left bottom" if tag.rotation in (0, 90) else "right bottom"
         return [
             Symbol("label"),
@@ -468,6 +558,53 @@ class _Writer:
             [Symbol("at"), tag.at[0], tag.at[1], tag.rotation],
             _effects(justify=justify),
             [Symbol("uuid"), self.uid("label", index)],
+        ]
+
+    def hierarchical_label(self, tag: _Tag, shape: LabelShape, index: int) -> list[Any]:
+        return [
+            Symbol("hierarchical_label"),
+            tag.name,
+            [Symbol("shape"), Symbol(shape)],
+            [Symbol("at"), tag.at[0], tag.at[1], tag.rotation],
+            _effects(justify="left" if tag.rotation in (0, 90) else "right"),
+            [Symbol("uuid"), self.uid("hierarchical_label", index)],
+        ]
+
+    def sheet_pin(self, symbol: SheetSymbol, pin: SheetPin) -> list[Any]:
+        left = pin.side == "left"  # KiCad reads a pin's edge from its angle: 180 left, 0 right
+        return [
+            Symbol("pin"),
+            pin.name,
+            Symbol(pin.shape),
+            [Symbol("at"), pin.at[0], pin.at[1], 180 if left else 0],
+            [Symbol("uuid"), self.uid("sheet-pin", symbol.name, pin.name)],
+            _effects(justify="left" if left else "right"),
+        ]
+
+    def sheet_symbol(self, symbol: SheetSymbol, page: int) -> list[Any]:
+        (x, y), (width, height) = symbol.at, symbol.size
+        return [
+            Symbol("sheet"),
+            [Symbol("at"), x, y],
+            [Symbol("size"), width, height],
+            [Symbol("exclude_from_sim"), Symbol("no")],
+            [Symbol("in_bom"), Symbol("yes")],
+            [Symbol("on_board"), Symbol("yes")],
+            [Symbol("dnp"), Symbol("no")],
+            [Symbol("stroke"), [Symbol("width"), 0.1524], [Symbol("type"), Symbol("solid")]],
+            [Symbol("fill"), [Symbol("color"), 0, 0, 0, 0]],
+            [Symbol("uuid"), _uuid(self.sheet.project, "sheet", symbol.name)],
+            _prop("Sheetname", symbol.name, (x, y - _SHEET_NAME_RISE), justify="left bottom"),
+            _prop("Sheetfile", symbol.file, (x, y + height + _SHEET_FILE_DROP), justify="left top"),
+            *(self.sheet_pin(symbol, pin) for pin in symbol.pins),
+            [
+                Symbol("instances"),
+                [
+                    Symbol("project"),
+                    self.sheet.project,
+                    [Symbol("path"), self.path, [Symbol("page"), str(page)]],
+                ],
+            ],
         ]
 
     def wire(self, a: Point, b: Point, index: int) -> list[Any]:
@@ -538,16 +675,13 @@ class _Writer:
                 libs[f"power:{tag.name}"] = self.sheet.library.load(f"power:{tag.name}")
         if content.flags:
             libs[_POWER_FLAG] = self.sheet.library.load(_POWER_FLAG)
-        wires = [Wire(a, b) for a, b in content.wires]
-        pins = [PinAt(at, (u.part.ref, n)) for u in content.units for n, at in u.placed.pins.items()]
-        tags = [NameTag(t.at, t.name, t.is_power) for t in content.tags]
-        junctions = connect(wires, pins, tags, flags=[at for at, _ in content.flags]).junctions
+        junctions = self.sheet.drawing().junctions
         tree: list[Any] = [
             Symbol("kicad_sch"),
             [Symbol("version"), FILE_VERSION],
             [Symbol("generator"), "kicad_schematic_builder"],
             [Symbol("generator_version"), "0.1"],
-            [Symbol("uuid"), self.root],
+            [Symbol("uuid"), self.file],
             [Symbol("paper"), self.sheet.paper],
             [Symbol("title_block"), [Symbol("title"), self.sheet.title]],
             [Symbol("lib_symbols"), *(copy.deepcopy(libs[k].definition) for k in sorted(libs))],
@@ -564,9 +698,11 @@ class _Writer:
         tree += [self.power(t) for t in content.tags if t.is_power]
         tree += [
             self.power_symbol(_POWER_FLAG, f"#FLG{i:02d}", at, rotation)
-            for i, (at, rotation) in enumerate(content.flags, start=1)
+            for i, (at, rotation) in enumerate(content.flags, start=self.scope.flag_start + 1)
         ]
-        tree.append([Symbol("sheet_instances"), [Symbol("path"), "/", [Symbol("page"), "1"]]])
+        tree += [self.sheet_symbol(s, page) for page, s in enumerate(content.sheets, start=2)]  # the root is page 1
+        if not self.scope.name:  # only the root file lists the pages; a sheet's page sits on its symbol
+            tree.append([Symbol("sheet_instances"), [Symbol("path"), "/", [Symbol("page"), "1"]]])
         tree.append([Symbol("embedded_fonts"), Symbol("no")])
         return tree
 

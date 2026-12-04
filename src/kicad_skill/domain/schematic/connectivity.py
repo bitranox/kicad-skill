@@ -6,7 +6,10 @@ connects to a wire end on it; a label connects to the wire it sits on; labels an
 power symbols with the same name are one net. A pin lying on the middle of a wire is
 refused, because a reader cannot tell whether it is meant to connect. A power flag
 (KiCad's PWR_FLAG) is a one-pin symbol that names no net: it must sit where something
-connects (a wire end, a pin, a label or power symbol), never on the middle of a wire.
+connects (a wire end, a pin, a label or power symbol), never on the middle of a wire. A
+hierarchical label connects like a label. A sheet pin (a :class:`Port`, on the parent sheet)
+connects like a pin, at its point only, and is never joined to another sheet pin by name: it
+leads into its sheet, so it is this sheet's link to a net continuing there.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ if TYPE_CHECKING:
 
     from kicad_skill.domain.schematic.netlist import Netlist, PinRef
 
-__all__ = ["Drawing", "Group", "NameTag", "PinAt", "Wire", "check", "connect"]
+__all__ = ["DisjointSets", "Drawing", "Group", "NameTag", "PinAt", "Port", "Wire", "check", "connect"]
 
 
 @dataclass(frozen=True)
@@ -48,10 +51,31 @@ class NameTag:
 
 
 @dataclass(frozen=True)
+class Port:
+    """A sheet pin on the parent sheet: the pin ``name`` of the sheet symbol for sheet ``sheet``."""
+
+    at: Point
+    sheet: str
+    name: str
+
+
+@dataclass(frozen=True)
 class Group:
+    """Everything one net of a drawing connects.
+
+    Attributes:
+        pins: the part pins.
+        names: the labels, hierarchical labels and power symbols, by name.
+        wired: holds a wire, label, power symbol or sheet pin, not only bare pins.
+        ports: the sheet pins, as ``(sheet, pin name)``.
+        power: the names in ``names`` that come from power symbols, which are global.
+    """
+
     pins: frozenset[PinRef]
     names: frozenset[str]
-    wired: bool  # holds a wire, label or power symbol, not only bare pins
+    wired: bool
+    ports: frozenset[tuple[str, str]] = frozenset()
+    power: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -72,28 +96,35 @@ def _pin(p: PinRef) -> str:
 _TEE = 3  # three or more wire ends meeting at one point get a junction dot
 
 
-class _Sets:
-    """Union-find over item indices."""
+class DisjointSets:
+    """Union-find over the indices ``0 .. size - 1``: ``join`` merges two sets, ``find`` names one."""
 
     def __init__(self, size: int) -> None:
         self.parent = list(range(size))
 
     def find(self, i: int) -> int:
+        """The representative of the set holding ``i``."""
         while self.parent[i] != i:
             self.parent[i] = self.parent[self.parent[i]]
             i = self.parent[i]
         return i
 
     def join(self, i: int, j: int) -> None:
+        """Merge the sets holding ``i`` and ``j``."""
         self.parent[self.find(i)] = self.find(j)
 
 
 class _Builder:
     def __init__(
-        self, wires: Sequence[Wire], pins: Sequence[PinAt], tags: Sequence[NameTag], flags: Sequence[Point]
+        self,
+        wires: Sequence[Wire],
+        pins: Sequence[PinAt],
+        tags: Sequence[NameTag],
+        flags: Sequence[Point],
+        ports: Sequence[Port],
     ) -> None:
-        self.wires, self.pins, self.tags, self.flags = wires, pins, tags, flags
-        self.sets = _Sets(len(wires) + len(pins) + len(tags))
+        self.wires, self.pins, self.tags, self.flags, self.ports = wires, pins, tags, flags, ports
+        self.sets = DisjointSets(len(wires) + len(pins) + len(tags) + len(ports))
         self.ends: dict[Point, list[int]] = defaultdict(list)
         for i, w in enumerate(wires):
             self.ends[key(w.a)].append(i)
@@ -106,6 +137,9 @@ class _Builder:
 
     def tag_index(self, i: int) -> int:
         return len(self.wires) + len(self.pins) + i
+
+    def port_index(self, i: int) -> int:
+        return len(self.wires) + len(self.pins) + len(self.tags) + i
 
     def wires_through(self, p: Point) -> list[int]:
         return [i for i, w in enumerate(self.wires) if inside(p, w.a, w.b)]
@@ -146,9 +180,31 @@ class _Builder:
                 self.sets.join(node, pin_nodes[p])
             self.sets.join(node, by_name.setdefault(tag.name, node))
 
+    def join_ports(self) -> None:
+        """A sheet pin connects to what is at its point; one that meets nothing is not wired."""
+        at_point: dict[Point, list[int]] = defaultdict(list)
+        for i, pin in enumerate(self.pins):
+            at_point[key(pin.at)].append(self.pin_index(i))
+        for i, tag in enumerate(self.tags):
+            at_point[key(tag.at)].append(self.tag_index(i))
+        for i, port in enumerate(self.ports):
+            at_point[key(port.at)].append(self.port_index(i))
+        for i, port in enumerate(self.ports):
+            p, node = key(port.at), self.port_index(i)
+            self.touches[p] += 1
+            for other in at_point[p] + self.ends.get(p, []):
+                self.sets.join(node, other)
+            if self.wires_through(p):
+                self.drawing.problems.append(
+                    f"sheet pin {port.sheet}/{port.name} at {_pos(p)} lies on the middle of a wire"
+                )
+            elif len(at_point[p]) == 1 and p not in self.ends:
+                self.drawing.problems.append(f"sheet pin {port.sheet}/{port.name} at {_pos(p)} is not wired")
+
     def join_flags(self) -> None:
         """A power flag connects like a pin, but joins nothing to a net and names none."""
-        targets = {key(pin.at) for pin in self.pins} | {key(tag.at) for tag in self.tags} | set(self.ends)
+        points = [pin.at for pin in self.pins] + [tag.at for tag in self.tags] + [port.at for port in self.ports]
+        targets = set(map(key, points)) | set(self.ends)
         for at in self.flags:
             p = key(at)
             self.touches[p] += 1
@@ -165,29 +221,45 @@ class _Builder:
     def groups(self) -> list[Group]:
         pins: dict[int, set[PinRef]] = defaultdict(set)
         names: dict[int, set[str]] = defaultdict(set)
+        power: dict[int, set[str]] = defaultdict(set)
+        ports: dict[int, set[tuple[str, str]]] = defaultdict(set)
         wired: set[int] = {self.sets.find(i) for i in range(len(self.wires))}
         for i, pin in enumerate(self.pins):
             pins[self.sets.find(self.pin_index(i))].add(pin.pin)
         for i, tag in enumerate(self.tags):
             root = self.sets.find(self.tag_index(i))
             names[root].add(tag.name)
-            wired.add(root)
-        roots = set(pins) | set(names)
-        return [Group(frozenset(pins[r]), frozenset(names[r]), r in wired) for r in sorted(roots)]
+            if tag.is_power:
+                power[root].add(tag.name)
+        for i, port in enumerate(self.ports):
+            ports[self.sets.find(self.port_index(i))].add((port.sheet, port.name))
+        wired |= set(names) | set(ports)
+        roots = set(pins) | set(names) | set(ports)
+        return [
+            Group(frozenset(pins[r]), frozenset(names[r]), r in wired, frozenset(ports[r]), frozenset(power[r]))
+            for r in sorted(roots)
+        ]
 
 
 def connect(
-    wires: Sequence[Wire], pins: Sequence[PinAt], tags: Sequence[NameTag], *, flags: Sequence[Point] = ()
+    wires: Sequence[Wire],
+    pins: Sequence[PinAt],
+    tags: Sequence[NameTag],
+    *,
+    flags: Sequence[Point] = (),
+    ports: Sequence[Port] = (),
 ) -> Drawing:
-    """Group the pins, labels and power symbols that the wires connect.
+    """Group the pins, labels, power symbols and sheet pins that the wires connect.
 
-    ``flags`` are the connection points of power flags: each must meet a wire end, a pin or a
-    label, and keeps the wire end it sits on from counting as loose.
+    ``flags`` are the connection points of power flags: each must meet a wire end, a pin, a
+    label or a sheet pin, and keeps the wire end it sits on from counting as loose. ``ports``
+    are the sheet pins of the sheet symbols drawn on this sheet.
     """
-    builder = _Builder(wires, pins, tags, flags)
+    builder = _Builder(wires, pins, tags, flags, ports)
     builder.join_wires()
     builder.join_pins()
     builder.join_tags()
+    builder.join_ports()
     builder.join_flags()
     builder.report_loose_ends()
     builder.drawing.groups = builder.groups()
@@ -203,7 +275,12 @@ def _group_problems(group: Group, nets: Mapping[PinRef, str | None], netlist: Ne
         problems.append(f"a wire joins nets {' and '.join(group_nets)}: {pins}")
     net = group_nets[0] if len(group_nets) == 1 else None
     problems += [f"label {name} sits on net {net} ({pins})" for name in sorted(group.names) if net and name != net]
-    if group.pins and not group.names and net and len(group.pins) < len(netlist.nets.get(net, ())):
+    problems += [
+        f"sheet pin {sheet}/{name} sits on net {net} ({pins})"
+        for sheet, name in sorted(group.ports)
+        if net and name != net
+    ]
+    if group.pins and not group.names and not group.ports and net and len(group.pins) < len(netlist.nets.get(net, ())):
         problems += _missing_here(group, net, nets, netlist)
     return problems
 
