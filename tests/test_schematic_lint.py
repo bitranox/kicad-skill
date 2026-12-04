@@ -331,13 +331,49 @@ def test_a_vertical_label_is_reported_and_a_level_one_is_not(library: SymbolLibr
 # --- label-anchor and a label that touches nothing --------------------------------------------
 
 
-def test_a_label_on_the_middle_of_a_wire_is_a_warning(library: SymbolLibrary) -> None:
+def test_a_local_label_on_the_middle_of_a_horizontal_wire_is_clean(library: SymbolLibrary) -> None:
+    # the name of a line drawn between parts sits on the line, its text above it, no stub
     sheet = _sheet(library)
     sheet.wire((25.4, 25.4), (50.8, 25.4))
     sheet.label("MID", (38.1, 25.4))
-    sheet.label("END", (50.8, 25.4))
+    rules = ("label-anchor", "label-needs-wire", "label-on-stub")
+    assert [f for f in sheet.lint() if f.rule in rules] == []
+
+
+def test_a_hierarchical_label_or_a_label_on_a_vertical_wire_s_middle_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (50.8, 25.4))
+    sheet.hierarchical_label("MID", (38.1, 25.4))  # its flag belongs at a wire end
+    sheet.wire((63.5, 25.4), (63.5, 50.8))
+    sheet.label("UP", (63.5, 38.1))  # level text from a vertical wire reads as a branch
+    sheet.label("END", (63.5, 50.8))
     found = _rules(sheet.lint(), "label-anchor")
-    assert [(f.severity, f.at) for f in found] == [("warning", (38.1, 25.4))]
+    assert [(f.severity, f.at) for f in found] == [("warning", (38.1, 25.4)), ("warning", (63.5, 38.1))]
+
+
+# --- label-on-stub ----------------------------------------------------------------------------
+
+
+def test_a_local_label_on_a_stub_off_a_line_is_a_warning(library: SymbolLibrary) -> None:
+    # the stub reads as a branch to a part; the label belongs on the line itself
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (50.8, 25.4))
+    sheet.wire((38.1, 25.4), (38.1, 20.32))
+    sheet.label("LED", (38.1, 20.32))
+    found = _rules(sheet.lint(), "label-on-stub")
+    assert [(f.severity, f.at) for f in found] == [("warning", (38.1, 20.32))]
+    assert "on the line" in found[0].message
+
+
+def test_a_label_on_a_stub_from_a_pin_and_a_hierarchical_label_on_a_stub_are_clean(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    r1 = sheet.place("R1", (25.4, 25.4))
+    sheet.wire(r1["1"], (25.4, 17.78))
+    sheet.label("TOP", (25.4, 17.78))  # a header pin joined only by its name: the stub is its own
+    sheet.wire((50.8, 25.4), (76.2, 25.4))
+    sheet.wire((63.5, 25.4), (63.5, 20.32))
+    sheet.hierarchical_label("OUT", (63.5, 20.32))  # a sheet label keeps its flag clear of the line
+    assert _rules(sheet.lint(), "label-on-stub") == []
 
 
 def test_a_label_whose_piece_reaches_no_pin_is_a_problem(library: SymbolLibrary) -> None:

@@ -119,8 +119,8 @@ class Fit:
             block (a connector at the block's edge, above a part of the row below); the line
             stretches to it and the parts before keep their places. By default one ``gap`` past
             the part or column before it.
-        names: how a net with pins outside the chain is named. ``"label"`` puts a label on a
-            stub up from the line, which joins it to labels of the same name. ``"annotation"``,
+        names: how a net with pins outside the chain is named. ``"label"`` puts a label on the
+            line itself, which joins it to labels of the same name. ``"annotation"``,
             for a net the block around the chain continues by wire on this sheet, puts its name
             as text just above the line, with no stub and no connection.
 
@@ -210,7 +210,8 @@ class _Run:
     bottom: float = 0.0  # the lowest edge of anything in the block
     flags: bool = False  # put a PWR_FLAG on each net that needs one
     flagged: list[Point] = field(default_factory=lambda: [])  # where flags went
-    names: str = "label"  # how a net leaving the chain is named: a label on a stub, or an annotation
+    names: str = "label"  # how a net leaving the chain is named: a label on the line, or an annotation
+    label: Point | None = None  # where the label of the net being drawn sits on its line
 
 
 class Layout:
@@ -439,6 +440,22 @@ class Layout:
         spot = self._spots[(ref, unit)]
         axis = 1 if side in ("left", "right") else 0
         return sorted((n for n, s in spot.facings.items() if s == side), key=lambda n: spot.placed.pins[n][axis])
+
+    def line_label(self, net: str, at: Point) -> None:
+        """A local label for ``net`` on a line at ``at``, its text running right above the line.
+
+        For the name of a line drawn between parts that also joins labels of the same name
+        elsewhere on the sheet (an ISP header's pins): the label sits on the middle of the
+        horizontal wire, with no stub, which would read as a branch to a part. Draw the wire
+        through ``at`` as one piece; a point where two wires meet reads as a junction.
+
+        Raises:
+            ValueError: ``at`` is off the grid.
+            OverlapError: the text would cover something this layout placed.
+        """
+        _require_grid(at)
+        self._claim(f"label {net}", [_label_box(at, "right", len(net) * CHAR_WIDTH + GRID)])
+        self.sheet.label(net, at)
 
     def annotate(self, value: str, at: Point) -> None:
         """Free text from ``at`` to the right, sitting on that point; it names, it never connects.
@@ -804,10 +821,13 @@ class Layout:
 
     def _close(self, run: _Run, rails: dict[str, Rail]) -> None:
         """Draw the line of the net in progress through its points."""
-        if run.net is not None and len(run.pending) > 1:
-            self._wire(*run.pending)
-            rails[run.net] = Rail(run.net, run.y, run.pending[0][0], run.pending[-1][0])
-        run.pending, run.net = [], None
+        points = list(run.pending)
+        if run.label is not None and points and run.label[0] > points[-1][0]:
+            points.append(run.label)  # nothing on the line past the label: the line ends there
+        if run.net is not None and len(points) > 1:
+            self._wire(*points)
+            rails[run.net] = Rail(run.net, run.y, points[0][0], points[-1][0])
+        run.pending, run.net, run.label = [], None, None
 
     def _needs_flag(self, net: str) -> bool:
         """True when ERC would find ``net`` undriven: a power input (pin or power symbol) and no power output."""
@@ -869,10 +889,10 @@ class Layout:
             self.annotate(net, point)
             run.cursor = max(run.cursor, point[0] + len(net) * CHAR_WIDTH + GRID)
         elif any(ref not in block for ref, _ in self.sheet.netlist.nets.get(net, ())):
-            # the label stands on a stub up from a tee on the line, never on the line itself
+            # the label sits on the line itself, its text above it; a stub would read as a branch
             point = (self._next_x(run, 0.0), run.y)
-            run.pending.append(point)
-            self._power_end(net, point, "up")
+            self.line_label(net, point)
+            run.label = point
             run.cursor = max(run.cursor, point[0] + len(net) * CHAR_WIDTH + GRID)
 
     def _chain_column(self, steps: Sequence[Step], run: _Run) -> dict[str, Placed]:

@@ -60,6 +60,7 @@ RULES = (
     "crowded-junction",
     "pin-needs-wire",
     "label-needs-wire",
+    "label-on-stub",
     "wire-through-body",
     "text-overlap",
     "power-orientation",
@@ -426,6 +427,31 @@ def _label_needs_wire(layout: SheetGeometry) -> list[Finding]:
     return found
 
 
+def _label_on_stub(layout: SheetGeometry) -> list[Finding]:
+    """A local label at the free end of a stub whose other end joins a line: the name belongs on the line.
+
+    The stub reads as a branch to a part that is not there. A stub from a pin (a header pin
+    joined only by its name) and a hierarchical label's stub are not reported.
+    """
+    pins = {key(pin.at) for pin in _all_pins(layout)}
+    ends = Counter(key(p) for wire in layout.wires for p in wire)
+    found: list[Finding] = []
+    for lab in layout.labels:
+        p = key(lab.at)
+        if lab.hierarchical or p in pins or ends[p] != 1:
+            continue
+        a, b = next(w for w in layout.wires if p in (key(w[0]), key(w[1])))
+        other = key(b) if key(a) == p else key(a)
+        if other in pins or _wire_arms(layout, [other])[other] < _TWO_WIRES + 1:
+            continue
+        message = (
+            f"label {lab.name} at {_pos(p)} stands on a stub off a line; put it on the line itself, "
+            "on the middle of a horizontal wire, and drop the stub"
+        )
+        found.append(Finding("label-on-stub", "warning", message, p))
+    return found
+
+
 def _leads_out(part: PartView, a: Point, b: Point) -> bool:
     """True when the wire a-b starts at a pin of ``part`` and runs straight on, away from the pin's line.
 
@@ -560,13 +586,25 @@ def _text_level(layout: SheetGeometry) -> list[Finding]:
     ]
 
 
+def _on_horizontal_run(layout: SheetGeometry, p: Point) -> bool:
+    """True when ``p`` lies inside a horizontal wire, away from its ends."""
+    return any(key(a)[1] == key(b)[1] == p[1] and inside(p, a, b) for a, b in layout.wires)
+
+
 def _label_anchor(layout: SheetGeometry) -> list[Finding]:
-    """A label on the middle of a wire: it connects, but a reader looks for it at a wire end or a pin."""
+    """A label on the middle of a wire where a reader looks for it at a wire end or a pin.
+
+    A local label on the middle of a horizontal wire is the name of that line and reads like
+    one, its text above the line: it is not reported. A hierarchical label's flag, and level
+    text from a vertical wire, read as a branch there.
+    """
     ends = {key(p) for wire in layout.wires for p in wire}
     ends |= {key(pin.at) for pin in _all_pins(layout)} | {key(port.at) for port in layout.ports}
     found: list[Finding] = []
     for lab in layout.labels:
         p = key(lab.at)
+        if not lab.hierarchical and _on_horizontal_run(layout, p):
+            continue
         if p not in ends and any(inside(p, a, b) for a, b in layout.wires):
             message = f"label {lab.name} at {_pos(p)} sits on the middle of a wire; put it on a wire end"
             found.append(Finding("label-anchor", "warning", message, p))
@@ -748,6 +786,7 @@ def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING
         *_crowded(layout),
         *_pin_needs_wire(layout),
         *_label_needs_wire(layout),
+        *_label_on_stub(layout),
         *_through_body(layout),
         *_text_overlap(layout),
         *_power_orientation(layout),

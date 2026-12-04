@@ -137,16 +137,23 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
       several nets with the MCU (an ISP header: MISO, MOSI, SCK, RESET) may stay joined by local labels, one on each
       of those nets at the MCU, where wiring it would cross the other pins. **Layout** `edge_label(net, at,
       hierarchical=False)` draws the stub and the label.
-      **lint()** `label-anchor` (warning): a label on the middle of a wire instead of a wire end, pin or sheet pin.
-    - Every label, local or hierarchical, stands at the free end of a wire of its own: never on a pin, never on a
-      junction, and never where two wires meet (a bend, or a line between two parts), since the label is itself a
-      connection and the reader sees a junction there. Lead a stub out of the pin or off the line and put the label
-      at its end, with the junction and its dot where the stub leaves the line. A hierarchical label's arrow touching
-      a part reads as part of the name: `AIN_SEL` on the joint of two clamp diodes read as "AIN_SELD". **Layout**:
-      `edge_label` draws the stub, `chain()` puts a label of a net leaving the block on a stub up from the line, and a
-      wire a later call draws onto a label or power symbol the same `Layout` placed is refused (`ValueError`: "join the
-      line beside it"). **lint()** `label-needs-wire` (warning): a label or power symbol on a pin or where two or more
-      wires meet.
+      **lint()** `label-anchor` (warning): a hierarchical label on the middle of a wire, or a local label on the
+      middle of a vertical wire, instead of a wire end, pin or sheet pin.
+    - A local label that names a line drawn between parts, and whose name also joins labels elsewhere on the sheet
+      (the MCU's reset line to its pull-up, which the ISP header's RESET label joins), sits on that line itself: on
+      the middle of a horizontal wire, clear of pins, junctions and bends, its text above the line like a name, with
+      no wire of its own. A stub off the line to a label reads as a branch to a part that is not there. Draw the line
+      through that point as one wire. **Layout** `line_label(net, at)`; `chain()` puts the label of a net leaving
+      the chain on its line. **lint()** `label-on-stub` (warning): a local label at the free end of a stub whose
+      other end joins a line.
+    - A hierarchical label, and a local label on a pin or wire end that the sheet wires to nothing else (an ISP
+      header's pins, joined only by their names), stand at the free end of a wire of their own: never on a pin,
+      never on a junction, and never where two wires meet (a bend, or a line between two parts), since the label is
+      itself a connection and the reader sees a junction there. Lead a stub out of the pin and put the label at its
+      end. A hierarchical label's arrow touching a part reads as part of the name: `AIN_SEL` on the joint of two
+      clamp diodes read as "AIN_SELD". **Layout**: `edge_label` draws the stub, and a wire a later call draws onto a
+      label or power symbol the same `Layout` placed is refused (`ValueError`: "join the line beside it").
+      **lint()** `label-needs-wire` (warning): a label or power symbol on a pin or where two or more wires meet.
     - A net's name inside a block, where a wire already carries the connection (the source lines running into a
       jumper drawn on the same sheet), is plain text just above the line, never a label: a label is a connection
       point, and on a stub of its own it reads as a branch to nothing. **Layout** `annotate(name, at)`
@@ -183,7 +190,7 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     inside a block (the regulator's output) gets a power symbol at that output. **refused** for a name the KiCad
     `power` library does not have (`LookupError`); **Layout**: every helper draws power symbols at rotation 0 and
     `chain()` puts a rail's symbol after the part that drives it; **lint()** `power-orientation` (warning): a power
-    symbol at a rotation other than 0 (`PWR_FLAG` excepted). A power symbol, like a label (rule 16), stands at the free
+    symbol at a rotation other than 0 (`PWR_FLAG` excepted). A power symbol, like a hierarchical label (rule 16), stands at the free
     end of a wire of its own, never on a pin or a junction: a chain's ground symbol hangs on a stub below the bus's
     last corner, a decoupled supply pin's symbol on a stub above the corner its capacitors' wire leaves from.
     **lint()** `label-needs-wire` (warning). A `PWR_FLAG` names no net and may mark a junction.
@@ -367,11 +374,12 @@ The `Layout` helpers (`help(Layout)` has every argument):
 
 | Helper | Draws |
 |---|---|
-| `chain(items, start=, ground="GND", flags=False, fit=None)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus, whose ground symbol hangs on its own stub under its last column (`fit=Fit(ground_y=y)` puts that symbol at height `y` and the bus one `gap` above it, rule 29; `fit=Fit(end_x=x)` puts the last series part's line pin at `x`, rule 31); `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`: the bus, `ground_symbol`: where its symbol sits, and `flags`: the points where a flag went); a net with pins outside the chain gets a label on a stub up from the line, or with `fit=Fit(names="annotation")` (its other pins wired on this sheet) its name as text just above the line |
+| `chain(items, start=, ground="GND", flags=False, fit=None)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus, whose ground symbol hangs on its own stub under its last column (`fit=Fit(ground_y=y)` puts that symbol at height `y` and the bus one `gap` above it, rule 29; `fit=Fit(end_x=x)` puts the last series part's line pin at `x`, rule 31); `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`: the bus, `ground_symbol`: where its symbol sits, and `flags`: the points where a flag went); a net with pins outside the chain gets a label on the line itself, or with `fit=Fit(names="annotation")` (its other pins wired on this sheet) its name as text just above the line |
 | `rail(net, start, end)`, `shunt(refs, x=, top=, bottom=)` | a horizontal wire ending in its power symbol or a label; upright parts between two such `Rail`s |
 | `decouple(ref, pin, caps, side="right")` | capacitors beside a supply pin toward `side`, each wired to the pin, smallest capacitance nearest, each to its own ground symbol |
 | `pull(ref, at)` | a resistor from the line at `at` up to its supply, or down to its ground |
 | `part(ref, at, facing={pin: side}, unit=1)`, `pins(ref, side)` | an anchor part (or one unit of it) turned so the named pins face the named sides (without `facing` it keeps its library orientation), its symbol origin at `at`, or with `at=ByPin(pin, point)` that pin's end at `point` (`ByPin("K", (50.8, 30.48))`: a TL431's cathode on a line; `pin` a number or a unique pin name as a string, `KeyError` otherwise; `ByPin` from `kicad_skill.schematic`); the pin numbers facing a side |
+| `line_label(net, at)` | a local label on the middle of a horizontal wire, its text above the line, no stub: the name of a line between parts that also joins labels of that name elsewhere; its room is claimed like a part's |
 | `annotate(value, at)` | free text from `at` to the right that names and never connects (a net's name where a wire carries the connection); its room is claimed like a part's |
 | `wire(*points)` | a wire through the points, counted in the room `frame()` encloses: draw hand-made branches and bends with it, not with `sheet.wire` |
 | `edge_label(net, at, side=None, hierarchical=True, shape=None)` | a stub from a pin or wire end (`side=None`: the way that pin faces), ending in a hierarchical label (`shape=None`: from the pin's electrical type, `passive` for a point that is no pin) or a local one; the label reads level |

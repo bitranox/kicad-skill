@@ -206,9 +206,24 @@ def test_power_symbols_sit_on_their_rails_and_ground(library: SymbolLibrary) -> 
 
 
 def test_a_net_that_leaves_the_block_gets_a_label_on_the_line(library: SymbolLibrary) -> None:
-    sheet, _, _ = _power(library, extra=True)
+    sheet, _, line = _power(library, extra=True)
     assert sheet.problems() == []
     assert _names(sheet, "C1.1") == frozenset({"VIN"})
+    (label,) = [lab for lab in sheet.geometry().labels if lab.name == "VIN"]
+    vin = line.rails["VIN"]
+    assert label.at[1] == vin.y and vin.x0 < label.at[0] < vin.x1  # on the line itself, no stub
+    rules = ("label-anchor", "label-needs-wire", "label-on-stub")
+    assert [f for f in sheet.lint() if f.rule in rules] == []
+
+
+def test_line_label_puts_a_label_on_a_line_and_claims_its_room(library: SymbolLibrary) -> None:
+    sheet = Sheet(power_block(), library)
+    layout = Layout(sheet)
+    layout.wire((0.0, 0.0), (25.4, 0.0))
+    layout.line_label("VIN", (5.08, 0.0))
+    assert [(lab.name, lab.at) for lab in sheet.geometry().labels] == [("VIN", (5.08, 0.0))]
+    with pytest.raises(OverlapError, match="label VIN"):
+        layout.part("C2", (6.35, -1.27))
 
 
 def test_a_chain_refuses_a_start_off_the_grid(library: SymbolLibrary) -> None:
@@ -670,7 +685,8 @@ def test_chain_names_annotation_writes_a_leaving_net_s_name_above_the_line_inste
     assert name == "VIN"
     vin = line.rails["VIN"]
     assert vin.x0 <= x < vin.x1 and y < vin.y  # above the line, after the part that drives it
-    assert len(sheet.wire_points()) < len(labelled.wire_points())  # no stub wire for it
+    assert len(sheet.wire_points()) == len(labelled.wire_points())  # no stub in either mode
+    assert all((x, vin.y) not in (a, b) for a, b in sheet.wire_points())  # no wire end under the text
 
 
 def test_layout_annotate_claims_its_room(library: SymbolLibrary) -> None:

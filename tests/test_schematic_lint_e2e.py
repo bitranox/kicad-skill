@@ -72,6 +72,9 @@ def _ugly(library: SymbolLibrary) -> Sheet:
     for end in ((264.16, 101.6), (254.0, 96.52), (254.0, 106.68)):
         sheet.wire(tee, end)
     sheet.label("TEE", tee, rotation=180)  # on the junction, not on a wire of its own
+    sheet.wire((127.0, 190.5), (152.4, 190.5))
+    sheet.wire((139.7, 190.5), (139.7, 185.42))
+    sheet.label("STUB", (139.7, 185.42))  # on a stub off the line, not on the line
     return sheet
 
 
@@ -82,6 +85,7 @@ def test_an_ugly_sheet_yields_exactly_the_findings_it_was_built_for(library: Sym
             ("crowded-junction", "error", (203.2, 101.6)),
             ("pin-needs-wire", "warning", (254.0, 54.61)),
             ("label-needs-wire", "warning", (254.0, 101.6)),
+            ("label-on-stub", "warning", (139.7, 185.42)),
             ("wire-through-body", "error", (203.2, 50.8)),
             ("text-overlap", "warning", (154.686, 151.13)),
             ("text-overlap", "warning", (154.686, 153.67)),

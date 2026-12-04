@@ -8,6 +8,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- lint rule `label-on-stub` (warning): a local label at the free end of a stub whose other end joins
+  a line; the name of a line belongs on the line itself. `Layout.line_label(net, at)` draws a local
+  label on the middle of a horizontal wire and claims its room.
 - `Sheet.annotate(value, at)` and `Layout.annotate(value, at)` write free text that names and never
   connects, for a net's name inside a block where a wire already carries the connection;
   `Sheet.annotations()` lists them. `Layout.chain(..., fit=Fit(names="annotation"))` writes the name of a net
@@ -38,6 +41,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Changed
 
+- `Layout.chain()` puts the label of a net leaving the chain on the line itself instead of on a stub
+  up from it, and lint `label-anchor` no longer reports a local label on the middle of a horizontal
+  wire (a hierarchical label there, and a local label on a vertical wire's middle, still are).
 - `run_tool` takes an `EnvChange` (variables to set, names or prefixes to drop) instead of a whole
   environment: every child starts from this process's environment, so it keeps what Windows needs
   to start a program, and `SYSTEMROOT` cannot be dropped. `git_environment` and `krt_environment`
