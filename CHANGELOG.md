@@ -6,6 +6,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+
+## [0.1.2] - 2026-12-04
+
 ### Added
 
 - `Sheet.no_connect(at)` draws a no-connect flag on a pin the netlist leaves open, and
@@ -14,6 +17,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   pins or `power_pin_not_driven` for connector-fed rails. `problems()` reports a no-connect flag
   on no pin or on a connected pin, and a power flag that touches nothing or sits on the middle of
   a wire.
+
+### Changed
+
+- Requires lib_layered_config 9.0.4 or newer.
 
 ### Fixed
 

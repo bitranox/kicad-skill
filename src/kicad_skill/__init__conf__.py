@@ -43,7 +43,7 @@ title = (
     " routing and guarded writes, as a CLI, an MCP server and a Claude Code skill"
 )
 #: Current release version pulled from ``pyproject.toml`` by automation.
-version = "0.1.1"
+version = "0.1.2"
 #: Repository homepage presented to users.
 homepage = "https://github.com/bitranox/kicad-skill"
 #: Author attribution surfaced in CLI output.
