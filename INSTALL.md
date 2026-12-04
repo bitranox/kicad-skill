@@ -7,7 +7,8 @@ must be installed too.
 ## What you need
 
 - Python 3.10 or newer. [uv](https://docs.astral.sh/uv/) is the recommended way to install and
-  run it; pip works as well.
+  run it; pip works as well. On Windows the free-threaded builds (3.14t, 3.15t) cannot install
+  it yet: the `mcp` package requires pywin32 there, which publishes no free-threaded wheels.
 - KiCad 10 with `kicad-cli` on `PATH`. To use a different `kicad-cli`, set
   `KICAD_CLI=/path/to/kicad-cli`.
 - For routing only: git, uv and a Rust toolchain (`cargo` and `rustc`, from

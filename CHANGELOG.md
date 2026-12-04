@@ -6,6 +6,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Changed
+
+- README and INSTALL.md state that kicad-skill cannot be installed on free-threaded CPython
+  (3.14t, 3.15t) on Windows: `mcp` requires pywin32 there, and pywin32 (312) publishes no
+  free-threaded wheels. On Linux the free-threaded builds install and pass the tests.
+
 
 ## [0.1.0] - 2026-12-04
 

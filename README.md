@@ -40,7 +40,9 @@ You can use it in three ways:
 
 You need:
 
-- Python 3.10 or newer and [uv](https://docs.astral.sh/uv/).
+- Python 3.10 or newer and [uv](https://docs.astral.sh/uv/). The free-threaded builds (3.14t,
+  3.15t) work on Linux but not on Windows: there kicad-skill cannot be installed until pywin32,
+  which the `mcp` package requires on Windows, publishes free-threaded wheels.
 - KiCad 10 with `kicad-cli` on `PATH`. To use a different `kicad-cli`, set
   `KICAD_CLI=/path/to/kicad-cli`.
 - For routing only: git and a Rust toolchain (`cargo`, from [rustup](https://rustup.rs/)).
