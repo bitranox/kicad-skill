@@ -110,6 +110,25 @@ def test_wires_that_end_on_pins_are_not_through_the_body(library: SymbolLibrary)
     assert _rules(sheet.lint(), "wire-through-body") == []
 
 
+def test_a_wire_leading_out_of_a_pin_past_graphics_beside_it_is_not_through_the_body(library: SymbolLibrary) -> None:
+    # An upright LED's light arrows reach below its cathode pin's end, beside the pin line: the
+    # wire continuing that pin downward runs past the arrows, not through the body.
+    sheet = _sheet(library, make_netlist({"D3": ("Device:LED", "green")}, {}))
+    d3 = sheet.place("D3", (25.4, 25.4), orient=Orientation(90))
+    cathode, anode = d3["1"], d3["2"]
+    assert cathode[1] > anode[1]  # the cathode points down
+    sheet.wire(cathode, (cathode[0], cathode[1] + 5.08))
+    sheet.wire(anode, (anode[0], anode[1] - 5.08))
+    assert _rules(sheet.lint(), "wire-through-body") == []
+
+
+def test_a_wire_from_a_pin_back_across_its_own_body_is_still_reported(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    r1 = sheet.place("R1", (25.4, 25.4))
+    sheet.wire(r1["1"], (25.4, 35.56))  # from the top pin down through the body
+    assert _rules(sheet.lint(), "wire-through-body") != []
+
+
 # --- text-overlap -----------------------------------------------------------------------------
 
 

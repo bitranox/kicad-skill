@@ -116,7 +116,7 @@ def test_an_impossible_wish_is_refused_naming_it() -> None:
         (["left", "right", "down"], Box(0.0, 0.0, 8.0, 8.0), "above"),
         (["up", "down"], Box(0.0, 0.0, 2.0, 8.0), "right"),
         (["up", "down", "right"], Box(0.0, 0.0, 8.0, 8.0), "left"),
-        (["up", "down", "left", "right"], Box(0.0, 0.0, 8.0, 8.0), "right"),
+        (["up", "down", "left", "right"], Box(0.0, 0.0, 8.0, 8.0), "corner"),
         ([], Box(0.0, 0.0, 2.0, 2.0), "above"),
     ],
 )

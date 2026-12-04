@@ -184,6 +184,17 @@ def test_a_write_keeps_the_files_mode(tmp_path: Path) -> None:
     assert target.stat().st_mode & 0o777 == 0o640
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps no POSIX permission bits beyond read-only")
+def test_a_new_file_gets_the_mode_any_new_file_in_its_folder_gets(tmp_path: Path) -> None:
+    # Not the private 0600 of a temporary file: a sheet written into a shared tree must stay
+    # readable for the others who open it, as a file their own editor creates would be.
+    plain = tmp_path / "plain.txt"
+    plain.write_bytes(OLD)
+    target = tmp_path / "sheet.kicad_sch"
+    guarded_write(target, NEW)
+    assert target.stat().st_mode & 0o7777 == plain.stat().st_mode & 0o7777
+
+
 def test_a_symlinked_target_writes_the_real_file_and_keeps_the_link(tmp_path: Path) -> None:
     real = tmp_path / "real.kicad_pcb"
     real.write_bytes(OLD)

@@ -167,6 +167,12 @@ def test_fields_can_be_put_on_a_chosen_side() -> None:
     assert ref_at == pytest.approx((0.0, -8.255))
 
 
+def test_corner_fields_sit_off_the_right_corners_where_no_pin_of_a_side_runs() -> None:
+    # For a part with pins on all four sides: reference above its top-right corner, value below
+    # its bottom-right corner, both starting at the right edge and running away from the body.
+    assert field_spots(HORIZONTAL, "corner") == (((3.81, -3.175), "left"), ((3.81, 3.175), "left"))
+
+
 def test_a_frame_and_its_title_are_written(divider: Netlist, library: SymbolLibrary, tmp_path: Path) -> None:
     sheet = Sheet(divider, library)
     draw_divider(sheet)

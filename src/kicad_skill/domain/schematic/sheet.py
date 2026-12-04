@@ -818,7 +818,9 @@ def field_spots(box: tuple[float, float, float, float], side: str) -> tuple[Spot
     Args:
         box: x0, y0, x1, y1 of the part outline, pins included.
         side: ``"right"``, ``"left"``, ``"above"`` (both above), ``"below"`` (both below),
-            or ``"auto"``: beside an upright part, reference above and value below a lying one.
+            ``"corner"`` (reference above the top-right corner, value below the bottom-right one,
+            both starting at the right edge: for a part with pins on every side), or ``"auto"``:
+            beside an upright part, reference above and value below a lying one.
     """
     x0, y0, x1, y1 = box
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
@@ -833,4 +835,6 @@ def field_spots(box: tuple[float, float, float, float], side: str) -> tuple[Spot
         return (((cx, y0 - _HALF_LINE - 2 * FONT), ""), ((cx, y0 - _HALF_LINE), ""))
     if side == "below":
         return (((cx, y1 + _HALF_LINE), ""), ((cx, y1 + _HALF_LINE + 2 * FONT), ""))
-    raise ValueError(f"fields side {side!r} is not auto, right, left, above or below")
+    if side == "corner":
+        return (((x1, y0 - _HALF_LINE), "left"), ((x1, y1 + _HALF_LINE), "left"))
+    raise ValueError(f"fields side {side!r} is not auto, right, left, above, below or corner")

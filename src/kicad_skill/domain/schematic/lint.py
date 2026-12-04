@@ -355,11 +355,29 @@ def _four_way(layout: SheetGeometry) -> list[Finding]:
     ]
 
 
+def _leads_out(part: PartView, a: Point, b: Point) -> bool:
+    """True when the wire a-b starts at a pin of ``part`` and runs straight on, away from the pin's line.
+
+    The outline is the box around all of a symbol's graphics, so graphics beside a pin (an LED's
+    light arrows) can reach past the pin's end; the wire continuing that pin runs beside them,
+    not through the body.
+    """
+    for pin in part.pins:
+        for start, far in ((a, b), (b, a)):
+            if key(start) != key(pin.at) or key(pin.end) == key(pin.at):
+                continue
+            out = (pin.at[0] - pin.end[0], pin.at[1] - pin.end[1])
+            run = (far[0] - start[0], far[1] - start[1])
+            if out[0] * run[1] == out[1] * run[0] and out[0] * run[0] + out[1] * run[1] > 0:
+                return True
+    return False
+
+
 def _through_body(layout: SheetGeometry) -> list[Finding]:
     found: list[Finding] = []
     for part in layout.parts:
         for a, b in layout.wires:
-            if part.outline is not None and _cuts(a, b, part.outline):
+            if part.outline is not None and _cuts(a, b, part.outline) and not _leads_out(part, a, b):
                 where = key(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
                 message = f"the wire {_pos(a)}-{_pos(b)} runs through the body of {part.ref}"
                 found.append(Finding("wire-through-body", "error", message, where))

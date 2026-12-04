@@ -211,10 +211,12 @@ class Layout:
 
     # ---- measuring and placing ---------------------------------------------------------------
 
-    def _shapes(self, ref: str, orient: Orientation, at: Point, fields: str | None) -> tuple[Box, list[Box], str]:
+    def _shapes(
+        self, ref: str, orient: Orientation, at: Point, fields: str | None, unit: int = 1
+    ) -> tuple[Box, list[Box], str]:
         symbol = self._symbol(ref)
-        box = outline(symbol, at, orient)
-        sides: list[Facing] = [side for _, side in pin_facings(symbol, 1, at, orient).values()]
+        box = outline(symbol, at, orient, unit)
+        sides: list[Facing] = [side for _, side in pin_facings(symbol, unit, at, orient).values()]
         chosen = fields or fields_for(sides, box)
         return box, field_boxes(box, chosen, (ref, self._part(ref).value)), chosen
 
@@ -229,7 +231,7 @@ class Layout:
 
     def _place(self, ref: str, at: Point, orient: Orientation, *, unit: int = 1, fields: str | None = None) -> _Spot:
         _require_grid(at)
-        box, texts, chosen = self._shapes(ref, orient, at, fields)
+        box, texts, chosen = self._shapes(ref, orient, at, fields, unit)
         self._claim(ref, [box, *texts])
         placed = self.sheet.place(ref, at, orient=orient, unit=unit, fields=chosen)
         facings = pin_facings(self._symbol(ref), unit, at, orient)
@@ -275,7 +277,8 @@ class Layout:
     ) -> Placed:
         """Place ``ref`` with its symbol origin at ``at``, turned so each pin of ``facing`` faces its side.
 
-        Pins on a ground net are kept low when several orientations satisfy ``facing``. With
+        Pins on a ground net are kept low when several orientations satisfy ``facing``; without
+        ``facing`` the part keeps its library orientation. With
         ``fields`` left out, reference and value go to a side the part's pins do not use.
 
         Args:
@@ -283,7 +286,7 @@ class Layout:
             at: the symbol origin, on the grid.
             facing: pin number or unique pin name -> ``"left"``, ``"right"``, ``"up"`` or ``"down"``.
             unit: the unit to place.
-            fields: ``"auto"``, ``"right"``, ``"left"``, ``"above"`` or ``"below"``.
+            fields: ``"auto"``, ``"right"``, ``"left"``, ``"above"``, ``"below"`` or ``"corner"``.
 
         Returns:
             The placed unit; ``placed["VCC"]`` is that pin's sheet position.
@@ -386,6 +389,9 @@ class Layout:
     def power_pin(self, ref: str, pin: str) -> Point:
         """Pin ``pin`` of ``ref`` to its net's power symbol on a stub: a ground symbol below, a supply above.
 
+        From a pin facing left or right the stub first runs one ``gap`` outward, clear of the part's
+        other pins, then turns to the symbol.
+
         ``ref`` must have been placed with :meth:`part`.
 
         Returns:
@@ -393,13 +399,27 @@ class Layout:
 
         Raises:
             KeyError: ``ref`` holds no placed unit with ``pin``.
-            ValueError: the pin's net has no symbol in the ``power`` library.
+            ValueError: the pin's net has no symbol in the ``power`` library, or the pin faces away
+                from its symbol (a supply pin facing down, a ground pin facing up): the stub would
+                run back over the pin into the part.
         """
         spot, number_ = self._spot(ref, pin)
         net = self._part(ref).pins.get(number_, "")
         if self.power_symbol(net) is None:
             raise ValueError(f"{ref} pin {pin} is on net {net or '(none)'}, which has no power symbol")
-        return self._power_end(net, spot.placed.pins[number_], spot.facings[number_])
+        at, facing = spot.placed.pins[number_], spot.facings[number_]
+        if facing == ("up" if self._hangs_down(net) else "down"):
+            raise ValueError(
+                f"{ref} pin {pin} on {net} faces {facing}; turn the part so it faces "
+                f"{'down' if facing == 'up' else 'up'} (part(..., facing={{{pin!r}: ...}}))"
+            )
+        if facing in ("left", "right"):
+            # straight up or down from the tip would run along the part's other pin tips (a
+            # connector's neighbours) and could land on one; step out first, as decouple does
+            out = _step(at, facing, self.gap)
+            self._wire(at, out)
+            at = out
+        return self._power_end(net, at, facing)
 
     # ---- rails and shunts --------------------------------------------------------------------
 

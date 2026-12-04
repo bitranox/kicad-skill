@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import os
-import tempfile
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -135,11 +135,28 @@ def check_write(target: Path, *, force: bool = False) -> Decision:
     return decide(guard_input(target), force=force)
 
 
+def _new_temporary(path: Path) -> tuple[int, Path]:
+    """A new, empty temporary file beside ``path``, opened for writing, with the mode a new file gets there.
+
+    ``tempfile.mkstemp`` creates its file 0600, private to its owner, and a new target would keep
+    that. Created with 0666 instead, the umask and the folder's default ACL decide, exactly as for
+    a file any other program creates in that folder.
+    """
+    while True:
+        tmp = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
+        try:
+            return os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666), tmp
+        except FileExistsError:
+            continue
+
+
 def atomic_write(path: Path, data: bytes) -> None:
-    """Replace ``path`` by ``data`` through a temporary file in the same folder; an old file keeps its mode."""
+    """Replace ``path`` by ``data`` through a temporary file in the same folder.
+
+    An old file keeps its mode; a new one gets the mode any new file in its folder gets.
+    """
     mode = path.stat().st_mode & 0o7777 if path.exists() else None
-    handle, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
+    handle, tmp = _new_temporary(path)
     try:
         with os.fdopen(handle, "wb") as out:
             out.write(data)

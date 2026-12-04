@@ -244,6 +244,95 @@ def test_edge_label_refuses_the_wrong_net_and_a_free_point_without_a_side(librar
         layout.edge_label("EN", (50.8, 50.8))
 
 
+def test_power_pin_on_a_side_pin_steps_out_before_turning_to_its_symbol(library: SymbolLibrary) -> None:
+    # A connector's middle pin on ground: a stub straight down from its tip would land on the tip
+    # of the pin below it and join the two nets.
+    netlist = make_netlist(
+        {"J2": ("Connector_Generic:Conn_01x03", "IN"), "R1": ("Device:R", "1k"), "R2": ("Device:R", "1k")},
+        {"A": {("J2", "1"), ("R1", "1")}, "GND": {("J2", "2")}, "B": {("J2", "3"), ("R2", "1")}},
+    )
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    j2 = layout.part("J2", (0.0, 0.0))
+    symbol = layout.power_pin("J2", "2")
+    pin = j2["2"]
+    assert symbol[1] > pin[1]  # the ground symbol hangs below
+    assert symbol[0] != pin[0]  # on a stub that left the pin's tip first, clear of the pins above and below
+    assert not [p for p in sheet.problems() if "joins" in p]
+
+
+def test_power_pin_refuses_a_supply_pin_facing_down_instead_of_wiring_back_through_the_body(
+    library: SymbolLibrary,
+) -> None:
+    # A spare 74125 gate's enable pin faces down; tied to +5V, a stub up to the supply symbol
+    # would run back over the pin into the gate.
+    netlist = make_netlist({"U3": ("74xx:74LS125", "74HCT125")}, {"+5V": {("U3", "4")}, "GND": {("U3", "5")}})
+    layout = Layout(Sheet(netlist, library))
+    u3 = layout.part("U3", (0.0, 0.0), unit=2)
+    assert layout.pins("U3", "down", unit=2) == ["4"]
+    with pytest.raises(ValueError, match=r"U3 pin 4 on \+5V faces down; turn the part"):
+        layout.power_pin("U3", "4")
+    assert u3["4"] == (0.0, 6.35)
+
+
+def test_a_unit_of_a_multi_unit_part_takes_only_its_own_room(library: SymbolLibrary) -> None:
+    # The 74125's power unit is 25.4 mm tall; a gate unit is far smaller, so the ground symbol
+    # on the gate's enable pin, and a second gate below it, fit where the power unit would reach.
+    netlist = make_netlist(
+        {"U3": ("74xx:74LS125", "74HCT125")},
+        {"GND": {("U3", "1")}, "A": {("U3", "2")}, "Y": {("U3", "3")}, "+5V": {("U3", "4")}},
+    )
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    u3 = layout.part("U3", (0.0, 0.0), unit=1)
+    assert layout.power_pin("U3", "1") == (u3["1"][0], u3["1"][1] + 2.54)
+    gate2 = layout.part("U3", (0.0, 20.32), unit=2, facing={"4": "up"})
+    assert gate2["4"][1] < 20.32
+
+
+def test_a_net_tie_between_two_grounds_stays_level_with_each_ground_below_its_pin(library: SymbolLibrary) -> None:
+    # Both pins of a net tie joining GNDA and GNDD are on a ground; keeping "ground pins low" cannot
+    # prefer one of them, so the tie must not be turned upright with one ground pin facing up.
+    netlist = make_netlist({"NT1": ("Device:NetTie_2", "NetTie_2")}, {"GNDD": {("NT1", "1")}, "GNDA": {("NT1", "2")}})
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    nt1 = layout.part("NT1", (0.0, 0.0))
+    assert nt1["1"][1] == nt1["2"][1]
+    for pin in ("1", "2"):
+        symbol = layout.power_pin("NT1", pin)
+        assert symbol[1] > nt1[pin][1]
+    assert sheet.problems() == []
+
+
+def test_a_part_with_pins_on_every_side_keeps_its_text_off_the_pins_and_their_labels(library: SymbolLibrary) -> None:
+    # A single 74125 gate: enable and VCC up, GND down, input left, output right. Text beside the
+    # body sits where the output's wire and label go.
+    netlist = make_netlist(
+        {"U3": ("74xGxx:74AHCT1G125", "74AHCT1G125")},
+        {"GND": {("U3", "3")}, "+5V": {("U3", "5")}, "IN": {("U3", "2")}, "OUT": {("U3", "4")}},
+    )
+    layout = Layout(Sheet(netlist, library))
+    u3 = layout.part("U3", (0.0, 0.0))
+    layout.edge_label("OUT", u3["4"], hierarchical=False)
+    layout.edge_label("IN", u3["2"], hierarchical=False)
+    layout.power_pin("U3", "5")
+    layout.power_pin("U3", "3")
+
+
+def test_a_pin_faces_the_way_its_line_points_even_where_graphics_reach_past_its_tip(library: SymbolLibrary) -> None:
+    # A lying LED's light arrows reach further left than its cathode pin's tip; the cathode still
+    # faces left, so its ground stub steps out left before turning down, clear of the arrows.
+    netlist = make_netlist({"D7": ("Device:LED", "green")}, {"GND": {("D7", "1")}, "LED": {("D7", "2")}})
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    d7 = layout.part("D7", (0.0, 0.0))
+    assert layout.pins("D7", "left") == ["1"]
+    assert layout.pins("D7", "right") == ["2"]
+    symbol = layout.power_pin("D7", "1")
+    assert symbol[0] < d7["1"][0]
+    assert [f for f in sheet.lint() if f.rule == "wire-through-body"] == []
+
+
 def test_power_pin_refuses_a_net_without_a_power_symbol(library: SymbolLibrary) -> None:
     _, layout, _ = _mcu(library)
     with pytest.raises(ValueError, match="net EN, which has no power symbol"):

@@ -20,10 +20,13 @@ PinRef = tuple[str, str]  # (reference, pin number)
 
 @dataclass(frozen=True)
 class Part:
-    """One part of the board: reference, value, footprint, library symbol, each pin's net, and its fields.
+    """One part of the board: reference, value, footprint, library symbol, each pin's net, its fields and sheet.
 
     ``fields`` holds the netlist's ``(fields ...)`` of the part by name (``LCSC``, ``MPN``,
     ``Datasheet``, ...), as the netlist writes them; empty for a part built without them.
+    ``sheetpath`` is the sheet path the netlist puts the part on (``(sheetpath (names "/power1/"))``):
+    SKiDL writes each ``Group`` there, KiCad each hierarchical sheet, so a drawing script can pick
+    a block's parts by it; ``""`` when the netlist gives none.
     """
 
     ref: str
@@ -32,6 +35,7 @@ class Part:
     lib_id: str
     pins: Mapping[str, str]  # pin number -> net name
     fields: Mapping[str, str] = field(default_factory=lambda: {})
+    sheetpath: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,7 +69,11 @@ def _fields(comp: Any) -> dict[str, str]:
 def _part(comp: Any) -> Part:
     source = _children(comp, "libsource")
     lib_id = f"{_text(source[0], 'lib')}:{_text(source[0], 'part')}" if source else ""
-    return Part(_text(comp, "ref"), _text(comp, "value"), _text(comp, "footprint"), lib_id, {}, _fields(comp))
+    path = _children(comp, "sheetpath")
+    sheetpath = _text(path[0], "names") if path else ""
+    return Part(
+        _text(comp, "ref"), _text(comp, "value"), _text(comp, "footprint"), lib_id, {}, _fields(comp), sheetpath
+    )
 
 
 def parse_netlist(text: str) -> Netlist:
