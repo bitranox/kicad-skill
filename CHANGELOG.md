@@ -21,6 +21,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Changed
 
+- Skill text (schematic readability): a clamp pair stands 2.54 mm apart across its line; parts that
+  belong to an MCU pin on the same sheet are wired to it rather than joined by labels; new
+  alignment rules 29-31 (ground and supply symbols of neighbouring groups at one height, signal
+  labels and input pin ends in one column per side, stacked groups sharing columns).
 - `Layout.chain` draws the single capacitors hung after a part smallest nearest that part when its
   pin on the net is a power pin (a regulator's OUT), else nearest the next part when its pin is (a
   regulator's IN). Other columns keep their places; `hang(..., keep_order=True)` keeps the order

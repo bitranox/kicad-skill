@@ -75,7 +75,10 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
    `47u/50V`, `0.1uF`). **drawer** for a capacitor on every supply pin.
 6. A pull-up sits above the line it pulls, a pull-down below it. Series resistors and RC filters sit at the pin or
    label they belong to, wired. **Layout** `pull(ref, at)`: above when the resistor's rail pin is a supply, below when
-   it is a ground. **drawer** for series parts and filters.
+   it is a ground. A pair that pulls one point both ways (two clamp diodes to the supply and to ground) stands
+   `2 * GRID` (2.54 mm) apart, one above and one below the line, so it reads as one pair: on one point the two would
+   make a four-way junction (rule 13), and farther apart they read as two unrelated parts.
+   `layout.pull("D6", (x, y))` and `layout.pull("D5", (x + 2 * GRID, y))`. **drawer** for series parts and filters.
 7. Design intent is written on the sheet: divider ratios and the voltage they set, the shunt voltage at full current,
    LED current, jumper and solder-bridge settings and the mode each gives, why a value was chosen, every ERC warning
    that stays. They go in the notes area left of the title block: `sheet.notes("Notes", [...])`. **drawer** for the
@@ -113,8 +116,14 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     loops and filter chains are wired, never drawn as pairs of labels. **drawer**: a sheet where every pin ends in a
     label passes `problems()` and `lint()`.
     - On one sheet: local labels (`sheet.label(name, at)`), at the block edge on a short wire, not at the pin. MCU and
-      connector pins may carry labels directly at the pin, because that is where blocks meet; group them by function
-      along the pin side. **Layout** `edge_label(net, at, hierarchical=False)` draws the stub and the label.
+      connector pins may carry labels directly at the pin where the net goes to another block; group them by function
+      along the pin side. A part that belongs to an MCU pin on the same sheet (its reset pull-up, a status LED and its
+      resistor, a mode jumper) is wired to that pin: a reader takes two parts joined only by a label for unconnected.
+      Lead the wire out of the pin and around the pins between, on the side away from them: the top pin's part above
+      the MCU, the bottom pin's below it, a part on a middle pin out on that pin's own line. A header whose pins share
+      several nets with the MCU (an ISP header: MISO, MOSI, SCK, RESET) may stay joined by local labels, one on each
+      of those nets at the MCU, where wiring it would cross the other pins. **Layout** `edge_label(net, at,
+      hierarchical=False)` draws the stub and the label.
       **lint()** `label-anchor` (warning): a label on the middle of a wire instead of a wire end, pin or sheet pin.
     - Between the sheets of a design: hierarchical labels (`sheet.hierarchical_label(name, at, shape=...)`, or
       **Layout** `edge_label(net, at)`, hierarchical by default). **lint()** `hierarchical-label-once` (warning): a
@@ -197,6 +206,32 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     or a power symbol. The netlist's other fields reach the sheet as hidden properties (`LCSC`, MPN and the like; the
     `Datasheet` field when the netlist has one), so a BOM KiCad takes from the sheet keeps them. Part selection: see
     `fab-jlcpcb.md`.
+
+### Alignment
+
+These three make a block read as a grid. Each holds where it adds no crossing; the helpers do not apply them, and
+`lint()` does not report them.
+
+29. Ground and supply symbols of neighbouring groups stand at one height. Where a part's ground pin ends higher than
+    the ground symbol of the group beside it, run its wire down to that height and put the symbol there; the same for
+    supplies upward. Within one group, give the parts that end at different heights one level the same way (a shunt
+    regulator's anode level with the capacitor next to it: place it with `ByPin(anode, (x, capacitor_bottom))`).
+    **drawer**.
+
+    ```python
+    gnd = j2["3"]  # the connector's return, above the divider's ground bus
+    drop = (gnd[0] + 4 * GRID, divider.ground.y)  # divider: the Line that chain() returned
+    layout.wire(gnd, (drop[0], gnd[1]), drop)
+    sheet.power("GNDA", drop)
+    ```
+30. Where signals enter and leave, they line up. The hierarchical labels leaving one side of a block end in one
+    column: end the shorter lines where the longest one ends (`layout.rail(net, start, (right, y))`, then
+    `edge_label` from there). Local labels of lines running side by side stand in one column, and the input
+    connectors and parts on the left edge have their pin ends in one column (place each by its signal pin:
+    `layout.part(ref, ByPin(pin, (x, y)))`). **drawer**.
+31. Groups stacked in one block share columns: a part of the lower group stands under the part of the upper group
+    with the same role, a resistor under a resistor, a capacitor under a capacitor, an IC under the series part
+    before it. Give both groups the same x for each column instead of spacing each group on its own. **drawer**.
 
 ## Drawing a design from code
 
