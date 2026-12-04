@@ -110,7 +110,7 @@ dev = [
   # "virtualenv>=21.14.13",      # CVE-2025-22702, CVE-2026-113722, CVE-2026-113713
   # CVE-2026-112906/-112907/-112913/-112914/-112937/-112940, fixed in 4.2.1. filelock 4.2 needs
   # Python 3.11, so the 3.10 fork keeps 4.1.0, the newest release that installs there.
-  "filelock>=4.3.1; python_version >= \"3.11\"",
+  "filelock>=4.3.2; python_version >= \"3.11\"",
 ]
 
 [project.scripts]
