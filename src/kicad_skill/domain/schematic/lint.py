@@ -23,6 +23,7 @@ from itertools import combinations, pairwise
 from typing import TYPE_CHECKING, Literal
 
 from kicad_skill.domain.schematic.geometry import Point, inside, key
+from kicad_skill.domain.schematic.values import capacitance
 from kicad_skill.domain.sexpr import number
 
 if TYPE_CHECKING:
@@ -63,6 +64,7 @@ RULES = (
     "text-not-level",
     "label-anchor",
     "decoupling-distance",
+    "decoupling-order",
     "crossings",
     "flow-direction",
     "net-name-case",
@@ -168,6 +170,7 @@ class PartView:
     outline: Box | None
     pins: tuple[PinView, ...]
     fields: tuple[FieldView, ...]
+    value: str = ""
 
 
 @dataclass(frozen=True)
@@ -604,6 +607,46 @@ def _too_far(ref: str, pin: PinView, supplies: list[PinView], limit: float) -> l
     return [Finding("decoupling-distance", "warning", message, at)]
 
 
+def _decoupling_order(layout: SheetGeometry) -> list[Finding]:
+    """A capacitor nearer the pin it serves than a smaller one serving the same pin.
+
+    The smallest capacitor filters the highest frequencies and needs the shortest connection,
+    so the drawing puts it nearest the pin; a bulk capacitor in that place tells the layout the
+    wrong thing. Each capacitor serves the supply pin or power output on its net nearest to it.
+    """
+    supplies = _supply_pins(layout)
+    served: dict[PinView, list[tuple[float, PartView, PinView]]] = defaultdict(list)
+    for part in layout.parts:
+        pin = _decoupling_side(part)
+        if pin is None or pin.net not in supplies:
+            continue
+        at = pin.at
+        nearest = min(supplies[pin.net], key=lambda s: math.dist(s.at, at))
+        served[nearest].append((math.dist(nearest.at, at), part, pin))
+    found: list[Finding] = []
+    for target, caps in served.items():
+        found += _out_of_order(target, sorted(caps, key=lambda c: c[0]))
+    return found
+
+
+def _out_of_order(target: PinView, caps: list[tuple[float, PartView, PinView]]) -> list[Finding]:
+    """For each capacitor, the smallest one farther out than it, if that one is smaller."""
+    found: list[Finding] = []
+    for i, (_, part, pin) in enumerate(caps):
+        size = capacitance(part.value)
+        farther = [(capacitance(p.value), p) for _, p, _ in caps[i + 1 :]]
+        smaller = [(f, p) for f, p in farther if f is not None and size is not None and f < size]
+        if not smaller:
+            continue
+        _, small = min(smaller, key=lambda s: s[0])
+        message = (
+            f"{part.ref} ({part.value}) sits nearer {target.ref}.{target.number} than {small.ref} ({small.value}); "
+            "draw the smallest capacitor nearest the pin it serves"
+        )
+        found.append(Finding("decoupling-order", "warning", message, pin.at))
+    return found
+
+
 def _crossings(layout: SheetGeometry) -> list[Finding]:
     points = sorted({p for w, v in combinations(layout.wires, 2) if (p := _crossing(w, v)) is not None})
     return [
@@ -652,6 +695,7 @@ def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING
         *_text_level(layout),
         *_label_anchor(layout),
         *_decoupling(layout, decoupling_distance),
+        *_decoupling_order(layout),
         *_crossings(layout),
         *_flow(layout),
     ]

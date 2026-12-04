@@ -11,13 +11,13 @@ from kicad_skill.domain.schematic.placement_nets import Link, Step, hang, plan_c
 from kicad_skill.domain.schematic.placement_shapes import (
     Box,
     Facing,
-    capacitance,
     choose_orientation,
     fields_for,
     pin_facings,
     snap_up,
     text_box,
 )
+from kicad_skill.domain.schematic.values import capacitance
 from kicad_skill.schematic import LibPin, LibSymbol, Netlist, Orientation
 
 pytestmark = pytest.mark.os_agnostic

@@ -8,7 +8,6 @@ where the part goes.
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -26,7 +25,6 @@ __all__ = [
     "TEXT_HEIGHT",
     "Box",
     "Facing",
-    "capacitance",
     "choose_orientation",
     "field_boxes",
     "fields_for",
@@ -220,29 +218,3 @@ def field_boxes(box: Box, fields: str, texts: tuple[str, str]) -> list[Box]:
     """The boxes of a part's reference and value text for the ``fields`` side (see ``field_spots``)."""
     spots = field_spots((box.x0, box.y0, box.x1, box.y1), fields)
     return [text_box(at, justify, text) for (at, justify), text in zip(spots, texts, strict=True)]
-
-
-_MICRO = chr(0xB5)  # the micro sign, kept out of the source as a character
-_RKM = re.compile(rf"^(\d+(?:\.\d+)?)?([pnu{_MICRO}m])(\d*)", re.IGNORECASE)
-_SCALE = {"p": 1e-12, "n": 1e-9, "u": 1e-6, _MICRO: 1e-6, "m": 1e-3}
-
-
-def capacitance(value: str) -> float | None:
-    """A capacitor value in farads from RKM or plain notation (``100n``, ``4u7``, ``47u/50V``, ``0.1uF``).
-
-    Returns ``None`` for a value it cannot read.
-
-    Examples:
-        >>> capacitance("4u7")
-        4.7e-06
-        >>> capacitance("47u/50V") == 47e-6
-        True
-        >>> capacitance("big") is None
-        True
-    """
-    found = _RKM.match(value.strip())
-    if found is None or not (found[1] or found[3]):
-        return None
-    whole, unit, fraction = found[1] or "0", found[2].lower(), found[3]
-    number = float(f"{whole}.{fraction}") if fraction and "." not in whole else float(whole)
-    return round(number * _SCALE[unit], 18)

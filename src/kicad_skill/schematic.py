@@ -11,7 +11,8 @@ guard (:mod:`kicad_skill.guard`): a sheet open in KiCad is refused, and uncommit
 
 ``lint()`` says whether a person can read the sheet: four-way junctions, wires through a body or
 a pin, overlapping text, turned power symbols, vertical labels, labels on a wire's middle,
-decoupling capacitors far from their supply pin, crossings, signals flowing right to left, and
+decoupling capacitors far from their supply pin or a bulk one nearer it than a smaller one,
+crossings, signals flowing right to left, and
 net names that differ only by case. Each :class:`Finding` names its rule (one of :data:`RULES`)
 and a severity; findings never block ``write()``.
 

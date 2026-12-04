@@ -82,6 +82,24 @@ def test_series_parts_run_left_to_right_on_one_line_with_their_input_left(librar
     assert len({point[0] for point in flow}) == len(flow)
 
 
+def test_hung_capacitors_go_smallest_nearest_the_regulator_on_both_sides(library: SymbolLibrary) -> None:
+    # Listed bulk-nearest on both sides: on VIN the 100n moves next to U1 IN (rightmost), on +5V
+    # next to U1 OUT (leftmost); the TVS and the LED column keep their places.
+    sheet = Sheet(power_block(), library)
+    items = ["J1", "F1", "D1", hang("D2", "C2", "C1"), "U1", hang("C3", "C4", ("R1", "D3"))]
+    p = Layout(sheet).chain(items, start=(0.0, 0.0)).parts
+    assert p["D2"]["1"][0] < p["C1"]["1"][0] < p["C2"]["1"][0] < p["U1"]["IN"][0]
+    assert p["U1"]["OUT"][0] < p["C4"]["1"][0] < p["C3"]["1"][0] < p["R1"]["1"][0]
+    assert [f for f in sheet.lint() if f.rule == "decoupling-order"] == []
+
+
+def test_hang_keeps_the_callers_order_when_asked(library: SymbolLibrary) -> None:
+    sheet = Sheet(power_block(), library)
+    items = ["J1", "F1", "D1", hang("D2", "C1", "C2"), "U1", hang("C3", "C4", ("R1", "D3"), keep_order=True)]
+    p = Layout(sheet).chain(items, start=(0.0, 0.0)).parts
+    assert p["U1"]["OUT"][0] < p["C3"]["1"][0] < p["C4"]["1"][0]
+
+
 def test_polarity_follows_the_netlist(library: SymbolLibrary) -> None:
     _, _, line = _power(library)
     p = line.parts
@@ -104,7 +122,8 @@ def test_columns_hang_on_their_net_left_to_right_and_the_ground_bus_runs_below_e
         assert rails["VIN"].x0 < p[ref]["1"][0] < rails["VIN"].x1
         assert p[ref]["1"][1] == rails["VIN"].y + 2.54  # each column hangs one gap below its rail
     assert p["D2"]["1"][0] < p["C1"]["1"][0] < p["C2"]["1"][0]
-    assert p["U1"]["OUT"][0] < p["C3"]["1"][0] < p["C4"]["1"][0] < p["R1"]["1"][0]
+    # the 100n output capacitor goes nearest U1 OUT, ahead of the bulk one the call listed first
+    assert p["U1"]["OUT"][0] < p["C4"]["1"][0] < p["C3"]["1"][0] < p["R1"]["1"][0]
     assert line.ground is not None
     assert line.ground == rails["GND"]
     lowest = max(point[1] for part in p.values() for point in part.pins.values())

@@ -28,6 +28,7 @@ The layout keeps its own record of what it placed, in the coordinates of the mom
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING, Literal
@@ -39,7 +40,6 @@ from kicad_skill.domain.schematic.placement_shapes import (
     TEXT_HEIGHT,
     Box,
     Facing,
-    capacitance,
     choose_orientation,
     field_boxes,
     fields_for,
@@ -48,6 +48,7 @@ from kicad_skill.domain.schematic.placement_shapes import (
     snap_up,
     text_box,
 )
+from kicad_skill.domain.schematic.values import capacitance
 from kicad_skill.domain.sexpr import number
 
 if TYPE_CHECKING:
@@ -63,6 +64,9 @@ __all__ = ["Facing", "Hang", "Layout", "Line", "OverlapError", "Rail", "hang"]
 _STEP = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "up": (0.0, -1.0), "down": (0.0, 1.0)}
 _LABEL_ROTATION = {"right": 0, "up": 90, "left": 180, "down": 270}
 _POWER_FLAG = "power:PWR_FLAG"
+_POWER_KINDS = frozenset({"power_in", "power_out"})
+_CAPACITOR = re.compile(r"C\d")  # reference prefix of a capacitor
+_TWO = 2
 # A pin's electrical type -> the shape of the hierarchical label that carries its net off the sheet.
 _SHAPE_OF_KIND: dict[str, LabelShape] = {
     "input": "input",
@@ -590,7 +594,7 @@ class Layout:
             if link.out_pin is not None and link.out_net is not None:
                 run.pending, run.net = [spot.placed.pins[link.out_pin]], link.out_net
                 self._chain_tag(run, block)
-                for steps in link.columns:
+                for steps in self._column_order(link, links[i + 1] if i + 1 < len(links) else None):
                     parts.update(self._chain_column(steps, run))
                 if run.flags and self._needs_flag(link.out_net):
                     # each column added its tee as the line's latest point
@@ -600,6 +604,34 @@ class Layout:
         if bus is not None:
             rails[ground] = bus
         return Line(parts, rails, bus, tuple(run.flagged))
+
+    def _column_order(self, link: Link, after: Link | None) -> tuple[tuple[Step, ...], ...]:
+        """``link``'s columns with its single capacitors reordered so the smallest sits nearest the part they serve.
+
+        They serve the part driving the net when its pin there is a power pin (a regulator's
+        output), else the next part when its pin is (a regulator's input); otherwise, and with
+        ``keep_order``, the columns stay as given. Other columns keep their places; capacitors
+        whose value cannot be read go farthest out.
+        """
+        columns = link.columns
+        side = self._served(link, after)
+        slots = [i for i, column in enumerate(columns) if len(column) == 1 and _CAPACITOR.match(column[0].ref)]
+        if link.keep_order or side is None or len(slots) < _TWO:
+            return columns
+        nearest_first = sorted((columns[i] for i in slots), key=lambda column: self._size_order(column[0].ref))
+        caps = nearest_first if side == "driver" else nearest_first[::-1]
+        ordered = list(columns)
+        for slot, column in zip(slots, caps, strict=True):
+            ordered[slot] = column
+        return tuple(ordered)
+
+    def _served(self, link: Link, after: Link | None) -> Literal["driver", "consumer"] | None:
+        """Which neighbour of ``link``'s output net its decoupling capacitors serve, if either."""
+        if link.out_pin is not None and self._kind(link.ref, link.out_pin) in _POWER_KINDS:
+            return "driver"
+        if after is not None and after.in_pin is not None and self._kind(after.ref, after.in_pin) in _POWER_KINDS:
+            return "consumer"
+        return None
 
     def _next_x(self, run: _Run, left: float) -> float:
         """The first grid x for an item reaching ``-left`` mm left of its x, clear of everything before it."""

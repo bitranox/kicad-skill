@@ -336,6 +336,58 @@ def test_capacitors_hung_on_a_regulators_input_and_output_lines_pass_the_decoupl
     assert _rules(sheet.lint(), "decoupling-distance") == []
 
 
+def _output_caps(bulk: str, small: str) -> Netlist:
+    return make_netlist(
+        {"U1": ("Regulator_Linear:L7805", "L7805"), "C3": ("Device:C_Polarized", bulk), "C4": ("Device:C", small)},
+        {
+            "VIN": {("U1", "1")},
+            "GND": {("U1", "2"), ("C3", "2"), ("C4", "2")},
+            "+5V": {("U1", "3"), ("C3", "1"), ("C4", "1")},
+        },
+    )
+
+
+def _caps_on_the_output(library: SymbolLibrary, netlist: Netlist, near: str, far: str) -> Sheet:
+    sheet = _sheet(library, netlist)
+    u1 = sheet.place("U1", (50.8, 50.8))
+    first = sheet.place(near, (63.5, 54.61))  # pin 1 on the line from OUT
+    second = sheet.place(far, (76.2, 54.61))
+    sheet.wire(u1["OUT"], first["1"], second["1"])
+    return sheet
+
+
+def test_a_bulk_capacitor_nearer_the_pin_than_a_smaller_one_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _caps_on_the_output(library, _output_caps("47u", "100n"), near="C3", far="C4")
+    found = _rules(sheet.lint(), "decoupling-order")
+    assert [(f.severity, f.at, f.message) for f in found] == [
+        (
+            "warning",
+            (63.5, 50.8),
+            "C3 (47u) sits nearer U1.3 than C4 (100n); draw the smallest capacitor nearest the pin it serves",
+        )
+    ]
+
+
+def test_the_smallest_capacitor_nearest_the_pin_is_in_order(library: SymbolLibrary) -> None:
+    sheet = _caps_on_the_output(library, _output_caps("47u", "100n"), near="C4", far="C3")
+    assert _rules(sheet.lint(), "decoupling-order") == []
+
+
+def test_capacitors_of_equal_or_unreadable_value_are_in_any_order(library: SymbolLibrary) -> None:
+    assert (
+        _rules(
+            _caps_on_the_output(library, _output_caps("100n", "100n"), near="C3", far="C4").lint(), "decoupling-order"
+        )
+        == []
+    )
+    assert (
+        _rules(
+            _caps_on_the_output(library, _output_caps("bulk", "100n"), near="C3", far="C4").lint(), "decoupling-order"
+        )
+        == []
+    )
+
+
 def test_a_capacitor_between_two_signals_is_no_decoupling(library: SymbolLibrary) -> None:
     sheet = _sheet(library, make_netlist({"C1": ("Device:C", "1n")}, {"A": {("C1", "1")}, "B": {("C1", "2")}}))
     sheet.place("C1", (25.4, 25.4))

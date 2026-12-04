@@ -447,7 +447,8 @@ class Sheet:
             FieldView(u.part.ref, key(ref_at), ref_justify),
             FieldView(u.part.value, key(value_at), value_justify),
         )
-        return PartView(u.part.ref, u.unit, _outline(u.symbol, u.unit, u.at, u.rotation, mirror=u.mirror), pins, fields)
+        outline = _outline(u.symbol, u.unit, u.at, u.rotation, mirror=u.mirror)
+        return PartView(u.part.ref, u.unit, outline, pins, fields, u.part.value)
 
     def _power_views(self) -> list[PowerView]:
         views = [self._power_view(t.name, f"power:{t.name}", t.at, t.rotation) for t in self.content.tags if t.is_power]

@@ -24,11 +24,14 @@ def _netlist() -> Netlist:
             "R1": ("Device:R", "10k"),
             "R2": ("Device:R", "10k"),
             "R3": ("Device:R", "1k"),
+            "C2": ("Device:C_Polarized", "47u"),
+            "C3": ("Device:C", "100n"),
         },
         {
             "VIN": {("U1", "1"), ("C1", "1")},
             "GND": {("U1", "2"), ("C1", "2")},
-            "+5V": {("U1", "3")},
+            "+5V": {("U1", "3"), ("C2", "1"), ("C3", "1")},
+            "GND2": {("C2", "2"), ("C3", "2")},
             "N": {("U2", "2"), ("U3", "1")},
             "SDA": {("R1", "1")},
             "sda": {("R1", "2")},  # differs from SDA only by case
@@ -56,6 +59,9 @@ def _ugly(library: SymbolLibrary) -> Sheet:
     sheet.label("SDA", (50.8, 158.75), rotation=90)  # on the middle of a wire, reading upwards
     sheet.wire((25.4, 190.5), (38.1, 190.5))
     sheet.hierarchical_label("ALONE", (25.4, 190.5))  # no sheet pin or other label has this name
+    c2 = sheet.place("C2", (63.5, 54.61))  # the bulk capacitor nearest U1's output
+    c3 = sheet.place("C3", (76.2, 54.61))
+    sheet.wire((58.42, 50.8), c2["1"], c3["1"])
     return sheet
 
 
@@ -71,6 +77,7 @@ def test_an_ugly_sheet_yields_exactly_the_findings_it_was_built_for(library: Sym
             ("text-not-level", "warning", (50.8, 158.75)),
             ("label-anchor", "warning", (50.8, 158.75)),
             ("decoupling-distance", "warning", (152.4, 46.99)),
+            ("decoupling-order", "warning", (63.5, 50.8)),
             ("crossings", "info", (203.2, 152.4)),
             ("flow-direction", "info", (109.22, 101.6)),
             ("net-name-case", "error", None),
