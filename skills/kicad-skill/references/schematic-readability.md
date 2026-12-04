@@ -153,7 +153,11 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     saying why there. `GNDA` and `GNDD` are KiCad's names for the analog and digital grounds that most guides call
     `AGND` and `DGND`. **refused** for `AGND`, `DGND` and `PGND`: the stock library has no such symbols, and
     `sheet.power("AGND", at)` raises `LookupError` ("no symbol 'AGND' in library 'power'"); **problems()** for a wire
-    drawn from one ground to another ("a wire joins nets ..."); **drawer** for one tie and its note.
+    drawn from one ground to another ("a wire joins nets ..."); **drawer** for one tie and its note. KiCad's ERC does
+    not follow a net tie: a `PWR_FLAG` on one ground does not drive the other, and ERC reports `power_pin_not_driven` on
+    the other ground's power symbols. Put a `sheet.power_flag(at)` on the ground the connector's flag does not reach, at
+    the tie (`at`: the point `Layout.power_pin` returns for the tie's pin on that ground, where its power symbol sits).
+    **ERC** for a missing flag.
 27. Values in RKM notation (IEC 60062): `4k7`, `10k`, `100n`, `2R2`, `1M`. A rating only where it matters: `47u/50V`,
     the 1 % tolerance of a divider resistor. RKM covers resistance and capacitance; a fuse's value is its current
     rating (`0.5A`). **drawer**.
@@ -177,8 +181,10 @@ sheet; `Layout(sheet)` places parts on a sheet by role, so the script gives one 
 anchor part's position) and every other position in the block follows. Sheet boxes on the root, and anything drawn by
 hand with a `Sheet` call (`no_connect`, `power_flag`), still get their points from the script. `Part.sheetpath` holds
 the sheet path the netlist puts a part on (`"/power1/"`: SKiDL writes each `Group` there, KiCad each sheet; `""` when
-the netlist gives none), so a script can pick one block's parts:
-`[p.ref for p in netlist.parts.values() if p.sheetpath == "/power1/"]`.
+the netlist gives none), so a script can pick one block's parts (`netlist = read_netlist(path)`):
+`[p.ref for p in netlist.parts.values() if p.sheetpath == "/power1/"]`. `Layout(sheet, gap=...)` sets the length of
+every stub and the clearance between neighbouring items (default `2 * GRID`, 2.54 mm; `GRID` is 1.27 mm); `gap=4 * GRID`
+leaves the room of a hand-drawn sheet (`GRID` from `kicad_skill.schematic`).
 
 1. `design = Schematic(netlist, project=..., title=...)`, then one `design.new_sheet(title=...)` per function.
 2. Per sheet, `layout = Layout(sheet)` and the helpers below; where a net leaves the sheet, a hierarchical label
@@ -189,7 +195,9 @@ the netlist gives none), so a script can pick one block's parts:
    electrical type of the pin in its library symbol (`input`, `bidirectional` and `tri_state` give their own shape,
    `output` and `power_out` give `"output"`, every other type and a point that is no pin `"passive"`), so an output's
    sheet pin lands on the right edge; pass `shape=` only to override it. It returns the box: `box["PWM_OUT"]` is that
-   sheet pin's point; wire it on `design.root`.
+   sheet pin's point; wire it on `design.root`. A sheet whose block shares only power nets with the others (a power
+   supply) has no hierarchical labels and its box no pins: power symbols are global, so `+5V` on one sheet is `+5V` on
+   every sheet, and `problems()` and ERC accept the box without pins.
 4. `design.problems()` must be `[]`: fix every line.
 5. `design.lint()`: fix each finding, or accept it and name the reason in your report. Findings name their sheet
    (`root sheet: `, `sheet <name>: `, `design: `).
@@ -252,7 +260,7 @@ The `Layout` helpers (`help(Layout)` has every argument):
 | `pull(ref, at)` | a resistor from the line at `at` up to its supply, or down to its ground |
 | `part(ref, at, facing={pin: side})`, `pins(ref, side)` | an anchor part turned so the named pins face the named sides (without `facing` it keeps its library orientation); the pin numbers facing a side |
 | `edge_label(net, at, side=None, hierarchical=True, shape=None)` | a stub from a pin or wire end (`side=None`: the way that pin faces), ending in a hierarchical label (`shape=None`: from the pin's electrical type, `passive` for a point that is no pin) or a local one; the label reads level |
-| `power_pin(ref, pin)`, `frame(title)` | a pin to its net's power symbol on a stub, first one step outward from a pin facing left or right (`ValueError` when the net has none, or when the pin faces away from its symbol, a supply pin facing down or a ground pin facing up: turn the part with `part(..., facing=)`); a dashed frame around everything the layout drew |
+| `power_pin(ref, pin)`, `frame(title)` | a pin to its net's power symbol on a stub, returning where the symbol sits, first one step outward from a pin facing left or right (`ValueError` when the net has none, or when the pin faces away from its symbol, a supply pin facing down or a ground pin facing up: turn the part with `part(..., facing=)`); a dashed frame around everything the layout drew |
 
 The netlist decides which pin of a part faces where, so polarity follows the board: a diode's cathode and an
 electrolytic's + face the net the netlist puts them on. A pin faces the way its line points, from the body to its tip,
@@ -306,9 +314,10 @@ sheet.write(Path("output.kicad_sch"))  # raises SheetError while problems() is n
   in report order.
 - `write(path, force=False)` writes through the write guard and raises `SheetError` with every problem while the list is
   not empty. An unchanged file is left untouched; a changed one is refused while KiCad has it open, or while it holds
-  uncommitted changes and `force` is not set (`WriteRefusedError`). A missing folder is created once the guard allows
-  the write. `design.write` checks every file before it writes any, and a lock on the root refuses a change to any
-  sheet.
+  uncommitted changes, staged or not, and `force` is not set (`WriteRefusedError`). A file outside git or untracked gets
+  a `<file>.bak` copy before it is replaced, so a project that draws its sheets from code lists `*.bak` in its
+  `.gitignore`. A missing folder is created once the guard allows the write. `design.write` checks every file before it
+  writes any, and a lock on the root refuses a change to any sheet.
 
 What the builder does not do yet: global labels; more than two levels (the root and the sheets on it); the KiCad 10
 file format (it writes version 20250114, the KiCad 9 form, which KiCad 10 reads and upgrades when it saves the sheet).
@@ -343,7 +352,9 @@ file format (it writes version 20250114, the KiCad 9 form, which KiCad 10 reads 
      ```
 
    - `kicad-cli sch erc --format json --severity-all --exit-code-violations -o erc.json new.kicad_sch`: 0 errors;
-     every remaining warning explained.
+     every remaining warning explained. When footprints come from a library in the project's own `fp-lib-table`,
+     keep the `.kicad_pro` beside the root schematic: kicad-cli reads that table only then, and without it ERC
+     reports `footprint_link_issues` for every such part.
    - Render it (step 7 of "Drawing a design from code") and check the drawer rules. The user opens the sheet, checks
      it, and runs Update PCB from Schematic (F8). The board must show no changes except, at most, net names.
 5. Repeat per block. Small steps keep each diff reviewable.
