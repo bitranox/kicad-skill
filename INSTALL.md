@@ -1,142 +1,106 @@
-# Installation Guide
+# Installing kicad-skill
 
-> The CLI stack uses `rich-click`, which bundles `rich` styling on top of click-style ergonomics.
+kicad-skill is a Python package with a command line (`kicad-skill`), an MCP server
+(`kicad-skill mcp`) and a Claude Code skill. It drives KiCad through `kicad-cli`, so KiCad itself
+must be installed too.
 
-This guide collects every supported method to install `kicad_skill`, including
-isolated environments and system package managers. Pick the option that matches your workflow.
+## What you need
 
+- Python 3.10 or newer. [uv](https://docs.astral.sh/uv/) is the recommended way to install and
+  run it; pip works as well.
+- KiCad 10 with `kicad-cli` on `PATH`. To use a different `kicad-cli`, set
+  `KICAD_CLI=/path/to/kicad-cli`.
+- For routing only: git, uv and a Rust toolchain (`cargo` and `rustc`, from
+  [rustup](https://rustup.rs/)). Every other command runs without them.
 
-## We recommend `uv` to install the package
-
-### `uv` = Ultra-fast Python package manager
-
-> lightning-fast replacement for `pip`, `venv`, `pip-tools`, and `poetry`
-written in Rust, compatible with PEP 621 (`pyproject.toml`)
-
-### `uvx` = On-demand tool runner
-
-> runs tools temporarily in isolated environments without installing them globally
-
-
-## Install uv (if not already installed)
+## Install uv
 
 ```bash
-# macOS/Linux
+# macOS and Linux
 curl -LsSf https://astral.sh/uv/install.sh | sh
 # Windows (PowerShell)
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-## One-shot run via uvx (no install needed)
+## Run it without installing
+
+`uvx` runs the released package in a temporary environment:
 
 ```bash
-uvx kicad-skill@latest --help
+uvx kicad-skill --help
+uvx kicad-skill version --json     # which kicad-cli runs, and its KiCad version
 ```
 
-## Persistent install as CLI tool
+## Install the command
 
 ```bash
-# install the CLI tool (isolated environment, added to PATH)
-uv tool install kicad-skill
-
-# upgrade to latest
-uv tool upgrade kicad-skill
+uv tool install kicad-skill        # an isolated environment, kicad-skill on PATH
+uv tool upgrade kicad-skill        # later, to the newest release
 ```
 
-## Install as project dependency
+With pip instead, in a virtual environment of your choice:
 
 ```bash
-uv venv && source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
-uv pip install kicad-skill
+python -m pip install kicad-skill
 ```
 
-## Verify installation
-
-After any install method, confirm the CLI is available:
+## Use the Python API in your own project
 
 ```bash
-kicad-skill --version
+uv add kicad-skill
 ```
 
----
+`kicad_skill.schematic`, `kicad_skill.footprint`, `kicad_skill.check`, `kicad_skill.fab` and
+`kicad_skill.guard` are then importable. Each opens with a runnable example in its docstring:
+`python -c "import kicad_skill.footprint as m; help(m)"`.
 
-## Installation via pip
+## From a checkout
 
 ```bash
-# optional, install in a venv (recommended)
-python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-# install from PyPI
-pip install kicad-skill
-# optional install from GitHub
-pip install "git+https://github.com/bitranox/kicad-skill"
-# optional development install from local
-pip install -e ".[dev]"
-# optional install from local runtime only:
-pip install .
+git clone https://github.com/bitranox/kicad-skill.git
+cd kicad-skill
+uv sync                            # the project environment in .venv, dev tools included
+uv run kicad-skill --help
 ```
 
-## Per-User Installation (No Virtualenv) - from local
+For working on kicad-skill itself (`make test`, the test markers, the release steps), see
+[DEVELOPMENT.md](DEVELOPMENT.md).
+
+## Check the installation
 
 ```bash
-# install from PyPI
-pip install --user kicad-skill
-# optional install from GitHub
-pip install --user "git+https://github.com/bitranox/kicad-skill"
-# optional install from local
-pip install --user .
+kicad-skill --version              # prints: kicad-skill version 0.1.0
+kicad-skill version --json         # kicad-cli found, and the KiCad version it reports
 ```
 
-> Note: This respects PEP 668. Avoid using it on system Python builds marked as
-> "externally managed". Ensure `~/.local/bin` (POSIX) is on your PATH so the CLI is available.
+`kicad-skill version` exits 2 with a `KicadCliError` when no `kicad-cli` is found.
 
-## pipx (Isolated CLI-Friendly Environment)
+## Routing: build the router once
+
+Routing uses KiCadRoutingTools, built from source at a pinned commit:
 
 ```bash
-# install pipx via pip
-python -m pip install pipx
-# optional install pipx via apt
-sudo apt install pipx
-# install via pipx from PyPI
-pipx install kicad-skill
-# optional install via pipx from GitHub
-pipx install "git+https://github.com/bitranox/kicad-skill"
-# optional install from local
-pipx install .
-pipx upgrade kicad-skill
-# install from Git tag
-pipx install "git+https://github.com/bitranox/kicad-skill@v1.1.0"
+kicad-skill route setup --json
 ```
 
-## From Build Artifacts
+The first run downloads the source, makes the router's own Python environment with uv and compiles
+its Rust core with cargo, which takes about a minute. Later runs, and every `route` command, reuse
+that build. A missing git, uv, cargo or rustc is reported by name with how to install it. The
+source repository, the commit and a folder of local patches are settings, so a fork builds the
+same way: see [CONFIG.md](CONFIG.md), section `[krt]`.
+
+## Claude Code
+
+The repository is a Claude Code plugin marketplace. In Claude Code:
+
+```text
+/plugin marketplace add bitranox/kicad-skill
+/plugin install kicad-skill@kicad-skill
+```
+
+This installs the skill and registers the MCP server pinned to the released version. For the MCP
+server alone:
 
 ```bash
-python -m build
-pip install dist/kicad_skill-*.whl
-pip install dist/kicad_skill-*.tar.gz   # sdist
+claude mcp add kicad-skill -- uvx kicad-skill mcp
 ```
-
-## Poetry or PDM Managed Environments
-
-```bash
-# Poetry
-poetry add kicad-skill     # as dependency
-poetry install                          # for local dev
-
-# PDM
-pdm add kicad-skill
-pdm install
-```
-
-## Install Directly from Git
-
-```bash
-pip install "git+https://github.com/bitranox/kicad-skill"
-```
-
-## System Package Managers (Optional Distribution Channels)
-
-- Use [fpm](https://fpm.readthedocs.io/) to repackage the Python wheel into `.deb` or `.rpm` for distribution via `apt` or `yum`/`dnf`.
-
-All methods register both the `kicad_skill` and
-`kicad-skill` commands on your PATH.
