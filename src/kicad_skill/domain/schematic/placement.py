@@ -62,6 +62,15 @@ __all__ = ["Facing", "Hang", "Layout", "Line", "OverlapError", "Rail", "hang"]
 
 _STEP = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "up": (0.0, -1.0), "down": (0.0, 1.0)}
 _LABEL_ROTATION = {"right": 0, "up": 90, "left": 180, "down": 270}
+_POWER_FLAG = "power:PWR_FLAG"
+# A pin's electrical type -> the shape of the hierarchical label that carries its net off the sheet.
+_SHAPE_OF_KIND: dict[str, LabelShape] = {
+    "input": "input",
+    "output": "output",
+    "power_out": "output",
+    "bidirectional": "bidirectional",
+    "tri_state": "tri_state",
+}
 _FRAME_TITLE_ROOM = 3 * GRID  # the frame title sits 3 font heights below the frame's top edge
 _TITLE_CHAR = 2.0  # width per character of the frame title (2 mm bold)
 _TWO_PINS = 2
@@ -90,11 +99,13 @@ class Line:
         parts: every part it placed by reference, the hanging columns included.
         rails: each net drawn along the line by name, and the ground bus under its name.
         ground: the ground bus, if anything dropped to ground.
+        flags: where it put a ``PWR_FLAG`` (with ``flags=True``), in the order drawn.
     """
 
     parts: Mapping[str, Placed]
     rails: Mapping[str, Rail]
     ground: Rail | None
+    flags: tuple[Point, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -127,6 +138,11 @@ def _union(boxes: Sequence[Box]) -> Box:
     return room
 
 
+def _reading(side: Facing) -> Facing:
+    """The way a label's text runs at the end of a stub toward ``side``: level, so up and down read right."""
+    return side if side in ("left", "right") else "right"
+
+
 def _label_box(at: Point, side: Facing, width: float) -> Box:
     """The rough box of a label's text running from ``at`` toward ``side``."""
     far = _step(at, side, width)
@@ -146,6 +162,8 @@ class _Run:
     net: str | None = None
     drops: list[Point] = field(default_factory=lambda: [])  # where wires leave for the ground bus
     bottom: float = 0.0  # the lowest edge of anything in the block
+    flags: bool = False  # put a PWR_FLAG on each net that needs one
+    flagged: list[Point] = field(default_factory=lambda: [])  # where flags went
 
 
 class Layout:
@@ -247,6 +265,7 @@ class Layout:
             value = to_sheet(at, 0, symbol.fields.get("Value", (0.0, 0.0)))
             self._claim(f"power symbol {net}", [outline(symbol, at, Orientation()), text_box(value, "", net)])
             return
+        side = _reading(side)
         rotation = _LABEL_ROTATION[side]
         extra = 2 * GRID if label == "hierarchical" else GRID
         if label == "hierarchical":
@@ -344,16 +363,20 @@ class Layout:
         side: Facing | None = None,
         *,
         hierarchical: bool = True,
-        shape: LabelShape = "input",
+        shape: LabelShape | None = None,
     ) -> Point:
         """A short stub from ``at`` toward ``side`` ending in a label for ``net``: where a net leaves the block.
+
+        The label reads level: on a stub running up or down its text runs right.
 
         Args:
             net: the net; when ``at`` is a pin of a part placed through this layout, it must be that pin's net.
             at: where the stub starts: a pin or a wire end.
             side: the way the stub runs; by default the way the pin at ``at`` faces.
             hierarchical: a hierarchical label (the net leaves the sheet) or a local one.
-            shape: the hierarchical label's shape.
+            shape: the hierarchical label's shape, which decides the sheet pin's edge on the root;
+                by default the pin's electrical type (input, output, bidirectional, tri-state,
+                else passive), and passive for a point that is no pin.
 
         Returns:
             The label's point, the stub's far end.
@@ -373,11 +396,20 @@ class Layout:
         end = _step(at, side, self.gap)
         self._wire(at, end)
         if hierarchical:
-            self.sheet.hierarchical_label(net, end, shape=shape, rotation=_LABEL_ROTATION[side])
+            shape = shape or (self._shape(pin[0], pin[1]) if pin is not None else "passive")
+            self.sheet.hierarchical_label(net, end, shape=shape, rotation=_LABEL_ROTATION[_reading(side)])
         else:
-            self.sheet.label(net, end, rotation=_LABEL_ROTATION[side])
-        self._claim(f"label {net}", [_label_box(end, side, len(net) * CHAR_WIDTH + 2 * GRID)])
+            self.sheet.label(net, end, rotation=_LABEL_ROTATION[_reading(side)])
+        self._claim(f"label {net}", [_label_box(end, _reading(side), len(net) * CHAR_WIDTH + 2 * GRID)])
         return end
+
+    def _shape(self, ref: str, number_: str) -> LabelShape:
+        """The hierarchical label shape matching the electrical type of pin ``number_`` of ``ref``."""
+        return _SHAPE_OF_KIND.get(self._kind(ref, number_), "passive")
+
+    def _kind(self, ref: str, number_: str) -> str:
+        """The electrical type of pin ``number_`` of ``ref`` (passive when the symbol lacks the pin)."""
+        return next((p.kind for p in self._symbol(ref).pins if p.number == number_), "passive")
 
     def _pin_at(self, at: Point) -> tuple[str, str, Facing] | None:
         for (ref, _), spot in self._spots.items():
@@ -513,7 +545,7 @@ class Layout:
 
     # ---- chains ------------------------------------------------------------------------------
 
-    def chain(self, items: Sequence[str | Hang], *, start: Point, ground: str = "GND") -> Line:
+    def chain(self, items: Sequence[str | Hang], *, start: Point, ground: str = "GND", flags: bool = False) -> Line:
         """Series parts left to right on one line, with columns hanging from it down to a ground bus.
 
         Each part is turned so its pin on the incoming net faces left and its pin on the
@@ -529,9 +561,15 @@ class Layout:
             start: where the line starts: the first part's input pin, or its output pin when it
                 has no input (a connector).
             ground: the ground net.
+            flags: put a ``PWR_FLAG`` on each net of the line, and on the ground bus, that holds a
+                power input (a pin, or the power symbol drawn for it) and no power output, so ERC
+                finds it driven: on the line at the first column whose tee leaves room above it,
+                on the ground bus at its left end pointing down. Use it on the one sheet where such
+                a net enters the design (through a connector); a net driven on another sheet needs
+                no flag here.
 
         Returns:
-            The parts placed, the line's nets and the ground bus.
+            The parts placed, the line's nets, the ground bus and where the flags went.
 
         Raises:
             KeyError: a reference is not in the netlist.
@@ -542,7 +580,7 @@ class Layout:
         _require_grid(start)
         links = plan_chain(self.sheet.netlist, items, ground=ground)
         block = {link.ref for link in links} | {s.ref for link in links for c in link.columns for s in c}
-        run = _Run(y=start[1], cursor=start[0], bottom=start[1])
+        run = _Run(y=start[1], cursor=start[0], bottom=start[1], flags=flags)
         parts: dict[str, Placed] = {}
         rails: dict[str, Rail] = {}
         for i, link in enumerate(links):
@@ -554,11 +592,14 @@ class Layout:
                 self._chain_tag(run, block)
                 for steps in link.columns:
                     parts.update(self._chain_column(steps, run))
+                if run.flags and self._needs_flag(link.out_net):
+                    # each column added its tee as the line's latest point
+                    self._chain_flag(run, run.pending[len(run.pending) - len(link.columns) :])
         self._close(run, rails)
         bus = self._bus(run, ground) if run.drops else None
         if bus is not None:
             rails[ground] = bus
-        return Line(parts, rails, bus)
+        return Line(parts, rails, bus, tuple(run.flagged))
 
     def _next_x(self, run: _Run, left: float) -> float:
         """The first grid x for an item reaching ``-left`` mm left of its x, clear of everything before it."""
@@ -592,6 +633,38 @@ class Layout:
             self._wire(*run.pending)
             rails[run.net] = Rail(run.net, run.y, run.pending[0][0], run.pending[-1][0])
         run.pending, run.net = [], None
+
+    def _needs_flag(self, net: str) -> bool:
+        """True when ERC would find ``net`` undriven: a power input (pin or power symbol) and no power output."""
+        kinds = {self._kind(ref, pin) for ref, pin in self.sheet.netlist.nets.get(net, ())}
+        return ("power_in" in kinds or self.power_symbol(net) is not None) and "power_out" not in kinds
+
+    def _flag(self, net: str, at: Point, rotation: int) -> bool:
+        """A ``PWR_FLAG`` at ``at`` if it and its text cover nothing; whether it went there."""
+        symbol = self.sheet.library.load(_POWER_FLAG)
+        value = to_sheet(at, rotation, symbol.fields.get("Value", (0.0, 0.0)))
+        try:
+            self._claim(
+                f"power flag on {net}", [outline(symbol, at, Orientation(rotation)), text_box(value, "", "PWR_FLAG")]
+            )
+        except OverlapError:
+            return False
+        self.sheet.power_flag(at, rotation=rotation)
+        return True
+
+    def _chain_flag(self, run: _Run, taps: Sequence[Point]) -> None:
+        """The line's ``PWR_FLAG``: on the first column tee with room above it, else on its own spot on the line."""
+        net = run.net or ""
+        spot = next((at for at in taps if self._flag(net, at, 0)), None)
+        if spot is None:
+            body = self.sheet.library.load(_POWER_FLAG).body
+            half = (body[2] - body[0]) / 2
+            spot = (self._next_x(run, -half), run.y)
+            run.pending.append(spot)
+            if not self._flag(net, spot, 0):
+                raise OverlapError(f"no room for a PWR_FLAG on {net}; place it with Sheet.power_flag")
+            run.cursor = max(run.cursor, spot[0] + max(half, len("PWR_FLAG") * CHAR_WIDTH / 2))
+        run.flagged.append(spot)
 
     def _chain_grounds(self, link: Link, spot: _Spot, run: _Run) -> None:
         for pin in link.ground_pins:
@@ -645,6 +718,10 @@ class Layout:
         end = key((xs[-1] + self.gap, y))
         self._wire(*[(x, y) for x in xs], end)
         self._tag(ground, end, "right")
+        if run.flags and self._needs_flag(ground):
+            if not self._flag(ground, (xs[0], y), 180):
+                raise OverlapError(f"no room for a PWR_FLAG under the {ground} bus; place it with Sheet.power_flag")
+            run.flagged.append((xs[0], y))
         return Rail(ground, y, xs[0], end[0])
 
     # ---- decoupling and pulls ----------------------------------------------------------------

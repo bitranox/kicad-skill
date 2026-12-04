@@ -35,6 +35,43 @@ def test_a_chain_draws_the_power_block_with_nothing_for_problems_to_report(libra
     assert sorted(line.parts) == sorted(power_block().parts)
 
 
+def test_a_chain_draws_no_power_flag_unless_asked(library: SymbolLibrary) -> None:
+    sheet, _, line = _power(library)
+    assert line.flags == ()
+    assert [v for v in sheet.geometry().powers if v.flag] == []
+
+
+def test_flags_mark_each_powered_net_no_power_output_drives(library: SymbolLibrary) -> None:
+    # VIN feeds U1's power input and GND carries ground symbols, both fed through J1, so both get a
+    # flag; +5V is driven by U1's power output and the nets before D1 hold no power pin, so none.
+    sheet = Sheet(power_block(), library)
+    line = Layout(sheet).chain(POWER_ITEMS, start=(0.0, 0.0), flags=True)
+    assert line.ground is not None
+    vin = line.rails["VIN"]
+    assert line.flags == ((line.parts["D2"]["K"][0], vin.y), (line.ground.x0, line.ground.y))
+    assert sorted((v.at, v.rotation) for v in sheet.geometry().powers if v.flag) == sorted(
+        [((line.parts["D2"]["K"][0], vin.y), 0), ((line.ground.x0, line.ground.y), 180)]
+    )
+    assert sheet.problems() == []
+    assert [f for f in sheet.lint() if f.severity == "error"] == []
+
+
+def _bare_regulator() -> Netlist:
+    return make_netlist(
+        {"J1": ("Connector_Generic:Conn_01x02", "PWR"), "U1": ("Regulator_Linear:L7805", "L7805")},
+        {"VIN": {("J1", "1"), ("U1", "1")}, "GND": {("J1", "2"), ("U1", "2")}, "+5V": {("U1", "3")}},
+    )
+
+
+def test_a_flag_on_a_net_without_columns_gets_its_own_point_on_the_line(library: SymbolLibrary) -> None:
+    sheet = Sheet(_bare_regulator(), library)
+    line = Layout(sheet).chain(["J1", "U1"], start=(0.0, 0.0), flags=True)
+    vin = line.flags[0]
+    assert vin[1] == 0.0
+    assert line.parts["J1"]["1"][0] < vin[0] < line.parts["U1"]["IN"][0]
+    assert sheet.problems() == []
+
+
 def test_series_parts_run_left_to_right_on_one_line_with_their_input_left(library: SymbolLibrary) -> None:
     _, _, line = _power(library)
     p = line.parts
@@ -231,9 +268,41 @@ def test_edge_label_puts_a_label_on_a_stub_pointing_out_of_the_block(library: Sy
     sheet, layout, u2 = _mcu(library)
     end = layout.edge_label("PWM_OUT", u2["6"])
     assert end == (u2["6"][0] + 2.54, u2["6"][1])
-    assert sheet.hierarchical_labels() == {"PWM_OUT": "input"}
+    # the label's shape follows the pin: ATtiny I/O pins are bidirectional, so the sheet pin goes right
+    assert sheet.hierarchical_labels() == {"PWM_OUT": "bidirectional"}
     local = layout.edge_label("EN", u2["1"], hierarchical=False)
     assert local[0] > u2["1"][0]
+
+
+@pytest.mark.parametrize("hierarchical", [False, True])
+def test_edge_label_on_a_vertical_stub_still_reads_level(library: SymbolLibrary, hierarchical: bool) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {"SENSE": {("R1", "1")}, "TAP": {("R1", "2")}})
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    r1 = layout.part("R1", (0.0, 0.0))
+    assert layout.pins("R1", "up") == ["1"]
+    end = layout.edge_label("SENSE", r1["1"], hierarchical=hierarchical)
+    layout.edge_label("TAP", r1["2"], hierarchical=hierarchical)
+    assert end == (r1["1"][0], r1["1"][1] - 2.54)  # the stub still leaves the pin the way it faces
+    assert [label.rotation for label in sheet.geometry().labels] == [0, 0]
+    assert [f.message for f in sheet.lint() if f.rule == "text-not-level"] == []
+    assert sheet.problems() == []
+
+
+def test_edge_label_takes_its_shape_from_the_pins_electrical_type(library: SymbolLibrary) -> None:
+    netlist = make_netlist(
+        {"U3": ("74xGxx:74AHCT1G125", "74AHCT1G125"), "R1": ("Device:R", "1k")},
+        {"A": {("U3", "2")}, "Y": {("U3", "4")}, "T": {("R1", "1")}},
+    )
+    sheet = Sheet(netlist, library)
+    layout = Layout(sheet)
+    u3 = layout.part("U3", (0.0, 0.0))
+    r1 = layout.part("R1", (50.8, 0.0))
+    layout.edge_label("A", u3["2"])
+    layout.edge_label("Y", u3["4"])
+    layout.edge_label("T", r1["1"])
+    layout.edge_label("Y", (25.4, 25.4), "right", shape="output")  # a free point names its shape
+    assert sheet.hierarchical_labels() == {"A": "input", "Y": "tri_state", "T": "passive"}
 
 
 def test_edge_label_refuses_the_wrong_net_and_a_free_point_without_a_side(library: SymbolLibrary) -> None:

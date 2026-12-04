@@ -195,6 +195,14 @@ def test_a_new_file_gets_the_mode_any_new_file_in_its_folder_gets(tmp_path: Path
     assert target.stat().st_mode & 0o7777 == plain.stat().st_mode & 0o7777
 
 
+def test_a_write_into_a_missing_folder_creates_the_folder(tmp_path: Path) -> None:
+    # Nothing in a folder that does not exist can be lost or open in KiCad, so the guard has
+    # nothing to protect there; the documented examples write into a fresh sheets/ folder.
+    target = tmp_path / "sheets" / "power" / "power.kicad_sch"
+    guarded_write(target, NEW)
+    assert target.read_bytes() == NEW
+
+
 def test_a_symlinked_target_writes_the_real_file_and_keeps_the_link(tmp_path: Path) -> None:
     real = tmp_path / "real.kicad_pcb"
     real.write_bytes(OLD)

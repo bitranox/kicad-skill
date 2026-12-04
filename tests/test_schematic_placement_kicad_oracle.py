@@ -84,6 +84,18 @@ def test_kicad_reads_the_power_block_drawn_by_the_helpers_as_its_netlist(
     assert errors == []
 
 
+def test_kicad_erc_finds_every_rail_driven_once_chain_places_the_flags(library: SymbolLibrary, tmp_path: Path) -> None:
+    sheet = Sheet(power_block(), library, project="flags")
+    layout = Layout(sheet)
+    layout.chain(
+        ["J1", "F1", "D1", hang("D2", "C1", "C2"), "U1", hang("C3", "C4", ("R1", "D3"))], start=(0.0, 0.0), flags=True
+    )
+    layout.frame("Power supply")
+    sheet.position_on_page()
+    sch = sheet.write(tmp_path / "flags.kicad_sch")
+    assert [kind for severity, kind in _erc(sch) if severity == "error"] == []
+
+
 def test_kicad_reads_the_mcu_block_drawn_by_the_helpers_as_its_netlist(library: SymbolLibrary, tmp_path: Path) -> None:
     netlist = mcu_block()
     sheet = Sheet(netlist, library, project="mcu")

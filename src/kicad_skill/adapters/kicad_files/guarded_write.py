@@ -207,6 +207,9 @@ def begin_write(target: Path, *, force: bool = False) -> PendingWrite:
 def guarded_write(target: Path, data: bytes, *, force: bool = False) -> WriteOutcome:
     """Write ``data`` to ``target`` if the guard allows it, atomically, and report what changed.
 
+    A missing folder is created: nothing in it can be lost or open in KiCad, so the guard has
+    nothing to protect there.
+
     Args:
         target: the file to write.
         data: its new content.
@@ -217,5 +220,6 @@ def guarded_write(target: Path, data: bytes, *, force: bool = False) -> WriteOut
         WriteRefusedError: the guard refused; nothing was written.
     """
     pending = begin_write(target, force=force)
+    pending.target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(pending.target, data)
     return WriteOutcome(decision=pending.decision, summary=pending.finish())

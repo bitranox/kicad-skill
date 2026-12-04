@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 from kicad_fixtures import make_netlist, needs_library
+from placement_fixtures import mcu_block, power_block
 
-from kicad_skill.schematic import RULES, Finding, Netlist, Orientation, Schematic, Sheet, text_width
+from kicad_skill.schematic import RULES, Finding, Layout, Netlist, Orientation, Schematic, Sheet, hang, text_width
 
 if TYPE_CHECKING:
     from kicad_skill.schematic import SymbolLibrary
@@ -305,6 +306,36 @@ def test_a_capacitor_on_a_rail_without_an_ic_supply_pin_on_the_sheet_is_info(lib
     assert [(f.severity, f.at) for f in found] == [("info", (25.4, 21.59))]
 
 
+def test_a_capacitor_wired_to_the_supply_pin_is_at_the_pin_however_long_the_wire(library: SymbolLibrary) -> None:
+    # The reader follows the wire from the capacitor to the pin it serves; the distance that matters
+    # is the one a capacitor reached only through a label or a power symbol leaves to guesswork.
+    sheet = _sheet(library, _regulator(("C2", "VIN")))
+    u1 = sheet.place("U1", (50.8, 50.8))
+    c2 = sheet.place("C2", (101.6, 50.8))
+    sheet.wire(c2["1"], (101.6, 43.18), (u1["IN"][0], 43.18), u1["IN"])
+    assert _rules(sheet.lint(), "decoupling-distance") == []
+
+
+def test_capacitors_decouple_drew_pass_the_decoupling_rule(library: SymbolLibrary) -> None:
+    sheet = Sheet(mcu_block(), library)
+    layout = Layout(sheet)
+    layout.part("U2", (0.0, 0.0))
+    layout.decouple("U2", "VCC", ["C5", "C6"], side="left")
+    assert _rules(sheet.lint(), "decoupling-distance") == []
+
+
+def test_capacitors_hung_on_a_regulators_input_and_output_lines_pass_the_decoupling_rule(
+    library: SymbolLibrary,
+) -> None:
+    # C1 and C2 on VIN, wired along the line to the regulator's IN; C3 and C4 on its OUT, which
+    # is a power output: the pin they serve, though no IC supply pin is on the sheet.
+    sheet = Sheet(power_block(), library)
+    Layout(sheet).chain(
+        ["J1", "F1", "D1", hang("D2", "C1", "C2"), "U1", hang("C3", "C4", ("R1", "D3"))], start=(0.0, 0.0)
+    )
+    assert _rules(sheet.lint(), "decoupling-distance") == []
+
+
 def test_a_capacitor_between_two_signals_is_no_decoupling(library: SymbolLibrary) -> None:
     sheet = _sheet(library, make_netlist({"C1": ("Device:C", "1n")}, {"A": {("C1", "1")}, "B": {("C1", "2")}}))
     sheet.place("C1", (25.4, 25.4))
@@ -385,6 +416,21 @@ def test_a_hierarchical_label_with_its_sheet_pin_is_used_twice(library: SymbolLi
     child.power("GND", r1["2"])
     design.add_sheet(child, name="child", file="child.kicad_sch", at=(25.4, 25.4))
     assert [f for f in design.lint() if f.rule == "hierarchical-label-once"] == []
+
+
+def test_a_root_wire_across_a_sheet_symbol_is_reported_and_one_ending_at_its_pin_is_not(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {"VIN": {("R1", "1")}, "GND": {("R1", "2")}})
+    design = Schematic(netlist, library, project="lintbox")
+    child = design.new_sheet(title="Child")
+    r1 = child.place("R1", (25.4, 25.4))
+    child.hierarchical_label("VIN", r1["1"])
+    child.power("GND", r1["2"])
+    box = design.add_sheet(child, name="child", file="child.kicad_sch", at=(50.8, 50.8))
+    pin = box["VIN"]
+    design.root.wire(pin, (pin[0] - 12.7, pin[1]))  # leaves the box outward: fine
+    design.root.wire((38.1, 55.88), (101.6, 55.88))  # straight across the box
+    found = [f.message for f in design.lint() if f.rule == "wire-through-body"]
+    assert found == ["root sheet: the wire (38.1, 55.88)-(101.6, 55.88) runs through the sheet symbol child"]
 
 
 # --- the design -------------------------------------------------------------------------------

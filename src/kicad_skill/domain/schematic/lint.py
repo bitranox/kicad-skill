@@ -19,7 +19,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from itertools import combinations
+from itertools import combinations, pairwise
 from typing import TYPE_CHECKING, Literal
 
 from kicad_skill.domain.schematic.geometry import Point, inside, key
@@ -42,6 +42,7 @@ __all__ = [
     "PortView",
     "PowerView",
     "Severity",
+    "SheetBoxView",
     "SheetGeometry",
     "field_box",
     "label_box",
@@ -68,7 +69,8 @@ RULES = (
     "hierarchical-label-once",
 )
 
-DECOUPLING_DISTANCE = 12.7  # mm from a decoupling capacitor to the IC supply pin it serves (10 grid steps)
+# mm from a decoupling capacitor not wired to the pin it serves to that pin (10 grid steps)
+DECOUPLING_DISTANCE = 12.7
 
 _FONT = 1.27
 _UNIT = _FONT / 21  # KiCad's stroke font: every advance is a whole number of these
@@ -205,6 +207,14 @@ class PortView:
 
 
 @dataclass(frozen=True)
+class SheetBoxView:
+    """The box of a sheet symbol drawn on this sheet."""
+
+    name: str
+    box: Box
+
+
+@dataclass(frozen=True)
 class SheetGeometry:
     """One sheet as it will appear on the page."""
 
@@ -213,6 +223,7 @@ class SheetGeometry:
     labels: tuple[LabelView, ...] = ()
     powers: tuple[PowerView, ...] = ()
     ports: tuple[PortView, ...] = ()
+    sheets: tuple[SheetBoxView, ...] = ()
 
 
 def _pos(p: Point) -> str:
@@ -382,6 +393,12 @@ def _through_body(layout: SheetGeometry) -> list[Finding]:
                 message = f"the wire {_pos(a)}-{_pos(b)} runs through the body of {part.ref}"
                 found.append(Finding("wire-through-body", "error", message, where))
         found += _over_pins(part, layout.wires)
+    for sheet in layout.sheets:
+        for a, b in layout.wires:
+            if _cuts(a, b, sheet.box):
+                where = key(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
+                message = f"the wire {_pos(a)}-{_pos(b)} runs through the sheet symbol {sheet.name}"
+                found.append(Finding("wire-through-body", "error", message, where))
     return found
 
 
@@ -497,12 +514,43 @@ def _label_anchor(layout: SheetGeometry) -> list[Finding]:
 
 
 def _supply_pins(layout: SheetGeometry) -> dict[str, list[PinView]]:
-    """The supply pins of the ICs (references ``U<n>``) on this sheet, by net."""
+    """The pins a decoupling capacitor serves on this sheet, by net.
+
+    The supply pins of the ICs (references ``U<n>``), and every power output: a regulator's
+    output capacitors serve its OUT pin.
+    """
     pins: dict[str, list[PinView]] = defaultdict(list)
     for pin in _all_pins(layout):
-        if _IC.match(pin.ref) and pin.kind == "power_in" and pin.net is not None and not _is_ground(pin.net):
+        if pin.net is None or _is_ground(pin.net):
+            continue
+        if (_IC.match(pin.ref) and pin.kind == "power_in") or pin.kind == "power_out":
             pins[pin.net].append(pin)
     return pins
+
+
+def _wire_links(layout: SheetGeometry) -> dict[Point, set[Point]]:
+    """Which points the wires join directly: wire ends and pin connection points, along each wire."""
+    points = {key(p) for wire in layout.wires for p in wire} | {key(pin.at) for pin in _all_pins(layout)}
+    links: dict[Point, set[Point]] = defaultdict(set)
+    for a, b in layout.wires:
+        stops = sorted({key(a), key(b), *(p for p in points if inside(p, a, b))})
+        for p, q in pairwise(stops):
+            links[p].add(q)
+            links[q].add(p)
+    return links
+
+
+def _wired(links: dict[Point, set[Point]], start: Point, targets: set[Point]) -> bool:
+    """True when the wires lead from ``start`` to one of ``targets``."""
+    seen, todo = {key(start)}, [key(start)]
+    while todo:
+        p = todo.pop()
+        if p in targets:
+            return True
+        fresh = links.get(p, set()) - seen
+        seen |= fresh
+        todo += fresh
+    return False
 
 
 def _decoupling_side(part: PartView) -> PinView | None:
@@ -516,7 +564,14 @@ def _decoupling_side(part: PartView) -> PinView | None:
 
 
 def _decoupling(layout: SheetGeometry, limit: float) -> list[Finding]:
+    """A capacitor neither wired to a pin it serves nor within ``limit`` of one; info when none is on the sheet.
+
+    Wired, the reader follows the wire to the pin whatever its length (a row of capacitors beside
+    the pin, or capacitors hung on a regulator's input line); only a capacitor reached through a
+    label or a power symbol is judged by its distance.
+    """
     supplies = _supply_pins(layout)
+    links = _wire_links(layout)
     rails = {p.name for p in layout.powers if not p.flag}
     found: list[Finding] = []
     for part in layout.parts:
@@ -524,10 +579,12 @@ def _decoupling(layout: SheetGeometry, limit: float) -> list[Finding]:
         if pin is None or pin.net is None:
             continue
         if pin.net in supplies:
-            found += _too_far(part.ref, pin, supplies[pin.net], limit)
+            if not _wired(links, pin.at, {key(s.at) for s in supplies[pin.net]}):
+                found += _too_far(part.ref, pin, supplies[pin.net], limit)
         elif pin.net in rails or pin.net.startswith("+"):
             message = (
-                f"{part.ref} sits between {pin.net} and ground, but no IC supply pin on {pin.net} is on this sheet"
+                f"{part.ref} sits between {pin.net} and ground, but no IC supply pin or power output on "
+                f"{pin.net} is on this sheet"
             )
             found.append(Finding("decoupling-distance", "info", message, pin.at))
     return found
@@ -542,7 +599,7 @@ def _too_far(ref: str, pin: PinView, supplies: list[PinView], limit: float) -> l
         return []
     message = (
         f"{ref} decouples {pin.net} {number(round(distance, 2))} mm from the nearest supply pin "
-        f"{nearest.ref}.{nearest.number}; keep it within {number(limit)} mm"
+        f"{nearest.ref}.{nearest.number}; wire it to the pin or keep it within {number(limit)} mm"
     )
     return [Finding("decoupling-distance", "warning", message, at)]
 
@@ -584,8 +641,8 @@ def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING
 
     Args:
         layout: the sheet as it will appear on the page (``Sheet.geometry()``).
-        decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
-            supply pin of an IC on its net on this sheet.
+        decoupling_distance: how far, in mm, a decoupling capacitor not wired to the pin it
+            serves (an IC supply pin or a power output on its net on this sheet) may sit from it.
     """
     return [
         *_four_way(layout),

@@ -25,6 +25,7 @@ from kicad_skill.domain.schematic.lint import (
     PinView,
     PortView,
     PowerView,
+    SheetBoxView,
     SheetGeometry,
     lint_design,
     lint_sheet,
@@ -427,6 +428,10 @@ class Sheet:
             ),
             powers=tuple(self._power_views()),
             ports=tuple(PortView(p.name, p.at) for s in self.content.sheets for p in s.pins),
+            sheets=tuple(
+                SheetBoxView(s.name, (s.at[0], s.at[1], s.at[0] + s.size[0], s.at[1] + s.size[1]))
+                for s in self.content.sheets
+            ),
         )
 
     def _part_view(self, u: _Unit) -> PartView:
@@ -465,8 +470,8 @@ class Sheet:
         never block ``text()`` or ``write()``; ``problems()`` does.
 
         Args:
-            decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
-                supply pin of an IC on its net.
+            decoupling_distance: how far, in mm, a decoupling capacitor not wired to the pin it
+                serves (an IC supply pin or a power output on its net) may sit from it.
         """
         layout = self.geometry()
         return lint_sheet(layout, decoupling_distance=decoupling_distance) + lint_design(self.netlist, [layout])

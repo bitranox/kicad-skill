@@ -163,8 +163,8 @@ class SchematicBase(Generic[S]):
         rules run once over all sheets together (``design: ...``). Findings never block ``write()``.
 
         Args:
-            decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
-                supply pin of an IC on its net on the same sheet.
+            decoupling_distance: how far, in mm, a decoupling capacitor not wired to the pin it
+                serves (an IC supply pin or a power output on its net, same sheet) may sit from it.
         """
         layouts = [(name, sheet.geometry()) for name, sheet in self._sheets()]
         found: list[Finding] = []

@@ -25,7 +25,7 @@ Example::
 
     from pathlib import Path
 
-    from kicad_skill.schematic import Orientation, Sheet, read_netlist
+    from kicad_skill.schematic import Orientation, Schematic, Sheet, read_netlist
 
     sheet = Sheet(read_netlist(Path("board.net")), project="board", title="Power supply")
     r1 = sheet.place("R1", (50.8, 50.8), orient=Orientation(90))
