@@ -6,9 +6,9 @@ description: Use when working on KiCad schematics, boards or footprints from cod
 # kicad-skill
 
 KiCad 10 boards as code, without `pcbnew`. Every electrical answer comes from KiCad itself
-(`kicad-cli`); every KiCad design file the CLI or the MCP tools write goes through one write guard
-(the Python builders' own `write` methods do not, see below); routing runs KiCadRoutingTools on a
-copy of the board. Every flag is in `kicad-skill <command> --help`; this page gives what `--help`
+(`kicad-cli`); every KiCad design file the CLI, the MCP tools or the Python builders write goes
+through one write guard; routing runs KiCadRoutingTools on a copy of the board and writes only a
+complete result. Every flag is in `kicad-skill <command> --help`; this page gives what `--help`
 cannot.
 
 ## Run it
@@ -92,7 +92,7 @@ kicad-skill route component board.kicad_pcb R2 --reroute --track-width 0.5 --jso
 - `board move REFERENCE` takes `--rotate DEGREES` (counter-clockwise on screen), `--x/--y` (the new
   origin in mm, both or neither) and `--about centre|origin` (default `centre`, the courtyard's
   centre; `origin` turns as KiCad does). The part's old tracks stay where they were; re-route its
-  nets next, its power nets included.
+  nets next, its power nets included (`--power-net`, below).
 - `route component REFS... --reroute` deletes the copper of those parts' nets and routes them
   again. The router leaves power nets such as GND out of a part's nets; a power net comes along
   when a `--power-net PATTERN=WIDTH` matches it, as a whole net across the board, at that width:

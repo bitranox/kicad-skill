@@ -11,8 +11,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 First release. kicad-skill designs KiCad 10 boards as code without the SWIG bindings KiCad 11
 removes: KiCad's own checks through kicad-cli, manufacturing and JLCPCB files, routing and
-re-routing with KiCadRoutingTools, a write guard for every KiCad file the CLI and the MCP tools
-write, the schematic and footprint builders as a Python API, an MCP server and a Claude Code skill.
+re-routing with KiCadRoutingTools, a write guard for every KiCad design file the CLI, the MCP
+tools and the Python builders write, the schematic and footprint builders as a Python API, an MCP server and a Claude Code skill.
 
 ### Added
 
