@@ -70,7 +70,7 @@ For working on kicad-skill itself (`make test`, the test markers, the release st
 ## Check the installation
 
 ```bash
-kicad-skill --version              # prints: kicad-skill version 0.1.0
+kicad-skill --version              # prints: kicad-skill version X.Y.Z (the installed release)
 kicad-skill version --json         # kicad-cli found, and the KiCad version it reports
 ```
 

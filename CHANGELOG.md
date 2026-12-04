@@ -6,11 +6,23 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+
+## [0.1.1] - 2026-12-04
+
 ### Changed
 
 - README and INSTALL.md state that kicad-skill cannot be installed on free-threaded CPython
   (3.14t, 3.15t) on Windows: `mcp` requires pywin32 there, and pywin32 (312) publishes no
   free-threaded wheels. On Linux the free-threaded builds install and pass the tests.
+
+### Fixed
+
+- On Windows, a program the package's process runner starts with a caller-built environment
+  keeps `SYSTEMROOT` from the calling process when that environment lacks it; a Python 3.10
+  child exited 1 before running any code without it ("failed to get random numbers to
+  initialize Python"). The CLI and the MCP server always built those environments from the
+  process environment and were not affected; a caller passing its own environment to the runner
+  was. `child_environment` now completes every child environment in one place.
 
 
 ## [0.1.0] - 2026-12-04
