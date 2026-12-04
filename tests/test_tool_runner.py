@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from kicad_skill.adapters.kicad_cli.runner import (
+    EnvChange,
     ToolError,
     ToolMissingError,
     child_environment,
@@ -53,11 +54,12 @@ def test_a_missing_tool_is_named_with_its_remedy(tmp_path: Path) -> None:
     assert caught.value.remedy == "install Rust with rustup (https://rustup.rs)"
 
 
-def test_a_tool_runs_in_its_folder_with_its_environment(tmp_path: Path) -> None:
-    script = "import json, os; print(json.dumps([os.getcwd(), os.environ.get('PYO3_PYTHON')]))"
-    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env={"PYO3_PYTHON": "/x/python"}, timeout=60)
+def test_a_tool_runs_in_its_folder_with_this_environment_changed(tmp_path: Path) -> None:
+    script = "import json, os; print(json.dumps([os.getcwd(), os.environ.get('PYO3_PYTHON'), os.environ.get('PATH')]))"
+    change = EnvChange(values={"PYO3_PYTHON": "/x/python"})
+    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env=change, timeout=60)
     assert done.ok
-    assert json.loads(done.stdout) == [str(tmp_path), "/x/python"]
+    assert json.loads(done.stdout) == [str(tmp_path), "/x/python", os.environ.get("PATH")]
 
 
 def test_a_failing_tool_is_returned_not_raised(tmp_path: Path) -> None:
@@ -75,28 +77,36 @@ def test_a_tool_that_cannot_start_is_reported(tmp_path: Path) -> None:
         run_tool([str(tmp_path / "no-such-tool")], cwd=tmp_path, env=None, timeout=60)
 
 
-def test_a_windows_child_given_its_own_environment_keeps_systemroot() -> None:
-    child = child_environment({"PYO3_PYTHON": "/x/python"}, platform="win32", parent={"SystemRoot": "C:/Windows"})
-    assert child == {"PYO3_PYTHON": "/x/python", "SYSTEMROOT": "C:/Windows"}
+def test_a_child_environment_is_this_process_s_with_the_change_applied() -> None:
+    change = EnvChange(values={"PYO3_PYTHON": "py", "PATH": "/cargo:/bin"}, drop=frozenset({"VIRTUAL_ENV"}))
+    parent = {"PATH": "/bin", "VIRTUAL_ENV": "/x/.venv", "SYSTEMROOT": "C:/Windows"}
+    assert child_environment(change, parent=parent) == {
+        "PATH": "/cargo:/bin",
+        "SYSTEMROOT": "C:/Windows",
+        "PYO3_PYTHON": "py",
+    }
 
 
-def test_a_systemroot_the_caller_set_wins_and_is_not_doubled() -> None:
-    child = child_environment({"SystemRoot": "D:/Win"}, platform="win32", parent={"SYSTEMROOT": "C:/Windows"})
-    assert child == {"SystemRoot": "D:/Win"}
+def test_a_prefix_drops_every_variable_it_starts() -> None:
+    change = EnvChange(drop_prefixes=("GIT_",))
+    assert child_environment(change, parent={"GIT_DIR": "/x", "GIT_WORK_TREE": "/y", "HOME": "/h"}) == {"HOME": "/h"}
 
 
-def test_a_posix_child_gets_exactly_the_environment_it_was_given() -> None:
-    child = child_environment({"PATH": "/bin"}, platform="linux", parent={"SYSTEMROOT": "C:/Windows"})
-    assert child == {"PATH": "/bin"}
+def test_the_variables_windows_needs_to_start_a_program_cannot_be_dropped() -> None:
+    with pytest.raises(ValueError, match="SYSTEMROOT"):
+        EnvChange(drop=frozenset({"SystemRoot"}))
+    with pytest.raises(ValueError, match="SYSTEMROOT"):
+        EnvChange(drop_prefixes=("SYSTEM",))
 
 
 def test_no_environment_means_the_child_inherits_this_process() -> None:
-    assert child_environment(None, platform="win32", parent={"SYSTEMROOT": "C:/Windows"}) is None
+    assert child_environment(None, parent={"SYSTEMROOT": "C:/Windows"}) is None
 
 
 @pytest.mark.os_windows
-def test_a_tool_run_with_its_own_environment_on_windows_sees_systemroot(tmp_path: Path) -> None:
+def test_a_tool_run_with_a_changed_environment_on_windows_sees_systemroot(tmp_path: Path) -> None:
     script = "import os; print(os.environ.get('SYSTEMROOT', ''))"
-    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env={"PYO3_PYTHON": "/x/python"}, timeout=60)
+    change = EnvChange(values={"PYO3_PYTHON": "/x/python"}, drop=frozenset({"PATH"}))
+    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env=change, timeout=60)
     assert done.ok, done.stderr
     assert done.stdout.strip() == os.environ["SYSTEMROOT"]

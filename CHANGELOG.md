@@ -24,6 +24,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Changed
 
+- `run_tool` takes an `EnvChange` (variables to set, names or prefixes to drop) instead of a whole
+  environment: every child starts from this process's environment, so it keeps what Windows needs
+  to start a program, and `SYSTEMROOT` cannot be dropped. `git_environment` and `krt_environment`
+  return an `EnvChange`; `child_environment(change)` builds the mapping.
 - Skill text (schematic readability): a clamp pair stands 2.54 mm apart across its line; parts that
   belong to an MCU pin on the same sheet are wired to it rather than joined by labels; new
   alignment rules 29-33 (ground and supply symbols of neighbouring groups at one height, signal

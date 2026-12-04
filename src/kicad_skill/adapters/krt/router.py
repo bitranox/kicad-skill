@@ -9,7 +9,6 @@ and a run that fails leaves no result at all.
 
 from __future__ import annotations
 
-import os
 import shutil
 import tempfile
 import time
@@ -17,10 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from kicad_skill.adapters.kicad_cli.runner import run_tool
+from kicad_skill.adapters.kicad_cli.runner import EnvChange, run_tool
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
     from kicad_skill.adapters.krt.provision import KrtInstallation
 
@@ -62,14 +61,14 @@ class RoutedBoard:
         return self.board is not None
 
 
-def krt_environment(env: Mapping[str, str] = os.environ) -> dict[str, str]:
-    """``env`` without the variables that would point the router's Python at another environment.
+def krt_environment() -> EnvChange:
+    """The variables that would point the router's Python at another environment, dropped.
 
     Example:
-        >>> krt_environment({"PATH": "/bin", "VIRTUAL_ENV": "/x/.venv", "PYTHONPATH": "/x/src"})
-        {'PATH': '/bin'}
+        >>> [krt_environment().keeps(name) for name in ("PATH", "VIRTUAL_ENV", "PYTHONPATH")]
+        [True, False, False]
     """
-    return {key: value for key, value in env.items() if key not in _FOREIGN_PYTHON}
+    return EnvChange(drop=frozenset(_FOREIGN_PYTHON))
 
 
 def _stage(board: Path, folder: Path) -> Path:

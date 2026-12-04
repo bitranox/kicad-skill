@@ -24,8 +24,7 @@ import shutil
 # _run below is the package's only process start, for kicad-cli, git and the routing tools (bandit B404;
 # the reason sits here because bandit reads every word after "nosec" as a test id).
 import subprocess  # nosec B404
-import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,6 +37,7 @@ __all__ = [
     "KICAD_CLI_ENV",
     "WINDOWS_REQUIRED_VARIABLES",
     "CliResult",
+    "EnvChange",
     "GitError",
     "KicadCliError",
     "ProcessError",
@@ -144,40 +144,58 @@ def find_kicad_cli(env: Mapping[str, str] = os.environ) -> str:
     return found
 
 
-def child_environment(
-    env: Mapping[str, str] | None, *, platform: str = sys.platform, parent: Mapping[str, str] = os.environ
-) -> dict[str, str] | None:
-    """The environment a child is started with: ``env``, plus what Windows needs to start any program.
+@dataclass(frozen=True)
+class EnvChange:
+    """How a child's environment differs from this process's: names dropped, then ``values`` set.
 
-    On Windows each of :data:`WINDOWS_REQUIRED_VARIABLES` that ``env`` lacks is copied from
-    ``parent``; Windows reads variable names without regard to case, so a ``SystemRoot`` the
-    caller set is kept and not doubled. On every other platform ``env`` is passed on as it is.
+    A child always starts from this process's environment, so it keeps what every program needs
+    to start (on Windows :data:`WINDOWS_REQUIRED_VARIABLES`), and a caller states only what it
+    changes. A variable named in ``drop``, or starting with one of ``drop_prefixes``, is left out;
+    ``values`` are set over what is left.
 
-    Args:
-        env: the environment the caller built; ``None`` means the child inherits ``parent`` whole.
-        platform: the ``sys.platform`` to build for.
-        parent: the environment the required variables are taken from.
-
-    Returns:
-        A copy of ``env`` with the required variables, or ``None`` when ``env`` is ``None``.
+    Raises:
+        ValueError: ``drop`` or ``drop_prefixes`` would leave out one of :data:`WINDOWS_REQUIRED_VARIABLES`.
 
     Example:
-        >>> child_environment({"PYO3_PYTHON": "py"}, platform="win32", parent={"SYSTEMROOT": "C:/Windows"})
-        {'PYO3_PYTHON': 'py', 'SYSTEMROOT': 'C:/Windows'}
-        >>> child_environment({"PYO3_PYTHON": "py"}, platform="linux", parent={"SYSTEMROOT": "C:/Windows"})
-        {'PYO3_PYTHON': 'py'}
+        >>> EnvChange(drop_prefixes=("GIT_",)).keeps("GIT_DIR")
+        False
     """
-    if env is None:
+
+    values: Mapping[str, str] = field(default_factory=lambda: {})
+    drop: frozenset[str] = frozenset()
+    drop_prefixes: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        names = frozenset(name.upper() for name in self.drop)
+        prefixes = tuple(prefix.upper() for prefix in self.drop_prefixes)
+        lost = [name for name in WINDOWS_REQUIRED_VARIABLES if name in names or name.startswith(prefixes)]
+        if lost:
+            raise ValueError(f"a child cannot start without {', '.join(lost)}; it may not be dropped")
+
+    def keeps(self, name: str) -> bool:
+        """Whether a variable called ``name`` is passed on (before ``values`` are set)."""
+        return name not in self.drop and not name.startswith(self.drop_prefixes)
+
+
+def child_environment(change: EnvChange | None, *, parent: Mapping[str, str] = os.environ) -> dict[str, str] | None:
+    """The environment a child is started with: ``parent`` with ``change`` applied.
+
+    Args:
+        change: what differs from ``parent``; ``None`` means the child inherits ``parent`` whole.
+        parent: the environment the child starts from, this process's.
+
+    Returns:
+        A new mapping, or ``None`` when ``change`` is ``None``.
+
+    Example:
+        >>> change = EnvChange(values={"PYO3_PYTHON": "py"}, drop=frozenset({"VIRTUAL_ENV"}))
+        >>> child_environment(change, parent={"PATH": "/bin", "VIRTUAL_ENV": "/x/.venv"})
+        {'PATH': '/bin', 'PYO3_PYTHON': 'py'}
+    """
+    if change is None:
         return None
-    child = dict(env)
-    if platform != "win32":
-        return child
-    present = {key.upper() for key in child}
-    inherited = {key.upper(): value for key, value in parent.items()}
-    for name in WINDOWS_REQUIRED_VARIABLES:
-        if name not in present and name in inherited:
-            child[name] = inherited[name]
-    return child
+    kept = {key: value for key, value in parent.items() if change.keeps(key)}
+    return {**kept, **change.values}
 
 
 def _run(
@@ -185,7 +203,7 @@ def _run(
     *,
     timeout: float,
     error: type[ProcessError],
-    env: Mapping[str, str] | None = None,
+    env: EnvChange | None = None,
     cwd: Path | None = None,
 ) -> CliResult:
     try:
@@ -240,14 +258,14 @@ def find_git(env: Mapping[str, str] = os.environ) -> str:
     return found
 
 
-def git_environment(env: Mapping[str, str] = os.environ) -> dict[str, str]:
-    """``env`` without any ``GIT_*`` variable, so git finds the repository from the folder it is run in.
+def git_environment() -> EnvChange:
+    """Every ``GIT_*`` variable dropped, so git finds the repository from the folder it is run in.
 
     Example:
-        >>> git_environment({"PATH": "/bin", "GIT_DIR": "/elsewhere/.git"})
+        >>> child_environment(git_environment(), parent={"PATH": "/bin", "GIT_DIR": "/elsewhere/.git"})
         {'PATH': '/bin'}
     """
-    return {key: value for key, value in env.items() if not key.startswith("GIT_")}
+    return EnvChange(drop_prefixes=("GIT_",))
 
 
 def run_git(args: Sequence[str], *, cwd: Path, timeout: float = GIT_TIMEOUT, git: str | None = None) -> CliResult:
@@ -289,16 +307,14 @@ def find_tool(name: str, *, remedy: str, env: Mapping[str, str] = os.environ, ex
     return found
 
 
-def run_tool(
-    argv: Sequence[str], *, cwd: Path, env: Mapping[str, str] | None, timeout: float = DEFAULT_TIMEOUT
-) -> CliResult:
+def run_tool(argv: Sequence[str], *, cwd: Path, env: EnvChange | None, timeout: float = DEFAULT_TIMEOUT) -> CliResult:
     """Run a build or routing tool in ``cwd`` and return what it did; the exit code is the caller's to read.
 
     Args:
         argv: the program (from :func:`find_tool`, or the router environment's Python) and its arguments.
         cwd: the folder it runs in.
-        env: its environment, which :func:`child_environment` completes on Windows; ``None`` passes this
-            process's environment on.
+        env: how its environment differs from this process's (:class:`EnvChange`); ``None`` passes this
+            process's environment on unchanged.
         timeout: seconds before the run is stopped.
 
     Raises:

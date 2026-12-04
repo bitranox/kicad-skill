@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from kicad_skill.adapters.kicad_cli.runner import CliResult, find_tool, run_git, run_tool
+from kicad_skill.adapters.kicad_cli.runner import CliResult, EnvChange, find_tool, run_git, run_tool
 from kicad_skill.domain.routing.krt import (
     BuiltModule,
     KrtManifest,
@@ -252,11 +252,10 @@ def apply_patches(git: str, folder: Path, patches: Sequence[Path]) -> None:
         _checked(f"git apply {patch.name}", run_git(["apply", "--whitespace=nowarn", str(patch)], cwd=folder, git=git))
 
 
-def _tool_env(env: Mapping[str, str], tools: Tools, **extra: str) -> dict[str, str]:
-    """``env`` without an active virtualenv, with cargo's folder first on ``PATH`` and ``extra`` set."""
+def _tool_env(env: Mapping[str, str], tools: Tools, **extra: str) -> EnvChange:
+    """No active virtualenv, cargo's folder first on ``env``'s ``PATH``, and ``extra`` set."""
     path = os.pathsep.join([str(Path(tools.cargo).parent), env.get("PATH", "")])
-    cleaned = {key: value for key, value in env.items() if key != "VIRTUAL_ENV"}
-    return {**cleaned, "PATH": path, **extra}
+    return EnvChange(values={"PATH": path, **extra}, drop=frozenset({"VIRTUAL_ENV"}))
 
 
 def _make_venv(tools: Tools, root: Path, *, python: str, env: Mapping[str, str]) -> Path:

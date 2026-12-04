@@ -6,7 +6,6 @@ The full build (uv environment, cargo) runs in ``test_krt_route_e2e.py`` under t
 from __future__ import annotations
 
 import hashlib
-import os
 import shutil
 from pathlib import Path
 
@@ -39,7 +38,7 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not ins
 
 
 def _git(repo: Path, *args: str) -> str:
-    done = run_tool([find_git(), "-C", str(repo), *args], cwd=repo, env=dict(os.environ))
+    done = run_tool([find_git(), "-C", str(repo), *args], cwd=repo, env=None)
     assert done.returncode == 0, done.stderr
     return done.stdout.strip()
 

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from kicad_skill.adapters.kicad_cli.runner import git_environment, run_git
+from kicad_skill.adapters.kicad_cli.runner import child_environment, git_environment, run_git
 from kicad_skill.guard import (
     GitState,
     Verdict,
@@ -115,7 +115,8 @@ def test_a_name_git_would_read_as_a_pattern_is_matched_literally(tmp_path: Path)
 
 
 def test_git_variables_of_the_caller_are_not_passed_on() -> None:
-    assert git_environment({"GIT_DIR": "/x", "GIT_WORK_TREE": "/y", "HOME": "/h"}) == {"HOME": "/h"}
+    parent = {"GIT_DIR": "/x", "GIT_WORK_TREE": "/y", "HOME": "/h"}
+    assert child_environment(git_environment(), parent=parent) == {"HOME": "/h"}
 
 
 def test_a_planted_lock_refuses_even_with_force_and_names_its_owner(tmp_path: Path) -> None:
