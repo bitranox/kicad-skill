@@ -6,6 +6,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Quickstart notebook, run outside a checkout of this repository, installed from
+  `github.com/bitranox/kicad_skill`, a repository that does not exist, so its install cell
+  failed. It now installs from `github.com/bitranox/kicad-skill`.
+
 
 ## [0.1.1] - 2026-12-04
 

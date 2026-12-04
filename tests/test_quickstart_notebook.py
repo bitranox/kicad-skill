@@ -12,6 +12,9 @@ of its own to translate: from a checkout under a folder with a space, with the
 interpreter it calls replaced by a stand-in that records the argv it is given and
 installs nothing. The stand-in is a ``/bin/sh`` script, which is why the tests need a
 POSIX host; the notebook job in CI runs on ubuntu.
+
+Outside a checkout the cell installs the project's repository from GitHub; CI never
+takes that branch either, so a test pins its URL to the one the package declares.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from importlib.metadata import metadata
 from pathlib import Path
 
 import pytest
@@ -73,7 +77,9 @@ def _recorded_invocations(log: Path) -> list[list[str]]:
     return [line.split("\0")[:-1] for line in lines if line]
 
 
-def _run_install_cell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, standin_body: str) -> Path:
+def _run_install_cell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, standin_body: str, inside_checkout: bool = True
+) -> Path:
     """Run the install cell from a checkout under a folder with a space in its name.
 
     Args:
@@ -81,13 +87,16 @@ def _run_install_cell(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, standi
         monkeypatch: Points the working directory, ``sys.executable`` and the
             stand-in's log for the run.
         standin_body: The shell script the stand-in interpreter runs.
+        inside_checkout: Give the folder the project's ``pyproject.toml``; without
+            it the folder is no checkout and the cell installs from GitHub.
 
     Returns:
-        The checkout the cell ran from.
+        The folder the cell ran from.
     """
     checkout = tmp_path / "with space" / "kicad_skill"
     checkout.mkdir(parents=True)
-    shutil.copyfile(_ROOT / "pyproject.toml", checkout / "pyproject.toml")
+    if inside_checkout:
+        shutil.copyfile(_ROOT / "pyproject.toml", checkout / "pyproject.toml")
     standin = tmp_path / "standin-python"
     standin.write_text(standin_body, encoding="utf-8", newline="\n")
     standin.chmod(standin.stat().st_mode | stat.S_IXUSR)
@@ -118,3 +127,19 @@ def test_a_failed_install_fails_the_install_cell(tmp_path: Path, monkeypatch: py
         _run_install_cell(tmp_path, monkeypatch, standin_body=_FAILING_STANDIN)
 
     assert raised.value.returncode == 3
+
+
+def _declared_repository() -> str:
+    """The repository URL the package declares (``[project.urls] Repository``)."""
+    urls = dict(entry.split(", ", 1) for entry in metadata("kicad-skill").get_all("Project-URL") or [])
+    return urls["Repository"]
+
+
+@pytest.mark.os_posix
+def test_outside_a_checkout_the_install_cell_installs_the_declared_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run_install_cell(tmp_path, monkeypatch, standin_body=_RECORDING_STANDIN, inside_checkout=False)
+
+    installs = _recorded_invocations(tmp_path / "argv.log")
+    assert installs[-1][-1] == f"git+{_declared_repository()}"
