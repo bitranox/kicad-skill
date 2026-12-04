@@ -1,49 +1,127 @@
 # Schematic readability
 
-How a schematic drawn from code should look so a person can follow the circuit, and the procedure to turn a
-netlist-style schematic (every pin on its own net label) into a readable one without changing a single connection.
+The rules a schematic drawn from code follows so a person can follow the circuit, who checks each rule, and the
+procedure to turn a netlist-style schematic (every pin on its own net label) into a readable one without changing a
+single connection.
 
 KiCad does not care how a schematic looks; people do. A sheet where every pin ends in a label is electrically correct
 and unreadable. The goal is a page where each functional block is drawn as a circuit and only the connections between
-blocks use labels.
+blocks use labels. The sources behind these rules, and where they disagree, are in the project's
+`docs/research/2026-12-04-schematic-rules.md`.
 
-## Conventions
+## Who checks a rule
 
-1. One block per function. Examples: power input with protection; regulator; MCU with its decoupling, crystal and
-   reset; programming header; each analog front end; each output driver; LEDs and buttons.
-   - Each block sits in its own area of the sheet with a title: `sheet.frame(top_left, bottom_right, "Power input")`.
-   - When a page gets crowded (more than about 60 symbols, or A3 is full), split it into one sheet per block.
-2. Inside a block, use wires. Draw the circuit as it works: input on the left, output on the right, higher voltage at
-   the top, GND at the bottom. Feedback dividers, gate networks, switching loops and filter chains are wired, never
-   drawn as pairs of labels.
-3. Rails use power symbols. GND, +5V, +3V3 and the like are `power:` symbols (`sheet.power("GND", at)`), pointing up
-   for supplies and down for ground, not net labels. A rail made inside a block (the regulator's output) gets a power
-   symbol at that output, so the rail reads the same everywhere.
-4. Labels only between blocks.
-   - On one sheet: local labels (`sheet.label(name, at)`), at the block edge on a short wire, not at the pin.
-   - Name them by function (`ADC_IN`, `PWM_OUT`, `ISP_SCK`), not by pin.
-   - Never give a label the name of a power net: it joins that net and confuses the reader.
-5. MCU and connector pins may carry labels directly at the pin, because that is where blocks meet. Group them by
-   function (programming, analog, PWM) along the pin side.
-6. Decoupling at the pin it serves: the 100 nF capacitor is drawn next to its supply pin with a wire, then the bulk
-   capacitor, then the GND symbol. One capacitor per supply pin, in pin order.
-7. Pull-ups, series resistors and RC filters sit at the pin or label they belong to, wired, not in a corner.
-8. Grid and geometry:
-   - Everything on the 1.27 mm grid. `Sheet` refuses a point off the grid (`ValueError`).
-   - Wires are orthogonal; `sheet.wire(a, b, first="h")` adds one corner between two points not in line.
-   - A junction dot at every T. `Sheet` adds one wherever three wire ends meet or a wire ends on the middle of another.
-   - No wire runs through a pin; `Sheet` reports a pin lying on the middle of a wire as a problem.
-   - No four-way junctions: offset them into two T junctions.
-   - Text never overlaps a wire or another part. Choose the side of each part's reference and value with
-     `place(..., fields="right" | "left" | "above" | "below" | "auto")`.
-9. Every unused pin gets a no-connect flag (`sheet.no_connect(u3["7"])`), and ERC must pass with 0 errors; every ERC
-   warning that stays is explained in the notes. A rail that enters through a connector gets a `PWR_FLAG`
-   (`sheet.power_flag(at)`): only a power-output pin drives a rail for ERC, and a connector's passive pin does not, so
-   without the flag ERC reports `power_pin_not_driven` there.
-10. Values stay visible: the value, plus the voltage rating or the 1 % tolerance where it matters. Ordering numbers
-    (LCSC, MPN) are hidden fields. Part selection: see `fab-jlcpcb.md`.
-11. Explanations that do not belong to one part (operating range, why a value was chosen) go in the notes area left of
-    the title block: `sheet.notes("Notes", [...])`.
+Each rule ends with who handles it in kicad-skill today:
+
+- **refused**: the `Sheet` call raises at once (`ValueError`, `KeyError` or `LookupError`).
+- **problems()**: `sheet.problems()` reports it, and `write()` refuses the sheet while any problem is listed.
+- **built in**: `Sheet` does it on its own, or has no call that could break it.
+- **ERC**: only KiCad's ERC reports it (step 4 of "Restructuring a netlist-style schematic").
+- **drawer**: nothing in kicad-skill checks it. An empty `problems()` and a clean ERC say nothing about a drawer rule;
+  check each one by eye before showing the sheet.
+
+A part's value and a net's name come from the netlist; `Sheet` only shows them. Rules about names and values are
+applied where the netlist is made (SKiDL, or the schematic being restructured).
+
+## Rules
+
+### Sheets and blocks
+
+1. One sheet per function (power, MCU, each analog front end, interfaces), analog and digital functions on separate
+   sheets, and a root sheet that shows how the sheets connect. **drawer**. `Sheet` draws one sheet and no hierarchy
+   (see "What `Sheet` does not do yet"), so a design drawn with `Sheet` puts each function in its own frame on the
+   sheet, analog and digital in separate frames, connected by local labels (rule 16); the split into hierarchical
+   sheets is made in KiCad.
+2. A4 on every sheet, the same size on all sheets of a design: `Sheet(..., paper="A4")`, the default. **drawer** for
+   the size; `position_on_page()` and `notes()` refuse a sheet whose paper is not one of A5, A4, A3, A2, A1
+   (`ValueError`), and `position_on_page()` refuses frames that do not fit above the title block. A function too large
+   for A4 is split over two sheets (two `Sheet`s, two files, joined into a hierarchy in KiCad); the page stays A4.
+3. One block per function: power input with protection; regulator; MCU with its decoupling, crystal and reset;
+   programming header; each analog front end; each output driver; LEDs and buttons. Each block sits in a dashed frame
+   with its title, `sheet.frame(top_left, bottom_right, "Power input")`, with blank space between blocks. **drawer**.
+4. Signal flows left to right: inputs left, outputs right. Supply at the top, ground at the bottom. A feedback path is
+   the one run that may go right to left. **drawer**.
+5. Decoupling capacitors sit at the supply pin they serve, wired: the 100 nF capacitor nearest the pin, then the bulk
+   capacitor, then the ground symbol; one capacitor per supply pin, in pin order. For a multi-unit part they sit at the
+   unit that holds the supply pins (`place(ref, at, unit=n)`). Never grouped in a corner or on another sheet.
+   **drawer**.
+6. A pull-up sits above the line it pulls, a pull-down below it. Series resistors and RC filters sit at the pin or
+   label they belong to, wired. **drawer**.
+7. Design intent is written on the sheet: divider ratios and the voltage they set, the shunt voltage at full current,
+   LED current, jumper and solder-bridge settings and the mode each gives, why a value was chosen, every ERC warning
+   that stays. They go in the notes area left of the title block: `sheet.notes("Notes", [...])`. **drawer** for the
+   content; `notes()` refuses text that does not fit there (`ValueError`).
+8. The title block: `Sheet` writes the sheet title (`Sheet(..., title=...)`) and nothing else. Revision, date and
+   author are filled in KiCad (File > Page Settings). **drawer**.
+
+### Wires and junctions
+
+9. Every connection point on the 1.27 mm grid. **refused**: `place`, `wire`, `label`, `power`, `power_flag` and
+   `no_connect` raise `ValueError` for a point off the grid.
+10. Wires only horizontal or vertical. **built in**: `sheet.wire(a, b, first="h")` adds one corner between two points
+    not in line, so no diagonal is drawn.
+11. A junction dot at every T and none at a crossing. **built in**: `Sheet` adds a dot wherever three wire ends meet
+    or a wire ends on the middle of another; wires that only cross do not connect and get no dot.
+12. No hop-over arcs. **built in**: `Sheet` has no arc, so a crossing is two straight wires without a dot. Keep
+    crossings few by mirroring, turning or moving a part (**drawer**).
+13. No four-way junctions: two T junctions at least one grid step apart instead. **drawer**: four wires ending at one
+    point give an empty `problems()`, a junction dot, and no ERC violation with `--severity-all` (KiCad 10.0.8).
+14. No wire runs through a pin, and no wire end is left loose. **problems()**: "pin ... lies on the middle of a wire",
+    "wire end ... is connected to nothing".
+15. A wire never joins two nets, and a net on one sheet is one connected piece. **problems()**.
+
+### Labels and power symbols
+
+16. Inside a block, wires; labels only between blocks and between sheets. Feedback dividers, gate networks, switching
+    loops and filter chains are wired, never drawn as pairs of labels. **drawer**: a sheet where every pin ends in a
+    label passes `problems()`.
+    - On one sheet: local labels (`sheet.label(name, at)`), at the block edge on a short wire, not at the pin. MCU and
+      connector pins may carry labels directly at the pin, because that is where blocks meet; group them by function
+      along the pin side.
+    - Between the sheets of a hierarchy: hierarchical labels. `Sheet` draws local labels only.
+17. A label carries its net's name from the netlist. **problems()**: "label ... sits on net ...". A net that continues
+    on another sheet carries a label on this one: **problems()** ("net ... continues off this sheet but carries no
+    label here").
+18. Never give a label the name of a power net: it joins that net and confuses the reader. **drawer**.
+19. Rails and grounds use power symbols, not labels: `sheet.power("GND", at)`, supplies pointing up, ground pointing
+    down. `rotation=0`, the default, draws the stock symbols that way: a supply points up, a ground down. A rail made
+    inside a block (the regulator's output) gets a power symbol at that output. **refused** for a name the KiCad
+    `power` library does not have (`LookupError`); **drawer** for the direction (`rotation`, in degrees: 0, 90, 180,
+    270).
+20. Every unused pin gets a no-connect flag (`sheet.no_connect(u3["7"])`). **problems()** for a flag on no pin or on a
+    connected pin; **ERC** (`pin_not_connected`) for a missing flag, since `problems()` accepts a pin the netlist
+    leaves open.
+21. A rail that enters through a connector gets a `PWR_FLAG` (`sheet.power_flag(at)`): only a power-output pin drives a
+    rail for ERC, and a connector's passive pin does not, so without the flag ERC reports `power_pin_not_driven`
+    there. **problems()** for a flag that touches nothing or sits on the middle of a wire; **ERC** for a missing one.
+    The finished sheet has 0 ERC errors.
+22. Each unit of a part is placed once. **problems()** for a unit placed twice; **refused** for a reference the
+    netlist lacks (`KeyError`) or a unit the symbol lacks (`ValueError`).
+
+### Names and values
+
+23. Net names say the function and the interface, in upper case: `SPI1_MOSI`, `ADC_IN`, `PWM_OUT`, `ISP_SCK`; never a
+    pin number, never an automatic name on a net that leaves a block, no near-duplicates (`SPI_CLK` beside
+    `SPI1_CLK`). **drawer**.
+24. Active-low signals carry KiCad's overbar: `~{RESET}`, `~{CS}`; not an `n` prefix or an `_N` suffix, which reads as
+    the negative half of a differential pair (`USB_P` / `USB_N`). **drawer**.
+25. Rail names as the KiCad `power` library spells them, with the unit as the decimal point: `+5V`, `+3V3`, `+1V8`,
+    `+24V`; not `+3.3V`. **refused** for a name the library lacks (`sheet.power("3V3", at)` raises `LookupError`);
+    **drawer** for choosing `+3V3` over `+3.3V`, which the library also has.
+26. One ground domain is `GND`. A design that splits grounds names each domain, instead of `GND`, with the library's
+    symbols `GNDA` (analog), `GNDD` (digital) and `GNDPWR` (power), and joins them at exactly one point, drawn as a
+    net tie (`Device:NetTie_2`, a part of the netlist placed with `place()` like any other) with a note saying why
+    there. **refused** for `AGND`, `DGND` and `PGND`, which the library
+    lacks; **problems()** for a wire drawn from one ground to another ("a wire joins nets ..."); **drawer** for one tie
+    and its note.
+27. Values in RKM notation (IEC 60062): `4k7`, `10k`, `100n`, `2R2`, `1M`. A rating only where it matters: `47u/50V`,
+    the 1 % tolerance of a divider resistor. RKM covers resistance and capacitance; a fuse's value is its current
+    rating (`0.5A`). **drawer**.
+28. Reference and value stay next to their part, never over a wire, another part or other text: choose the side with
+    `place(..., fields="right" | "left" | "above" | "below" | "auto")`. **built in**: the text reads level whatever the
+    part's rotation, in 1.27 mm characters; **refused** for an unknown side; **drawer** for overlaps, which nothing
+    checks. `Sheet` writes Reference, Value, Footprint and Datasheet only, so an `LCSC` or MPN field of the netlist
+    does not reach the sheet. Part selection: see `fab-jlcpcb.md`.
 
 ## Drawing a sheet from code
 
@@ -69,7 +147,7 @@ sheet.write(Path("power.kicad_sch"))  # raises SheetError while problems() is no
 ```
 
 - `place(ref, at, orient=Orientation(rotation, mirror), unit=1, fields="auto")` returns the placed pins by number;
-  `r1["1"]` is the sheet position of pin 1. Rotation is counterclockwise in quarter turns; `mirror` is KiCad's
+  `r1["1"]` is the sheet position of pin 1. Rotation is 0, 90, 180 or 270 degrees counterclockwise; `mirror` is KiCad's
   left-right flip, applied after the turn. Do not compute pin positions by hand.
 - `wire(*points, first="h")`, `label(name, at, rotation=0)`, `power(name, at, rotation=0)` and
   `frame(top_left, bottom_right, title)` add drawing items.
@@ -78,11 +156,14 @@ sheet.write(Path("power.kicad_sch"))  # raises SheetError while problems() is no
 - `power_flag(at, rotation=0)` puts KiCad's `power:PWR_FLAG` at `at`, which must be a wire end, a pin, a label or a
   power symbol on the rail. The flag names no net. Use it, never `power("PWR_FLAG", at)`: `power()` names a net after
   its symbol.
+- `notes(title, lines)` writes text in the area left of the title block, below the drawing.
 - `position_on_page()` moves the whole drawing above the title block, centred, on the grid; call it after drawing.
-- `problems()` lists every way the drawing disagrees with the netlist: a wire joining two nets, a net drawn in two
-  pieces, a pin left unconnected that the netlist connects (a pin the netlist leaves open is no problem), a label
-  naming the wrong net, a part placed twice, a loose wire end, a no-connect flag on no pin or on a connected pin, a
-  power flag that touches nothing or sits on the middle of a wire.
+- `problems()` lists every way the drawing disagrees with the netlist, in twelve checks: (1) a wire joining two nets,
+  (2) a net drawn in two pieces, (3) a net that continues off the sheet with no label here, (4) a pin left unconnected
+  that the netlist connects (a pin the netlist leaves open is no problem), (5) a pin lying on the middle of a wire,
+  (6) a label naming the wrong net, (7) a part placed twice, (8) a loose wire end, (9) a no-connect flag on no pin,
+  (10) a no-connect flag on a connected pin, (11) a power flag that touches nothing, (12) a power flag on the middle
+  of a wire.
 - `write(path, force=False)` writes the `.kicad_sch` through the write guard and raises `SheetError` with every
   problem while the list is not empty. An unchanged file is left untouched; a changed one is refused while KiCad has
   it open, or while it holds uncommitted changes and `force` is not set (`WriteRefusedError`).
