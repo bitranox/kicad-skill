@@ -134,6 +134,7 @@ class _Content:
     tags: list[_Tag] = field(default_factory=lambda: [])
     frames: list[tuple[Point, Point, str]] = field(default_factory=lambda: [])
     notes: tuple[str, list[str]] | None = None
+    texts: list[tuple[str, Point]] = field(default_factory=lambda: [])  # free text: value, where its baseline starts
     no_connects: list[Point] = field(default_factory=lambda: [])
     flags: list[tuple[Point, int]] = field(default_factory=lambda: [])  # power flag point, rotation
     sheets: list[SheetSymbol] = field(default_factory=lambda: [])  # child sheets drawn on this (root) sheet
@@ -195,6 +196,7 @@ def _shifted(content: _Content, shift: Point) -> _Content:
         tags=[replace(t, at=_move(t.at, shift)) for t in content.tags],
         frames=[(_move(a, shift), _move(b, shift), title) for a, b, title in content.frames],
         notes=content.notes,  # notes keep their place beside the title block
+        texts=[(value, _move(at, shift)) for value, at in content.texts],
         no_connects=[_move(p, shift) for p in content.no_connects],
         flags=[(_move(p, shift), rotation) for p, rotation in content.flags],
         sheets=content.sheets,
@@ -278,6 +280,23 @@ class Sheet:
         """A net label at ``at``; its text runs right (0), up (90), left (180) or down (270)."""
         _require_grid(at)
         self.content.tags.append(_Tag(name, key(at), rotation, is_power=False))
+
+    def annotate(self, value: str, at: Point) -> None:
+        """Free text whose baseline starts at ``at`` and runs right: it names, it never connects.
+
+        For a net's name inside a block, where a wire already makes the connection: a label
+        there would be a second connection point, and a label on a stub of its own reads as a
+        branch to nothing.
+
+        Raises:
+            ValueError: ``at`` is off the grid.
+        """
+        _require_grid(at)
+        self.content.texts.append((value, key(at)))
+
+    def annotations(self) -> list[tuple[str, Point]]:
+        """Every free text drawn so far as ``(value, at)``, in drawing order."""
+        return list(self.content.texts)
 
     def hierarchical_label(self, name: str, at: Point, *, shape: LabelShape = "input", rotation: int = 0) -> None:
         """A hierarchical label at ``at``: the net there leaves this sheet through the sheet pin ``name``.
@@ -726,15 +745,23 @@ class SheetWriter:
         return [heading, body]
 
     def text(self, value: str, at: Point, *, size: float, bold: bool, uid: str) -> list[Any]:
+        """A text block hanging below ``at`` (its top left corner there): notes and frame titles."""
         font: list[Any] = [Symbol("font"), [Symbol("size"), size, size]]
         if bold:
             font.append([Symbol("bold"), Symbol("yes")])
+        return self._text(value, at, font, "top", uid)
+
+    def annotation(self, value: str, at: Point, index: int) -> list[Any]:
+        """Free text sitting on ``at`` (its bottom left corner there), as a label's text sits on its wire."""
+        return self._text(value, at, [Symbol("font"), [Symbol("size"), FONT, FONT]], "bottom", f"text-{index}")
+
+    def _text(self, value: str, at: Point, font: list[Any], vertical: str, uid: str) -> list[Any]:
         return [
             Symbol("text"),
             value,
             [Symbol("exclude_from_sim"), Symbol("no")],
             [Symbol("at"), at[0], at[1], 0],
-            [Symbol("effects"), font, [Symbol("justify"), Symbol("left"), Symbol("top")]],
+            [Symbol("effects"), font, [Symbol("justify"), Symbol("left"), Symbol(vertical)]],
             [Symbol("uuid"), self.uid(uid)],
         ]
 
@@ -770,6 +797,7 @@ class SheetWriter:
             tree += self.frame(top_left, bottom_right, title, i)
         if content.notes is not None:
             tree += self.notes(*content.notes)
+        tree += [self.annotation(value, at, i) for i, (value, at) in enumerate(content.texts)]
         tree += [self.junction(p) for p in junctions]
         tree += [self.no_connect(p) for p in content.no_connects]
         tree += [self.wire(a, b, i) for i, (a, b) in enumerate(content.wires)]

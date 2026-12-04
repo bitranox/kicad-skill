@@ -396,3 +396,36 @@ def test_no_connect_flags_move_with_the_drawing(library: SymbolLibrary, tmp_path
     dx, dy = sheet.offset
     [nc] = _items(tree, "no_connect")
     assert tuple(map(float, nc[1][1:])) == pytest.approx((before[0] + dx, before[1] + dy))
+
+
+def test_annotate_names_a_net_without_joining_anything_and_is_written_above_its_point(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path
+) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    before = sheet.drawing()
+    sheet.annotate("VREF", (76.2, 72.39))  # on the R1/R2 joint's wire: a name, not a label
+    assert sheet.drawing() == before
+    assert sheet.problems() == []
+    assert sheet.annotations() == [("VREF", (76.2, 72.39))]
+    tree = loads(sheet.write(tmp_path / "t.kicad_sch").read_text(encoding="utf-8"))
+    (text,) = (t for t in _items(tree, "text") if t[1] == "VREF")
+    assert [float(v) for v in next(i for i in text if head(i) == "at")[1:3]] == pytest.approx([76.2, 72.39])
+    effects = next(i for i in text if head(i) == "effects")
+    assert next(i for i in effects if head(i) == "justify")[1:] == [Symbol("left"), Symbol("bottom")]
+    assert not _items(tree, "label")[2:]  # the two VIN labels of the drawing, no third
+
+
+def test_annotation_moves_with_the_drawing_and_refuses_a_point_off_the_grid(
+    divider: Netlist, library: SymbolLibrary
+) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.annotate("VREF", (76.2, 72.39))
+    sheet.frame((25.4, 38.1), (101.6, 96.52), "Divider")
+    sheet.position_on_page()
+    dx, dy = sheet.offset
+    ((name, (x, y)),) = sheet.annotations()
+    assert name == "VREF" and (x, y) == pytest.approx((76.2 + dx, 72.39 + dy))
+    with pytest.raises(ValueError, match=r"off the 1\.27 mm connection grid"):
+        sheet.annotate("VREF", (1.0, 0.0))

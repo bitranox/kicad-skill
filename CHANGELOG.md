@@ -8,6 +8,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- `Sheet.annotate(value, at)` and `Layout.annotate(value, at)` write free text that names and never
+  connects, for a net's name inside a block where a wire already carries the connection;
+  `Sheet.annotations()` lists them. `Layout.chain(..., fit=Fit(names="annotation"))` writes the name of a net
+  with pins outside the chain as such text just above the line, instead of a label on a stub.
 - `Layout.part(ref, ByPin(pin, point))` places a part so that the named pin (a number or a unique
   pin name) ends at `point`, instead of its symbol origin. `ByPin` is exported from
   `kicad_skill.schematic`.

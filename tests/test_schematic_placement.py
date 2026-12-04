@@ -655,3 +655,37 @@ def test_a_layout_finds_a_power_symbol_only_for_library_names(library: SymbolLib
     layout = Layout(Sheet(Netlist({}, {}), library))
     assert layout.power_symbol("+5V") is not None
     assert layout.power_symbol("VIN") is None
+
+
+def test_chain_names_annotation_writes_a_leaving_net_s_name_above_the_line_instead_of_a_label(
+    library: SymbolLibrary,
+) -> None:
+    # Fit(names="annotation"): the net's other pins are wired on this sheet, so its name is only a name
+    sheet = Sheet(power_block(extra=True), library)
+    labelled = Sheet(power_block(extra=True), library)
+    line = Layout(sheet).chain(POWER_ITEMS, start=(0.0, 0.0), fit=Fit(names="annotation"))
+    Layout(labelled).chain(POWER_ITEMS, start=(0.0, 0.0))
+    assert _names(sheet, "C1.1") == frozenset()  # no label on VIN
+    ((name, (x, y)),) = [t for t in sheet.annotations() if t[0] == "VIN"]
+    assert name == "VIN"
+    vin = line.rails["VIN"]
+    assert vin.x0 <= x < vin.x1 and y < vin.y  # above the line, after the part that drives it
+    assert len(sheet.wire_points()) < len(labelled.wire_points())  # no stub wire for it
+
+
+def test_layout_annotate_claims_its_room(library: SymbolLibrary) -> None:
+    sheet = Sheet(power_block(), library)
+    layout = Layout(sheet)
+    layout.annotate("VIN", (0.0, 0.0))
+    assert sheet.annotations() == [("VIN", (0.0, 0.0))]
+    with pytest.raises(OverlapError, match="annotation VIN"):
+        layout.part("C2", (1.27, 0.0))
+
+
+def test_chain_refuses_an_unknown_names_mode(library: SymbolLibrary) -> None:
+    with pytest.raises(ValueError, match="names 'tags' is not one of"):
+        Layout(Sheet(power_block(), library)).chain(
+            POWER_ITEMS,
+            start=(0.0, 0.0),
+            fit=Fit(names="tags"),  # pyright: ignore[reportArgumentType] - the refusal is the point
+        )

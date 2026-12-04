@@ -119,6 +119,10 @@ class Fit:
             block (a connector at the block's edge, above a part of the row below); the line
             stretches to it and the parts before keep their places. By default one ``gap`` past
             the part or column before it.
+        names: how a net with pins outside the chain is named. ``"label"`` puts a label on a
+            stub up from the line, which joins it to labels of the same name. ``"annotation"``,
+            for a net the block around the chain continues by wire on this sheet, puts its name
+            as text just above the line, with no stub and no connection.
 
     Examples:
         >>> Fit(end_x=60.96).ground_y is None
@@ -127,6 +131,7 @@ class Fit:
 
     ground_y: float | None = None
     end_x: float | None = None
+    names: Literal["label", "annotation"] = "label"
 
 
 @dataclass(frozen=True)
@@ -205,6 +210,7 @@ class _Run:
     bottom: float = 0.0  # the lowest edge of anything in the block
     flags: bool = False  # put a PWR_FLAG on each net that needs one
     flagged: list[Point] = field(default_factory=lambda: [])  # where flags went
+    names: str = "label"  # how a net leaving the chain is named: a label on a stub, or an annotation
 
 
 class Layout:
@@ -433,6 +439,20 @@ class Layout:
         spot = self._spots[(ref, unit)]
         axis = 1 if side in ("left", "right") else 0
         return sorted((n for n, s in spot.facings.items() if s == side), key=lambda n: spot.placed.pins[n][axis])
+
+    def annotate(self, value: str, at: Point) -> None:
+        """Free text from ``at`` to the right, sitting on that point; it names, it never connects.
+
+        Use it for a net's name inside a block, where a wire already carries the connection.
+
+        Raises:
+            ValueError: ``at`` is off the grid.
+            OverlapError: the text would cover something this layout placed.
+        """
+        _require_grid(at)
+        box = Box(at[0], at[1] - TEXT_HEIGHT, at[0] + len(value) * CHAR_WIDTH, at[1])
+        self._claim(f"annotation {value}", [box])
+        self.sheet.annotate(value, at)
 
     def edge_label(
         self,
@@ -672,8 +692,8 @@ class Layout:
                 on the ground bus at its left end pointing down. Use it on the one sheet where such
                 a net enters the design (through a connector); a net driven on another sheet needs
                 no flag here.
-            fit: the ground bus's height and the last part's column, where the chain must meet
-                the block around it (:class:`Fit`).
+            fit: the ground bus's height, the last part's column and how the nets leaving the
+                chain are named: where the chain must meet the block around it (:class:`Fit`).
 
         Returns:
             The parts placed, the line's nets, the ground bus and where the flags went.
@@ -688,6 +708,8 @@ class Layout:
             OverlapError: something would cover a part placed earlier.
         """
         fit = fit or Fit()
+        if fit.names not in ("label", "annotation"):
+            raise ValueError(f"names {fit.names!r} is not one of 'label', 'annotation'")
         ground_level, end_x = fit.ground_y, fit.end_x
         _require_grid(start, (start[0], start[1] if ground_level is None else ground_level))
         if end_x is not None:
@@ -696,7 +718,7 @@ class Layout:
         if end_x is not None and len(links) == 1:
             raise ValueError(f"end_x places the last of several series parts; {links[0].ref} is the only one")
         block = {link.ref for link in links} | {s.ref for link in links for c in link.columns for s in c}
-        run = _Run(y=start[1], cursor=start[0], bottom=start[1], flags=flags)
+        run = _Run(y=start[1], cursor=start[0], bottom=start[1], flags=flags, names=fit.names)
         parts: dict[str, Placed] = {}
         rails: dict[str, Rail] = {}
         for i, link in enumerate(links):
@@ -841,6 +863,11 @@ class Layout:
             run.pending.append(point)
             self._power_end(net, point, "up")
             run.cursor = max(run.cursor, point[0] + half)
+        elif any(ref not in block for ref, _ in self.sheet.netlist.nets.get(net, ())) and run.names == "annotation":
+            # a name only: text a grid step above the line, no tee for it
+            point = (self._next_x(run, 0.0), run.y - GRID)
+            self.annotate(net, point)
+            run.cursor = max(run.cursor, point[0] + len(net) * CHAR_WIDTH + GRID)
         elif any(ref not in block for ref, _ in self.sheet.netlist.nets.get(net, ())):
             # the label stands on a stub up from a tee on the line, never on the line itself
             point = (self._next_x(run, 0.0), run.y)
