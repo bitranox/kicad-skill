@@ -603,7 +603,32 @@ def _text_overlap(layout: SheetGeometry) -> list[Finding]:
             for a, b in layout.wires
             if _cuts(a, b, t.box)
         ]
+    return found + _wires_through_labels(layout)
+
+
+def _wires_through_labels(layout: SheetGeometry) -> list[Finding]:
+    """A wire running through a label's text, other than the label's own line.
+
+    A wire through a name reads as one of its letters, or splits a column of header labels
+    into fragments. The label's own line (the wire it names, collinear with its anchor in the
+    reading direction) runs under or beside its text by design and is not reported; a stub
+    that ends at the anchor touches only the box's edge.
+    """
+    found: list[Finding] = []
+    for lab in layout.labels:
+        box = label_box(lab)
+        found += [
+            Finding("text-overlap", "warning", f"label {lab.name} overlaps the wire {_pos(a)}-{_pos(b)}", lab.at)
+            for a, b in layout.wires
+            if not _own_line(lab, a, b) and _cuts(a, b, box)
+        ]
     return found
+
+
+def _own_line(label: LabelView, a: Point, b: Point) -> bool:
+    """True when the segment a-b lies on the line through the label's anchor in its reading direction."""
+    axis = 1 if label.rotation % 180 == 0 else 0  # level text: same y; upright text: same x
+    return abs(a[axis] - label.at[axis]) < _EPS and abs(b[axis] - label.at[axis]) < _EPS
 
 
 def _is_ground(name: str) -> bool:

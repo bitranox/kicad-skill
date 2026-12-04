@@ -280,6 +280,36 @@ def test_a_part_with_its_fields_clear_of_everything_has_no_overlap(library: Symb
     assert _rules(sheet.lint(), "text-overlap") == []
 
 
+def test_a_wire_through_a_labels_text_is_reported(library: SymbolLibrary) -> None:
+    # A part's ground drop running down through a column of header labels reads as part of each name.
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (50.8, 25.4))
+    sheet.label("PWM_MISO", (25.4, 25.4), rotation=180)  # text runs left from the line's end, above it
+    sheet.wire((50.8, 30.48), (76.2, 30.48))
+    sheet.hierarchical_label("ADC_SCK", (76.2, 30.48))  # text centred on the line, right of the arrow
+    left, right = 21.59, 82.55  # on the grid, inside each text
+    assert text_width("PWM_MISO") > 25.4 - left
+    assert text_width("ADC_SCK") > right - 76.2
+    sheet.wire((left, 15.24), (left, 38.1))
+    sheet.wire((right, 15.24), (right, 38.1))
+    messages = {f.message for f in _rules(sheet.lint(), "text-overlap")}
+    assert any(m.startswith("label PWM_MISO overlaps the wire ") for m in messages), messages
+    assert any(m.startswith("label ADC_SCK overlaps the wire ") for m in messages), messages
+
+
+def test_a_labels_own_line_and_a_stub_ending_at_it_are_not_through_its_text(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (50.8, 25.4))
+    sheet.wire((50.8, 25.4), (76.2, 25.4))
+    sheet.label("LED_MOSI", (38.1, 25.4))  # on the middle of a line between parts, as line_label draws it
+    sheet.wire((76.2, 25.4), (76.2, 38.1))
+    sheet.wire((25.4, 50.8), (25.4, 38.1))  # a stub running up to a level label's anchor
+    sheet.label("RESET", (25.4, 38.1))
+    sheet.wire((63.5, 50.8), (76.2, 50.8))
+    sheet.hierarchical_label("OUT", (76.2, 50.8))
+    assert [f.message for f in _rules(sheet.lint(), "text-overlap")] == []
+
+
 def test_text_width_follows_kicads_stroke_font_advances() -> None:
     unit = 1.27 / 21
     assert text_width("m") == pytest.approx(28 * unit)  # the widest measured glyph

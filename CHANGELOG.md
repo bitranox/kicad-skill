@@ -8,6 +8,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- lint rule `text-overlap` now also reports a wire running through a label's text, other than the label's
+  own line: a part's ground drop through a column of header labels read as a letter of each name, and no
+  rule saw it.
 - `Sheet.write` and `Schematic.write` set KiCad's label offset ratio to 0.5 (`LABEL_OFFSET_RATIO`) in the
   `.kicad_pro` named like the sheet or root beside it, keeping every other setting, and create a minimal one
   when there is none. At KiCad's default 0.15 a hierarchical label's name stood 0.19 mm behind its flag and

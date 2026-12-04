@@ -258,7 +258,8 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     side the part's pins do not use, or `"corner"` for a part with pins on all four sides, and refuses
     (`OverlapError`) text that would cover something it placed before;
     **lint()** `text-overlap` (warning): reference or value text over other text, another part's body, a wire, a label
-    or a power symbol. The netlist's other fields reach the sheet as hidden properties (`LCSC`, MPN and the like; the
+    or a power symbol, and a wire through a label's text other than the label's own line (a ground drop running down
+    through a column of header labels). The netlist's other fields reach the sheet as hidden properties (`LCSC`, MPN and the like; the
     `Datasheet` field when the netlist has one), so a BOM KiCad takes from the sheet keeps them. Part selection: see
     `fab-jlcpcb.md`.
 
