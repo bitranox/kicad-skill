@@ -112,8 +112,9 @@ class Fit:
     """Where a :meth:`Layout.chain` must meet the block around it; ``None`` lets the chain decide.
 
     Attributes:
-        ground_y: the ground bus's y, to stand level with the ground symbols of a group beside
-            the chain; by default one ``gap`` below the lowest part.
+        ground_y: the y of the ground symbol, to stand level with the ground symbols of a group
+            beside the chain; the bus runs one ``gap`` above it. By default the bus runs one
+            ``gap`` below the lowest part and the symbol one ``gap`` below the bus.
         end_x: the x of the last series part's pin on the line, to stand it in a column of the
             block (a connector at the block's edge, above a part of the row below); the line
             stretches to it and the parts before keep their places. By default one ``gap`` past
@@ -137,12 +138,15 @@ class Line:
         rails: each net drawn along the line by name, and the ground bus under its name.
         ground: the ground bus, if anything dropped to ground.
         flags: where it put a ``PWR_FLAG`` (with ``flags=True``), in the order drawn.
+        ground_symbol: where the bus's ground symbol sits, on its own wire one ``gap`` below the
+            bus's last corner; ``None`` when nothing dropped to ground.
     """
 
     parts: Mapping[str, Placed]
     rails: Mapping[str, Rail]
     ground: Rail | None
     flags: tuple[Point, ...] = ()
+    ground_symbol: Point | None = None
 
 
 @dataclass(frozen=True)
@@ -220,6 +224,7 @@ class Layout:
         self._taken: list[tuple[str, Box]] = []
         self._extent: Box | None = None
         self._power: dict[str, LibSymbol | None] = {}
+        self._tagged: dict[Point, str] = {}  # where a label or power symbol ends its own wire
 
     # ---- bookkeeping -------------------------------------------------------------------------
 
@@ -247,6 +252,12 @@ class Layout:
             self._grow(box)
 
     def _wire(self, *points: Point) -> None:
+        for p in points:
+            if key(p) in self._tagged:
+                raise ValueError(
+                    f"{self._tagged[key(p)]} sits at ({number(p[0])}, {number(p[1])}) at the end of its own wire; "
+                    "join the line beside it, so the label or symbol stays clear of the junction"
+                )
         self.sheet.wire(*points)
         for a, b in pairwise(points):
             self._grow(Box(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])))
@@ -297,6 +308,7 @@ class Layout:
     def _tag(self, net: str, at: Point, side: Facing, *, label: Literal["local", "hierarchical"] = "local") -> None:
         """End ``net`` at ``at``: its power symbol (rotation 0), or a label whose text runs toward ``side``."""
         symbol = self.power_symbol(net)
+        self._tagged[key(at)] = f"{'power symbol' if symbol is not None else 'label'} {net}"
         if symbol is not None:
             self.sheet.power(net, at)
             value = to_sheet(at, 0, symbol.fields.get("Value", (0.0, 0.0)))
@@ -461,6 +473,7 @@ class Layout:
             side = pin[2]
         end = _step(at, side, self.gap)
         self._wire(at, end)
+        self._tagged[key(end)] = f"label {net}"
         if hierarchical:
             shape = shape or (self._shape(pin[0], pin[1]) if pin is not None else "passive")
             self.sheet.hierarchical_label(net, end, shape=shape, rotation=_LABEL_ROTATION[_reading(side)])
@@ -700,10 +713,10 @@ class Layout:
                     # each column added its tee as the line's latest point
                     self._chain_flag(run, run.pending[len(run.pending) - len(link.columns) :])
         self._close(run, rails)
-        bus = self._bus(run, ground, ground_level) if run.drops else None
+        bus, symbol = self._bus(run, ground, ground_level) if run.drops else (None, None)
         if bus is not None:
             rails[ground] = bus
-        return Line(parts, rails, bus, tuple(run.flagged))
+        return Line(parts, rails, bus, tuple(run.flagged), symbol)
 
     def _column_order(self, link: Link, after: Link | None) -> tuple[tuple[Step, ...], ...]:
         """``link``'s columns with its single capacitors reordered so the smallest sits nearest the part they serve.
@@ -829,9 +842,10 @@ class Layout:
             self._power_end(net, point, "up")
             run.cursor = max(run.cursor, point[0] + half)
         elif any(ref not in block for ref, _ in self.sheet.netlist.nets.get(net, ())):
+            # the label stands on a stub up from a tee on the line, never on the line itself
             point = (self._next_x(run, 0.0), run.y)
             run.pending.append(point)
-            self._tag(net, point, "right")
+            self._power_end(net, point, "up")
             run.cursor = max(run.cursor, point[0] + len(net) * CHAR_WIDTH + GRID)
 
     def _chain_column(self, steps: Sequence[Step], run: _Run) -> dict[str, Placed]:
@@ -847,34 +861,39 @@ class Layout:
         run.bottom = max(run.bottom, room.y1)
         return {step.ref: p for step, p in zip(steps, placed, strict=True)}
 
-    def _bus(self, run: _Run, ground: str, level: float | None) -> Rail:
+    def _bus(self, run: _Run, ground: str, level: float | None) -> tuple[Rail, Point]:
         """The ground bus under the block: every drop wired down to it, the ground symbol under its last drop.
 
         The symbol hangs straight below the rightmost column, so a reader sees which part it
-        grounds; a stub past that column would set it beside the parts instead.
+        grounds; a stub past that column would set it beside the parts instead. It hangs on a
+        wire of its own one ``gap`` below the bus, so the corner where the last drop meets the
+        bus is a junction on wires and the symbol stays clear of it. ``level`` is the symbol's y.
+
+        Returns:
+            The bus, and where its ground symbol sits.
         """
         xs = sorted(p[0] for p in run.drops)
         if len(set(xs)) != len(xs):
             raise ValueError(f"two wires would drop to {ground} at the same x; give the parts more room")
         y = snap_up(max(run.bottom, *(p[1] for p in run.drops)) + self.gap)
         if level is not None:
-            if level < y:
+            if level - self.gap < y:
                 raise ValueError(
-                    f"{ground} bus at y {number(level)} would sit above the chain's parts "
-                    f"(lowest it can go: {number(y)})"
+                    f"{ground} symbol at y {number(level)} would put the bus above the chain's parts "
+                    f"(lowest the symbol can go: {number(y + self.gap)})"
                 )
-            y = level
+            y = key((0.0, level - self.gap))[1]
         for p in run.drops:
             self._wire(p, (p[0], y))
         end = key((xs[-1], y))
         if len(xs) > 1:
             self._wire(*[(x, y) for x in xs])
-        self._tag(ground, end, "right")
+        symbol = key(self._power_end(ground, end, "down"))
         if run.flags and self._needs_flag(ground):
             if not self._flag(ground, (xs[0], y), 180):
                 raise OverlapError(f"no room for a PWR_FLAG under the {ground} bus; place it with Sheet.power_flag")
             run.flagged.append((xs[0], y))
-        return Rail(ground, y, xs[0], end[0])
+        return Rail(ground, y, xs[0], end[0]), symbol
 
     # ---- decoupling and pulls ----------------------------------------------------------------
 
@@ -916,10 +935,8 @@ class Layout:
         toward: Literal["left", "right"] = side if facing == "up" else ("left" if facing == "left" else "right")
         corner = _step(spot.placed.pins[pin_number], facing, self.gap)
         self._wire(spot.placed.pins[pin_number], corner)
-        if facing == "up":
-            self._tag(net, corner, "up")
-        else:
-            self._power_end(net, corner, "up")
+        # the supply symbol on a stub of its own above the corner, where the capacitors' wire leaves
+        self._power_end(net, corner, "up")
         edge = spot.box.x1 if toward == "right" else spot.box.x0
         nearest = max(edge, corner[0]) if toward == "right" else min(edge, corner[0])
         placed, points = self._cap_row(sorted(caps, key=self._size_order), net, corner, toward, (nearest, ground_level))

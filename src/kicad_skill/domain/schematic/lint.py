@@ -57,7 +57,9 @@ Box = tuple[float, float, float, float]  # x0, y0, x1, y1 on the sheet (y down)
 
 # The rule ids, in the order findings are reported.
 RULES = (
-    "four-way-junction",
+    "crowded-junction",
+    "pin-needs-wire",
+    "label-needs-wire",
     "wire-through-body",
     "text-overlap",
     "power-orientation",
@@ -113,8 +115,9 @@ _CENTRED_BASELINE = 0.58  # a vertically centred line's baseline lies this far b
 _LABEL_RISE = 0.513  # a local label's baseline sits this far above its anchor (the wire)
 _LABEL_INSET = 0.25  # its text starts this far from the anchor
 _HIER_INSET = 1.6  # a hierarchical label's text starts after its arrow shape
-_FOUR_ARMS = 4  # wires and pins meeting at one point that make a four-way junction
+_MAX_ARMS = 4  # wires and pins one point may join: a cross with its dot still reads, a fifth does not
 _TWO_PINS = 2
+_TWO_WIRES = 2  # under a label or power symbol, which connects too, two wires make a junction
 _IC = re.compile(r"U\d")  # reference prefix of an integrated circuit
 _CAPACITOR = re.compile(r"C\d")
 
@@ -348,25 +351,79 @@ def _all_pins(layout: SheetGeometry) -> Iterator[PinView]:
     return (pin for part in layout.parts for pin in part.pins)
 
 
-def _four_way(layout: SheetGeometry) -> list[Finding]:
-    arms: Counter[Point] = Counter()
-    for a, b in layout.wires:
-        arms[key(a)] += 1
-        arms[key(b)] += 1
-    for pin in _all_pins(layout):
-        arms[key(pin.at)] += 1
-    for p in list(arms):
-        arms[p] += 2 * sum(inside(p, a, b) for a, b in layout.wires)  # a wire passing through is two arms
+def _wire_arms(layout: SheetGeometry, points: Iterable[Point]) -> Counter[Point]:
+    """How many wire arms meet at each of ``points``: one per wire end there, two per wire passing through."""
+    ends = Counter(key(p) for wire in layout.wires for p in wire)
+    return Counter({key(p): ends[key(p)] + 2 * sum(inside(key(p), a, b) for a, b in layout.wires) for p in points})
+
+
+def _symbols(layout: SheetGeometry) -> list[PowerView]:
+    """The power symbols that name a net; a ``PWR_FLAG`` names none and is no part of the drawing's flow."""
+    return [power for power in layout.powers if not power.flag]
+
+
+def _crowded(layout: SheetGeometry) -> list[Finding]:
+    """More than four connections at one point: a reader cannot tell which line goes where."""
+    points = {key(p) for wire in layout.wires for p in wire}
+    connections = _wire_arms(layout, points)
+    for item in (*_all_pins(layout), *_symbols(layout)):
+        if key(item.at) in connections:
+            connections[key(item.at)] += 1
     return [
         Finding(
-            "four-way-junction",
+            "crowded-junction",
             "error",
-            f"{n} wires and pins meet at {_pos(p)}; use two T junctions at least one grid step apart",
+            f"{n} wires and pins meet at {_pos(p)}; at most four meet at one point, so split it into two junctions",
             p,
         )
-        for p, n in sorted(arms.items())
-        if n >= _FOUR_ARMS
+        for p, n in sorted(connections.items())
+        if n > _MAX_ARMS
     ]
+
+
+def _pin_needs_wire(layout: SheetGeometry) -> list[Finding]:
+    """A pin on another part's pin, or a pin two or more wires leave: the branch belongs on a wire."""
+    by_point: defaultdict[Point, list[PinView]] = defaultdict(list)
+    for pin in _all_pins(layout):
+        by_point[key(pin.at)].append(pin)
+    ends = Counter(key(p) for wire in layout.wires for p in wire)
+    found: list[Finding] = []
+    for p, pins in sorted(by_point.items()):
+        names = ", ".join(sorted({f"{pin.ref}.{pin.number}" for pin in pins}))
+        if len({pin.ref for pin in pins}) > 1:
+            message = f"pins {names} touch at {_pos(p)}; lead a wire out of each and join them on the wire"
+            found.append(Finding("pin-needs-wire", "warning", message, p))
+        elif ends[p] > 1:
+            message = f"{ends[p]} wires leave pin {names} at {_pos(p)}; lead one wire out and branch on it, with a dot"
+            found.append(Finding("pin-needs-wire", "warning", message, p))
+    return found
+
+
+def _label_needs_wire(layout: SheetGeometry) -> list[Finding]:
+    """A label or power symbol on a pin or where two or more wires meet, not at the free end of its own wire.
+
+    A label or power symbol is a connection of its own (to the rest of its net), so where two
+    wires meet under it the reader sees a junction: on a bend, on a tee, or on a line between parts.
+    """
+    pins = {key(pin.at) for pin in _all_pins(layout)}
+    items = [(f"label {lab.name}", lab.at) for lab in layout.labels]
+    items += [(f"power symbol {power.name}", power.at) for power in _symbols(layout)]
+    arms = _wire_arms(layout, (at for _, at in items))
+    ends = Counter(key(p) for wire in layout.wires for p in wire)
+    found: list[Finding] = []
+    for name, at in items:
+        p = key(at)
+        if p not in pins and ends[p] == 0:
+            continue  # on the middle of a wire, or on nothing: label-anchor and problems() say so
+        if p in pins:
+            where = "on a pin"
+        elif arms[p] >= _TWO_WIRES:
+            where = f"where {arms[p]} wires meet"
+        else:
+            continue
+        message = f"{name} at {_pos(p)} sits {where}; put it at the free end of its own wire"
+        found.append(Finding("label-needs-wire", "warning", message, p))
+    return found
 
 
 def _leads_out(part: PartView, a: Point, b: Point) -> bool:
@@ -688,7 +745,9 @@ def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING
             serves (an IC supply pin or a power output on its net on this sheet) may sit from it.
     """
     return [
-        *_four_way(layout),
+        *_crowded(layout),
+        *_pin_needs_wire(layout),
+        *_label_needs_wire(layout),
         *_through_body(layout),
         *_text_overlap(layout),
         *_power_orientation(layout),

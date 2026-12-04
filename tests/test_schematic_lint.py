@@ -52,32 +52,131 @@ def test_lint_never_blocks_writing(library: SymbolLibrary) -> None:
     assert sheet.text().startswith("(kicad_sch")
 
 
-# --- four-way-junction ------------------------------------------------------------------------
+# --- crowded-junction -------------------------------------------------------------------------
 
 
-def test_four_wires_ending_at_one_point_are_a_four_way_junction(library: SymbolLibrary) -> None:
+def test_four_wires_ending_at_one_point_are_an_allowed_junction(library: SymbolLibrary) -> None:
     sheet = _sheet(library)
     centre = (25.4, 25.4)
     for end in ((20.32, 25.4), (30.48, 25.4), (25.4, 20.32), (25.4, 30.48)):
         sheet.wire(centre, end)
-    found = _rules(sheet.lint(), "four-way-junction")
+    assert _rules(sheet.lint(), "crowded-junction") == []
+
+
+def test_five_connections_at_one_point_are_a_crowded_junction(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    centre = (25.4, 25.4)
+    for end in ((20.32, 25.4), (30.48, 25.4), (25.4, 20.32), (25.4, 30.48), (30.48, 30.48)):
+        sheet.wire(centre, end)  # the last one bends: its first leg also ends here
+    found = _rules(sheet.lint(), "crowded-junction")
     assert [(f.severity, f.at) for f in found] == [("error", centre)]
 
 
-def test_a_wire_passing_through_a_tee_point_counts_twice(library: SymbolLibrary) -> None:
+def test_a_wire_passing_through_counts_twice(library: SymbolLibrary) -> None:
     sheet = _sheet(library)
-    sheet.wire((20.32, 25.4), (30.48, 25.4))
+    sheet.wire((20.32, 25.4), (30.48, 25.4))  # through the point: two connections
     sheet.wire((25.4, 25.4), (25.4, 20.32))
     sheet.wire((25.4, 25.4), (25.4, 30.48))
-    assert [f.at for f in _rules(sheet.lint(), "four-way-junction")] == [(25.4, 25.4)]
+    assert _rules(sheet.lint(), "crowded-junction") == []
+    sheet.wire((25.4, 25.4), (35.56, 20.32))  # a fifth
+    assert [f.at for f in _rules(sheet.lint(), "crowded-junction")] == [(25.4, 25.4)]
 
 
-def test_offset_tees_are_no_four_way_junction(library: SymbolLibrary) -> None:
+# --- pin-needs-wire ---------------------------------------------------------------------------
+
+
+def test_two_pins_touching_without_a_wire_are_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1", "R2"))
+    r1 = sheet.place("R1", (25.4, 25.4))
+    r2 = sheet.place("R2", (25.4, 33.02))
+    assert r1["2"] == r2["1"]  # R2 hangs straight off R1's lower pin
+    found = _rules(sheet.lint(), "pin-needs-wire")
+    assert [(f.severity, f.at) for f in found] == [("warning", r1["2"])]
+    assert "R1" in found[0].message
+    assert "R2" in found[0].message
+
+
+def test_a_pin_where_two_wires_branch_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    r1 = sheet.place("R1", (25.4, 25.4))
+    sheet.wire(r1["2"], (25.4, 35.56))
+    sheet.wire(r1["2"], (35.56, 29.21))  # a second wire leaves the same pin
+    found = _rules(sheet.lint(), "pin-needs-wire")
+    assert [(f.severity, f.at) for f in found] == [("warning", r1["2"])]
+
+
+def test_a_pin_with_one_wire_branching_on_the_wire_is_clean(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    r1 = sheet.place("R1", (25.4, 25.4))
+    sheet.wire(r1["2"], (25.4, 33.02))
+    sheet.wire((25.4, 33.02), (25.4, 38.1))
+    sheet.wire((25.4, 33.02), (35.56, 33.02))  # the branch is on the wire, with its dot
+    assert _rules(sheet.lint(), "pin-needs-wire") == []
+
+
+# --- label-needs-wire -------------------------------------------------------------------------
+
+
+def test_a_label_directly_on_a_pin_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    r1 = sheet.place("R1", (25.4, 25.4))
+    sheet.label("A", r1["1"])
+    sheet.hierarchical_label("B", r1["2"])
+    found = _rules(sheet.lint(), "label-needs-wire")
+    assert sorted((f.severity, f.at) for f in found) == sorted([("warning", r1["1"]), ("warning", r1["2"])])
+
+
+def test_a_label_on_a_junction_is_a_warning(library: SymbolLibrary) -> None:
     sheet = _sheet(library)
-    sheet.wire((20.32, 25.4), (33.02, 25.4))
-    sheet.wire((25.4, 25.4), (25.4, 20.32))
-    sheet.wire((27.94, 25.4), (27.94, 30.48))
-    assert _rules(sheet.lint(), "four-way-junction") == []
+    tee = (25.4, 25.4)
+    for end in ((35.56, 25.4), (25.4, 20.32), (25.4, 30.48)):
+        sheet.wire(tee, end)
+    sheet.hierarchical_label("AIN", tee, rotation=180)
+    found = _rules(sheet.lint(), "label-needs-wire")
+    assert [(f.severity, f.at) for f in found] == [("warning", tee)]
+
+
+def test_a_label_on_a_free_wire_end_is_clean(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (38.1, 25.4))
+    sheet.label("END", (25.4, 25.4))
+    sheet.hierarchical_label("OUT", (38.1, 25.4))
+    assert _rules(sheet.lint(), "label-needs-wire") == []
+
+
+def test_a_label_on_a_bend_or_between_two_wires_is_a_warning(library: SymbolLibrary) -> None:
+    # the label connects its net elsewhere: with two wires under it the reader sees a junction
+    sheet = _sheet(library)
+    sheet.wire((25.4, 38.1), (38.1, 38.1))
+    sheet.wire((38.1, 38.1), (38.1, 50.8))
+    sheet.label("CORNER", (38.1, 38.1))
+    sheet.wire((50.8, 25.4), (63.5, 25.4))
+    sheet.wire((63.5, 25.4), (76.2, 25.4))
+    sheet.label("ON_LINE", (63.5, 25.4))
+    found = _rules(sheet.lint(), "label-needs-wire")
+    assert [f.at for f in found] == [(38.1, 38.1), (63.5, 25.4)]  # in the order drawn
+
+
+def test_a_power_symbol_on_a_pin_or_where_two_wires_meet_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    r1 = sheet.place("R1", (25.4, 25.4))
+    sheet.power("+5V", r1["1"])
+    corner = (50.8, 38.1)
+    sheet.wire((38.1, 38.1), corner)
+    sheet.wire(corner, (50.8, 25.4))
+    sheet.power("GND", corner)  # with the symbol's pin, three connections: a junction
+    found = _rules(sheet.lint(), "label-needs-wire")
+    assert [f.at for f in found] == [r1["1"], corner]  # in the order drawn
+
+
+def test_a_power_symbol_on_its_own_wire_end_and_a_flag_anywhere_are_clean(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    tee = (25.4, 25.4)
+    for end in ((35.56, 25.4), (15.24, 25.4), (25.4, 30.48)):
+        sheet.wire(tee, end)
+    sheet.power("GND", (25.4, 30.48))
+    sheet.power_flag(tee)  # a flag names no net and is no part: it may mark a junction
+    assert _rules(sheet.lint(), "label-needs-wire") == []
 
 
 # --- wire-through-body ------------------------------------------------------------------------
@@ -502,6 +601,8 @@ def test_a_design_prefixes_each_finding_with_its_sheet(library: SymbolLibrary) -
     assert messages == [
         "design:net-name-case",
         "root sheet:text-not-level",
+        "sheet child:label-needs-wire",  # the label and the power symbol sit right on R1's pins
+        "sheet child:label-needs-wire",
         "sheet child:power-orientation",
         "sheet child:text-not-level",
     ]

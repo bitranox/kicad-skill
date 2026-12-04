@@ -142,17 +142,20 @@ def test_columns_hang_on_their_net_left_to_right_and_the_ground_bus_runs_below_e
     assert line.ground.y > lowest
 
 
-def test_the_ground_symbol_sits_under_the_last_column_not_beside_it(library: SymbolLibrary) -> None:
+def test_the_ground_symbol_hangs_on_its_own_wire_under_the_last_column(library: SymbolLibrary) -> None:
     sheet, _, line = _power(library)
     assert line.ground is not None
     ground_pins = [
         p for ref, part in line.parts.items() for n, p in part.pins.items() if "GND" in _names(sheet, f"{ref}.{n}")
     ]
     assert ground_pins
-    # the bus ends at the rightmost column dropping to it, and the GND symbol hangs there
+    # the bus ends at the rightmost column dropping to it; the GND symbol hangs one gap below that
+    # corner, on a wire of its own, so the corner is a junction on wires and the symbol is clear of it
     assert line.ground.x1 == max(p[0] for p in ground_pins)
     symbols = [p.at for p in sheet.geometry().powers if p.name == "GND" and not p.flag]
-    assert (line.ground.x1, line.ground.y) in symbols
+    assert line.ground_symbol == pytest.approx((line.ground.x1, line.ground.y + 2.54))
+    assert line.ground_symbol in symbols
+    assert (line.ground.x1, line.ground.y) not in symbols
 
 
 def test_chain_end_x_puts_the_last_series_part_in_a_given_column(library: SymbolLibrary) -> None:
@@ -167,29 +170,30 @@ def test_chain_end_x_puts_the_last_series_part_in_a_given_column(library: Symbol
         Layout(Sheet(power_block(), library)).chain(POWER_ITEMS, start=(0.0, 0.0), fit=Fit(end_x=u1_in[0] - 2.54))
 
 
-def test_a_junction_dot_marks_two_wires_meeting_a_pin(library: SymbolLibrary) -> None:
-    # The ground symbol hangs under the bus's last column: the drop, the bus and the symbol's pin
-    # meet there, three connections that read as one node only with a dot.
+def test_a_junction_dot_marks_the_bus_s_last_corner(library: SymbolLibrary) -> None:
+    # The last drop, the bus and the ground symbol's own wire meet at the corner: a junction on wires.
     sheet, _, line = _power(library)
     assert line.ground is not None
     assert (line.ground.x1, line.ground.y) in sheet.drawing().junctions
 
 
-def test_chain_ground_level_lowers_the_ground_bus(library: SymbolLibrary) -> None:
+def test_chain_ground_y_sets_the_ground_symbol_s_height(library: SymbolLibrary) -> None:
     _, _, line = _power(library)
-    assert line.ground is not None
-    lower = line.ground.y + 7.62
+    assert line.ground_symbol is not None
+    lower = line.ground_symbol[1] + 7.62
     sheet = Sheet(power_block(), library)
     moved = Layout(sheet).chain(POWER_ITEMS, start=(0.0, 0.0), fit=Fit(ground_y=lower))
     assert moved.ground is not None
-    assert moved.ground.y == lower
+    assert moved.ground_symbol is not None
+    assert moved.ground_symbol[1] == lower
+    assert moved.ground.y == lower - 2.54  # the bus one gap above the symbol
     assert sheet.problems() == []
 
 
 def test_chain_refuses_a_ground_level_above_the_lowest_part(library: SymbolLibrary) -> None:
     _, _, line = _power(library)
     assert line.ground is not None
-    with pytest.raises(ValueError, match=r"GND bus at y 0 would sit above .* \(lowest it can go: "):
+    with pytest.raises(ValueError, match=r"GND symbol at y 0 would put the bus above .* \(lowest the symbol can go: "):
         Layout(Sheet(power_block(), library)).chain(POWER_ITEMS, start=(0.0, 0.0), fit=Fit(ground_y=0.0))
 
 
@@ -314,6 +318,23 @@ def test_decouple_moves_past_a_part_in_the_way(library: SymbolLibrary) -> None:
     blocker = layout.part("R4", (-25.4, -12.7))  # where C6 would go
     c6, _ = layout.decouple("U2", "VCC", ["C5", "C6"], side="left")
     assert c6["1"][0] < blocker["1"][0] - 2.54
+
+
+def test_helpers_leave_every_label_symbol_and_pin_on_a_wire_of_its_own(library: SymbolLibrary) -> None:
+    rules = ("label-needs-wire", "pin-needs-wire", "crowded-junction")
+    sheet, _, _ = _power(library)
+    assert [f.message for f in sheet.lint() if f.rule in rules] == []
+    sheet, layout, _ = _mcu(library)
+    layout.decouple("U2", "VCC", ["C5", "C6"], side="left")  # VCC faces up: the +5V symbol on its own stub
+    layout.power_pin("U2", "GND")
+    assert [f.message for f in sheet.lint() if f.rule in rules] == []
+
+
+def test_a_wire_onto_a_label_the_layout_placed_is_refused(library: SymbolLibrary) -> None:
+    _, layout, u2 = _mcu(library)
+    end = layout.edge_label("PWM_OUT", u2["6"], hierarchical=False)
+    with pytest.raises(ValueError, match=r"label PWM_OUT sits at .* end of its own wire; join the line beside it"):
+        layout.wire(end, (end[0], end[1] + 5.08))
 
 
 def test_decouple_on_a_side_pin_runs_outward_with_the_supply_on_a_stub(library: SymbolLibrary) -> None:

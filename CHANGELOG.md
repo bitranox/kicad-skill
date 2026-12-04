@@ -23,8 +23,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `Layout.chain(..., fit=Fit(end_x=x))` stands the chain's last series part in a given column
   (a connector at the block's edge, over the last part of the row below); the line stretches to it.
 - `Layout.power_pin(..., level=y)` and `Layout.chain(..., fit=Fit(ground_y=y))` set the height of the
-  power symbol or the ground bus, so the symbols of neighbouring groups can stand level. A height
-  nearer the part than its own stub or bus would end is refused with `ValueError`.
+  power symbol (a chain's: the one under its ground bus, the bus one gap above it), so the symbols of
+  neighbouring groups can stand level. A height nearer the part than its own stub or bus would end
+  is refused with `ValueError`. `Line.ground_symbol` says where a chain's ground symbol sits.
+- lint rules `pin-needs-wire` (warning: a pin on another part's pin, or a pin two or more wires
+  leave) and `label-needs-wire` (warning: a label or power symbol on a pin or where two or more
+  wires meet, instead of at the free end of a wire of its own).
+- A `Layout` refuses (`ValueError`) a wire that ends on a label or power symbol it placed: join the
+  line beside it.
 
 ### Changed
 
@@ -32,15 +38,19 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   environment: every child starts from this process's environment, so it keeps what Windows needs
   to start a program, and `SYSTEMROOT` cannot be dropped. `git_environment` and `krt_environment`
   return an `EnvChange`; `child_environment(change)` builds the mapping.
-- Skill text (schematic readability): a clamp pair stands in one column at the end of its line, where
-  the incoming net's label sits (2.54 mm apart only on a line running through); parts that
+- Skill text (schematic readability): a clamp pair stands in one column, both parts from one
+  junction on the line, a step past the incoming net's label; parts that
   belong to an MCU pin on the same sheet are wired to it rather than joined by labels; new
   alignment rules 29-33 (ground and supply symbols of neighbouring groups at one height, signal
   labels and input pin ends in one column per side, stacked groups and alternative inputs sharing
   columns, wires into one part from above and below in one column, even spacing), each applied
   only where it adds no crossing.
-- `Layout.chain` hangs the ground symbol straight under the ground bus's last column instead of
-  on a stub one gap past it.
+- `Layout.chain` hangs the ground symbol on a stub of its own straight under the ground bus's last
+  column, so the corner is a junction on wires; a label for a net that leaves the block stands on a
+  stub up from the line instead of on the line. `Layout.decouple` puts an upward supply pin's symbol
+  on a stub above the corner its capacitors' wire leaves from.
+- lint rule `four-way-junction` is now `crowded-junction` and fires on five or more connections at
+  one point: a cross with its dot is allowed (rule 13). Power symbols count as connections.
 - `Sheet` draws a junction dot wherever wire ends and pins, a power symbol's included, make three
   or more connections, not only where three wire ends meet; a label does not count.
 - `Layout.chain` draws the single capacitors hung after a part smallest nearest that part when its

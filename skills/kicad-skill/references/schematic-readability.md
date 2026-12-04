@@ -75,12 +75,14 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
    `47u/50V`, `0.1uF`). **drawer** for a capacitor on every supply pin.
 6. A pull-up sits above the line it pulls, a pull-down below it. Series resistors and RC filters sit at the pin or
    label they belong to, wired. **Layout** `pull(ref, at)`: above when the resistor's rail pin is a supply, below when
-   it is a ground. A pair that pulls one point both ways (two clamp diodes to the supply and to ground) stands in one
-   column, one above and one below the line, so it reads as one pair. Put that point where the line has one other
-   connection only: its end, where the label of an incoming net sits. On a line running through it, the point would
-   be a four-way junction (rule 13); there the two stand `2 * GRID` apart instead.
-   `layout.edge_label(net, (4 * GRID, y), "left")` draws the label at x 0, then `layout.pull("D6", (0, y))` and
-   `layout.pull("D5", (0, y))`. **drawer** for series parts and filters.
+   it is a ground; each on a stub of its own from the line. A pair that pulls one point both ways (two clamp diodes to
+   the supply and to ground) stands in one column, one above and one below the line, both from one junction on the
+   line, so it reads as one pair: a cross with its dot, which rule 13 allows. That junction is not the point where the
+   incoming net's label sits (rule 16): the label stands on its own stub, the pair a step further along the line.
+   With the default `gap`, `layout.edge_label(net, (2 * GRID, y), "left")` draws the label at x 0 on a stub from x
+   `2 * GRID`; draw the line on from there with `layout.wire((2 * GRID, y), (12 * GRID, y))`, then
+   `layout.pull("D6", (6 * GRID, y))` and `layout.pull("D5", (6 * GRID, y))`.
+   **drawer** for series parts and filters.
 7. Design intent is written on the sheet: divider ratios and the voltage they set, the shunt voltage at full current,
    LED current, jumper and solder-bridge settings and the mode each gives, why a value was chosen, every ERC warning
    that stays. They go in the notes area left of the title block: `sheet.notes("Notes", [...])`. **drawer** for the
@@ -95,23 +97,30 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
    grid.
 10. Wires only horizontal or vertical. **built in**: `sheet.wire(a, b, first="h")` adds one corner between two points
     not in line, so no diagonal is drawn.
-11. A junction dot at every T and none at a crossing. **built in**: `Sheet` adds a dot wherever wire ends and pins,
-    a power symbol's pin included, make three or more connections (two wires meeting a ground symbol under a bus's
-    last drop), or a wire ends on the middle of another; a label does not count, and wires that only cross do not
-    connect and get no dot.
+11. A junction dot at every T and at every four-way junction, and none at a crossing. **built in**: `Sheet` adds a
+    dot wherever wire ends and pins, a power symbol's pin included, make three or more connections (the last drop of
+    a chain's ground bus, the bus and the ground symbol's own wire), or a wire ends on the middle of another; a label
+    does not count, and wires that only cross do not connect and get no dot.
 12. No hop-over arcs. **built in**: `Sheet` has no arc, so a crossing is two straight wires without a dot. Keep
     crossings few by mirroring, turning or moving a part. **lint()** `crossings` (info): one finding per crossing,
     with its position. The `Layout` helpers keep clear of parts and text, not of wires, so a crossing a helper draws
     shows up only here: read the info findings too.
-13. No four-way junctions: two T junctions at least one grid step apart instead. **lint()** `four-way-junction`
-    (error): four or more wire ends, wires passing through and pins at one point. Nothing else reports it: four wires
-    ending at one point give an empty `problems()`, a junction dot, and no ERC violation with `--severity-all` (KiCad
-    10.0.8).
+13. At most four connections at one point: a T, or a cross with its dot (two lines joining, a clamp pair on a line);
+    never five or more, which no reader can follow. Split such a point into two junctions at least one grid step
+    apart. **lint()** `crowded-junction` (error): more than four wire ends, wires passing through (two each), pins and
+    power symbols at one point. Nothing else reports it: five wires ending at one point give an empty `problems()`, a
+    junction dot, and no ERC violation with `--severity-all` (KiCad 10.0.8).
 14. No wire runs through a pin or a part's body, and no wire end is left loose. **problems()**: "pin ... lies on the
     middle of a wire", "wire end ... is connected to nothing". **lint()** `wire-through-body` (error): a wire entering
     a part's body outline or a sheet symbol's box, or touching a pin's line anywhere but its end. A wire that leaves
     a pin straight outward is not reported when the part's graphics beside the pin (an LED's light arrows) reach past
     its end.
+    Parts never touch: a piece of wire leads out of every pin, and where it meets other wires the junction, with its
+    dot, sits on the wire, never on the pin. So no pin ends on another part's pin, and no two wires leave one pin (a
+    jumper's common pins joined by one wire through the middle pin: lead each pin out to a line beside them instead).
+    Otherwise the reader cannot tell where one part ends and the next begins, nor see the connection point. **Layout**:
+    every helper leads a stub out of each pin it wires. **lint()** `pin-needs-wire` (warning): a pin on another
+    part's pin, or a pin two or more wires leave.
 15. A wire never joins two nets, and a net on one sheet is one connected piece. **problems()**.
 
 ### Labels and power symbols
@@ -129,6 +138,15 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
       of those nets at the MCU, where wiring it would cross the other pins. **Layout** `edge_label(net, at,
       hierarchical=False)` draws the stub and the label.
       **lint()** `label-anchor` (warning): a label on the middle of a wire instead of a wire end, pin or sheet pin.
+    - Every label, local or hierarchical, stands at the free end of a wire of its own: never on a pin, never on a
+      junction, and never where two wires meet (a bend, or a line between two parts), since the label is itself a
+      connection and the reader sees a junction there. Lead a stub out of the pin or off the line and put the label
+      at its end, with the junction and its dot where the stub leaves the line. A hierarchical label's arrow touching
+      a part reads as part of the name: `AIN_SEL` on the joint of two clamp diodes read as "AIN_SELD". **Layout**:
+      `edge_label` draws the stub, `chain()` puts a label of a net leaving the block on a stub up from the line, and a
+      wire a later call draws onto a label or power symbol the same `Layout` placed is refused (`ValueError`: "join the
+      line beside it"). **lint()** `label-needs-wire` (warning): a label or power symbol on a pin or where two or more
+      wires meet.
     - Between the sheets of a design: hierarchical labels (`sheet.hierarchical_label(name, at, shape=...)`, or
       **Layout** `edge_label(net, at)`, hierarchical by default). **lint()** `hierarchical-label-once` (warning): a
       hierarchical label whose name no sheet pin and no other label carries. Global labels are not drawn.
@@ -159,7 +177,10 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     inside a block (the regulator's output) gets a power symbol at that output. **refused** for a name the KiCad
     `power` library does not have (`LookupError`); **Layout**: every helper draws power symbols at rotation 0 and
     `chain()` puts a rail's symbol after the part that drives it; **lint()** `power-orientation` (warning): a power
-    symbol at a rotation other than 0 (`PWR_FLAG` excepted).
+    symbol at a rotation other than 0 (`PWR_FLAG` excepted). A power symbol, like a label (rule 16), stands at the free
+    end of a wire of its own, never on a pin or a junction: a chain's ground symbol hangs on a stub below the bus's
+    last corner, a decoupled supply pin's symbol on a stub above the corner its capacitors' wire leaves from.
+    **lint()** `label-needs-wire` (warning). A `PWR_FLAG` names no net and may mark a junction.
 20. Every unused pin gets a no-connect flag (`sheet.no_connect(u3["7"])`). **problems()** for a flag on no pin or on a
     connected pin; **ERC** (`pin_not_connected`) for a missing flag, since `problems()` accepts a pin the netlist
     leaves open.
@@ -225,13 +246,13 @@ is skipped, not forced. The helpers do not apply them, and `lint()` does not rep
     IC, so the grounds form the block's bottom edge. One that would cross a wire or land on a part to reach it stays
     where it is. A decoupling capacitor takes part too: it stays at its supply pin (rule 5) and only its ground wire
     runs on down to the level. **Layout** `power_pin(ref, pin, level=y)` and `chain(..., fit=Fit(ground_y=y))` put
-    the symbol or the ground bus at that height, `decouple(..., ground_level=y)` each capacitor's ground symbol, and
+    the symbol (a chain's: the one under its ground bus, which runs one `gap` above it) at that height, `decouple(..., ground_level=y)` each capacitor's ground symbol, and
     refuse one nearer the part than its own stub would end (`ValueError`);
     **drawer** for choosing the height.
 
     ```python
     divider = layout.chain(["R2", hang("R3")], start=start, ground="GNDA")
-    layout.power_pin("J2", "3", level=divider.ground.y)  # the connector's return, level with R3's symbol
+    layout.power_pin("J2", "3", level=divider.ground_symbol[1])  # the connector's return, level with R3's symbol
     ```
 30. Where signals enter and leave, they line up. The hierarchical labels leaving one side of a block end in one
     column: end the shorter lines where the longest one ends (`layout.rail(net, start, (right, y))`, then
@@ -340,7 +361,7 @@ The `Layout` helpers (`help(Layout)` has every argument):
 
 | Helper | Draws |
 |---|---|
-| `chain(items, start=, ground="GND", flags=False, fit=None)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus, whose ground symbol hangs under its last column (`fit=Fit(ground_y=y)` puts the bus at that height, rule 29; `fit=Fit(end_x=x)` puts the last series part's line pin at `x`, rule 31); `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`, and `flags`: the points where a flag went) |
+| `chain(items, start=, ground="GND", flags=False, fit=None)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus, whose ground symbol hangs on its own stub under its last column (`fit=Fit(ground_y=y)` puts that symbol at height `y` and the bus one `gap` above it, rule 29; `fit=Fit(end_x=x)` puts the last series part's line pin at `x`, rule 31); `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`: the bus, `ground_symbol`: where its symbol sits, and `flags`: the points where a flag went); a label for a net that leaves the block stands on a stub up from the line |
 | `rail(net, start, end)`, `shunt(refs, x=, top=, bottom=)` | a horizontal wire ending in its power symbol or a label; upright parts between two such `Rail`s |
 | `decouple(ref, pin, caps, side="right")` | capacitors beside a supply pin toward `side`, each wired to the pin, smallest capacitance nearest, each to its own ground symbol |
 | `pull(ref, at)` | a resistor from the line at `at` up to its supply, or down to its ground |
