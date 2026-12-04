@@ -167,11 +167,11 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
       up or down at rotation 0; the stub still leaves the pin the way the pin faces. **lint()** `text-not-level`
       (warning): a label at 90 or 270.
     - A local label's text sits above its wire, a hierarchical label's is centred on it. On pins 2.54 mm apart, a
-      local label on the pin below a hierarchical one reaches up into it; `edge_label` does not refuse that, and
-      neither `problems()` nor lint reports it (two labels of the same kind there stay clear). Start the hierarchical
-      label past the end of the local label's text, on a longer stub drawn with `layout.wire`: `8 * GRID` clears a
-      three-letter name, and `text_width(name)` gives a longer one's length in mm. A stub end is no pin, so name the
-      label's shape (`edge_label` would take `"passive"` and put the sheet pin on the left edge). **drawer**.
+      local label on the pin below a hierarchical one reaches up into it; `edge_label` refuses that when it drew both
+      (`OverlapError`), and lint reports it as `label-spacing` (next bullet but one). Start the hierarchical label past
+      the end of the local label's text, on a longer stub drawn with `layout.wire`: `8 * GRID` clears a three-letter
+      name, and `text_width(name)` gives a longer one's length in mm. A stub end is no pin, so name the label's shape
+      (`edge_label` would take `"passive"` and put the sheet pin on the left edge). **drawer**.
 
       ```python
       layout.edge_label("LED", u2["7"], hierarchical=False)  # stays on the sheet
@@ -179,6 +179,23 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
       layout.wire(u2["6"], end)
       layout.edge_label("PWM_OUT", end, "right", shape="bidirectional")  # leaves the sheet; U2 pin 6 is bidirectional
       ```
+    - A label's text stands clear of its connection point: a hierarchical label's name starts a visible gap past its
+      flag, so the flag never reads as a letter (`AIN_SEL` 0.19 mm behind its flag reads as "DAIN_SEL"). KiCad sets
+      that gap, and the height of a local label's text above its wire, with one project setting, the label offset
+      ratio (Schematic Setup > Formatting; `schematic.drawing.text_offset_ratio` in the `.kicad_pro`), as a fraction
+      of the text size: 0.15 by default, a 0.19 mm gap. **built in**: `Sheet.write` and `Schematic.write` set it to
+      0.5 (`LABEL_OFFSET_RATIO`, a 0.64 mm gap) in the `.kicad_pro` named like the sheet or the design's root beside
+      it, keeping every other setting, and create a minimal one when there is none: KiCad and kicad-cli read the
+      ratio only from the project named like the schematic they open, and draw with 0.15 without it. Lint and the
+      `Layout` helpers measure label text at that ratio.
+    - Lines whose local labels stack stand at least 5.08 mm apart (`LABEL_LINE_SPACING`): at the 0.5 ratio a local
+      label's text rises half its size off its wire, so on lines 2.54 mm apart it sits nearer the line above than its
+      own and reads as that line's name. Header pins 2.54 mm apart that are joined only by their labels (an ISP
+      header) are the common case: lead each pin out on its stub and bend it to a line of its own, the lines 5.08 mm
+      apart, the labels at their ends in one column. **Layout**: each local label claims the height its text rises to,
+      so `edge_label` refuses a second label on the next pin 2.54 mm away (`OverlapError`). **lint()** `label-spacing`
+      (warning): a local label with a level wire or label less than 5.08 mm above its own line, over its text; a line
+      below it, one beside its text and its own line are not reported.
 17. A label carries its net's name from the netlist. **problems()**: "label ... sits on net ...". A net that continues
     on another sheet carries a label on this one: **problems()** ("net ... continues off this sheet but carries no
     label here"). A label that leads nowhere is reported like KiCad's `label_dangling`: **problems()** ("label ...
@@ -321,8 +338,9 @@ leaves the room of a hand-drawn sheet (`GRID` from `kicad_skill.schematic`).
 4. `design.problems()` must be `[]`: fix every line.
 5. `design.lint()`: fix each finding, or accept it and name the reason in your report. Findings name their sheet
    (`root sheet: `, `sheet <name>: `, `design: `).
-6. `design.write(path)` writes the root file and one file per sheet beside it, through the write guard. A missing
-   folder is created once the guard allows the write.
+6. `design.write(path)` writes the root file and one file per sheet beside it, and sets the label offset ratio in the
+   `.kicad_pro` named like the root (rule 16), all through the write guard. A missing folder is created once the guard
+   allows the write.
 7. Look at every sheet, and check the drawer rules there: `kicad-cli sch export pdf -o board.pdf sheets/board.kicad_sch`
    (one page per sheet), then `pdftoppm -png -r 100 board.pdf board` and read each PNG. Then prove the connections
    (step 4 of "Restructuring a netlist-style schematic").
@@ -441,7 +459,10 @@ sheet.write(Path("output.kicad_sch"))  # raises SheetError while problems() is n
   uncommitted changes, staged or not, and `force` is not set (`WriteRefusedError`). A file outside git or untracked gets
   a `<file>.bak` copy before it is replaced, so a project that draws its sheets from code lists `*.bak` in its
   `.gitignore`. A missing folder is created once the guard allows the write. `design.write` checks every file before it
-  writes any, and a lock on the root refuses a change to any sheet.
+  writes any, and a lock on the root refuses a change to any sheet. Both also set the label offset ratio in the
+  `.kicad_pro` named like the sheet or root beside it (rule 16), cleared and written with the sheets, creating a minimal
+  one when there is none; a project file that is not KiCad's JSON is refused (`ValueError`) and nothing is written. The
+  returned paths are the sheets only.
 
 What the builder does not do yet: global labels; more than two levels (the root and the sheets on it); the KiCad 10
 file format (it writes version 20250114, the KiCad 9 form, which KiCad 10 reads and upgrades when it saves the sheet).

@@ -376,6 +376,56 @@ def test_a_label_on_a_stub_from_a_pin_and_a_hierarchical_label_on_a_stub_are_cle
     assert _rules(sheet.lint(), "label-on-stub") == []
 
 
+# --- label-spacing ----------------------------------------------------------------------------
+
+
+def _header_labels(library: SymbolLibrary, pitch: float) -> Sheet:
+    """Two local labels at the free ends of stubs ``pitch`` apart, text running left, like a header's pins."""
+    sheet = _sheet(library)
+    for y, name in ((25.4, "PWM_MISO"), (25.4 + pitch, "ADC_SCK")):
+        sheet.wire((50.8, y), (55.88, y))
+        sheet.label(name, (50.8, y), rotation=180)
+    return sheet
+
+
+def test_two_local_labels_stacked_one_pin_apart_are_a_warning_on_the_lower_one(library: SymbolLibrary) -> None:
+    # lifted half a text height off its wire, the lower name sits nearer the line above
+    found = _rules(_header_labels(library, 2.54).lint(), "label-spacing")
+    assert [(f.severity, f.at) for f in found] == [("warning", (50.8, 27.94))]
+    assert "PWM_MISO" in found[0].message
+    assert "5.08 mm" in found[0].message
+
+
+@pytest.mark.parametrize("pitch", [5.08, 7.62])
+def test_local_labels_two_pins_apart_or_more_are_clean(library: SymbolLibrary, pitch: float) -> None:
+    assert _rules(_header_labels(library, pitch).lint(), "label-spacing") == []
+
+
+def test_a_wire_close_above_a_local_label_s_text_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (50.8, 25.4))
+    sheet.label("LOW", (30.48, 27.94))
+    sheet.wire((30.48, 27.94), (30.48, 33.02))
+    found = _rules(sheet.lint(), "label-spacing")
+    assert [f.at for f in found] == [(30.48, 27.94)]
+
+
+def test_a_wire_close_below_a_label_or_above_beside_its_text_is_clean(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 30.48), (50.8, 30.48))  # below the label's wire: its text rises away from it
+    sheet.wire((63.5, 25.4), (76.2, 25.4))  # above, but right of where the text ends
+    sheet.wire((25.4, 27.94), (38.1, 27.94))
+    sheet.label("TOP", (25.4, 27.94))
+    assert _rules(sheet.lint(), "label-spacing") == []
+
+
+def test_a_label_on_the_middle_of_its_own_line_is_not_crowded_by_that_line(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (50.8, 25.4))
+    sheet.label("MID", (30.48, 25.4))
+    assert _rules(sheet.lint(), "label-spacing") == []
+
+
 def test_a_label_whose_piece_reaches_no_pin_is_a_problem(library: SymbolLibrary) -> None:
     netlist = make_netlist({"R1": ("Device:R", "10k")}, {"A": {("R1", "1")}})
     sheet = _sheet(library, netlist)

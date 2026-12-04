@@ -23,6 +23,7 @@ from itertools import combinations, pairwise
 from typing import TYPE_CHECKING, Literal
 
 from kicad_skill.domain.schematic.geometry import Point, inside, key
+from kicad_skill.domain.schematic.project_settings import LABEL_OFFSET_RATIO
 from kicad_skill.domain.schematic.values import capacitance
 from kicad_skill.domain.sexpr import number
 
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DECOUPLING_DISTANCE",
+    "LABEL_LINE_SPACING",
     "RULES",
     "Box",
     "FieldView",
@@ -61,6 +63,7 @@ RULES = (
     "pin-needs-wire",
     "label-needs-wire",
     "label-on-stub",
+    "label-spacing",
     "wire-through-body",
     "text-overlap",
     "power-orientation",
@@ -76,6 +79,10 @@ RULES = (
 
 # mm from a decoupling capacitor not wired to the pin it serves to that pin (10 grid steps)
 DECOUPLING_DISTANCE = 12.7
+# Lines a local label's text needs between its own line and the next one above: the text stands
+# half its size off its wire (LABEL_OFFSET_RATIO), so on lines 2.54 mm apart it sits nearer the
+# line above than its own and reads as that line's name.
+LABEL_LINE_SPACING = 5.08
 
 _FONT = 1.27
 _UNIT = _FONT / 21  # KiCad's stroke font: every advance is a whole number of these
@@ -113,9 +120,15 @@ _BELOW_BASELINE = 0.49 + _STROKE / 2
 _OVERBAR_RISE = 0.17  # how much higher an overbar reaches than the tallest glyph
 _SIDE = _STROKE / 2 + 0.12  # beyond the advance at either end: a closing "_" overhangs its advance by 0.11
 _CENTRED_BASELINE = 0.58  # a vertically centred line's baseline lies this far below its anchor
-_LABEL_RISE = 0.513  # a local label's baseline sits this far above its anchor (the wire)
+# Label text stands off its anchor by the project's label offset ratio times the text size: at
+# KiCad's default ratio 0.15 a local label's baseline was measured 0.513 mm above its wire and a
+# hierarchical label's text 1.6 mm past its anchor; every sheet the builder writes carries
+# LABEL_OFFSET_RATIO in its project file, which moves both by the difference.
+_KICAD_DEFAULT_OFFSET = 0.15
+_OFFSET_SHIFT = (LABEL_OFFSET_RATIO - _KICAD_DEFAULT_OFFSET) * _FONT
+_LABEL_RISE = 0.513 + _OFFSET_SHIFT  # a local label's baseline sits this far above its anchor (the wire)
 _LABEL_INSET = 0.25  # its text starts this far from the anchor
-_HIER_INSET = 1.6  # a hierarchical label's text starts after its arrow shape
+_HIER_INSET = 1.6 + _OFFSET_SHIFT  # a hierarchical label's text starts after its arrow shape and the gap
 _MAX_ARMS = 4  # wires and pins one point may join: a cross with its dot still reads, a fifth does not
 _TWO_PINS = 2
 _TWO_WIRES = 2  # under a label or power symbol, which connects too, two wires make a junction
@@ -449,6 +462,47 @@ def _label_on_stub(layout: SheetGeometry) -> list[Finding]:
             "on the middle of a horizontal wire, and drop the stub"
         )
         found.append(Finding("label-on-stub", "warning", message, p))
+    return found
+
+
+def _level_lines(layout: SheetGeometry) -> list[tuple[float, float, float, str]]:
+    """Every horizontal line a reader sees: level wires and level labels, as (y, x0, x1, what)."""
+    lines = [(a[1], min(a[0], b[0]), max(a[0], b[0]), "a wire") for a, b in layout.wires if a[1] == b[1]]
+    for lab in layout.labels:
+        if lab.rotation % 180 == 0:
+            x0, _, x1, _ = label_box(lab)
+            lines.append((lab.at[1], x0, x1, f"label {lab.name}"))
+    return lines
+
+
+def _label_spacing(layout: SheetGeometry) -> list[Finding]:
+    """A local label with another line less than :data:`LABEL_LINE_SPACING` above its own, over its text.
+
+    Its text rises toward that line and reads as its name: stacked header pins 2.54 mm apart,
+    each joined only by its label, are the common case. A line below the label, beside its
+    text, or its own line is not reported.
+    """
+    lines = _level_lines(layout)
+    found: list[Finding] = []
+    for lab in layout.labels:
+        if lab.hierarchical or lab.rotation % 180:
+            continue
+        x0, _, x1, _ = label_box(lab)
+        y = lab.at[1]
+        above = sorted(
+            (y - ly, what)
+            for ly, lx0, lx1, what in lines
+            if _EPS < y - ly < LABEL_LINE_SPACING - _EPS and min(x1, lx1) - max(x0, lx0) > _EPS
+        )
+        if not above:
+            continue
+        gap, what = above[0]
+        message = (
+            f"label {lab.name} at {_pos(lab.at)}: {what} runs {number(gap)} mm above its line, over its text, "
+            f"so the name reads as that line's; keep stacked lines at least {number(LABEL_LINE_SPACING)} mm apart "
+            "(lead header pins out to lines that far apart)"
+        )
+        found.append(Finding("label-spacing", "warning", message, lab.at))
     return found
 
 
@@ -787,6 +841,7 @@ def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING
         *_pin_needs_wire(layout),
         *_label_needs_wire(layout),
         *_label_on_stub(layout),
+        *_label_spacing(layout),
         *_through_body(layout),
         *_text_overlap(layout),
         *_power_orientation(layout),

@@ -8,6 +8,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- `Sheet.write` and `Schematic.write` set KiCad's label offset ratio to 0.5 (`LABEL_OFFSET_RATIO`) in the
+  `.kicad_pro` named like the sheet or root beside it, keeping every other setting, and create a minimal one
+  when there is none. At KiCad's default 0.15 a hierarchical label's name stood 0.19 mm behind its flag and
+  read as part of it ("DAIN_SEL"); now the gap is 0.64 mm. A project file that is not KiCad's JSON is refused
+  (`ValueError`) before anything is written.
+- lint rule `label-spacing` (warning): a local label with a level wire or label less than 5.08 mm
+  (`LABEL_LINE_SPACING`) above its own line, over its text. At the 0.5 ratio such a name sits nearer the line
+  above and reads as its name (stacked header pins 2.54 mm apart).
 - lint rule `label-on-stub` (warning): a local label at the free end of a stub whose other end joins
   a line; the name of a line belongs on the line itself. `Layout.line_label(net, at)` draws a local
   label on the middle of a horizontal wire and claims its room.
@@ -41,6 +49,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Changed
 
+- Lint measures label text at the 0.5 label offset ratio (checked against KiCad's rendering), and the `Layout`
+  helpers claim the height a local label's text rises to, so a part or text placed onto it is refused.
 - `Layout.chain()` puts the label of a net leaving the chain on the line itself instead of on a stub
   up from it, and lint `label-anchor` no longer reports a local label on the middle of a horizontal
   wire (a hierarchical label there, and a local label on a vertical wire's middle, still are).

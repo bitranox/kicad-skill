@@ -34,6 +34,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Literal
 
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.lint import LabelView, label_box
 from kicad_skill.domain.schematic.placement_nets import Hang, Link, Step, hang, plan_chain, plan_column, step_down
 from kicad_skill.domain.schematic.placement_shapes import (
     CHAR_WIDTH,
@@ -189,13 +190,22 @@ def _reading(side: Facing) -> Facing:
     return side if side in ("left", "right") else "right"
 
 
-def _label_box(at: Point, side: Facing, width: float) -> Box:
-    """The rough box of a label's text running from ``at`` toward ``side``."""
+def _label_box(at: Point, side: Facing, width: float, *, local: str | None = None) -> Box:
+    """The rough box of a label's text running from ``at`` toward ``side``.
+
+    ``local`` names a local label: its text stands off the wire by the label offset ratio the
+    builder writes, so a level one also claims the height KiCad's ink reaches (lint's
+    :func:`label_box`, checked against KiCad's rendering).
+    """
     far = _step(at, side, width)
     xs, ys = sorted((at[0], far[0])), sorted((at[1], far[1]))
     if side in ("up", "down"):
         return Box(xs[0] - TEXT_HEIGHT, ys[0], xs[1] + TEXT_HEIGHT, ys[1])
-    return Box(xs[0], ys[0] - TEXT_HEIGHT, xs[1], ys[1] + TEXT_HEIGHT)
+    box = Box(xs[0], ys[0] - TEXT_HEIGHT, xs[1], ys[1] + TEXT_HEIGHT)
+    if local is None:
+        return box
+    ink = label_box(LabelView(local, at, _LABEL_ROTATION[side], hierarchical=False))
+    return Box(box.x0, min(box.y0, ink[1]), box.x1, max(box.y1, ink[3]))
 
 
 @dataclass
@@ -328,7 +338,8 @@ class Layout:
             self.sheet.hierarchical_label(net, at, rotation=rotation)
         else:
             self.sheet.label(net, at, rotation=rotation)
-        self._claim(f"label {net}", [_label_box(at, side, len(net) * CHAR_WIDTH + extra)])
+        local = None if label == "hierarchical" else net
+        self._claim(f"label {net}", [_label_box(at, side, len(net) * CHAR_WIDTH + extra, local=local)])
 
     def _power_end(self, net: str, at: Point, side: Facing, *, level: tuple[str, float | None] = ("", None)) -> Point:
         """A stub from ``at`` to ``net``'s power symbol (supplies up, grounds down) or to a label toward ``side``.
@@ -454,7 +465,7 @@ class Layout:
             OverlapError: the text would cover something this layout placed.
         """
         _require_grid(at)
-        self._claim(f"label {net}", [_label_box(at, "right", len(net) * CHAR_WIDTH + GRID)])
+        self._claim(f"label {net}", [_label_box(at, "right", len(net) * CHAR_WIDTH + GRID, local=net)])
         self.sheet.label(net, at)
 
     def annotate(self, value: str, at: Point) -> None:
@@ -516,7 +527,8 @@ class Layout:
             self.sheet.hierarchical_label(net, end, shape=shape, rotation=_LABEL_ROTATION[_reading(side)])
         else:
             self.sheet.label(net, end, rotation=_LABEL_ROTATION[_reading(side)])
-        self._claim(f"label {net}", [_label_box(end, _reading(side), len(net) * CHAR_WIDTH + 2 * GRID)])
+        width = len(net) * CHAR_WIDTH + 2 * GRID
+        self._claim(f"label {net}", [_label_box(end, _reading(side), width, local=None if hierarchical else net)])
         return end
 
     def _shape(self, ref: str, number_: str) -> LabelShape:

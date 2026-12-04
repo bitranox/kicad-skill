@@ -226,6 +226,16 @@ def test_line_label_puts_a_label_on_a_line_and_claims_its_room(library: SymbolLi
         layout.part("C2", (6.35, -1.27))
 
 
+def test_a_local_label_claims_the_height_its_text_rises_to(library: SymbolLibrary) -> None:
+    # at the label offset the builder writes, the text's ink reaches about 2.5 mm above the wire
+    sheet = Sheet(power_block(), library)
+    layout = Layout(sheet)
+    layout.wire((0.0, 0.0), (25.4, 0.0))
+    layout.line_label("VIN", (5.08, 0.0))
+    with pytest.raises(OverlapError, match="label VIN"):
+        layout.annotate("NOTE", (5.08, -1.27))  # clear of the 1.27 mm the label claimed before
+
+
 def test_a_chain_refuses_a_start_off_the_grid(library: SymbolLibrary) -> None:
     with pytest.raises(ValueError, match=r"off the 1\.27 mm connection grid"):
         Layout(Sheet(power_block(), library)).chain(POWER_ITEMS, start=(1.0, 0.0))

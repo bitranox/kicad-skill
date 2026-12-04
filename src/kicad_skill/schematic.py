@@ -65,6 +65,7 @@ from kicad_skill.domain.schematic.lint import (
 from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef, parse_netlist
 from kicad_skill.domain.schematic.placement import ByPin, Facing, Fit, Hang, Layout, Line, OverlapError, Rail, hang
 from kicad_skill.domain.schematic.placement_shapes import Box
+from kicad_skill.domain.schematic.project_settings import LABEL_OFFSET_RATIO
 from kicad_skill.domain.schematic.sheet import (
     PAPER,
     Placed,
@@ -88,6 +89,7 @@ from kicad_skill.domain.schematic.symbols import LibPin, LibSymbol, SymbolSource
 __all__ = [
     "DECOUPLING_DISTANCE",
     "GRID",
+    "LABEL_OFFSET_RATIO",
     "PAPER",
     "RULES",
     "SHAPES",

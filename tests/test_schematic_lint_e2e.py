@@ -75,6 +75,9 @@ def _ugly(library: SymbolLibrary) -> Sheet:
     sheet.wire((127.0, 190.5), (152.4, 190.5))
     sheet.wire((139.7, 190.5), (139.7, 185.42))
     sheet.label("STUB", (139.7, 185.42))  # on a stub off the line, not on the line
+    for y, name in ((152.4, "UPPER"), (154.94, "LOWER")):  # header pins one pin apart, joined by name
+        sheet.wire((254.0, y), (259.08, y))
+        sheet.label(name, (254.0, y), rotation=180)  # LOWER's text rises toward UPPER's line
     return sheet
 
 
@@ -86,6 +89,7 @@ def test_an_ugly_sheet_yields_exactly_the_findings_it_was_built_for(library: Sym
             ("pin-needs-wire", "warning", (254.0, 54.61)),
             ("label-needs-wire", "warning", (254.0, 101.6)),
             ("label-on-stub", "warning", (139.7, 185.42)),
+            ("label-spacing", "warning", (254.0, 154.94)),
             ("wire-through-body", "error", (203.2, 50.8)),
             ("text-overlap", "warning", (154.686, 151.13)),
             ("text-overlap", "warning", (154.686, 153.67)),

@@ -17,9 +17,10 @@ import pytest
 from kicad_fixtures import kicad_cli, make_netlist, needs_kicad_cli
 
 from kicad_skill.domain.schematic.lint import field_box, label_box
+from kicad_skill.domain.schematic.project_settings import project_text
 from kicad_skill.domain.schematic.sheet import SheetScope, SheetWriter
 from kicad_skill.domain.sexpr import dumps
-from kicad_skill.schematic import Orientation, Schematic, Sheet, SymbolLibrary
+from kicad_skill.schematic import LABEL_OFFSET_RATIO, Orientation, Schematic, Sheet, SymbolLibrary
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -31,14 +32,22 @@ pytestmark = needs_kicad_cli
 
 _PEN = 0.1524  # the pen KiCad strokes 1.27 mm schematic text with: ink reaches half of it past each path
 _MAX_SLACK = 0.9  # mm an estimate may reach past the ink on any side
-_ARROW_SLACK = 2.0  # a hierarchical label's box also covers its arrow, ahead of the text
+# a hierarchical label's box also covers its arrow and the gap behind it, ahead of the text; the gap
+# is the label offset ratio times the text size, 0.15 of it at KiCad's default, where 2.0 mm held
+_ARROW_SLACK = 2.0 + (LABEL_OFFSET_RATIO - 0.15) * 1.27
 _GROUP = re.compile(r'<g class="stroked-text"><desc>([^<]*)</desc>(.*?)</g>', re.S)
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 
 
 def _write_unchecked(sheet: Sheet, path: Path) -> Path:
-    """Write the sheet as it is drawn, problems or not, so KiCad can be asked about it."""
+    """Write the sheet as it is drawn, problems or not, so KiCad can be asked about it.
+
+    The project file beside it carries the label offset the builder writes with every sheet,
+    since KiCad draws label text that much clear of the wire and of a hierarchical label's flag.
+    """
     path.write_text(dumps(SheetWriter(sheet).tree()) + "\n", encoding="utf-8")
+    pro = path.with_suffix(".kicad_pro")
+    pro.write_text(project_text(None, name=pro.name), encoding="utf-8")
     return path
 
 

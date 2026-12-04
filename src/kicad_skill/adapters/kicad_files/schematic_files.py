@@ -1,4 +1,10 @@
-"""Schematic files: read the board's ``.net``, write a drawn sheet or a design of sheets as ``.kicad_sch`` files."""
+"""Schematic files: read the board's ``.net``, write a drawn sheet or a design of sheets as ``.kicad_sch`` files.
+
+Each write also sets the label offset ratio in the ``.kicad_pro`` named like the sheet (or the
+design's root) beside it, creating a minimal one when there is none: KiCad reads that ratio from
+the project of the schematic it opens, and without it draws a hierarchical label's text against
+its flag (see ``domain.schematic.project_settings``).
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,7 @@ from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolLibrary
 from kicad_skill.adapters.kicad_files.text_files import read_text, write_if_changed
 from kicad_skill.domain.schematic import hierarchy, sheet
 from kicad_skill.domain.schematic.netlist import Netlist, parse_netlist
+from kicad_skill.domain.schematic.project_settings import project_text
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -50,6 +57,10 @@ class Sheet(sheet.Sheet):
     def write(self, path: Path, *, force: bool = False) -> Path:
         """Write the sheet to ``path`` (a ``.kicad_sch``) through the write guard; an unchanged file is left untouched.
 
+        The ``.kicad_pro`` of the same name beside it gets the label offset ratio (created when
+        missing, every other setting kept); both files are cleared with the guard before either
+        is written.
+
         Args:
             path: the ``.kicad_sch`` to write.
             force: overwrite a tracked file with uncommitted changes (a ``.bak`` keeps them); a
@@ -58,9 +69,14 @@ class Sheet(sheet.Sheet):
 
         Raises:
             SheetError: ``problems()`` is not empty; nothing is written then.
+            ValueError: the ``.kicad_pro`` beside it is not a KiCad project file; nothing is written.
             WriteRefusedError: the guard refused; nothing was written.
         """
-        return write_if_changed(path, self.text(), force=force)
+        files = {path: self.text(), **_project(path)}
+        _clear(path, _changed(files), force=force)
+        for target, text in files.items():
+            write_if_changed(target, text, force=force)
+        return path
 
 
 class Schematic(hierarchy.SchematicBase[Sheet]):
@@ -95,24 +111,40 @@ class Schematic(hierarchy.SchematicBase[Sheet]):
 
         Every file that would change is cleared with the guard before any is written, so a
         refusal leaves all of them as they were. A lock on the root file (KiCad has the design
-        open) refuses a change to any file; unchanged files are left untouched.
+        open) refuses a change to any file; unchanged files are left untouched. The ``.kicad_pro``
+        named like the root gets the label offset ratio (created when missing, every other
+        setting kept), cleared and written with the sheets.
 
         Args:
             path: the root ``.kicad_sch``; the child sheets go into its folder.
             force: overwrite tracked files with uncommitted changes (``.bak`` files keep them).
 
         Returns:
-            The paths of all files of the design, the root first.
+            The paths of the design's sheet files, the root first (not the project file).
 
         Raises:
             SheetError: ``problems()`` is not empty; nothing is written then.
-            ValueError: ``path``'s name is malformed or is the file of a child sheet.
+            ValueError: ``path``'s name is malformed or is the file of a child sheet, or the
+                ``.kicad_pro`` beside it is not a KiCad project file; nothing is written then.
             WriteRefusedError: the guard refused a file; nothing was written.
         """
-        files = {path.parent / name: text for name, text in self.text_files(path.name).items()}
-        changed = [p for p, text in files.items() if not (p.is_file() and p.read_bytes() == text.encode("utf-8"))]
-        _clear(path, changed, force=force)
-        return [write_if_changed(p, text, force=force) for p, text in files.items()]
+        sheets = {path.parent / name: text for name, text in self.text_files(path.name).items()}
+        files = sheets | _project(path)
+        _clear(path, _changed(files), force=force)
+        for target, text in files.items():
+            write_if_changed(target, text, force=force)
+        return list(sheets)
+
+
+def _project(sheet: Path) -> dict[Path, str]:
+    """The ``.kicad_pro`` named like ``sheet`` beside it, with the text it gets: the label offset ratio set."""
+    pro = sheet.with_suffix(".kicad_pro")
+    return {pro: project_text(read_text(pro) if pro.is_file() else None, name=pro.name)}
+
+
+def _changed(files: dict[Path, str]) -> list[Path]:
+    """The files of ``files`` whose text on disk differs from theirs, missing ones included."""
+    return [p for p, text in files.items() if not (p.is_file() and p.read_bytes() == text.encode("utf-8"))]
 
 
 def _clear(root: Path, changed: list[Path], *, force: bool) -> None:
