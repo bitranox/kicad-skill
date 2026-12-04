@@ -7,7 +7,9 @@ symbols, a tee, wires crossing without joining, and a label on the middle of a w
 
 from __future__ import annotations
 
+import csv
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -121,6 +123,23 @@ def test_kicad_shows_reference_and_value_level_and_on_the_chosen_side_however_th
         if not (level and on_side):
             wrong.append((turns[int(text[1:])], "level" if level else "upright", float(m["x"]) - centres[text]))
     assert wrong == []
+
+
+def test_a_bom_kicad_takes_from_the_written_sheet_keeps_the_netlists_lcsc_field(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path
+) -> None:
+    parts = dict(divider.parts)
+    parts["R1"] = replace(parts["R1"], fields={"LCSC": "C25804", "MPN": "0603WAF1002T5E"})
+    sheet = Sheet(Netlist(parts, divider.nets), library, project="bom")
+    draw_twisted(sheet)
+    sch = sheet.write(tmp_path / "bom.kicad_sch")
+    bom = tmp_path / "bom.csv"
+    kicad_cli(
+        "sch", "export", "bom", "--fields", "Reference,LCSC,MPN", "--labels", "Ref,LCSC,MPN", "-o", str(bom), str(sch)
+    )
+    rows = list(csv.reader(bom.read_text(encoding="utf-8").splitlines()))
+    assert ["R1", "C25804", "0603WAF1002T5E"] in rows
+    assert ["R2", "", ""] in rows
 
 
 @pytest.mark.parametrize("paper", ["A4", "A3"])

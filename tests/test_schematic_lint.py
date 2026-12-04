@@ -1,0 +1,390 @@
+"""Readability lint of a drawn sheet: each rule fires on a drawing that breaks it, and not on one that keeps it."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+from kicad_fixtures import make_netlist, needs_library
+
+from kicad_skill.schematic import RULES, Finding, Netlist, Orientation, Schematic, Sheet, text_width
+
+if TYPE_CHECKING:
+    from kicad_skill.schematic import SymbolLibrary
+
+pytestmark = needs_library
+
+
+def _rules(findings: list[Finding], rule: str) -> list[Finding]:
+    return [f for f in findings if f.rule == rule]
+
+
+def _resistors(*refs: str) -> Netlist:
+    return make_netlist(dict.fromkeys(refs, ("Device:R", "10k")), {})
+
+
+def _sheet(library: SymbolLibrary, netlist: Netlist | None = None) -> Sheet:
+    return Sheet(netlist or make_netlist({}, {}), library, project="lint")
+
+
+# --- the Finding record -----------------------------------------------------------------------
+
+
+def test_every_finding_names_a_known_rule_and_a_severity(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (25.4, 50.8))
+    sheet.wire((12.7, 38.1), (38.1, 38.1))
+    sheet.label("SDA", (25.4, 25.4), rotation=90)
+    findings = sheet.lint()
+    assert findings
+    assert {f.rule for f in findings} <= set(RULES)
+    assert {f.severity for f in findings} <= {"error", "warning", "info"}
+
+
+def test_lint_never_blocks_writing(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    sheet.place("R1", (25.4, 25.4))
+    sheet.power("+5V", (25.4, 21.59), rotation=180)
+    sheet.power("GND", (25.4, 29.21))
+    assert sheet.lint()
+    assert sheet.problems() == []
+    assert sheet.text().startswith("(kicad_sch")
+
+
+# --- four-way-junction ------------------------------------------------------------------------
+
+
+def test_four_wires_ending_at_one_point_are_a_four_way_junction(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    centre = (25.4, 25.4)
+    for end in ((20.32, 25.4), (30.48, 25.4), (25.4, 20.32), (25.4, 30.48)):
+        sheet.wire(centre, end)
+    found = _rules(sheet.lint(), "four-way-junction")
+    assert [(f.severity, f.at) for f in found] == [("error", centre)]
+
+
+def test_a_wire_passing_through_a_tee_point_counts_twice(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((20.32, 25.4), (30.48, 25.4))
+    sheet.wire((25.4, 25.4), (25.4, 20.32))
+    sheet.wire((25.4, 25.4), (25.4, 30.48))
+    assert [f.at for f in _rules(sheet.lint(), "four-way-junction")] == [(25.4, 25.4)]
+
+
+def test_offset_tees_are_no_four_way_junction(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((20.32, 25.4), (33.02, 25.4))
+    sheet.wire((25.4, 25.4), (25.4, 20.32))
+    sheet.wire((27.94, 25.4), (27.94, 30.48))
+    assert _rules(sheet.lint(), "four-way-junction") == []
+
+
+# --- wire-through-body ------------------------------------------------------------------------
+
+
+def test_a_wire_across_a_body_is_reported(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    sheet.place("R1", (25.4, 25.4))
+    sheet.wire((20.32, 25.4), (30.48, 25.4))
+    found = _rules(sheet.lint(), "wire-through-body")
+    assert [(f.severity, f.at) for f in found] == [("error", (25.4, 25.4))]
+    assert "R1" in found[0].message
+
+
+def test_a_wire_crossing_a_pin_line_is_reported_even_outside_the_body(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, make_netlist({"U1": ("Regulator_Linear:L7805", "L7805")}, {}))
+    u1 = sheet.place("U1", (50.8, 50.8))
+    assert u1["IN"] == (43.18, 50.8)  # the IN pin line runs from here to the body edge at x = 45.72
+    sheet.wire((44.45, 45.72), (44.45, 55.88))
+    found = _rules(sheet.lint(), "wire-through-body")
+    assert [f.at for f in found] == [(44.45, 50.8)]
+    assert "U1.1" in found[0].message
+
+
+def test_wires_that_end_on_pins_are_not_through_the_body(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    r1 = sheet.place("R1", (25.4, 25.4))
+    sheet.wire(r1["1"], (25.4, 15.24))
+    sheet.wire(r1["2"], (25.4, 35.56))
+    sheet.wire(r1["2"], (35.56, 29.21))
+    assert _rules(sheet.lint(), "wire-through-body") == []
+
+
+# --- text-overlap -----------------------------------------------------------------------------
+
+
+def _upright_r1(sheet: Sheet) -> tuple[float, float]:
+    """R1 upright at (25.4, 25.4), fields on the right; returns where its value text sits."""
+    sheet.place("R1", (25.4, 25.4), fields="right")
+    return (27.686, 26.67)  # 1.27 mm right of the body edge (x = 26.416), one line below the centre
+
+
+def test_a_wire_through_a_field_is_reported(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    value_at = _upright_r1(sheet)
+    sheet.wire((29.21, 20.32), (29.21, 33.02))
+    found = _rules(sheet.lint(), "text-overlap")
+    assert {f.message for f in found} == {
+        "R1 'R1' overlaps the wire (29.21, 20.32)-(29.21, 33.02)",
+        "R1 '10k' overlaps the wire (29.21, 20.32)-(29.21, 33.02)",
+    }
+    assert value_at in {f.at for f in found}
+
+
+def test_fields_of_two_parts_overlapping_are_reported_once(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1", "R2"))
+    _upright_r1(sheet)
+    sheet.place("R2", (33.02, 25.4), fields="left")  # its texts end where R1's start: they overlap, no body does
+    found = _rules(sheet.lint(), "text-overlap")
+    assert sorted(f.message for f in found) == ["R1 '10k' overlaps R2 '10k'", "R1 'R1' overlaps R2 'R2'"]
+    assert all(f.severity == "warning" for f in found)
+
+
+def test_a_field_over_another_body_a_label_or_a_power_symbol_is_reported(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1", "R2"))
+    _upright_r1(sheet)
+    sheet.place("R2", (30.48, 26.67), orient=Orientation(90))  # lying, its body under R1's value
+    sheet.label("LONG_NET_NAME", (27.94, 24.13))  # its text on R1's reference
+    sheet.power("GND", (29.21, 22.86))  # its graphic hangs down into R1's reference
+    messages = {f.message for f in _rules(sheet.lint(), "text-overlap")}
+    assert "R1 '10k' overlaps the body of R2" in messages
+    assert "R1 'R1' overlaps label LONG_NET_NAME" in messages
+    assert any(m.startswith("R1 ") and m.endswith("overlaps the GND symbol") for m in messages)
+
+
+def test_a_part_with_its_fields_clear_of_everything_has_no_overlap(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1", "R2"))
+    r1 = sheet.place("R1", (25.4, 25.4), fields="right")
+    sheet.place("R2", (50.8, 25.4), fields="right")
+    sheet.wire(r1["1"], (25.4, 15.24))
+    sheet.power("GND", (50.8, 35.56))
+    assert _rules(sheet.lint(), "text-overlap") == []
+
+
+def test_text_width_follows_kicads_stroke_font_advances() -> None:
+    unit = 1.27 / 21
+    assert text_width("m") == pytest.approx(28 * unit)  # the widest measured glyph
+    assert text_width("i") == pytest.approx(10 * unit)
+    assert text_width("~{RESET}") == pytest.approx(text_width("RESET"))  # the overbar markup is not drawn
+    assert text_width(chr(0x2126)) == pytest.approx(28 * unit)  # a glyph not measured counts as the widest
+
+
+# --- power-orientation ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "rotation", "kind", "way"), [("+5V", 90, "supply", "up"), ("GND", 180, "ground", "down")]
+)
+def test_a_turned_power_symbol_is_reported_with_the_way_it_should_point(
+    library: SymbolLibrary, name: str, rotation: int, kind: str, way: str
+) -> None:
+    sheet = _sheet(library)
+    sheet.power(name, (25.4, 25.4), rotation=rotation)
+    found = _rules(sheet.lint(), "power-orientation")
+    assert len(found) == 1
+    assert found[0].message.startswith(f"{kind} symbol {name} at (25.4, 25.4) is turned {rotation}")
+    assert found[0].message.endswith(f"pointing {way}")
+
+
+def test_upright_power_symbols_and_any_power_flag_pass(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.power("+5V", (25.4, 25.4))
+    sheet.power("GND", (25.4, 38.1))
+    sheet.power_flag((25.4, 25.4), rotation=90)
+    assert _rules(sheet.lint(), "power-orientation") == []
+
+
+# --- text-not-level ---------------------------------------------------------------------------
+
+
+def test_a_vertical_label_is_reported_and_a_level_one_is_not(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    for x, rotation in ((25.4, 0), (50.8, 90), (76.2, 180), (101.6, 270)):
+        sheet.wire((x, 25.4), (x, 38.1))
+        sheet.label(f"N{rotation}", (x, 25.4), rotation=rotation)
+    sheet.wire((127.0, 25.4), (127.0, 38.1))
+    sheet.hierarchical_label("H", (127.0, 25.4), rotation=270)
+    found = _rules(sheet.lint(), "text-not-level")
+    assert [f.at for f in found] == [(50.8, 25.4), (101.6, 25.4), (127.0, 25.4)]
+    assert found[2].message.startswith("hierarchical label H")
+
+
+# --- label-anchor and a label that touches nothing --------------------------------------------
+
+
+def test_a_label_on_the_middle_of_a_wire_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (50.8, 25.4))
+    sheet.label("MID", (38.1, 25.4))
+    sheet.label("END", (50.8, 25.4))
+    found = _rules(sheet.lint(), "label-anchor")
+    assert [(f.severity, f.at) for f in found] == [("warning", (38.1, 25.4))]
+
+
+def test_a_label_whose_piece_reaches_no_pin_is_a_problem(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {"A": {("R1", "1")}})
+    sheet = _sheet(library, netlist)
+    sheet.label("A", sheet.place("R1", (25.4, 25.4))["1"])
+    sheet.label("LOST", (50.8, 25.4))
+    sheet.wire((50.8, 38.1), (63.5, 38.1))
+    sheet.label("B", (50.8, 38.1))  # on a wire, but nothing on its net is a pin
+    sheet.label("B", (63.5, 38.1))
+    sheet.wire((50.8, 50.8), (63.5, 50.8))
+    sheet.label("A", (50.8, 50.8))  # joined by name to the label on R1's pin
+    sheet.label("A", (63.5, 50.8))
+    sheet.hierarchical_label("GONE", (76.2, 25.4))
+    assert sheet.problems() == [
+        "label LOST at (50.8, 25.4) reaches no pin",
+        "label B at (50.8, 38.1) reaches no pin",
+        "label B at (63.5, 38.1) reaches no pin",
+        "hierarchical label GONE at (76.2, 25.4) connects to nothing",
+    ]
+
+
+def test_a_label_reaching_a_pin_or_a_hierarchical_label_on_a_wire_is_no_problem(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {"A": {("R1", "1")}, "B": {("R1", "2")}})
+    sheet = _sheet(library, netlist)
+    r1 = sheet.place("R1", (25.4, 25.4))
+    sheet.label("A", r1["1"])
+    sheet.wire(r1["2"], (25.4, 38.1))
+    sheet.label("B", (25.4, 33.02))  # on the middle of the wire
+    sheet.label("B", (25.4, 38.1))
+    sheet.wire((50.8, 25.4), (63.5, 25.4))
+    sheet.hierarchical_label("UP", (50.8, 25.4))  # leads on through its sheet pin
+    sheet.hierarchical_label("UP", (63.5, 25.4))
+    assert sheet.problems() == []
+
+
+# --- decoupling-distance ----------------------------------------------------------------------
+
+
+def _regulator(*caps: tuple[str, str]) -> Netlist:
+    parts = {"U1": ("Regulator_Linear:L7805", "L7805")} | {c: ("Device:C", "100n") for c, _ in caps}
+    nets: dict[str, set[tuple[str, str]]] = {"VIN": {("U1", "1")}, "GND": {("U1", "2")}, "+5V": {("U1", "3")}}
+    for cap, net in caps:
+        nets[net].add((cap, "1"))
+        nets["GND"].add((cap, "2"))
+    return make_netlist(parts, nets)
+
+
+def test_a_decoupling_capacitor_far_from_the_supply_pin_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _regulator(("C1", "VIN"), ("C2", "VIN")))
+    sheet.place("U1", (50.8, 50.8))  # IN at (43.18, 50.8)
+    sheet.place("C1", (43.18, 58.42))  # its VIN pin 3.81 mm below IN
+    sheet.place("C2", (101.6, 50.8))
+    found = _rules(sheet.lint(), "decoupling-distance")
+    assert [(f.severity, f.at) for f in found] == [("warning", (101.6, 46.99))]
+    assert "C2 decouples VIN" in found[0].message
+    assert "U1.1" in found[0].message
+    assert _rules(sheet.lint(decoupling_distance=100.0), "decoupling-distance") == []
+
+
+def test_a_capacitor_on_a_rail_without_an_ic_supply_pin_on_the_sheet_is_info(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _regulator(("C3", "+5V")))
+    sheet.place("C3", (25.4, 25.4))  # +5V is fed by U1's power output, which is no supply pin
+    found = _rules(sheet.lint(), "decoupling-distance")
+    assert [(f.severity, f.at) for f in found] == [("info", (25.4, 21.59))]
+
+
+def test_a_capacitor_between_two_signals_is_no_decoupling(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, make_netlist({"C1": ("Device:C", "1n")}, {"A": {("C1", "1")}, "B": {("C1", "2")}}))
+    sheet.place("C1", (25.4, 25.4))
+    assert _rules(sheet.lint(), "decoupling-distance") == []
+
+
+# --- crossings --------------------------------------------------------------------------------
+
+
+def test_crossings_are_counted_with_their_positions(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((12.7, 25.4), (63.5, 25.4))
+    sheet.wire((25.4, 12.7), (25.4, 38.1))
+    sheet.wire((50.8, 12.7), (50.8, 38.1))
+    sheet.wire((38.1, 25.4), (38.1, 38.1))  # a tee, not a crossing
+    found = _rules(sheet.lint(), "crossings")
+    assert [(f.severity, f.at) for f in found] == [("info", (25.4, 25.4)), ("info", (50.8, 25.4))]
+    assert found[0].message.endswith("(crossing 1 of 2 on this sheet)")
+
+
+# --- flow-direction ---------------------------------------------------------------------------
+
+
+def _inverters() -> Netlist:
+    return make_netlist(
+        {"U2": ("74xx:74LS04", "74LS04"), "U3": ("74xx:74LS04", "74LS04")},
+        {"N": {("U2", "2"), ("U3", "1")}},  # U2's output Y drives U3's input A
+    )
+
+
+def test_an_output_right_of_the_input_it_drives_is_reported(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _inverters())
+    u2 = sheet.place("U2", (101.6, 50.8))
+    sheet.place("U3", (50.8, 50.8))
+    found = _rules(sheet.lint(), "flow-direction")
+    assert [(f.severity, f.at) for f in found] == [("info", u2["2"])]
+    assert found[0].message == "U2.2 (output) drives U3.1 (input) on N from its right"
+
+
+def test_an_output_left_of_its_input_flows_the_right_way(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _inverters())
+    sheet.place("U2", (50.8, 50.8))
+    sheet.place("U3", (101.6, 50.8))
+    assert _rules(sheet.lint(), "flow-direction") == []
+
+
+# --- net-name-case and hierarchical-label-once ------------------------------------------------
+
+
+def test_net_names_differing_only_by_case_are_an_error(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {"SDA": {("R1", "1")}, "sda": {("R1", "2")}})
+    found = _rules(_sheet(library, netlist).lint(), "net-name-case")
+    assert found == [Finding("net-name-case", "error", "net names SDA and sda differ only by case")]
+
+
+def test_a_label_differing_from_a_net_only_by_case_is_an_error(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {"VIN": {("R1", "1")}})
+    sheet = _sheet(library, netlist)
+    sheet.wire((25.4, 25.4), (38.1, 25.4))
+    sheet.label("Vin", (25.4, 25.4))
+    assert [f.message for f in _rules(sheet.lint(), "net-name-case")] == ["net names VIN and Vin differ only by case"]
+
+
+def test_a_hierarchical_label_nothing_else_names_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (38.1, 25.4))
+    sheet.hierarchical_label("ALONE", (25.4, 25.4))
+    found = _rules(sheet.lint(), "hierarchical-label-once")
+    assert [(f.severity, f.at) for f in found] == [("warning", (25.4, 25.4))]
+
+
+def test_a_hierarchical_label_with_its_sheet_pin_is_used_twice(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {"VIN": {("R1", "1")}, "GND": {("R1", "2")}})
+    design = Schematic(netlist, library, project="lintdesign")
+    child = design.new_sheet(title="Child")
+    r1 = child.place("R1", (25.4, 25.4))
+    child.hierarchical_label("VIN", r1["1"])
+    child.power("GND", r1["2"])
+    design.add_sheet(child, name="child", file="child.kicad_sch", at=(25.4, 25.4))
+    assert [f for f in design.lint() if f.rule == "hierarchical-label-once"] == []
+
+
+# --- the design -------------------------------------------------------------------------------
+
+
+def test_a_design_prefixes_each_finding_with_its_sheet(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {"VIN": {("R1", "1")}, "GND": {("R1", "2")}, "gnd": set()})
+    design = Schematic(netlist, library, project="lintprefix")
+    child = design.new_sheet(title="Child")
+    r1 = child.place("R1", (25.4, 25.4))
+    child.hierarchical_label("VIN", r1["1"], rotation=90)
+    child.power("GND", r1["2"], rotation=90)
+    box = design.add_sheet(child, name="child", file="child.kicad_sch", at=(50.8, 50.8))
+    design.root.wire(box["VIN"], (38.1, 53.34))
+    design.root.label("VIN", (38.1, 53.34), rotation=270)
+    messages = sorted(f.message.split(":", 1)[0] + ":" + f.rule for f in design.lint())
+    assert messages == [
+        "design:net-name-case",
+        "root sheet:text-not-level",
+        "sheet child:power-orientation",
+        "sheet child:text-not-level",
+    ]

@@ -1,0 +1,633 @@
+"""Readability checks for a drawn sheet: what a reader trips over, not what KiCad refuses.
+
+``problems()`` (in :mod:`.connectivity`) says whether a drawing matches the netlist; the checks
+here say whether a person can read it. Each finding names its rule with a stable id, so a caller
+can filter, count or waive by rule. Nothing here blocks writing a sheet.
+
+The checks read a :class:`Layout`: the geometry of one sheet as it will appear on the page
+(part outlines, pins, wires, labels, power symbols, the text of every shown field). The sheet
+builds it (``Sheet.layout()``), so these checks never see the builder's own types.
+
+Text sizes come from KiCad's stroke font at 1.27 mm: each character advances a whole number of
+1/21ths of the font size (measured with ``kicad-cli sch export svg`` on KiCad 10.0.8, see
+tests/test_schematic_lint_kicad_oracle.py), and a text box spans the glyphs' ink plus the stroke.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from itertools import combinations
+from typing import TYPE_CHECKING, Literal
+
+from kicad_skill.domain.schematic.geometry import Point, inside, key
+from kicad_skill.domain.sexpr import number
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Sequence
+
+    from kicad_skill.domain.schematic.netlist import Netlist
+
+__all__ = [
+    "DECOUPLING_DISTANCE",
+    "RULES",
+    "Box",
+    "FieldView",
+    "Finding",
+    "LabelView",
+    "Layout",
+    "PartView",
+    "PinView",
+    "PortView",
+    "PowerView",
+    "Severity",
+    "field_box",
+    "label_box",
+    "lint_design",
+    "lint_sheet",
+    "text_width",
+]
+
+Severity = Literal["error", "warning", "info"]
+Box = tuple[float, float, float, float]  # x0, y0, x1, y1 on the sheet (y down)
+
+# The rule ids, in the order findings are reported.
+RULES = (
+    "four-way-junction",
+    "wire-through-body",
+    "text-overlap",
+    "power-orientation",
+    "text-not-level",
+    "label-anchor",
+    "decoupling-distance",
+    "crossings",
+    "flow-direction",
+    "net-name-case",
+    "hierarchical-label-once",
+)
+
+DECOUPLING_DISTANCE = 12.7  # mm from a decoupling capacitor to the IC supply pin it serves (10 grid steps)
+
+_FONT = 1.27
+_UNIT = _FONT / 21  # KiCad's stroke font: every advance is a whole number of these
+_STROKE = 0.1524  # the pen KiCad draws 1.27 mm schematic text with (kicad-cli SVG, round caps)
+_EPS = 0.01  # touching is not overlapping
+# Advance per character in font units, measured: kicad-cli SVG of "I" + c * 10 + "I" for every printable c.
+_ADVANCE_UNITS = {
+    8: "`",
+    10: "!,.:;Iij'",
+    11: "l",
+    12: "ft^",
+    13: "r",
+    14: "()[\\]{}",
+    15: "~",
+    16: ' "*JTvy_',
+    17: "Lksxz",
+    18: "?AFVYce",
+    19: "Eabdghnopqu",
+    20: "0123456789SXZ|$",
+    21: "#BCDGKPR",
+    22: "/HNOQUw",
+    24: "%MW",
+    26: "&+-<=>",
+    27: "@",
+    28: "m",
+}
+_ADVANCE = {c: units for units, chars in _ADVANCE_UNITS.items() for c in chars}
+_WIDEST = max(_ADVANCE.values())  # for a character not measured (non-ASCII: measured ones run up to 24)
+_MARKUP = re.compile(r"[~^_]\{([^}]*)\}")  # overbar, superscript, subscript: only the inner text is drawn
+_OVERBAR = "~{"
+# Glyph ink around the baseline, measured: "$" reaches 0.19 mm above the cap height, "{" 0.49 mm below
+# the baseline, and an overbar 0.36 mm above the cap height.
+_ABOVE_BASELINE = _FONT + 0.19 + _STROKE / 2
+_BELOW_BASELINE = 0.49 + _STROKE / 2
+_OVERBAR_RISE = 0.17  # how much higher an overbar reaches than the tallest glyph
+_SIDE = _STROKE / 2 + 0.12  # beyond the advance at either end: a closing "_" overhangs its advance by 0.11
+_CENTRED_BASELINE = 0.58  # a vertically centred line's baseline lies this far below its anchor
+_LABEL_RISE = 0.513  # a local label's baseline sits this far above its anchor (the wire)
+_LABEL_INSET = 0.25  # its text starts this far from the anchor
+_HIER_INSET = 1.6  # a hierarchical label's text starts after its arrow shape
+_FOUR_ARMS = 4  # wires and pins meeting at one point that make a four-way junction
+_TWO_PINS = 2
+_IC = re.compile(r"U\d")  # reference prefix of an integrated circuit
+_CAPACITOR = re.compile(r"C\d")
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One readability finding.
+
+    Attributes:
+        rule: the rule id, one of :data:`RULES` (stable kebab-case).
+        severity: ``error`` (breaks a MUST rule), ``warning`` (a SHOULD rule or an estimate),
+            ``info`` (a count or a hint to look at).
+        message: what is wrong and where, for a person.
+        at: the sheet point the finding is about; None when it is about names, not a place.
+    """
+
+    rule: str
+    severity: Severity
+    message: str
+    at: Point | None = None
+
+
+@dataclass(frozen=True)
+class PinView:
+    """A placed pin: connection point, inner end of its line, electrical type and netlist net."""
+
+    ref: str
+    number: str
+    at: Point
+    end: Point
+    kind: str
+    net: str | None
+
+
+@dataclass(frozen=True)
+class FieldView:
+    """A shown text field: its text, anchor and horizontal justify (``left``, ``right`` or ``""`` centred).
+
+    The text reads level and is centred vertically on the anchor, as ``Sheet`` writes every field.
+    """
+
+    text: str
+    at: Point
+    justify: str
+
+
+@dataclass(frozen=True)
+class PartView:
+    """One placed unit: its body outline (pins left out), its pins and its shown fields."""
+
+    ref: str
+    unit: int
+    outline: Box | None
+    pins: tuple[PinView, ...]
+    fields: tuple[FieldView, ...]
+
+
+@dataclass(frozen=True)
+class LabelView:
+    """A local or hierarchical label: name, anchor and rotation (text runs right, up, left, down)."""
+
+    name: str
+    at: Point
+    rotation: int
+    hierarchical: bool
+
+
+@dataclass(frozen=True)
+class PowerView:
+    """A power symbol or power flag: name, connection point, rotation, graphic outline and value text.
+
+    Attributes:
+        points_down: its graphic lies below its connection point at rotation 0 (a ground symbol).
+        flag: a ``PWR_FLAG``, which names no net and may sit at any rotation.
+    """
+
+    name: str
+    at: Point
+    rotation: int
+    outline: Box | None
+    value: FieldView
+    points_down: bool
+    flag: bool = False
+
+
+@dataclass(frozen=True)
+class PortView:
+    """A sheet pin of a sheet symbol drawn on this sheet."""
+
+    name: str
+    at: Point
+
+
+@dataclass(frozen=True)
+class Layout:
+    """One sheet as it will appear on the page."""
+
+    parts: tuple[PartView, ...] = ()
+    wires: tuple[tuple[Point, Point], ...] = ()
+    labels: tuple[LabelView, ...] = ()
+    powers: tuple[PowerView, ...] = ()
+    ports: tuple[PortView, ...] = ()
+
+
+def _pos(p: Point) -> str:
+    return f"({number(p[0])}, {number(p[1])})"
+
+
+# --- text extents ---------------------------------------------------------------------------
+
+
+def text_width(text: str) -> float:
+    """The advance width in mm of ``text`` in KiCad's stroke font at 1.27 mm (markup braces not drawn).
+
+    Example:
+        >>> round(text_width("10k"), 4)
+        3.4471
+    """
+    shown = _MARKUP.sub(r"\1", text)
+    return sum(_ADVANCE.get(c, _WIDEST) for c in shown) * _UNIT
+
+
+def _span(start: float, width: float) -> tuple[float, float]:
+    return start - _SIDE, start + width + _SIDE
+
+
+def field_box(field: FieldView) -> Box:
+    """The box a level field's glyphs fill, centred vertically on its anchor.
+
+    Example:
+        >>> [round(v, 2) for v in field_box(FieldView("R1", (10.0, 10.0), "left"))]
+        [9.8, 9.04, 12.68, 11.15]
+    """
+    width = text_width(field.text)
+    start = {"left": field.at[0], "right": field.at[0] - width}.get(field.justify, field.at[0] - width / 2)
+    x0, x1 = _span(start, width)
+    baseline = field.at[1] + _CENTRED_BASELINE
+    return x0, baseline - _above(field.text), x1, baseline + _BELOW_BASELINE
+
+
+def _above(text: str) -> float:
+    return _ABOVE_BASELINE + (_OVERBAR_RISE if _OVERBAR in text else 0.0)
+
+
+def label_box(label: LabelView) -> Box:
+    """The box a label's text (and a hierarchical label's arrow) fills, whatever its rotation.
+
+    A local label's text sits above its wire (left of it when vertical); a hierarchical label's
+    text is centred on its anchor line and starts after the arrow.
+    """
+    length = (_HIER_INSET if label.hierarchical else _LABEL_INSET) + text_width(label.name) + _SIDE
+    baseline = _CENTRED_BASELINE if label.hierarchical else -_LABEL_RISE
+    across = (baseline - _above(label.name), baseline + _BELOW_BASELINE)  # offsets across the reading direction
+    return _turned(label.at, label.rotation, length, across)
+
+
+def _turned(at: Point, rotation: int, length: float, across: tuple[float, float]) -> Box:
+    """A box running ``length`` from ``at`` in the reading direction, ``across`` offsets beside it."""
+    x, y = at
+    lo, hi = across
+    boxes = {
+        0: (x, y + lo, x + length, y + hi),
+        90: (x + lo, y - length, x + hi, y),
+        180: (x - length, y + lo, x, y + hi),
+        270: (x + lo, y, x + hi, y + length),
+    }
+    return boxes[rotation % 360]
+
+
+# --- geometry -------------------------------------------------------------------------------
+
+
+def _overlap(a: Box, b: Box) -> bool:
+    return min(a[2], b[2]) - max(a[0], b[0]) > _EPS and min(a[3], b[3]) - max(a[1], b[1]) > _EPS
+
+
+def _segment_box(a: Point, b: Point) -> Box:
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])
+
+
+def _cuts(a: Point, b: Point, box: Box) -> bool:
+    """True when the straight segment a-b enters the inside of ``box`` (running along its edge does not)."""
+    x0, y0, x1, y1 = _segment_box(a, b)
+    bx0, by0, bx1, by1 = box
+    if x0 == x1:
+        return bx0 + _EPS < x0 < bx1 - _EPS and min(y1, by1) - max(y0, by0) > _EPS
+    if y0 == y1:
+        return by0 + _EPS < y0 < by1 - _EPS and min(x1, bx1) - max(x0, bx0) > _EPS
+    return _overlap((x0, y0, x1, y1), box)
+
+
+def _crossing(w: tuple[Point, Point], v: tuple[Point, Point]) -> Point | None:
+    """Where a horizontal and a vertical segment cross with the point inside both; None otherwise."""
+    (a, b), (c, d) = w, v
+    if a[1] == b[1] and c[0] == d[0]:
+        p = key((c[0], a[1]))
+    elif a[0] == b[0] and c[1] == d[1]:
+        p = key((a[0], c[1]))
+    else:
+        return None
+    return p if inside(p, a, b) and inside(p, c, d) else None
+
+
+def _meets(wire: tuple[Point, Point], a: Point, b: Point) -> Point | None:
+    """A point the segment ``a``-``b`` shares with ``wire``, other than at ``a``; None when none."""
+    lo, hi = _segment_box(a, b)[:2], _segment_box(a, b)[2:]
+    wlo, whi = _segment_box(*wire)[:2], _segment_box(*wire)[2:]
+    x0, x1 = max(lo[0], wlo[0]), min(hi[0], whi[0])
+    y0, y1 = max(lo[1], wlo[1]), min(hi[1], whi[1])
+    if x0 > x1 + 1e-9 or y0 > y1 + 1e-9:
+        return None
+    shared = [key((x0, y0)), key((x1, y1))]
+    others = [p for p in shared if p != key(a)]
+    return others[0] if others else None
+
+
+# --- sheet rules ----------------------------------------------------------------------------
+
+
+def _all_pins(layout: Layout) -> Iterator[PinView]:
+    return (pin for part in layout.parts for pin in part.pins)
+
+
+def _four_way(layout: Layout) -> list[Finding]:
+    arms: Counter[Point] = Counter()
+    for a, b in layout.wires:
+        arms[key(a)] += 1
+        arms[key(b)] += 1
+    for pin in _all_pins(layout):
+        arms[key(pin.at)] += 1
+    for p in list(arms):
+        arms[p] += 2 * sum(inside(p, a, b) for a, b in layout.wires)  # a wire passing through is two arms
+    return [
+        Finding(
+            "four-way-junction",
+            "error",
+            f"{n} wires and pins meet at {_pos(p)}; use two T junctions at least one grid step apart",
+            p,
+        )
+        for p, n in sorted(arms.items())
+        if n >= _FOUR_ARMS
+    ]
+
+
+def _through_body(layout: Layout) -> list[Finding]:
+    found: list[Finding] = []
+    for part in layout.parts:
+        for a, b in layout.wires:
+            if part.outline is not None and _cuts(a, b, part.outline):
+                where = key(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
+                message = f"the wire {_pos(a)}-{_pos(b)} runs through the body of {part.ref}"
+                found.append(Finding("wire-through-body", "error", message, where))
+        found += _over_pins(part, layout.wires)
+    return found
+
+
+def _over_pins(part: PartView, wires: Sequence[tuple[Point, Point]]) -> list[Finding]:
+    """A wire that touches a pin's line anywhere but its connection point runs over the pin."""
+    found: list[Finding] = []
+    for pin in part.pins:
+        if key(pin.end) == key(pin.at):
+            continue
+        for wire in wires:
+            p = _meets(wire, pin.at, pin.end)
+            if p is not None:
+                message = f"the wire {_pos(wire[0])}-{_pos(wire[1])} runs over pin {pin.ref}.{pin.number}"
+                found.append(Finding("wire-through-body", "error", message, p))
+    return found
+
+
+@dataclass(frozen=True)
+class _Text:
+    owner: str  # the part or power symbol the text belongs to, so its own body is not an obstacle
+    what: str
+    box: Box
+    at: Point
+
+
+def _power_owner(power: PowerView) -> str:
+    return f"{power.name}@{_pos(power.at)}"
+
+
+def _texts(layout: Layout) -> list[_Text]:
+    texts = [
+        _Text(part.ref, f"{part.ref} {f.text!r}", field_box(f), f.at) for part in layout.parts for f in part.fields
+    ]
+    texts += [_Text(_power_owner(p), f"{p.name} symbol text", field_box(p.value), p.value.at) for p in layout.powers]
+    return texts
+
+
+def _boxes(layout: Layout) -> list[tuple[str, str, Box]]:
+    """Every body, power symbol and label a field must keep clear of: (owner, description, box)."""
+    boxes = [(part.ref, f"the body of {part.ref}", part.outline) for part in layout.parts if part.outline is not None]
+    boxes += [(_power_owner(p), f"the {p.name} symbol", p.outline) for p in layout.powers if p.outline is not None]
+    boxes += [("", f"label {lab.name}", label_box(lab)) for lab in layout.labels]
+    return boxes
+
+
+def _text_overlap(layout: Layout) -> list[Finding]:
+    texts = _texts(layout)
+    found = [
+        Finding("text-overlap", "warning", f"{t.what} overlaps {u.what}", t.at)
+        for t, u in combinations(texts, 2)
+        if _overlap(t.box, u.box)
+    ]
+    boxes = _boxes(layout)
+    for t in texts:
+        found += [
+            Finding("text-overlap", "warning", f"{t.what} overlaps {what}", t.at)
+            for owner, what, box in boxes
+            if owner != t.owner and _overlap(t.box, box)
+        ]
+        found += [
+            Finding("text-overlap", "warning", f"{t.what} overlaps the wire {_pos(a)}-{_pos(b)}", t.at)
+            for a, b in layout.wires
+            if _cuts(a, b, t.box)
+        ]
+    return found
+
+
+def _is_ground(name: str) -> bool:
+    bare = name.rsplit("/", 1)[-1].upper()
+    return "GND" in bare or bare.startswith("VSS")
+
+
+def _power_orientation(layout: Layout) -> list[Finding]:
+    found: list[Finding] = []
+    for power in layout.powers:
+        if power.flag or power.rotation % 360 == 0:
+            continue
+        ground = power.points_down or _is_ground(power.name)
+        kind, way = ("ground", "down") if ground else ("supply", "up")
+        message = (
+            f"{kind} symbol {power.name} at {_pos(power.at)} is turned {power.rotation}; "
+            f"draw it at rotation 0, pointing {way}"
+        )
+        found.append(Finding("power-orientation", "warning", message, power.at))
+    return found
+
+
+def _text_level(layout: Layout) -> list[Finding]:
+    return [
+        Finding(
+            "text-not-level",
+            "warning",
+            f"{'hierarchical ' if lab.hierarchical else ''}label {lab.name} at {_pos(lab.at)} reads vertically "
+            f"(rotation {lab.rotation}); turn it to 0 or 180",
+            lab.at,
+        )
+        for lab in layout.labels
+        if lab.rotation % 180 != 0
+    ]
+
+
+def _label_anchor(layout: Layout) -> list[Finding]:
+    """A label on the middle of a wire: it connects, but a reader looks for it at a wire end or a pin."""
+    ends = {key(p) for wire in layout.wires for p in wire}
+    ends |= {key(pin.at) for pin in _all_pins(layout)} | {key(port.at) for port in layout.ports}
+    found: list[Finding] = []
+    for lab in layout.labels:
+        p = key(lab.at)
+        if p not in ends and any(inside(p, a, b) for a, b in layout.wires):
+            message = f"label {lab.name} at {_pos(p)} sits on the middle of a wire; put it on a wire end"
+            found.append(Finding("label-anchor", "warning", message, p))
+    return found
+
+
+def _supply_pins(layout: Layout) -> dict[str, list[PinView]]:
+    """The supply pins of the ICs (references ``U<n>``) on this sheet, by net."""
+    pins: dict[str, list[PinView]] = defaultdict(list)
+    for pin in _all_pins(layout):
+        if _IC.match(pin.ref) and pin.kind == "power_in" and pin.net is not None and not _is_ground(pin.net):
+            pins[pin.net].append(pin)
+    return pins
+
+
+def _decoupling_side(part: PartView) -> PinView | None:
+    """The supply-side pin of a capacitor with one pin on a ground net and the other on another net."""
+    if not _CAPACITOR.match(part.ref) or len(part.pins) != _TWO_PINS:
+        return None
+    nets = [pin.net for pin in part.pins]
+    if None in nets or sum(_is_ground(n or "") for n in nets) != 1:
+        return None
+    return next(pin for pin in part.pins if not _is_ground(pin.net or ""))
+
+
+def _decoupling(layout: Layout, limit: float) -> list[Finding]:
+    supplies = _supply_pins(layout)
+    rails = {p.name for p in layout.powers if not p.flag}
+    found: list[Finding] = []
+    for part in layout.parts:
+        pin = _decoupling_side(part)
+        if pin is None or pin.net is None:
+            continue
+        if pin.net in supplies:
+            found += _too_far(part.ref, pin, supplies[pin.net], limit)
+        elif pin.net in rails or pin.net.startswith("+"):
+            message = (
+                f"{part.ref} sits between {pin.net} and ground, but no IC supply pin on {pin.net} is on this sheet"
+            )
+            found.append(Finding("decoupling-distance", "info", message, pin.at))
+    return found
+
+
+def _too_far(ref: str, pin: PinView, supplies: list[PinView], limit: float) -> list[Finding]:
+    """A finding when the capacitor pin ``pin`` sits farther than ``limit`` from every supply pin of its net."""
+    at = pin.at
+    nearest = min(supplies, key=lambda s: math.dist(s.at, at))
+    distance = math.dist(nearest.at, at)
+    if distance <= limit + _EPS:
+        return []
+    message = (
+        f"{ref} decouples {pin.net} {number(round(distance, 2))} mm from the nearest supply pin "
+        f"{nearest.ref}.{nearest.number}; keep it within {number(limit)} mm"
+    )
+    return [Finding("decoupling-distance", "warning", message, at)]
+
+
+def _crossings(layout: Layout) -> list[Finding]:
+    points = sorted({p for w, v in combinations(layout.wires, 2) if (p := _crossing(w, v)) is not None})
+    return [
+        Finding("crossings", "info", f"wires cross at {_pos(p)} (crossing {i} of {len(points)} on this sheet)", p)
+        for i, p in enumerate(points, start=1)
+    ]
+
+
+def _flow(layout: Layout) -> list[Finding]:
+    by_net: dict[str, list[PinView]] = defaultdict(list)
+    for pin in _all_pins(layout):
+        if pin.net is not None and pin.kind in ("input", "output"):
+            by_net[pin.net].append(pin)
+    found: list[Finding] = []
+    for net, pins in sorted(by_net.items()):
+        for out in (p for p in pins if p.kind == "output"):
+            found += [
+                Finding(
+                    "flow-direction",
+                    "info",
+                    f"{out.ref}.{out.number} (output) drives {sink.ref}.{sink.number} (input) on {net} from its right",
+                    out.at,
+                )
+                for sink in pins
+                if sink.kind == "input" and sink.ref != out.ref and out.at[0] > sink.at[0] + _EPS
+            ]
+    return found
+
+
+def lint_sheet(layout: Layout, *, decoupling_distance: float = DECOUPLING_DISTANCE) -> list[Finding]:
+    """Every readability finding of one sheet, by rule in the order of :data:`RULES`.
+
+    The names rules (``net-name-case``, and a hierarchical label used once) look at the whole
+    design; :func:`lint_design` runs them.
+
+    Args:
+        layout: the sheet as it will appear on the page (``Sheet.layout()``).
+        decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
+            supply pin of an IC on its net on this sheet.
+    """
+    return [
+        *_four_way(layout),
+        *_through_body(layout),
+        *_text_overlap(layout),
+        *_power_orientation(layout),
+        *_text_level(layout),
+        *_label_anchor(layout),
+        *_decoupling(layout, decoupling_distance),
+        *_crossings(layout),
+        *_flow(layout),
+    ]
+
+
+# --- design rules ---------------------------------------------------------------------------
+
+
+def _names(netlist: Netlist, layouts: Iterable[Layout]) -> set[str]:
+    names = set(netlist.nets)
+    for layout in layouts:
+        names |= {lab.name for lab in layout.labels} | {p.name for p in layout.powers if not p.flag}
+    return names
+
+
+def _case_clashes(names: set[str]) -> list[Finding]:
+    folded: dict[str, set[str]] = defaultdict(set)
+    for name in names:
+        folded[name.casefold()].add(name)
+    return [
+        Finding("net-name-case", "error", f"net names {' and '.join(sorted(group))} differ only by case")
+        for _, group in sorted(folded.items())
+        if len(group) > 1
+    ]
+
+
+def _used_once(layouts: Sequence[Layout]) -> list[Finding]:
+    uses: Counter[str] = Counter()
+    for layout in layouts:
+        uses.update(lab.name for lab in layout.labels)
+        uses.update(port.name for port in layout.ports)
+    return [
+        Finding(
+            "hierarchical-label-once",
+            "warning",
+            f"hierarchical label {lab.name} at {_pos(lab.at)} is the only use of its name in the design; "
+            "it leads to no sheet pin and no other label",
+            lab.at,
+        )
+        for layout in layouts
+        for lab in layout.labels
+        if lab.hierarchical and uses[lab.name] == 1
+    ]
+
+
+def lint_design(netlist: Netlist, layouts: Sequence[Layout]) -> list[Finding]:
+    """The findings about names across a whole design (one sheet, or a root and its sheets).
+
+    ``net-name-case``: two names among the netlist's nets, the labels and the power symbols that
+    differ only by case (an error: KiCad treats them as two nets, a reader as one).
+    ``hierarchical-label-once``: a hierarchical label whose name nothing else in the design
+    carries (a warning: no sheet pin and no other label leads to it).
+    """
+    return _case_clashes(_names(netlist, layouts)) + _used_once(layouts)

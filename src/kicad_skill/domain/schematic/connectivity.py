@@ -43,11 +43,12 @@ class PinAt:
 
 @dataclass(frozen=True)
 class NameTag:
-    """A net label or a power symbol: everything carrying the same name is one net."""
+    """A net label, hierarchical label or power symbol: everything carrying the same name is one net."""
 
     at: Point
     name: str
     is_power: bool = False
+    hierarchical: bool = False
 
 
 @dataclass(frozen=True)
@@ -213,6 +214,25 @@ class _Builder:
             elif p not in targets:
                 self.drawing.problems.append(f"power flag at {_pos(p)} connects to nothing")
 
+    def report_dangling_labels(self) -> None:
+        """Labels KiCad's ERC calls dangling (``label_dangling``), measured on KiCad 10.0.8.
+
+        A label is dangling when its net on this sheet (what it touches, and the labels of the same
+        name with what they touch) holds no part pin and no sheet pin. A hierarchical label is
+        dangling only when it touches nothing at all, since its net continues through its sheet pin.
+        """
+        reach = {self.sets.find(self.pin_index(i)) for i in range(len(self.pins))}
+        reach |= {self.sets.find(self.port_index(i)) for i in range(len(self.ports))}
+        occupied = Counter([*self.ends, *(key(item.at) for item in [*self.tags, *self.pins, *self.ports])])
+        for i, tag in enumerate(self.tags):
+            p = key(tag.at)
+            if tag.is_power:
+                continue
+            if tag.hierarchical and occupied[p] == 1 and not self.wires_through(p):
+                self.drawing.problems.append(f"hierarchical label {tag.name} at {_pos(p)} connects to nothing")
+            elif not tag.hierarchical and self.sets.find(self.tag_index(i)) not in reach:
+                self.drawing.problems.append(f"label {tag.name} at {_pos(p)} reaches no pin")
+
     def report_loose_ends(self) -> None:
         for p, members in self.ends.items():
             if len(members) == 1 and not self.touches[p] and not self.wires_through(p):
@@ -261,6 +281,7 @@ def connect(
     builder.join_tags()
     builder.join_ports()
     builder.join_flags()
+    builder.report_dangling_labels()
     builder.report_loose_ends()
     builder.drawing.groups = builder.groups()
     builder.drawing.junctions.sort()

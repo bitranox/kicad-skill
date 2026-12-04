@@ -16,6 +16,19 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from kicad_skill.domain.schematic.connectivity import Drawing, NameTag, PinAt, Port, Wire, check, connect
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.lint import (
+    DECOUPLING_DISTANCE,
+    FieldView,
+    Finding,
+    LabelView,
+    Layout,
+    PartView,
+    PinView,
+    PortView,
+    PowerView,
+    lint_design,
+    lint_sheet,
+)
 from kicad_skill.domain.schematic.sheet_symbol import SHAPES, LabelShape, SheetSymbol
 from kicad_skill.domain.sexpr import Symbol, dumps, number
 
@@ -45,6 +58,10 @@ __all__ = [
 FILE_VERSION = 20250114
 FONT = 1.27
 _POWER_FLAG = "power:PWR_FLAG"
+# The fields the writer sets itself; every other field of a netlist part is written hidden, so
+# a BOM taken from the sheet keeps it (LCSC, MPN, ...).
+_WRITTEN_FIELDS = frozenset({"Reference", "Value", "Footprint", "Datasheet"})
+_EDGE = 1e-6  # graphics ending this close to the connection point count as ending on it
 _UPRIGHT = Orientation()
 
 
@@ -340,7 +357,7 @@ class Sheet:
             raise ValueError(
                 f"the frames ({number(x1 - x0)} x {number(y1 - y0)} mm) do not fit inside the border and above "
                 f"the title block of {self.paper} ({number(right - left)} x {number(bottom - top)} mm); "
-                "use larger paper"
+                "split the drawing over more sheets of the same size, or draw it smaller"
             )
         shift = (_snap(left + free_x / 2 - x0), _snap(top + free_y * _GAP_ABOVE - y0))
         self.content = _shifted(self.content, shift)
@@ -374,7 +391,7 @@ class Sheet:
     def drawing(self) -> Drawing:
         """What the wires connect: the groups of pins, labels, power symbols and sheet pins."""
         wires = [Wire(a, b) for a, b in self.content.wires]
-        tags = [NameTag(t.at, t.name, t.is_power) for t in self.content.tags]
+        tags = [NameTag(t.at, t.name, t.is_power, t.shape is not None) for t in self.content.tags]
         flags = [at for at, _ in self.content.flags]
         ports = [Port(p.at, s.name, p.name) for s in self.content.sheets for p in s.pins]
         return connect(wires, self._pins(), tags, flags=flags, ports=ports)
@@ -399,6 +416,60 @@ class Sheet:
             if net is not None and len(self.netlist.nets.get(net, ())) > 1:
                 problems.append(f"no-connect flag on {ref}.{number_}, which is on net {net}")
         return problems
+
+    def layout(self) -> Layout:
+        """The sheet as it will appear on the page: outlines, pins, wires, labels, power symbols, shown text."""
+        return Layout(
+            parts=tuple(self._part_view(u) for u in self.content.units),
+            wires=tuple(self.content.wires),
+            labels=tuple(
+                LabelView(t.name, t.at, t.rotation, t.shape is not None) for t in self.content.tags if not t.is_power
+            ),
+            powers=tuple(self._power_views()),
+            ports=tuple(PortView(p.name, p.at) for s in self.content.sheets for p in s.pins),
+        )
+
+    def _part_view(self, u: _Unit) -> PartView:
+        nets = u.part.pins
+        pins = tuple(
+            PinView(
+                u.part.ref, p.number, u.placed.pins[p.number], _placed(u, p.end or p.at), p.kind, nets.get(p.number)
+            )
+            for p in u.symbol.unit_pins(u.unit)
+        )
+        (ref_at, ref_justify), (value_at, value_justify) = field_spots(_sheet_box(u), u.fields)
+        fields = (
+            FieldView(u.part.ref, key(ref_at), ref_justify),
+            FieldView(u.part.value, key(value_at), value_justify),
+        )
+        return PartView(u.part.ref, u.unit, _outline(u.symbol, u.unit, u.at, u.rotation, mirror=u.mirror), pins, fields)
+
+    def _power_views(self) -> list[PowerView]:
+        views = [self._power_view(t.name, f"power:{t.name}", t.at, t.rotation) for t in self.content.tags if t.is_power]
+        views += [
+            self._power_view("PWR_FLAG", _POWER_FLAG, at, rotation, flag=True) for at, rotation in self.content.flags
+        ]
+        return views
+
+    def _power_view(self, name: str, lib_id: str, at: Point, rotation: int, *, flag: bool = False) -> PowerView:
+        lib = self.library.load(lib_id)
+        upright = lib.unit_outline(1)
+        value = FieldView(name, to_sheet(at, rotation, lib.fields.get("Value", (0.0, 0.0))), "")
+        points_down = upright is not None and upright[3] <= _EDGE  # library y up: all graphics below the pin
+        return PowerView(name, at, rotation, _outline(lib, 1, at, rotation), value, points_down, flag)
+
+    def lint(self, *, decoupling_distance: float = DECOUPLING_DISTANCE) -> list[Finding]:
+        """Every readability finding of this sheet (see :mod:`kicad_skill.domain.schematic.lint`).
+
+        The sheet stands for a whole design here, so the names rules run on it too. Findings
+        never block ``text()`` or ``write()``; ``problems()`` does.
+
+        Args:
+            decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
+                supply pin of an IC on its net.
+        """
+        layout = self.layout()
+        return lint_sheet(layout, decoupling_distance=decoupling_distance) + lint_design(self.netlist, [layout])
 
     def text(self) -> str:
         """The sheet as the text of a ``.kicad_sch`` file.
@@ -526,7 +597,10 @@ class SheetWriter:
             _prop("Reference", u.part.ref, ref_at, **_level(u.rotation, mirror=u.mirror, justify=ref_justify)),
             _prop("Value", u.part.value, value_at, **_level(u.rotation, mirror=u.mirror, justify=value_justify)),
             _prop("Footprint", u.part.footprint, u.at, hide=True),
-            _prop("Datasheet", "~", u.at, hide=True),
+            _prop("Datasheet", u.part.fields.get("Datasheet") or "~", u.at, hide=True),
+        ]
+        props += [
+            _prop(name, value, u.at, hide=True) for name, value in u.part.fields.items() if name not in _WRITTEN_FIELDS
         ]
         return self.symbol(_Instance(u.symbol, u.at, u.rotation, u.unit, u.part.ref, u.mirror), props)
 
@@ -705,6 +779,23 @@ class SheetWriter:
             tree.append([Symbol("sheet_instances"), [Symbol("path"), "/", [Symbol("page"), "1"]]])
         tree.append([Symbol("embedded_fonts"), Symbol("no")])
         return tree
+
+
+def _placed(u: _Unit, local: Point) -> Point:
+    return to_sheet(u.at, u.rotation, local, mirror=u.mirror)
+
+
+def _outline(
+    lib: LibSymbol, unit: int, at: Point, rotation: int, *, mirror: bool = False
+) -> tuple[float, float, float, float] | None:
+    """The sheet box of ``unit``'s graphics (pins left out) for a symbol placed at ``at``; None: it draws none."""
+    box = lib.unit_outline(unit)
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    corners = [to_sheet(at, rotation, c, mirror=mirror) for c in ((x0, y0), (x1, y1))]
+    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 def _sheet_box(u: _Unit) -> tuple[float, float, float, float]:

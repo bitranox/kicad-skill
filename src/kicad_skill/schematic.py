@@ -9,6 +9,12 @@ label naming the wrong net is refused with its position. The file is written thr
 guard (:mod:`kicad_skill.guard`): a sheet open in KiCad is refused, and uncommitted changes need
 ``force=True``.
 
+``lint()`` says whether a person can read the sheet: four-way junctions, wires through a body or
+a pin, overlapping text, turned power symbols, vertical labels, labels on a wire's middle,
+decoupling capacitors far from their supply pin, crossings, signals flowing right to left, and
+net names that differ only by case. Each :class:`Finding` names its rule (one of :data:`RULES`)
+and a severity; findings never block ``write()``.
+
 A design of several sheets is a :class:`Schematic`: draw each child :class:`Sheet` with
 ``hierarchical_label`` where a net leaves it, put it on the root with ``add_sheet`` (its sheet
 pins come from those labels), and wire the sheet pins on ``design.root``. ``write`` checks every
@@ -25,6 +31,8 @@ Example::
     r1 = sheet.place("R1", (50.8, 50.8), orient=Orientation(90))
     sheet.wire(r1["1"], (50.8, 40.64))
     sheet.power("+5V", (50.8, 40.64))
+    for finding in sheet.lint():  # readability: never blocks the write
+        print(finding.rule, finding.severity, finding.message)
     sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while the wires disagree
 
     design = Schematic(read_netlist(Path("board.net")), project="board")
@@ -43,6 +51,16 @@ from kicad_skill.adapters.kicad_files.schematic_files import Schematic, Sheet, r
 from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolDirs, SymbolLibrary
 from kicad_skill.domain.schematic.connectivity import Drawing, Group, NameTag, PinAt, Port, Wire, check, connect
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, inside, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.lint import (
+    DECOUPLING_DISTANCE,
+    RULES,
+    Finding,
+    Layout,
+    Severity,
+    lint_design,
+    lint_sheet,
+    text_width,
+)
 from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef, parse_netlist
 from kicad_skill.domain.schematic.sheet import (
     PAPER,
@@ -65,12 +83,16 @@ from kicad_skill.domain.schematic.sheet_symbol import (
 from kicad_skill.domain.schematic.symbols import LibPin, LibSymbol, SymbolSource
 
 __all__ = [
+    "DECOUPLING_DISTANCE",
     "GRID",
     "PAPER",
+    "RULES",
     "SHAPES",
     "Drawing",
+    "Finding",
     "Group",
     "LabelShape",
+    "Layout",
     "LibPin",
     "LibSymbol",
     "NameTag",
@@ -83,6 +105,7 @@ __all__ = [
     "Point",
     "Port",
     "Schematic",
+    "Severity",
     "Sheet",
     "SheetError",
     "SheetLayout",
@@ -100,11 +123,14 @@ __all__ = [
     "free_area",
     "inside",
     "key",
+    "lint_design",
+    "lint_sheet",
     "name_problems",
     "notes_area",
     "on_grid",
     "parse_netlist",
     "read_netlist",
     "stored_field",
+    "text_width",
     "to_sheet",
 ]

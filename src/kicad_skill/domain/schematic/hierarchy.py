@@ -10,10 +10,12 @@ and the sheets on it.
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 from kicad_skill.domain.check.connectivity import connectivity_diff
 from kicad_skill.domain.schematic.connectivity import DisjointSets
+from kicad_skill.domain.schematic.lint import DECOUPLING_DISTANCE, Finding, lint_design, lint_sheet
 from kicad_skill.domain.schematic.netlist import Netlist
 from kicad_skill.domain.schematic.sheet import Sheet, SheetError, SheetScope, SheetWriter
 from kicad_skill.domain.schematic.sheet_symbol import SheetSymbol, lay_out_pins, name_problems
@@ -153,6 +155,27 @@ class SchematicBase(Generic[S]):
             found += name_problems(symbol.name, symbol.pins, child.hierarchical_labels())
         found += self._placement_problems()
         return found + self._connection_problems()
+
+    def lint(self, *, decoupling_distance: float = DECOUPLING_DISTANCE) -> list[Finding]:
+        """Every readability finding of the design, each message naming its sheet like ``problems()``.
+
+        Each sheet is linted on its own (``root sheet: ...``, ``sheet <name>: ...``); the names
+        rules run once over all sheets together (``design: ...``). Findings never block ``write()``.
+
+        Args:
+            decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
+                supply pin of an IC on its net on the same sheet.
+        """
+        layouts = [(name, sheet.layout()) for name, sheet in self._sheets()]
+        found: list[Finding] = []
+        for name, layout in layouts:
+            where = "root sheet" if name == _ROOT else f"sheet {name}"
+            found += [
+                replace(f, message=f"{where}: {f.message}")
+                for f in lint_sheet(layout, decoupling_distance=decoupling_distance)
+            ]
+        design = lint_design(self.netlist, [layout for _, layout in layouts])
+        return found + [replace(f, message=f"design: {f.message}") for f in design]
 
     def _placement_problems(self) -> list[str]:
         where: dict[tuple[str, int], list[str]] = defaultdict(list)

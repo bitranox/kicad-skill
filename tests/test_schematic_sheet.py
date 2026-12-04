@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from kicad_fixtures import make_netlist, needs_library
 
-from kicad_skill.domain.sexpr import head, loads
+from kicad_skill.domain.sexpr import Symbol, head, loads
 from kicad_skill.schematic import Netlist, Sheet, SheetError, SymbolLibrary, field_spots, free_area, notes_area
 
 if TYPE_CHECKING:
@@ -104,6 +105,24 @@ def test_a_correct_drawing_has_no_problems_and_writes_a_readable_file(
     power_refs = [r for r in symbols if r.startswith("#PWR")]
     assert len(power_refs) == 4
     assert [tuple(map(float, j[1][1:])) for j in _items(tree, "junction")] == [(76.2, 72.39)]
+
+
+def test_every_other_netlist_field_is_written_hidden_and_the_datasheet_comes_from_the_netlist(
+    library: SymbolLibrary,
+) -> None:
+    netlist = make_netlist({"R1": ("Device:R", "10k")}, {})
+    fields = {"LCSC": "C25804", "MPN": "0603WAF1002T5E", "Datasheet": "https://example.com/r.pdf", "Footprint": "X"}
+    part = replace(netlist.parts["R1"], fields=fields)
+    sheet = Sheet(Netlist({"R1": part}, {}), library, project="fields")
+    sheet.place("R1", (25.4, 25.4))
+    symbol = next(s for s in _items(loads(sheet.text()), "symbol") if _prop(s, "Reference") == "R1")
+    props = {str(p[1]): p for p in _items(symbol, "property")}
+    assert [name for name in props if name not in {"Reference", "Value"}] == ["Footprint", "Datasheet", "LCSC", "MPN"]
+    assert (_prop(symbol, "LCSC"), _prop(symbol, "MPN")) == ("C25804", "0603WAF1002T5E")
+    assert _prop(symbol, "Datasheet") == "https://example.com/r.pdf"
+    assert _prop(symbol, "Footprint") == "FP:R1"  # the netlist's footprint, not a stray Footprint field
+    hidden = [str(p[1]) for p in props.values() if [Symbol("hide"), Symbol("yes")] in _items(p, "effects")[0]]
+    assert hidden == ["Footprint", "Datasheet", "LCSC", "MPN"]
 
 
 def test_a_wrong_drawing_is_refused_and_nothing_is_written(
@@ -212,6 +231,16 @@ def test_a_frame_too_tall_for_the_space_above_the_title_block_is_refused(
     sheet.frame((0.0, 0.0), (101.6, 160.02), "Tall")
     with pytest.raises(ValueError, match="title block"):
         sheet.position_on_page()
+
+
+def test_frames_too_large_for_the_page_are_told_to_split_over_more_sheets_not_to_grow_the_paper(
+    divider: Netlist, library: SymbolLibrary
+) -> None:
+    sheet = Sheet(divider, library)
+    sheet.frame((0.0, 0.0), (101.6, 160.02), "Tall")
+    with pytest.raises(ValueError, match="split the drawing over more sheets of the same size") as refused:
+        sheet.position_on_page()
+    assert "larger paper" not in str(refused.value)
 
 
 def test_positioning_needs_a_frame_and_a_known_paper(divider: Netlist, library: SymbolLibrary) -> None:

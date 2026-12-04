@@ -5,7 +5,7 @@ This module reads netlist text; ``kicad_skill.adapters.kicad_files`` reads it fr
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from kicad_skill.domain.sexpr import head, loads
@@ -20,13 +20,18 @@ PinRef = tuple[str, str]  # (reference, pin number)
 
 @dataclass(frozen=True)
 class Part:
-    """One part of the board: reference, value, footprint, library symbol and each pin's net."""
+    """One part of the board: reference, value, footprint, library symbol, each pin's net, and its fields.
+
+    ``fields`` holds the netlist's ``(fields ...)`` of the part by name (``LCSC``, ``MPN``,
+    ``Datasheet``, ...), as the netlist writes them; empty for a part built without them.
+    """
 
     ref: str
     value: str
     footprint: str
     lib_id: str
     pins: Mapping[str, str]  # pin number -> net name
+    fields: Mapping[str, str] = field(default_factory=lambda: {})
 
 
 @dataclass(frozen=True)
@@ -46,10 +51,21 @@ def _text(node: Any, name: str) -> str:
     return str(found[0][1]) if found and len(found[0]) > 1 else ""
 
 
+def _fields(comp: Any) -> dict[str, str]:
+    """``(fields (field (name "LCSC") "C25804") ...)`` as ``{"LCSC": "C25804"}``; a field without a value is ``""``."""
+    found: dict[str, str] = {}
+    for block in _children(comp, "fields"):
+        for item in _children(block, "field"):
+            name = _text(item, "name")
+            values = [str(v) for v in item[1:] if not isinstance(v, list)]
+            found[name] = values[0] if values else ""
+    return found
+
+
 def _part(comp: Any) -> Part:
     source = _children(comp, "libsource")
     lib_id = f"{_text(source[0], 'lib')}:{_text(source[0], 'part')}" if source else ""
-    return Part(_text(comp, "ref"), _text(comp, "value"), _text(comp, "footprint"), lib_id, {})
+    return Part(_text(comp, "ref"), _text(comp, "value"), _text(comp, "footprint"), lib_id, {}, _fields(comp))
 
 
 def parse_netlist(text: str) -> Netlist:
