@@ -21,11 +21,11 @@ from kicad_skill.domain.schematic.lint import (
     FieldView,
     Finding,
     LabelView,
-    Layout,
     PartView,
     PinView,
     PortView,
     PowerView,
+    SheetGeometry,
     lint_design,
     lint_sheet,
 )
@@ -417,9 +417,9 @@ class Sheet:
                 problems.append(f"no-connect flag on {ref}.{number_}, which is on net {net}")
         return problems
 
-    def layout(self) -> Layout:
+    def geometry(self) -> SheetGeometry:
         """The sheet as it will appear on the page: outlines, pins, wires, labels, power symbols, shown text."""
-        return Layout(
+        return SheetGeometry(
             parts=tuple(self._part_view(u) for u in self.content.units),
             wires=tuple(self.content.wires),
             labels=tuple(
@@ -468,7 +468,7 @@ class Sheet:
             decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
                 supply pin of an IC on its net.
         """
-        layout = self.layout()
+        layout = self.geometry()
         return lint_sheet(layout, decoupling_distance=decoupling_distance) + lint_design(self.netlist, [layout])
 
     def text(self) -> str:

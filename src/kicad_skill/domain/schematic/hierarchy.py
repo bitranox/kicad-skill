@@ -166,7 +166,7 @@ class SchematicBase(Generic[S]):
             decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
                 supply pin of an IC on its net on the same sheet.
         """
-        layouts = [(name, sheet.layout()) for name, sheet in self._sheets()]
+        layouts = [(name, sheet.geometry()) for name, sheet in self._sheets()]
         found: list[Finding] = []
         for name, layout in layouts:
             where = "root sheet" if name == _ROOT else f"sheet {name}"

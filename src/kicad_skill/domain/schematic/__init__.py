@@ -6,6 +6,9 @@ Contents:
     * :mod:`.symbols` - library symbols: pins, body outline, field positions
     * :mod:`.connectivity` - which pins a drawing connects, checked against the netlist
     * :mod:`.sheet` - placing parts, running wires, rendering the ``.kicad_sch`` text
+    * :mod:`.placement` - rule-based placement: chains, rails, shunts, decoupling, pulls, edge labels
+    * :mod:`.placement_shapes` - outlines, pin sides, text extents and orientation choice for placement
+    * :mod:`.placement_nets` - which pin of a part leads where, for placement
 
 The public API, with file access wired in, is :mod:`kicad_skill.schematic`.
 """

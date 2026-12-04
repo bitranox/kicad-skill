@@ -1,0 +1,767 @@
+"""Rule-based placement on a sheet: name parts and anchors, and the grid positions follow from the readability rules.
+
+A :class:`Layout` wraps one :class:`~kicad_skill.domain.schematic.sheet.Sheet` and draws through
+it. Its helpers apply the rules of ``references/schematic-readability.md`` so a drawing script
+names roles instead of coordinates:
+
+* :meth:`Layout.chain` - series parts left to right on one line (signal flow), with columns of
+  parts hanging from the line down to a ground bus, power symbols on the rails made inside the
+  block, labels on the nets that leave it.
+* :meth:`Layout.rail` and :meth:`Layout.shunt` - a horizontal wire of one net, and an upright
+  part (or a series of them) between two such wires.
+* :meth:`Layout.decouple` - capacitors beside a supply pin, the smallest nearest, each to ground.
+* :meth:`Layout.pull` - a pull-up above, or a pull-down below, the line it pulls.
+* :meth:`Layout.part`, :meth:`Layout.pins` and :meth:`Layout.edge_label` - an anchor part turned
+  so named pins face named sides, its pins by side, and a label on a short stub at a block edge.
+* :meth:`Layout.power_pin` - a pin on a power net to its power symbol on a stub.
+* :meth:`Layout.frame` - a frame around everything the layout drew.
+
+The netlist decides which pin of a part faces where (the pin on the incoming net faces the
+source), so polarity follows the board: a diode's cathode and an electrolytic's + end up on the
+net the netlist puts them on. Every helper refuses a point off the grid and a part whose body
+or text would overlap something it placed earlier (:class:`OverlapError`), and returns what it
+placed so the caller can continue from it.
+
+The layout keeps its own record of what it placed, in the coordinates of the moment; call
+``sheet.position_on_page()`` last, after the layout is done.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from itertools import pairwise
+from typing import TYPE_CHECKING, Literal
+
+from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.placement_nets import Hang, Link, Step, hang, plan_chain, plan_column, step_down
+from kicad_skill.domain.schematic.placement_shapes import (
+    CHAR_WIDTH,
+    TEXT_HEIGHT,
+    Box,
+    Facing,
+    capacitance,
+    choose_orientation,
+    field_boxes,
+    fields_for,
+    outline,
+    pin_facings,
+    snap_up,
+    text_box,
+)
+from kicad_skill.domain.sexpr import number
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from kicad_skill.domain.schematic.netlist import Part
+    from kicad_skill.domain.schematic.sheet import Placed, Sheet
+    from kicad_skill.domain.schematic.sheet_symbol import LabelShape
+    from kicad_skill.domain.schematic.symbols import LibSymbol
+
+__all__ = ["Facing", "Hang", "Layout", "Line", "OverlapError", "Rail", "hang"]
+
+_STEP = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "up": (0.0, -1.0), "down": (0.0, 1.0)}
+_LABEL_ROTATION = {"right": 0, "up": 90, "left": 180, "down": 270}
+_FRAME_TITLE_ROOM = 3 * GRID  # the frame title sits 3 font heights below the frame's top edge
+_TITLE_CHAR = 2.0  # width per character of the frame title (2 mm bold)
+_TWO_PINS = 2
+_SEARCH_STEPS = 200  # grid steps a helper looks along for a free place before it gives up
+
+
+class OverlapError(ValueError):
+    """A part, its text or a symbol would cover something the layout placed earlier."""
+
+
+@dataclass(frozen=True)
+class Rail:
+    """A horizontal wire of net ``net`` at ``y`` from ``x0`` to ``x1``; parts hang from it."""
+
+    net: str
+    y: float
+    x0: float
+    x1: float
+
+
+@dataclass(frozen=True)
+class Line:
+    """What :meth:`Layout.chain` drew.
+
+    Attributes:
+        parts: every part it placed by reference, the hanging columns included.
+        rails: each net drawn along the line by name, and the ground bus under its name.
+        ground: the ground bus, if anything dropped to ground.
+    """
+
+    parts: Mapping[str, Placed]
+    rails: Mapping[str, Rail]
+    ground: Rail | None
+
+
+@dataclass(frozen=True)
+class _Spot:
+    placed: Placed
+    box: Box  # body and pins
+    room: Box  # body, pins and text
+    facings: Mapping[str, Facing]
+
+
+def _require_grid(*points: Point) -> None:
+    for p in points:
+        if not on_grid(p):
+            raise ValueError(f"point ({number(p[0])}, {number(p[1])}) is off the 1.27 mm connection grid")
+
+
+def _step(p: Point, side: Facing, length: float) -> Point:
+    dx, dy = _STEP[side]
+    return key((p[0] + dx * length, p[1] + dy * length))
+
+
+def _snap_down(value: float) -> float:
+    return -snap_up(-value)
+
+
+def _union(boxes: Sequence[Box]) -> Box:
+    room = boxes[0]
+    for box in boxes[1:]:
+        room = room.union(box)
+    return room
+
+
+def _label_box(at: Point, side: Facing, width: float) -> Box:
+    """The rough box of a label's text running from ``at`` toward ``side``."""
+    far = _step(at, side, width)
+    xs, ys = sorted((at[0], far[0])), sorted((at[1], far[1]))
+    if side in ("up", "down"):
+        return Box(xs[0] - TEXT_HEIGHT, ys[0], xs[1] + TEXT_HEIGHT, ys[1])
+    return Box(xs[0], ys[0] - TEXT_HEIGHT, xs[1], ys[1] + TEXT_HEIGHT)
+
+
+@dataclass
+class _Run:
+    """The state of a chain being drawn left to right."""
+
+    y: float
+    cursor: float  # right edge of everything placed so far
+    pending: list[Point] = field(default_factory=lambda: [])  # line points of the net being drawn
+    net: str | None = None
+    drops: list[Point] = field(default_factory=lambda: [])  # where wires leave for the ground bus
+    bottom: float = 0.0  # the lowest edge of anything in the block
+
+
+class Layout:
+    """Places parts on ``sheet`` by rule; remembers what it placed so it can refuse overlaps.
+
+    Args:
+        sheet: the sheet to draw on; the layout draws only through its public calls.
+        gap: the clearance between neighbouring items and the length of a stub wire, in mm.
+    """
+
+    def __init__(self, sheet: Sheet, *, gap: float = 2 * GRID) -> None:
+        if not on_grid((gap, 0.0)) or gap <= 0:
+            raise ValueError(f"gap {number(gap)} is not a positive multiple of the 1.27 mm grid")
+        self.sheet = sheet
+        self.gap = gap
+        self._spots: dict[tuple[str, int], _Spot] = {}
+        self._taken: list[tuple[str, Box]] = []
+        self._extent: Box | None = None
+        self._power: dict[str, LibSymbol | None] = {}
+
+    # ---- bookkeeping -------------------------------------------------------------------------
+
+    def _part(self, ref: str) -> Part:
+        if ref not in self.sheet.netlist.parts:
+            raise KeyError(f"{ref} is not in the netlist")
+        return self.sheet.netlist.parts[ref]
+
+    def _symbol(self, ref: str) -> LibSymbol:
+        return self.sheet.library.load(self._part(ref).lib_id)
+
+    def _grow(self, box: Box) -> None:
+        self._extent = box if self._extent is None else self._extent.union(box)
+
+    def _claim(self, owner: str, boxes: Sequence[Box]) -> None:
+        for box in boxes:
+            for other, taken in self._taken:
+                if box.overlaps(taken):
+                    raise OverlapError(
+                        f"{owner} would overlap {other} near ({number(taken.x0)}, {number(taken.y0)}); "
+                        "move one of them or leave more room"
+                    )
+        self._taken += [(owner, b) for b in boxes]
+        for box in boxes:
+            self._grow(box)
+
+    def _wire(self, *points: Point) -> None:
+        self.sheet.wire(*points)
+        for a, b in pairwise(points):
+            self._grow(Box(min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])))
+
+    def power_symbol(self, net: str) -> LibSymbol | None:
+        """The ``power:`` library symbol named ``net``, or ``None`` when the library has none."""
+        if net not in self._power:
+            try:
+                self._power[net] = self.sheet.library.load(f"power:{net}")
+            except LookupError:
+                self._power[net] = None
+        return self._power[net]
+
+    def _hangs_down(self, net: str) -> bool:
+        symbol = self.power_symbol(net)
+        return symbol is not None and symbol.body[3] <= 0  # library y is up: a ground symbol lies below its pin
+
+    # ---- measuring and placing ---------------------------------------------------------------
+
+    def _shapes(self, ref: str, orient: Orientation, at: Point, fields: str | None) -> tuple[Box, list[Box], str]:
+        symbol = self._symbol(ref)
+        box = outline(symbol, at, orient)
+        sides: list[Facing] = [side for _, side in pin_facings(symbol, 1, at, orient).values()]
+        chosen = fields or fields_for(sides, box)
+        return box, field_boxes(box, chosen, (ref, self._part(ref).value)), chosen
+
+    def _origin(self, ref: str, orient: Orientation, pin: str, target: Point, unit: int = 1) -> Point:
+        local = pin_facings(self._symbol(ref), unit, (0.0, 0.0), orient)[pin][0]
+        return key((target[0] - local[0], target[1] - local[1]))
+
+    def _room(self, ref: str, orient: Orientation, pin: str, target: Point) -> Box:
+        """Body, pins and text of ``ref`` with ``pin`` at ``target``, without placing it."""
+        box, texts, _ = self._shapes(ref, orient, self._origin(ref, orient, pin, target), None)
+        return _union([box, *texts])
+
+    def _place(self, ref: str, at: Point, orient: Orientation, *, unit: int = 1, fields: str | None = None) -> _Spot:
+        _require_grid(at)
+        box, texts, chosen = self._shapes(ref, orient, at, fields)
+        self._claim(ref, [box, *texts])
+        placed = self.sheet.place(ref, at, orient=orient, unit=unit, fields=chosen)
+        facings = pin_facings(self._symbol(ref), unit, at, orient)
+        spot = _Spot(placed, box, _union([box, *texts]), {n: side for n, (_, side) in facings.items()})
+        self._spots[(ref, unit)] = spot
+        return spot
+
+    def _tag(self, net: str, at: Point, side: Facing, *, label: Literal["local", "hierarchical"] = "local") -> None:
+        """End ``net`` at ``at``: its power symbol (rotation 0), or a label whose text runs toward ``side``."""
+        symbol = self.power_symbol(net)
+        if symbol is not None:
+            self.sheet.power(net, at)
+            value = to_sheet(at, 0, symbol.fields.get("Value", (0.0, 0.0)))
+            self._claim(f"power symbol {net}", [outline(symbol, at, Orientation()), text_box(value, "", net)])
+            return
+        rotation = _LABEL_ROTATION[side]
+        extra = 2 * GRID if label == "hierarchical" else GRID
+        if label == "hierarchical":
+            self.sheet.hierarchical_label(net, at, rotation=rotation)
+        else:
+            self.sheet.label(net, at, rotation=rotation)
+        self._claim(f"label {net}", [_label_box(at, side, len(net) * CHAR_WIDTH + extra)])
+
+    def _power_end(self, net: str, at: Point, side: Facing) -> Point:
+        """A stub from ``at`` to ``net``'s power symbol (supplies up, grounds down) or to a label toward ``side``."""
+        if self.power_symbol(net) is not None:
+            side = "down" if self._hangs_down(net) else "up"
+        end = _step(at, side, self.gap)
+        self._wire(at, end)
+        self._tag(net, end, side)
+        return end
+
+    # ---- anchors -----------------------------------------------------------------------------
+
+    def part(
+        self,
+        ref: str,
+        at: Point,
+        *,
+        facing: Mapping[str, Facing] | None = None,
+        unit: int = 1,
+        fields: str | None = None,
+    ) -> Placed:
+        """Place ``ref`` with its symbol origin at ``at``, turned so each pin of ``facing`` faces its side.
+
+        Pins on a ground net are kept low when several orientations satisfy ``facing``. With
+        ``fields`` left out, reference and value go to a side the part's pins do not use.
+
+        Args:
+            ref: the part.
+            at: the symbol origin, on the grid.
+            facing: pin number or unique pin name -> ``"left"``, ``"right"``, ``"up"`` or ``"down"``.
+            unit: the unit to place.
+            fields: ``"auto"``, ``"right"``, ``"left"``, ``"above"`` or ``"below"``.
+
+        Returns:
+            The placed unit; ``placed["VCC"]`` is that pin's sheet position.
+
+        Raises:
+            KeyError: ``ref`` or a pin of ``facing`` does not exist.
+            ValueError: ``at`` is off the grid, or no orientation satisfies ``facing``.
+            OverlapError: the part or its text would cover something placed earlier.
+        """
+        symbol = self._symbol(ref)
+        asked: Mapping[str, Facing] = facing or {}
+        want: dict[str, Facing] = {self._number(symbol, unit, pin): side for pin, side in asked.items()}
+        low = [n for n, net in self._part(ref).pins.items() if self._hangs_down(net)]
+        orient = choose_orientation(symbol, unit, want, low=[n for n in low if n in self._unit_pins(symbol, unit)])
+        return self._place(ref, at, orient, unit=unit, fields=fields).placed
+
+    @staticmethod
+    def _unit_pins(symbol: LibSymbol, unit: int) -> set[str]:
+        return {p.number for p in symbol.unit_pins(unit)}
+
+    @staticmethod
+    def _number(symbol: LibSymbol, unit: int, pin: str) -> str:
+        pins = symbol.unit_pins(unit)
+        if any(p.number == pin for p in pins):
+            return pin
+        named = [p.number for p in pins if p.name == pin]
+        if len(named) != 1:
+            raise KeyError(f"{symbol.lib_id} unit {unit} has {len(named)} pins named {pin!r}; use the pin number")
+        return named[0]
+
+    def _spot(self, ref: str, pin: str) -> tuple[_Spot, str]:
+        """The unit of ``ref`` placed through this layout that holds ``pin``, and the pin's number."""
+        symbol = self._symbol(ref)
+        for (placed_ref, unit), spot in self._spots.items():
+            if placed_ref == ref and pin in {*spot.facings, *(p.name for p in symbol.unit_pins(unit))}:
+                return spot, self._number(symbol, unit, pin)
+        raise KeyError(f"{ref} pin {pin!r} is not on a unit placed through this layout; place it with part() first")
+
+    def pins(self, ref: str, side: Facing, *, unit: int = 1) -> list[str]:
+        """The pin numbers of a unit placed through this layout that face ``side``, top to bottom or left to right.
+
+        Raises:
+            KeyError: that unit was not placed through this layout.
+        """
+        if (ref, unit) not in self._spots:
+            raise KeyError(f"{ref} unit {unit} was not placed through this layout")
+        spot = self._spots[(ref, unit)]
+        axis = 1 if side in ("left", "right") else 0
+        return sorted((n for n, s in spot.facings.items() if s == side), key=lambda n: spot.placed.pins[n][axis])
+
+    def edge_label(
+        self,
+        net: str,
+        at: Point,
+        side: Facing | None = None,
+        *,
+        hierarchical: bool = True,
+        shape: LabelShape = "input",
+    ) -> Point:
+        """A short stub from ``at`` toward ``side`` ending in a label for ``net``: where a net leaves the block.
+
+        Args:
+            net: the net; when ``at`` is a pin of a part placed through this layout, it must be that pin's net.
+            at: where the stub starts: a pin or a wire end.
+            side: the way the stub runs; by default the way the pin at ``at`` faces.
+            hierarchical: a hierarchical label (the net leaves the sheet) or a local one.
+            shape: the hierarchical label's shape.
+
+        Returns:
+            The label's point, the stub's far end.
+
+        Raises:
+            ValueError: ``at`` is off the grid, ``side`` is missing for a point that is no known
+                pin, or ``net`` is not the net of the pin at ``at``.
+        """
+        _require_grid(at)
+        pin = self._pin_at(at)
+        if pin is not None and self._part(pin[0]).pins.get(pin[1]) != net:
+            raise ValueError(f"{pin[0]} pin {pin[1]} is on net {self._part(pin[0]).pins.get(pin[1])}, not {net}")
+        if side is None:
+            if pin is None:
+                raise ValueError(f"({number(at[0])}, {number(at[1])}) is no pin placed here; say which side")
+            side = pin[2]
+        end = _step(at, side, self.gap)
+        self._wire(at, end)
+        if hierarchical:
+            self.sheet.hierarchical_label(net, end, shape=shape, rotation=_LABEL_ROTATION[side])
+        else:
+            self.sheet.label(net, end, rotation=_LABEL_ROTATION[side])
+        self._claim(f"label {net}", [_label_box(end, side, len(net) * CHAR_WIDTH + 2 * GRID)])
+        return end
+
+    def _pin_at(self, at: Point) -> tuple[str, str, Facing] | None:
+        for (ref, _), spot in self._spots.items():
+            for n, p in spot.placed.pins.items():
+                if key(p) == key(at):
+                    return ref, n, spot.facings[n]
+        return None
+
+    def power_pin(self, ref: str, pin: str) -> Point:
+        """Pin ``pin`` of ``ref`` to its net's power symbol on a stub: a ground symbol below, a supply above.
+
+        ``ref`` must have been placed with :meth:`part`.
+
+        Returns:
+            Where the power symbol sits.
+
+        Raises:
+            KeyError: ``ref`` holds no placed unit with ``pin``.
+            ValueError: the pin's net has no symbol in the ``power`` library.
+        """
+        spot, number_ = self._spot(ref, pin)
+        net = self._part(ref).pins.get(number_, "")
+        if self.power_symbol(net) is None:
+            raise ValueError(f"{ref} pin {pin} is on net {net or '(none)'}, which has no power symbol")
+        return self._power_end(net, spot.placed.pins[number_], spot.facings[number_])
+
+    # ---- rails and shunts --------------------------------------------------------------------
+
+    def rail(
+        self,
+        net: str,
+        start: Point,
+        end: Point,
+        *,
+        tag: Literal["left", "right"] | None = "right",
+        hierarchical: bool = False,
+    ) -> Rail:
+        """A horizontal wire of ``net`` from ``start`` to ``end``, ending in its power symbol or a label.
+
+        A net the KiCad ``power`` library has a symbol for ends in that symbol at the ``tag``
+        end of the wire (a supply points up, a ground down); any other net ends in a label
+        there, a hierarchical one when ``hierarchical`` is set. ``tag=None`` leaves both ends bare.
+
+        Raises:
+            ValueError: an end is off the grid, or ``start`` is not left of ``end`` at the same height.
+        """
+        _require_grid(start, end)
+        a, b = key(start), key(end)
+        if a[1] != b[1] or a[0] >= b[0]:
+            raise ValueError(f"rail {net}: start {a} must be left of end {b} at the same height")
+        self._wire(a, b)
+        if tag is not None:
+            self._tag(net, b if tag == "right" else a, tag, label="hierarchical" if hierarchical else "local")
+        return Rail(net, a[1], a[0], b[0])
+
+    def shunt(self, refs: str | Sequence[str], *, x: float, top: Rail, bottom: Rail) -> list[Placed]:
+        """Upright parts in series between rail ``top`` and rail ``bottom`` at ``x``, wired to both.
+
+        Each part is turned so the pin on the net above it faces up: a TVS diode's cathode and an
+        electrolytic's + face the supply when the netlist connects them so.
+
+        Raises:
+            ValueError: ``x`` is off the grid or outside a rail, the rails are too close for the
+                parts, or the parts do not lead from ``top.net`` to ``bottom.net``.
+            OverlapError: a part or its text would cover something placed earlier.
+        """
+        _require_grid((x, top.y), (x, bottom.y))
+        for rail in (top, bottom):
+            if not rail.x0 <= x <= rail.x1:
+                raise ValueError(f"x {number(x)} is outside rail {rail.net} ({number(rail.x0)} to {number(rail.x1)})")
+        steps = plan_column(
+            self.sheet.netlist, (refs,) if isinstance(refs, str) else refs, top_net=top.net, bottom_net=bottom.net
+        )
+        height = self._column_height(steps)
+        if top.y + 2 * self.gap + height > bottom.y:
+            raise ValueError(
+                f"rails {top.net} and {bottom.net} are {number(bottom.y - top.y)} mm apart; the parts need "
+                f"{number(height + 2 * self.gap)} mm"
+            )
+        placed, first, last = self._column(steps, x, key((x, top.y + self.gap))[1])
+        self._wire((x, top.y), first)
+        self._wire(last, (x, bottom.y))
+        return placed
+
+    def _column_orients(self, steps: Sequence[Step]) -> list[Orientation]:
+        return [choose_orientation(self._symbol(s.ref), 1, {s.top: "up", s.bottom: "down"}) for s in steps]
+
+    def _column_height(self, steps: Sequence[Step]) -> float:
+        lengths: list[float] = []
+        for step, orient in zip(steps, self._column_orients(steps), strict=True):
+            facings = pin_facings(self._symbol(step.ref), 1, (0.0, 0.0), orient)
+            lengths.append(facings[step.bottom][0][1] - facings[step.top][0][1])
+        return sum(lengths) + self.gap * (len(lengths) - 1)
+
+    def _column_room(self, steps: Sequence[Step], top_y: float) -> Box:
+        """Body, pins and text of a column at x 0 whose first top pin is at ``top_y``."""
+        boxes: list[Box] = []
+        y = top_y
+        for step, orient in zip(steps, self._column_orients(steps), strict=True):
+            boxes.append(self._room(step.ref, orient, step.top, (0.0, y)))
+            facings = pin_facings(self._symbol(step.ref), 1, (0.0, 0.0), orient)
+            y += facings[step.bottom][0][1] - facings[step.top][0][1] + self.gap
+        return _union(boxes)
+
+    def _column(self, steps: Sequence[Step], x: float, top_y: float) -> tuple[list[Placed], Point, Point]:
+        """Place a column with its first top pin at ``(x, top_y)``; returns the parts, first top and last bottom pin."""
+        placed: list[Placed] = []
+        target: Point = (x, top_y)
+        for step, orient in zip(steps, self._column_orients(steps), strict=True):
+            spot = self._place(step.ref, self._origin(step.ref, orient, step.top, target), orient)
+            if placed:
+                self._wire(placed[-1].pins[steps[len(placed) - 1].bottom], spot.placed.pins[step.top])
+            placed.append(spot.placed)
+            target = _step(spot.placed.pins[step.bottom], "down", self.gap)
+        return placed, placed[0].pins[steps[0].top], placed[-1].pins[steps[-1].bottom]
+
+    # ---- chains ------------------------------------------------------------------------------
+
+    def chain(self, items: Sequence[str | Hang], *, start: Point, ground: str = "GND") -> Line:
+        """Series parts left to right on one line, with columns hanging from it down to a ground bus.
+
+        Each part is turned so its pin on the incoming net faces left and its pin on the
+        outgoing net faces right, both on the line; its ground pins drop to the ground bus drawn
+        below the whole block. After a part, a :func:`hang` group puts upright columns on the
+        net leaving it, left to right. A net of the line that the ``power`` library has a symbol
+        for gets that symbol on a stub just after the part that drives it; any other net with
+        pins outside this chain gets a label on the line there. The ground bus ends in the
+        ground symbol on its right. Every distance follows from the parts' sizes and ``gap``.
+
+        Args:
+            items: references of the series parts, each optionally followed by a ``hang(...)``.
+            start: where the line starts: the first part's input pin, or its output pin when it
+                has no input (a connector).
+            ground: the ground net.
+
+        Returns:
+            The parts placed, the line's nets and the ground bus.
+
+        Raises:
+            KeyError: a reference is not in the netlist.
+            ValueError: ``start`` is off the grid, the chain does not follow the netlist (see
+                :func:`~kicad_skill.domain.schematic.placement_nets.plan_chain`), or a ground pin faces up.
+            OverlapError: something would cover a part placed earlier.
+        """
+        _require_grid(start)
+        links = plan_chain(self.sheet.netlist, items, ground=ground)
+        block = {link.ref for link in links} | {s.ref for link in links for c in link.columns for s in c}
+        run = _Run(y=start[1], cursor=start[0], bottom=start[1])
+        parts: dict[str, Placed] = {}
+        rails: dict[str, Rail] = {}
+        for i, link in enumerate(links):
+            spot = self._chain_part(link, run, start if i == 0 else None, rails)
+            parts[link.ref] = spot.placed
+            self._chain_grounds(link, spot, run)
+            if link.out_pin is not None and link.out_net is not None:
+                run.pending, run.net = [spot.placed.pins[link.out_pin]], link.out_net
+                self._chain_tag(run, block)
+                for steps in link.columns:
+                    parts.update(self._chain_column(steps, run))
+        self._close(run, rails)
+        bus = self._bus(run, ground) if run.drops else None
+        if bus is not None:
+            rails[ground] = bus
+        return Line(parts, rails, bus)
+
+    def _next_x(self, run: _Run, left: float) -> float:
+        """The first grid x for an item reaching ``-left`` mm left of its x, clear of everything before it."""
+        last = run.pending[-1][0] if run.pending else run.cursor
+        return snap_up(max(run.cursor + self.gap - left, last + self.gap))
+
+    def _chain_part(self, link: Link, run: _Run, start: Point | None, rails: dict[str, Rail]) -> _Spot:
+        want: dict[str, Facing] = {}
+        if link.in_pin is not None:
+            want[link.in_pin] = "left"
+        if link.out_pin is not None:
+            want[link.out_pin] = "right"
+        anchor = link.in_pin or link.out_pin
+        if anchor is None:
+            raise ValueError(f"{link.ref} has no pin on the chain's line")
+        orient = choose_orientation(self._symbol(link.ref), 1, want, level=list(want), low=link.ground_pins)
+        if start is None:
+            room = self._room(link.ref, orient, anchor, (0.0, run.y))
+            start = (self._next_x(run, room.x0), run.y)
+        spot = self._place(link.ref, self._origin(link.ref, orient, anchor, start), orient)
+        if link.in_pin is not None and run.pending:
+            run.pending.append(spot.placed.pins[link.in_pin])
+            self._close(run, rails)
+        run.cursor = max(run.cursor, spot.room.x1)
+        run.bottom = max(run.bottom, spot.room.y1)
+        return spot
+
+    def _close(self, run: _Run, rails: dict[str, Rail]) -> None:
+        """Draw the line of the net in progress through its points."""
+        if run.net is not None and len(run.pending) > 1:
+            self._wire(*run.pending)
+            rails[run.net] = Rail(run.net, run.y, run.pending[0][0], run.pending[-1][0])
+        run.pending, run.net = [], None
+
+    def _chain_grounds(self, link: Link, spot: _Spot, run: _Run) -> None:
+        for pin in link.ground_pins:
+            point, side = spot.placed.pins[pin], spot.facings[pin]
+            if side == "up":
+                raise ValueError(f"{link.ref} pin {pin} on the ground net faces up; place that part with part()")
+            if side != "down":
+                end = _step(point, side, self.gap)
+                self._wire(point, end)
+                point = end
+                run.cursor = max(run.cursor, point[0])
+            run.drops.append(point)
+
+    def _chain_tag(self, run: _Run, block: set[str]) -> None:
+        """A power symbol on a stub, or a label, right after the part that drives the line's net."""
+        net = run.net or ""
+        symbol = self.power_symbol(net)
+        if symbol is not None:
+            half = max(symbol.body[2] - symbol.body[0], len(net) * CHAR_WIDTH) / 2
+            point = (self._next_x(run, -half), run.y)
+            run.pending.append(point)
+            self._power_end(net, point, "up")
+            run.cursor = max(run.cursor, point[0] + half)
+        elif any(ref not in block for ref, _ in self.sheet.netlist.nets.get(net, ())):
+            point = (self._next_x(run, 0.0), run.y)
+            run.pending.append(point)
+            self._tag(net, point, "right")
+            run.cursor = max(run.cursor, point[0] + len(net) * CHAR_WIDTH + GRID)
+
+    def _chain_column(self, steps: Sequence[Step], run: _Run) -> dict[str, Placed]:
+        top_y = key((0.0, run.y + self.gap))[1]
+        room = self._column_room(steps, top_y)
+        x = self._next_x(run, room.x0)
+        point = (x, run.y)
+        run.pending.append(point)
+        placed, first, last = self._column(steps, x, top_y)
+        self._wire(point, first)
+        run.drops.append(last)
+        run.cursor = max(run.cursor, x + room.x1)
+        run.bottom = max(run.bottom, room.y1)
+        return {step.ref: p for step, p in zip(steps, placed, strict=True)}
+
+    def _bus(self, run: _Run, ground: str) -> Rail:
+        """The ground bus under the block: every drop wired down to it, the ground symbol at its right end."""
+        xs = sorted(p[0] for p in run.drops)
+        if len(set(xs)) != len(xs):
+            raise ValueError(f"two wires would drop to {ground} at the same x; give the parts more room")
+        y = snap_up(max(run.bottom, *(p[1] for p in run.drops)) + self.gap)
+        for p in run.drops:
+            self._wire(p, (p[0], y))
+        end = key((xs[-1] + self.gap, y))
+        self._wire(*[(x, y) for x in xs], end)
+        self._tag(ground, end, "right")
+        return Rail(ground, y, xs[0], end[0])
+
+    # ---- decoupling and pulls ----------------------------------------------------------------
+
+    def decouple(
+        self, ref: str, pin: str, caps: Sequence[str], *, side: Literal["left", "right"] = "right"
+    ) -> list[Placed]:
+        """Capacitors beside supply pin ``pin`` of ``ref``, wired pin -> capacitor -> ground symbol.
+
+        The smallest capacitance goes nearest the pin (the 100 nF first, then the bulk
+        capacitor); values that cannot be read keep their order after the others. A pin facing
+        up gets a stub up, its supply symbol there and the capacitors in a row toward ``side``,
+        beyond the part's outline; a pin facing left or right gets a stub out, the supply
+        symbol on a stub up from there, and the capacitors further out. Each capacitor takes
+        the nearest grid place where it, its text and its ground symbol cover nothing. ``ref`` must have been
+        placed with :meth:`part` (any unit; the one holding ``pin`` is used).
+
+        Returns:
+            The capacitors, nearest first.
+
+        Raises:
+            KeyError: ``ref`` holds no placed unit with ``pin``, or a capacitor is not in the netlist.
+            ValueError: ``pin`` is on no net or faces down, or a capacitor is not a two-pin part on its net.
+            OverlapError: something would cover a part placed earlier.
+        """
+        spot, pin_number = self._spot(ref, pin)
+        net = self._part(ref).pins.get(pin_number)
+        facing = spot.facings[pin_number]
+        if net is None or facing == "down":
+            raise ValueError(f"{ref} pin {pin}: decoupling needs a pin on a net that faces up, left or right")
+        toward: Literal["left", "right"] = side if facing == "up" else ("left" if facing == "left" else "right")
+        corner = _step(spot.placed.pins[pin_number], facing, self.gap)
+        self._wire(spot.placed.pins[pin_number], corner)
+        if facing == "up":
+            self._tag(net, corner, "up")
+        else:
+            self._power_end(net, corner, "up")
+        edge = spot.box.x1 if toward == "right" else spot.box.x0
+        nearest = max(edge, corner[0]) if toward == "right" else min(edge, corner[0])
+        placed, points = self._cap_row(sorted(caps, key=self._size_order), net, corner, toward, nearest)
+        self._wire(corner, *points)
+        return placed
+
+    def _clear_x(self, rooms: Sequence[Box], x: float, direction: int) -> float:
+        """The first grid x from ``x`` on, stepping ``direction``, where ``rooms`` moved there cover nothing.
+
+        Raises:
+            OverlapError: no such x within the search range.
+        """
+        for step in range(_SEARCH_STEPS):
+            candidate = key((x + direction * step * GRID, 0.0))[0]
+            moved = [room.moved(candidate, 0.0) for room in rooms]
+            if not any(m.overlaps(taken) for m in moved for _, taken in self._taken):
+                return candidate
+        raise OverlapError(f"no free place within {number(_SEARCH_STEPS * GRID)} mm of x {number(x)}")
+
+    def _end_room(self, net: str, y: float) -> Box:
+        """Room at x 0 for the stub down from ``y`` and the symbol or label ending ``net`` there."""
+        symbol = self.power_symbol(net)
+        width = max(symbol.body[2] - symbol.body[0], len(net) * CHAR_WIDTH) if symbol else 2 * TEXT_HEIGHT
+        depth = self.gap + (symbol.body[3] - symbol.body[1] + 2 * TEXT_HEIGHT if symbol else len(net) * CHAR_WIDTH)
+        return Box(-width / 2, y, width / 2, y + depth)
+
+    def _size_order(self, ref: str) -> tuple[bool, float]:
+        farads = capacitance(self._part(ref).value)
+        return farads is None, farads or 0.0
+
+    def _cap_row(
+        self, caps: Sequence[str], net: str, corner: Point, toward: Literal["left", "right"], cursor: float
+    ) -> tuple[list[Placed], list[Point]]:
+        placed: list[Placed] = []
+        points: list[Point] = []
+        top_y = key((0.0, corner[1] + self.gap))[1]
+        for cap in caps:
+            step = step_down(self.sheet.netlist, cap, net)
+            room = self._column_room((step,), top_y)
+            ground = self._end_room(self._part(cap).pins[step.bottom], room.y1)
+            x = snap_up(cursor + self.gap - room.x0) if toward == "right" else _snap_down(cursor - self.gap - room.x1)
+            x = self._clear_x([room, ground], x, 1 if toward == "right" else -1)
+            parts, first, last = self._column((step,), x, top_y)
+            points.append((x, corner[1]))
+            self._wire(points[-1], first)
+            self._power_end(self._part(cap).pins[step.bottom], last, "down")
+            cursor = x + room.x1 if toward == "right" else x + room.x0
+            placed += parts
+        return placed, points
+
+    def pull(self, ref: str, at: Point) -> Placed:
+        """Resistor ``ref`` pulling the line at ``at``: above it to a supply, below it to a ground.
+
+        The pin on a net of the ``power`` library is the rail side; whether that symbol is a
+        supply or a ground decides above or below. ``at`` is a point of the pulled line (a wire
+        end, a point on a wire, or a pin); a stub runs from it to the resistor, and the rail pin
+        gets its power symbol on a stub. From a pin facing left or right, of a part placed through
+        this layout, the stub first runs one ``gap`` outward, clear of that part.
+
+        Raises:
+            KeyError: ``ref`` is not in the netlist.
+            ValueError: ``at`` is off the grid, or ``ref`` does not have two connected pins with
+                exactly one on a power net.
+            OverlapError: the resistor or its text would cover something placed earlier.
+        """
+        _require_grid(at)
+        part = self._part(ref)
+        pin = self._pin_at(at)
+        if pin is not None and pin[2] in ("left", "right"):
+            out = _step(at, pin[2], self.gap)  # clear of the part the pin belongs to
+            self._wire(at, out)
+            at = out
+        rail_pins = [n for n, net in part.pins.items() if self.power_symbol(net) is not None]
+        if len(part.pins) != _TWO_PINS or len(rail_pins) != 1:
+            raise ValueError(f"{ref}: a pull needs two connected pins, exactly one on a power net")
+        rail_pin = rail_pins[0]
+        line_pin = next(n for n in part.pins if n != rail_pin)
+        down = self._hangs_down(part.pins[rail_pin])
+        want: dict[str, Facing] = {line_pin: "up", rail_pin: "down"} if down else {rail_pin: "up", line_pin: "down"}
+        orient = choose_orientation(self._symbol(ref), 1, want)
+        target = _step(at, "down" if down else "up", self.gap)
+        spot = self._place(ref, self._origin(ref, orient, line_pin, target), orient)
+        self._wire(at, spot.placed.pins[line_pin])
+        self._power_end(part.pins[rail_pin], spot.placed.pins[rail_pin], "down" if down else "up")
+        return spot.placed
+
+    # ---- framing -----------------------------------------------------------------------------
+
+    def frame(self, title: str) -> Box:
+        """A dashed frame titled ``title`` around everything this layout drew, on the grid.
+
+        Raises:
+            ValueError: the layout has drawn nothing yet.
+        """
+        if self._extent is None:
+            raise ValueError("the layout has drawn nothing to frame yet")
+        e = self._extent
+        left = _snap_down(e.x0 - self.gap)
+        top = _snap_down(e.y0 - self.gap - _FRAME_TITLE_ROOM)
+        right = snap_up(max(e.x1 + self.gap, left + len(title) * _TITLE_CHAR + 2 * GRID))
+        bottom = snap_up(e.y1 + self.gap)
+        self.sheet.frame((left, top), (right, bottom), title)
+        return Box(left, top, right, bottom)

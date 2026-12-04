@@ -79,7 +79,7 @@ def _sample(library: SymbolLibrary) -> Sheet:
 
 def _estimates(sheet: Sheet) -> list[tuple[str, Box, bool]]:
     """Each shown text with the lint's box for it, and whether it is a hierarchical label."""
-    layout = sheet.layout()
+    layout = sheet.geometry()
     boxes = [(f.text, field_box(f), False) for part in layout.parts for f in part.fields]
     boxes += [(lab.name, label_box(lab), lab.hierarchical) for lab in layout.labels]
     return boxes + [(p.name, field_box(p.value), False) for p in layout.powers]

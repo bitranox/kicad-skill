@@ -4,9 +4,9 @@
 here say whether a person can read it. Each finding names its rule with a stable id, so a caller
 can filter, count or waive by rule. Nothing here blocks writing a sheet.
 
-The checks read a :class:`Layout`: the geometry of one sheet as it will appear on the page
+The checks read a :class:`SheetGeometry`: the geometry of one sheet as it will appear on the page
 (part outlines, pins, wires, labels, power symbols, the text of every shown field). The sheet
-builds it (``Sheet.layout()``), so these checks never see the builder's own types.
+builds it (``Sheet.geometry()``), so these checks never see the builder's own types.
 
 Text sizes come from KiCad's stroke font at 1.27 mm: each character advances a whole number of
 1/21ths of the font size (measured with ``kicad-cli sch export svg`` on KiCad 10.0.8, see
@@ -37,12 +37,12 @@ __all__ = [
     "FieldView",
     "Finding",
     "LabelView",
-    "Layout",
     "PartView",
     "PinView",
     "PortView",
     "PowerView",
     "Severity",
+    "SheetGeometry",
     "field_box",
     "label_box",
     "lint_design",
@@ -205,7 +205,7 @@ class PortView:
 
 
 @dataclass(frozen=True)
-class Layout:
+class SheetGeometry:
     """One sheet as it will appear on the page."""
 
     parts: tuple[PartView, ...] = ()
@@ -330,11 +330,11 @@ def _meets(wire: tuple[Point, Point], a: Point, b: Point) -> Point | None:
 # --- sheet rules ----------------------------------------------------------------------------
 
 
-def _all_pins(layout: Layout) -> Iterator[PinView]:
+def _all_pins(layout: SheetGeometry) -> Iterator[PinView]:
     return (pin for part in layout.parts for pin in part.pins)
 
 
-def _four_way(layout: Layout) -> list[Finding]:
+def _four_way(layout: SheetGeometry) -> list[Finding]:
     arms: Counter[Point] = Counter()
     for a, b in layout.wires:
         arms[key(a)] += 1
@@ -355,7 +355,7 @@ def _four_way(layout: Layout) -> list[Finding]:
     ]
 
 
-def _through_body(layout: Layout) -> list[Finding]:
+def _through_body(layout: SheetGeometry) -> list[Finding]:
     found: list[Finding] = []
     for part in layout.parts:
         for a, b in layout.wires:
@@ -393,7 +393,7 @@ def _power_owner(power: PowerView) -> str:
     return f"{power.name}@{_pos(power.at)}"
 
 
-def _texts(layout: Layout) -> list[_Text]:
+def _texts(layout: SheetGeometry) -> list[_Text]:
     texts = [
         _Text(part.ref, f"{part.ref} {f.text!r}", field_box(f), f.at) for part in layout.parts for f in part.fields
     ]
@@ -401,7 +401,7 @@ def _texts(layout: Layout) -> list[_Text]:
     return texts
 
 
-def _boxes(layout: Layout) -> list[tuple[str, str, Box]]:
+def _boxes(layout: SheetGeometry) -> list[tuple[str, str, Box]]:
     """Every body, power symbol and label a field must keep clear of: (owner, description, box)."""
     boxes = [(part.ref, f"the body of {part.ref}", part.outline) for part in layout.parts if part.outline is not None]
     boxes += [(_power_owner(p), f"the {p.name} symbol", p.outline) for p in layout.powers if p.outline is not None]
@@ -409,7 +409,7 @@ def _boxes(layout: Layout) -> list[tuple[str, str, Box]]:
     return boxes
 
 
-def _text_overlap(layout: Layout) -> list[Finding]:
+def _text_overlap(layout: SheetGeometry) -> list[Finding]:
     texts = _texts(layout)
     found = [
         Finding("text-overlap", "warning", f"{t.what} overlaps {u.what}", t.at)
@@ -436,7 +436,7 @@ def _is_ground(name: str) -> bool:
     return "GND" in bare or bare.startswith("VSS")
 
 
-def _power_orientation(layout: Layout) -> list[Finding]:
+def _power_orientation(layout: SheetGeometry) -> list[Finding]:
     found: list[Finding] = []
     for power in layout.powers:
         if power.flag or power.rotation % 360 == 0:
@@ -451,7 +451,7 @@ def _power_orientation(layout: Layout) -> list[Finding]:
     return found
 
 
-def _text_level(layout: Layout) -> list[Finding]:
+def _text_level(layout: SheetGeometry) -> list[Finding]:
     return [
         Finding(
             "text-not-level",
@@ -465,7 +465,7 @@ def _text_level(layout: Layout) -> list[Finding]:
     ]
 
 
-def _label_anchor(layout: Layout) -> list[Finding]:
+def _label_anchor(layout: SheetGeometry) -> list[Finding]:
     """A label on the middle of a wire: it connects, but a reader looks for it at a wire end or a pin."""
     ends = {key(p) for wire in layout.wires for p in wire}
     ends |= {key(pin.at) for pin in _all_pins(layout)} | {key(port.at) for port in layout.ports}
@@ -478,7 +478,7 @@ def _label_anchor(layout: Layout) -> list[Finding]:
     return found
 
 
-def _supply_pins(layout: Layout) -> dict[str, list[PinView]]:
+def _supply_pins(layout: SheetGeometry) -> dict[str, list[PinView]]:
     """The supply pins of the ICs (references ``U<n>``) on this sheet, by net."""
     pins: dict[str, list[PinView]] = defaultdict(list)
     for pin in _all_pins(layout):
@@ -497,7 +497,7 @@ def _decoupling_side(part: PartView) -> PinView | None:
     return next(pin for pin in part.pins if not _is_ground(pin.net or ""))
 
 
-def _decoupling(layout: Layout, limit: float) -> list[Finding]:
+def _decoupling(layout: SheetGeometry, limit: float) -> list[Finding]:
     supplies = _supply_pins(layout)
     rails = {p.name for p in layout.powers if not p.flag}
     found: list[Finding] = []
@@ -529,7 +529,7 @@ def _too_far(ref: str, pin: PinView, supplies: list[PinView], limit: float) -> l
     return [Finding("decoupling-distance", "warning", message, at)]
 
 
-def _crossings(layout: Layout) -> list[Finding]:
+def _crossings(layout: SheetGeometry) -> list[Finding]:
     points = sorted({p for w, v in combinations(layout.wires, 2) if (p := _crossing(w, v)) is not None})
     return [
         Finding("crossings", "info", f"wires cross at {_pos(p)} (crossing {i} of {len(points)} on this sheet)", p)
@@ -537,7 +537,7 @@ def _crossings(layout: Layout) -> list[Finding]:
     ]
 
 
-def _flow(layout: Layout) -> list[Finding]:
+def _flow(layout: SheetGeometry) -> list[Finding]:
     by_net: dict[str, list[PinView]] = defaultdict(list)
     for pin in _all_pins(layout):
         if pin.net is not None and pin.kind in ("input", "output"):
@@ -558,14 +558,14 @@ def _flow(layout: Layout) -> list[Finding]:
     return found
 
 
-def lint_sheet(layout: Layout, *, decoupling_distance: float = DECOUPLING_DISTANCE) -> list[Finding]:
+def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING_DISTANCE) -> list[Finding]:
     """Every readability finding of one sheet, by rule in the order of :data:`RULES`.
 
     The names rules (``net-name-case``, and a hierarchical label used once) look at the whole
     design; :func:`lint_design` runs them.
 
     Args:
-        layout: the sheet as it will appear on the page (``Sheet.layout()``).
+        layout: the sheet as it will appear on the page (``Sheet.geometry()``).
         decoupling_distance: how far, in mm, a decoupling capacitor may sit from the nearest
             supply pin of an IC on its net on this sheet.
     """
@@ -585,7 +585,7 @@ def lint_sheet(layout: Layout, *, decoupling_distance: float = DECOUPLING_DISTAN
 # --- design rules ---------------------------------------------------------------------------
 
 
-def _names(netlist: Netlist, layouts: Iterable[Layout]) -> set[str]:
+def _names(netlist: Netlist, layouts: Iterable[SheetGeometry]) -> set[str]:
     names = set(netlist.nets)
     for layout in layouts:
         names |= {lab.name for lab in layout.labels} | {p.name for p in layout.powers if not p.flag}
@@ -603,7 +603,7 @@ def _case_clashes(names: set[str]) -> list[Finding]:
     ]
 
 
-def _used_once(layouts: Sequence[Layout]) -> list[Finding]:
+def _used_once(layouts: Sequence[SheetGeometry]) -> list[Finding]:
     uses: Counter[str] = Counter()
     for layout in layouts:
         uses.update(lab.name for lab in layout.labels)
@@ -622,7 +622,7 @@ def _used_once(layouts: Sequence[Layout]) -> list[Finding]:
     ]
 
 
-def lint_design(netlist: Netlist, layouts: Sequence[Layout]) -> list[Finding]:
+def lint_design(netlist: Netlist, layouts: Sequence[SheetGeometry]) -> list[Finding]:
     """The findings about names across a whole design (one sheet, or a root and its sheets).
 
     ``net-name-case``: two names among the netlist's nets, the labels and the power symbols that
