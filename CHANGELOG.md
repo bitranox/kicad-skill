@@ -6,6 +6,50 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- Hierarchical designs: `kicad_skill.schematic.Schematic` holds a root sheet, and `new_sheet()`
+  makes its child sheets. `Sheet.hierarchical_label(name, at, *, shape, rotation)` marks where a
+  net leaves a child sheet; `add_sheet(child, *, name, file, at, layout=None)` draws the child's
+  sheet symbol on the root with one sheet pin per hierarchical label (`input` and `passive` pins
+  on the left edge, the others on the right; `SheetLayout` sets the size and sides) and returns a
+  `SheetSymbol` whose `symbol["VIN"]` is the point to wire. `Schematic.problems()` checks every
+  sheet, matches sheet pins and hierarchical labels in both directions, reports a part placed on
+  two sheets or on none, and compares the connections of all sheets together (sheet pins
+  followed, power symbols global) with the netlist. `Schematic.write(path)` writes the root file
+  and one file per sheet through the write guard; a lock on the root refuses a change to any
+  sheet. Two levels are drawn: the root and the sheets on it.
+- `Sheet.lint()` and `Schematic.lint()` report what makes a sheet hard to read, as
+  `Finding(rule, severity, message, at)` records with stable rule ids (`RULES`):
+  `four-way-junction`, `wire-through-body`, `text-overlap`, `power-orientation`,
+  `text-not-level`, `label-anchor`, `decoupling-distance` (the limit is
+  `lint(decoupling_distance=...)`, 12.7 mm by default), `crossings`, `flow-direction`,
+  `net-name-case` and `hierarchical-label-once`. Findings never block `write()`.
+  `Sheet.geometry()` returns the `SheetGeometry` the rules read; text sizes follow KiCad's stroke
+  font.
+- `Layout(sheet)` places parts by rule, so a drawing script names parts and anchors instead of
+  coordinates: `chain()` with `hang()` columns (series parts left to right, columns down to one
+  ground bus), `rail()`, `shunt()`, `decouple()` (smallest capacitance nearest the supply pin),
+  `pull()` (pull-up above, pull-down below), `part()`, `pins()`, `edge_label()`, `power_pin()`
+  and `frame()`. The netlist decides which pin of a part faces where. Every helper refuses an
+  off-grid point (`ValueError`) and a part, text or symbol that would cover something placed
+  before (`OverlapError`).
+- `problems()` reports a local label whose net reaches no pin on its sheet and a hierarchical
+  label that connects to nothing, as KiCad's ERC reports `label_dangling`.
+- Netlist fields on drawn sheets: `read_netlist` keeps each part's fields (`Part.fields`), and a
+  drawn sheet writes every field other than Reference, Value, Footprint and Datasheet as a hidden
+  property, and the Datasheet field from the netlist when it has one, so a BOM KiCad takes from
+  the sheet keeps `LCSC`, MPN and the like.
+
+### Changed
+
+- When `position_on_page()` refuses a drawing too large for the paper, its message says to split
+  the drawing over more sheets of the same size, or to draw it smaller, in line with the rule of
+  one paper size per design.
+- The skill's schematic reference tags each readability rule with what checks it (a refusing
+  call, `problems()`, a `lint()` rule id, a `Layout` helper, KiCad's ERC, or the drawer) and
+  describes the drawing workflow from `Schematic` to a rendered PDF.
+
 
 ## [0.1.2] - 2026-12-04
 

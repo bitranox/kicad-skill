@@ -24,12 +24,12 @@ pinned source commit (about a minute) and every later call reuses the build.
 
 ## Pick the entry point
 
-| Task                                                      | Use                                                                                             |
-|-----------------------------------------------------------|-------------------------------------------------------------------------------------------------|
-| A check, an export or a routing step in a shell or script | the CLI, `--json` on every command                                                              |
-| The same from Claude Code with the MCP server connected   | the MCP tools (same operations, same envelope)                                                  |
-| Draw a schematic sheet, derive a footprint                | the Python API: `kicad_skill.schematic`, `kicad_skill.footprint` (no CLI or MCP tool does this) |
-| Checks and exports inside your own Python build script    | `kicad_skill.check`, `kicad_skill.fab`, `kicad_skill.guard`                                     |
+| Task                                                                         | Use                                                                                             |
+|------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
+| A check, an export or a routing step in a shell or script                    | the CLI, `--json` on every command                                                              |
+| The same from Claude Code with the MCP server connected                      | the MCP tools (same operations, same envelope)                                                  |
+| Draw schematic sheets (one, or a root with child sheets), derive a footprint | the Python API: `kicad_skill.schematic`, `kicad_skill.footprint` (no CLI or MCP tool does this) |
+| Checks and exports inside your own Python build script                       | `kicad_skill.check`, `kicad_skill.fab`, `kicad_skill.guard`                                     |
 
 CLI command and MCP tool names: `erc`, `drc`, `netlist same` / `netlist_same`, `netlist export` /
 `netlist_export`, `schematic check` / `schematic_check`, `bom`, `fab export` / `fab_export`, `jlc`,
@@ -183,7 +183,11 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
   it also flags a file the build would leave unchanged.
 - Every module's docstring has a runnable example: `python -c "import kicad_skill.footprint as m;
   help(m)"`.
-- How a readable sheet looks and how to restructure a netlist-style one:
+- A design of several sheets is a `Schematic` (`new_sheet`, `add_sheet`, hierarchical labels);
+  `Layout(sheet)` places parts by role (`chain`, `decouple`, `pull`, `edge_label`, ...) instead of
+  coordinates; `lint()` reports what a reader trips over, by rule id, and never blocks `write()`.
+- The rules for a readable sheet and who checks each, the drawing workflow (helpers, `problems()`,
+  `lint()`, write, look at a PDF render) and restructuring a netlist-style sheet:
   [references/schematic-readability.md](references/schematic-readability.md).
 
 ## Common mistakes
@@ -204,7 +208,7 @@ Use the Read tool to load the page a task needs.
 | Page                                                                                   | Read it for                                                                                                 |
 |----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
 | [references/kicad-versions-and-backends.md](references/kicad-versions-and-backends.md) | pcbnew vs IPC (kipy) vs kicad-cli, KiCad 11 changes, the kicad-cli commands and flags, file format versions |
-| [references/schematic-readability.md](references/schematic-readability.md)             | conventions for a readable sheet, drawing one from code, restructuring a netlist-style sheet                |
+| [references/schematic-readability.md](references/schematic-readability.md)             | readable-sheet rules, `Schematic`/`Layout`/`lint()`, drawing from code, restructuring a netlist-style sheet |
 | [references/fab-jlcpcb.md](references/fab-jlcpcb.md)                                   | JLCPCB board limits, assembly, part selection, the order checklist                                          |
 | [references/design-review.md](references/design-review.md)                             | the review contract, minimum checklist and report                                                           |
 | [references/gotchas.md](references/gotchas.md)                                         | measured traps: kicad-cli, schematic generation, footprints, pcbnew, Freerouting, parts APIs                |

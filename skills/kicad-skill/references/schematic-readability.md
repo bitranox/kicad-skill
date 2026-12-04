@@ -1,8 +1,8 @@
 # Schematic readability
 
-The rules a schematic drawn from code follows so a person can follow the circuit, who checks each rule, and the
-procedure to turn a netlist-style schematic (every pin on its own net label) into a readable one without changing a
-single connection.
+The rules a schematic drawn from code follows so a person can follow the circuit, who checks each rule, how to draw a
+sheet or a design of several sheets from code, and the procedure to turn a netlist-style schematic (every pin on its
+own net label) into a readable one without changing a single connection.
 
 KiCad does not care how a schematic looks; people do. A sheet where every pin ends in a label is electrically correct
 and unreadable. The goal is a page where each functional block is drawn as a circuit and only the connections between
@@ -13,12 +13,18 @@ blocks use labels. The sources behind these rules, and where they disagree, are 
 
 Each rule ends with who handles it in kicad-skill today:
 
-- **refused**: the `Sheet` call raises at once (`ValueError`, `KeyError` or `LookupError`).
-- **problems()**: `sheet.problems()` reports it, and `write()` refuses the sheet while any problem is listed.
+- **refused**: the `Sheet` or `Layout` call raises at once (`ValueError`, `KeyError`, `LookupError`, `OverlapError`).
+- **problems()**: `sheet.problems()` (or `design.problems()`) reports it, and `write()` refuses while any problem is
+  listed.
+- **lint()** `rule-id` (severity): `sheet.lint()` (or `design.lint()`) reports it as a `Finding` with that rule id and
+  severity (`error`, `warning` or `info`). Lint never blocks `write()`: fix each finding of any severity, or accept it
+  and name the reason when you report the sheet.
+- **Layout**: the named `Layout` helper places parts so the rule holds. Parts placed by hand with `place()` get no such
+  help, and lint checks what a helper drew like anything else.
 - **built in**: `Sheet` does it on its own, or has no call that could break it.
 - **ERC**: only KiCad's ERC reports it (step 4 of "Restructuring a netlist-style schematic").
-- **drawer**: nothing in kicad-skill checks it. An empty `problems()` and a clean ERC say nothing about a drawer rule;
-  check each one by eye before showing the sheet.
+- **drawer**: nothing in kicad-skill checks it. An empty `problems()`, an empty `lint()` and a clean ERC say nothing
+  about a drawer rule; check each one by eye on the rendered sheet before showing it.
 
 A part's value and a net's name come from the netlist; `Sheet` only shows them. Rules about names and values are
 applied where the netlist is made (SKiDL, or the schematic being restructured).
@@ -28,66 +34,87 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
 ### Sheets and blocks
 
 1. One sheet per function (power, MCU, each analog front end, interfaces), analog and digital functions on separate
-   sheets, and a root sheet that shows how the sheets connect. **drawer**. `Sheet` draws one sheet and no hierarchy
-   (see "What `Sheet` does not do yet"), so a design drawn with `Sheet` puts each function in its own frame on the
-   sheet, analog and digital in separate frames, connected by local labels (rule 16); the split into hierarchical
-   sheets is made in KiCad.
-2. A4 on every sheet, the same size on all sheets of a design: `Sheet(..., paper="A4")`, the default. **drawer** for
-   the size; `position_on_page()` and `notes()` refuse a sheet whose paper is not one of A5, A4, A3, A2, A1
-   (`ValueError`), and `position_on_page()` refuses frames that do not fit above the title block. A function too large
-   for A4 is split over two sheets (two `Sheet`s, two files, joined into a hierarchy in KiCad); the page stays A4.
+   sheets, and a root sheet that shows how the sheets connect: a `Schematic` with one `design.new_sheet()` per
+   function, each put on the root with `design.add_sheet()` (see "Drawing a design from code"). **drawer** for the
+   split; **problems()** for a sheet pin without its hierarchical label or the reverse, and for a part placed on two
+   sheets or on none.
+2. A4 on every sheet, the same size on all sheets of a design: `paper="A4"`, the default of `Sheet`, `Schematic` and
+   `new_sheet`. **drawer** for the size; `position_on_page()` and `notes()` refuse a sheet whose paper is not one of
+   A5, A4, A3, A2, A1 (`ValueError`), and `position_on_page()` refuses frames that do not fit above the title block. A
+   function too large for A4 is split over two sheets (two `new_sheet()`s of one `Schematic`); the page stays A4.
 3. One block per function: power input with protection; regulator; MCU with its decoupling, crystal and reset;
    programming header; each analog front end; each output driver; LEDs and buttons. Each block sits in a dashed frame
-   with its title, `sheet.frame(top_left, bottom_right, "Power input")`, with blank space between blocks. **drawer**.
+   with its title, with blank space between blocks. **drawer** for the split; **Layout** `frame(title)` draws the frame
+   around everything that `Layout` drew (`sheet.frame(top_left, bottom_right, title)` by hand).
 4. Signal flows left to right: inputs left, outputs right. Supply at the top, ground at the bottom. A feedback path is
-   the one run that may go right to left. **drawer**.
+   the one run that may go right to left. **Layout** `chain()`: series parts left to right on one line, each turned so
+   its pin on the incoming net faces left, columns hanging down to a ground bus below the block; every helper draws a
+   supply symbol above and a ground symbol below its pin. **lint()** `flow-direction` (info): an output pin right of
+   an input pin it drives on the same net (a feedback path shows up here too). **drawer** for the rest.
 5. Decoupling capacitors sit at the supply pin they serve, wired: the 100 nF capacitor nearest the pin, then the bulk
-   capacitor, then the ground symbol; one capacitor per supply pin, in pin order. For a multi-unit part they sit at the
-   unit that holds the supply pins (`place(ref, at, unit=n)`). Never grouped in a corner or on another sheet.
-   **drawer**.
+   capacitor, each wired to ground; every supply pin gets its own, the pins taken in pin order. For a multi-unit part
+   they sit at the unit that holds the supply pins (`place(ref, at, unit=n)`). Never grouped in a corner or on another
+   sheet. **Layout** `decouple(ref, pin, caps)`: smallest capacitance nearest the pin, each capacitor to its own ground
+   symbol. **lint()** `decoupling-distance`: a capacitor `C<n>` between a ground net and the net of a `power_in` pin of
+   an IC `U<n>` on the sheet, farther than 12.7 mm from the nearest such pin (warning; `lint(decoupling_distance=...)`
+   sets the limit in mm), or on a rail with no IC supply pin on the sheet (info). **drawer** for a capacitor on every
+   supply pin.
 6. A pull-up sits above the line it pulls, a pull-down below it. Series resistors and RC filters sit at the pin or
-   label they belong to, wired. **drawer**.
+   label they belong to, wired. **Layout** `pull(ref, at)`: above when the resistor's rail pin is a supply, below when
+   it is a ground. **drawer** for series parts and filters.
 7. Design intent is written on the sheet: divider ratios and the voltage they set, the shunt voltage at full current,
    LED current, jumper and solder-bridge settings and the mode each gives, why a value was chosen, every ERC warning
    that stays. They go in the notes area left of the title block: `sheet.notes("Notes", [...])`. **drawer** for the
    content; `notes()` refuses text that does not fit there (`ValueError`).
-8. The title block: `Sheet` writes the sheet title (`Sheet(..., title=...)`) and nothing else. Revision, date and
-   author are filled in KiCad (File > Page Settings). **drawer**.
+8. The title block: `Sheet` writes the sheet title (`title=...`) and nothing else. Revision, date and author are filled
+   in KiCad (File > Page Settings). **drawer**.
 
 ### Wires and junctions
 
-9. Every connection point on the 1.27 mm grid. **refused**: `place`, `wire`, `label`, `power`, `power_flag` and
-   `no_connect` raise `ValueError` for a point off the grid.
+9. Every connection point on the 1.27 mm grid. **refused**: `place`, `wire`, `label`, `hierarchical_label`, `power`,
+   `power_flag`, `no_connect` and every `Layout` helper that takes a point raise `ValueError` for a point off the
+   grid.
 10. Wires only horizontal or vertical. **built in**: `sheet.wire(a, b, first="h")` adds one corner between two points
     not in line, so no diagonal is drawn.
 11. A junction dot at every T and none at a crossing. **built in**: `Sheet` adds a dot wherever three wire ends meet
     or a wire ends on the middle of another; wires that only cross do not connect and get no dot.
 12. No hop-over arcs. **built in**: `Sheet` has no arc, so a crossing is two straight wires without a dot. Keep
-    crossings few by mirroring, turning or moving a part (**drawer**).
-13. No four-way junctions: two T junctions at least one grid step apart instead. **drawer**: four wires ending at one
-    point give an empty `problems()`, a junction dot, and no ERC violation with `--severity-all` (KiCad 10.0.8).
-14. No wire runs through a pin, and no wire end is left loose. **problems()**: "pin ... lies on the middle of a wire",
-    "wire end ... is connected to nothing".
+    crossings few by mirroring, turning or moving a part. **lint()** `crossings` (info): one finding per crossing,
+    with its position.
+13. No four-way junctions: two T junctions at least one grid step apart instead. **lint()** `four-way-junction`
+    (error): four or more wire ends, wires passing through and pins at one point. Nothing else reports it: four wires
+    ending at one point give an empty `problems()`, a junction dot, and no ERC violation with `--severity-all` (KiCad
+    10.0.8).
+14. No wire runs through a pin or a part's body, and no wire end is left loose. **problems()**: "pin ... lies on the
+    middle of a wire", "wire end ... is connected to nothing". **lint()** `wire-through-body` (error): a wire entering
+    a part's body outline, or touching a pin's line anywhere but its end.
 15. A wire never joins two nets, and a net on one sheet is one connected piece. **problems()**.
 
 ### Labels and power symbols
 
 16. Inside a block, wires; labels only between blocks and between sheets. Feedback dividers, gate networks, switching
     loops and filter chains are wired, never drawn as pairs of labels. **drawer**: a sheet where every pin ends in a
-    label passes `problems()`.
+    label passes `problems()` and `lint()`.
     - On one sheet: local labels (`sheet.label(name, at)`), at the block edge on a short wire, not at the pin. MCU and
       connector pins may carry labels directly at the pin, because that is where blocks meet; group them by function
-      along the pin side.
-    - Between the sheets of a hierarchy: hierarchical labels. `Sheet` draws local labels only.
+      along the pin side. **Layout** `edge_label(net, at, hierarchical=False)` draws the stub and the label.
+      **lint()** `label-anchor` (warning): a label on the middle of a wire instead of a wire end, pin or sheet pin.
+    - Between the sheets of a design: hierarchical labels (`sheet.hierarchical_label(name, at, shape=...)`, or
+      **Layout** `edge_label(net, at)`, hierarchical by default). **lint()** `hierarchical-label-once` (warning): a
+      hierarchical label whose name no sheet pin and no other label carries. Global labels are not drawn.
+    - A label reads level: rotation 0 or 180. **lint()** `text-not-level` (warning): a label at 90 or 270.
 17. A label carries its net's name from the netlist. **problems()**: "label ... sits on net ...". A net that continues
     on another sheet carries a label on this one: **problems()** ("net ... continues off this sheet but carries no
-    label here").
+    label here"). A label that leads nowhere is reported like KiCad's `label_dangling`: **problems()** ("label ...
+    reaches no pin" for a local label whose net reaches no pin on its sheet, "hierarchical label ... connects to
+    nothing").
 18. Never give a label the name of a power net: it joins that net and confuses the reader. **drawer**.
 19. Rails and grounds use power symbols, not labels: `sheet.power("GND", at)`, supplies pointing up, ground pointing
     down. `rotation=0`, the default, draws the stock symbols that way: a supply points up, a ground down. A rail made
     inside a block (the regulator's output) gets a power symbol at that output. **refused** for a name the KiCad
-    `power` library does not have (`LookupError`); **drawer** for the direction (`rotation`, in degrees: 0, 90, 180,
-    270).
+    `power` library does not have (`LookupError`); **Layout**: every helper draws power symbols at rotation 0 and
+    `chain()` puts a rail's symbol after the part that drives it; **lint()** `power-orientation` (warning): a power
+    symbol at a rotation other than 0 (`PWR_FLAG` excepted).
 20. Every unused pin gets a no-connect flag (`sheet.no_connect(u3["7"])`). **problems()** for a flag on no pin or on a
     connected pin; **ERC** (`pin_not_connected`) for a missing flag, since `problems()` accepts a pin the netlist
     leaves open.
@@ -95,14 +122,16 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     rail for ERC, and a connector's passive pin does not, so without the flag ERC reports `power_pin_not_driven`
     there. **problems()** for a flag that touches nothing or sits on the middle of a wire; **ERC** for a missing one.
     The finished sheet has 0 ERC errors.
-22. Each unit of a part is placed once. **problems()** for a unit placed twice; **refused** for a reference the
-    netlist lacks (`KeyError`) or a unit the symbol lacks (`ValueError`).
+22. Each unit of a part is placed once. **problems()** for a unit placed twice, and for a part on two sheets or on
+    none of a design; **refused** for a reference the netlist lacks (`KeyError`) or a unit the symbol lacks
+    (`ValueError`).
 
 ### Names and values
 
 23. Net names say the function and the interface, in upper case: `SPI1_MOSI`, `ADC_IN`, `PWM_OUT`, `ISP_SCK`; never a
     pin number, never an automatic name on a net that leaves a block, no near-duplicates (`SPI_CLK` beside
-    `SPI1_CLK`). **drawer**.
+    `SPI1_CLK`). **lint()** `net-name-case` (error): two names among the netlist's nets, the labels and the power
+    symbols that differ only by case. **drawer** for the rest.
 24. Active-low signals carry KiCad's overbar: `~{RESET}`, `~{CS}`; not an `n` prefix or an `_N` suffix, which reads as
     the negative half of a differential pair (`USB_P` / `USB_N`). **drawer**.
 25. Rail names as the KiCad `power` library spells them, with the unit as the decimal point: `+5V`, `+3V3`, `+1V8`,
@@ -121,38 +150,122 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     rating (`0.5A`). **drawer**.
 28. Reference and value stay next to their part, never over a wire, another part or other text: choose the side with
     `place(..., fields="right" | "left" | "above" | "below" | "auto")`. **built in**: the text reads level whatever the
-    part's rotation, in 1.27 mm characters; **refused** for an unknown side; **drawer** for overlaps, which nothing
-    checks. `Sheet` writes Reference, Value, Footprint and Datasheet only, so an `LCSC` or MPN field of the netlist
-    does not reach the sheet. Part selection: see `fab-jlcpcb.md`.
+    part's rotation, in 1.27 mm characters; **refused** for an unknown side; **Layout**: a helper puts the text on a
+    side the part's pins do not use and refuses (`OverlapError`) text that would cover something it placed before;
+    **lint()** `text-overlap` (warning): reference or value text over other text, another part's body, a wire, a label
+    or a power symbol. The netlist's other fields reach the sheet as hidden properties (`LCSC`, MPN and the like; the
+    `Datasheet` field when the netlist has one), so a BOM KiCad takes from the sheet keeps them. Part selection: see
+    `fab-jlcpcb.md`.
 
-## Drawing a sheet from code
+## Drawing a design from code
 
-`kicad_skill.schematic.Sheet` draws one sheet from the board's netlist. Each part's reference, value, footprint and
-symbol come from the netlist and the installed KiCad symbol libraries; you choose positions and wires.
+`kicad_skill.schematic` draws from the board's netlist: each part's reference, value, footprint, fields and symbol come
+from the netlist and the installed KiCad symbol libraries. `Schematic` is a root sheet with child sheets; `Sheet` is one
+sheet; `Layout(sheet)` places parts on a sheet by role, so the script gives one point per block (a chain's `start`, an
+anchor part's position) and every other position in the block follows. Sheet boxes on the root, and anything drawn by
+hand (a power flag), still get their points from the script.
+
+1. `design = Schematic(netlist, project=..., title=...)`, then one `design.new_sheet(title=...)` per function.
+2. Per sheet, `layout = Layout(sheet)` and the helpers below; where a net leaves the sheet, a hierarchical label
+   (`edge_label`). `layout.frame(title)`, then `sheet.position_on_page()` last.
+3. `design.add_sheet(child, name=..., file=..., at=...)` draws the child's sheet symbol on the root, one sheet pin per
+   hierarchical label the child has at that moment, so draw the labels first (`shape="input"` and `"passive"` on the
+   left edge; `"output"`, `"bidirectional"` and `"tri_state"` on the right). It returns the box:
+   `box["PWM_OUT"]` is that sheet pin's point; wire it on `design.root`.
+4. `design.problems()` must be `[]`: fix every line.
+5. `design.lint()`: fix each finding, or accept it and name the reason in your report. Findings name their sheet
+   (`root sheet: `, `sheet <name>: `, `design: `).
+6. `design.write(path)` writes the root file and one file per sheet beside it, through the write guard. The folder
+   must exist.
+7. Look at every sheet, and check the drawer rules there: `kicad-cli sch export pdf -o board.pdf sheets/board.kicad_sch`
+   (one page per sheet), then `pdftoppm -png -r 100 board.pdf board` and read each PNG. Then prove the connections
+   (step 4 of "Restructuring a netlist-style schematic").
 
 ```python
 from pathlib import Path
 
-from kicad_skill.schematic import Orientation, Sheet, read_netlist
+from kicad_skill.schematic import Layout, Schematic, hang, read_netlist
 
-sheet = Sheet(read_netlist(Path("board.net")), project="board", title="Power input", paper="A4")
-r1 = sheet.place("R1", (50.8, 50.8), orient=Orientation(0))
-sheet.wire(r1["1"], (50.8, 40.64))
-sheet.power("+5V", (50.8, 40.64))
-sheet.wire(r1["2"], (50.8, 60.96))
-sheet.power("GND", (50.8, 60.96))
-sheet.frame((38.1, 33.02), (63.5, 66.04), "Power input")
-sheet.position_on_page()
-for problem in sheet.problems():
-    print(problem)
-sheet.write(Path("power.kicad_sch"))  # raises SheetError while problems() is not empty
+design = Schematic(read_netlist(Path("board.net")), project="board", title="PWM controller")
+
+power = design.new_sheet(title="Power supply")
+layout = Layout(power)
+line = layout.chain(  # J1 -> F1 -> D1 -> U1 left to right; the hang() columns drop to one ground bus
+    ["J1", "F1", "D1", hang("D2", "C1", "C2"), "U1", hang("C3", "C4", ("R1", "D3"))], start=(0.0, 0.0)
+)
+power.power_flag((line.parts["D2"]["K"][0], line.rails["VIN"].y))  # VIN and GND enter through J1
+power.power_flag((line.ground.x0, line.ground.y), rotation=180)
+layout.frame("Power supply")
+power.position_on_page()
+
+mcu = design.new_sheet(title="MCU")
+layout = Layout(mcu)
+u2 = layout.part("U2", (0.0, 0.0))
+layout.decouple("U2", "VCC", ["C5", "C6"], side="left")  # 100n nearest the pin, then 4u7
+layout.power_pin("U2", "GND")
+layout.pull("R4", u2["5"])  # to +5V: drawn above the line
+layout.pull("R5", u2["1"])  # to GND: drawn below it
+layout.edge_label("PWM_OUT", u2["6"], shape="output")  # the net leaves this sheet
+for pin in ("2", "3", "7"):
+    mcu.no_connect(u2[pin])
+layout.frame("MCU")
+mcu.position_on_page()
+
+design.add_sheet(power, name="power", file="power.kicad_sch", at=(25.4, 25.4))
+box = design.add_sheet(mcu, name="mcu", file="mcu.kicad_sch", at=(76.2, 25.4))
+root = Layout(design.root)
+j2 = root.part("J2", (152.4, 30.48), facing={"1": "left"})
+design.root.wire(box["PWM_OUT"], j2["1"])
+root.power_pin("J2", "2")
+
+assert design.problems() == [], design.problems()
+for finding in design.lint():  # fix each one, or accept it with a reason
+    print(finding.rule, finding.severity, finding.message)
+design.write(Path("sheets/board.kicad_sch"))  # board, power and mcu .kicad_sch
 ```
 
-- `place(ref, at, orient=Orientation(rotation, mirror), unit=1, fields="auto")` returns the placed pins by number;
-  `r1["1"]` is the sheet position of pin 1. Rotation is 0, 90, 180 or 270 degrees counterclockwise; `mirror` is KiCad's
-  left-right flip, applied after the turn. Do not compute pin positions by hand.
-- `wire(*points, first="h")`, `label(name, at, rotation=0)`, `power(name, at, rotation=0)` and
-  `frame(top_left, bottom_right, title)` add drawing items.
+The `Layout` helpers (`help(Layout)` has every argument):
+
+| Helper                                                             | Draws                                                                                                                                                                                                    |
+|--------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `chain(items, start=, ground="GND")`                               | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net; ground pins drop to one ground bus; returns a `Line` |
+| `rail(net, start, end)`, `shunt(refs, x=, top=, bottom=)`          | a horizontal wire ending in its power symbol or a label; upright parts between two such `Rail`s                                                                                                          |
+| `decouple(ref, pin, caps, side="right")`                           | capacitors beside a supply pin toward `side`, smallest capacitance nearest, each capacitor to its own ground symbol                                                                                      |
+| `pull(ref, at)`                                                    | a resistor from the line at `at` up to its supply, or down to its ground                                                                                                                                 |
+| `part(ref, at, facing={pin: side})`, `pins(ref, side)`             | an anchor part turned so the named pins face the named sides; the pin numbers facing a side                                                                                                              |
+| `edge_label(net, at, side=None, hierarchical=True, shape="input")` | a stub from a pin or wire end (`side=None`: the way that pin faces), ending in a hierarchical label of that `shape` (or a local one)                                                                     |
+| `power_pin(ref, pin)`, `frame(title)`                              | a pin to its net's power symbol on a stub (`ValueError` when the net has none); a dashed frame around everything the layout drew                                                                         |
+
+The netlist decides which pin of a part faces where, so polarity follows the board: a diode's cathode and an
+electrolytic's + face the net the netlist puts them on. Every helper refuses a point off the grid (`ValueError`) and a
+part, text or symbol that would cover something the same `Layout` placed before (`OverlapError`).
+
+A one-sheet design uses `Sheet` alone, placed by hand or with a `Layout`:
+
+```python
+from pathlib import Path
+
+from kicad_skill.schematic import Sheet, read_netlist
+
+sheet = Sheet(read_netlist(Path("board.net")), project="board", title="Output capacitor")
+c4 = sheet.place("C4", (50.8, 50.8))  # rotation 0: pin 1 up, pin 2 down
+sheet.wire(c4["1"], (50.8, 45.72))
+sheet.power("+5V", (50.8, 45.72))
+sheet.wire(c4["2"], (50.8, 55.88))
+sheet.power("GND", (50.8, 55.88))
+sheet.frame((40.64, 35.56), (63.5, 63.5), "Output")
+sheet.position_on_page()
+print(sheet.problems())  # []
+print([(f.rule, f.severity) for f in sheet.lint()])  # [('decoupling-distance', 'info')]: no IC on +5V here
+sheet.write(Path("output.kicad_sch"))  # raises SheetError while problems() is not empty
+```
+
+- `place(ref, at, orient=Orientation(rotation, mirror), unit=1, fields="auto")` returns the placed pins;
+  `c4["1"]` (or a pin name, `u2["VCC"]`) is that pin's sheet position. Rotation is 0, 90, 180 or 270 degrees
+  counterclockwise; `mirror` is KiCad's left-right flip, applied after the turn. Do not compute pin positions by hand.
+- `wire(*points, first="h")`, `label(name, at, rotation=0)`, `power(name, at, rotation=0)`,
+  `hierarchical_label(name, at, shape="input", rotation=0)` and `frame(top_left, bottom_right, title)` add drawing
+  items.
 - `no_connect(at)` puts a no-connect flag on the pin at `at` (`u3["7"]`); the netlist must leave that pin open (in no
   net, or alone in its net).
 - `power_flag(at, rotation=0)` puts KiCad's `power:PWR_FLAG` at `at`, which must be a wire end, a pin, a label or a
@@ -160,18 +273,23 @@ sheet.write(Path("power.kicad_sch"))  # raises SheetError while problems() is no
   its symbol.
 - `notes(title, lines)` writes text in the area left of the title block, below the drawing.
 - `position_on_page()` moves the whole drawing above the title block, centred, on the grid; call it after drawing.
-- `problems()` lists every way the drawing disagrees with the netlist, in twelve checks: (1) a wire joining two nets,
-  (2) a net drawn in two pieces, (3) a net that continues off the sheet with no label here, (4) a pin left unconnected
-  that the netlist connects (a pin the netlist leaves open is no problem), (5) a pin lying on the middle of a wire,
-  (6) a label naming the wrong net, (7) a part placed twice, (8) a loose wire end, (9) a no-connect flag on no pin,
-  (10) a no-connect flag on a connected pin, (11) a power flag that touches nothing, (12) a power flag on the middle
-  of a wire.
-- `write(path, force=False)` writes the `.kicad_sch` through the write guard and raises `SheetError` with every
-  problem while the list is not empty. An unchanged file is left untouched; a changed one is refused while KiCad has
-  it open, or while it holds uncommitted changes and `force` is not set (`WriteRefusedError`).
+- `problems()` lists every way the drawing disagrees with the netlist: a wire joining two nets; a net drawn in two
+  pieces; a net that continues off the sheet with no label here; a pin left unconnected that the netlist connects (a
+  pin the netlist leaves open is no problem); a pin on the middle of a wire; a label naming the wrong net; a local label
+  whose net reaches no pin; a hierarchical label that connects to nothing; a part placed twice; a loose wire end; a
+  no-connect flag on no pin or on a connected pin; a power flag that touches nothing or sits on the middle of a wire;
+  a sheet pin not wired, on the middle of a wire, or on the wrong net. `design.problems()` runs it on every sheet and
+  adds: sheet pins against the child's hierarchical labels in both directions, a part on two sheets or on none, and
+  the connections of all sheets together (sheet pins followed, power symbols global) against the netlist.
+- `lint(decoupling_distance=12.7)` returns `Finding(rule, severity, message, at)` records; `RULES` lists the rule ids
+  in report order.
+- `write(path, force=False)` writes through the write guard and raises `SheetError` with every problem while the list
+  is not empty. An unchanged file is left untouched; a changed one is refused while KiCad has it open, or while it
+  holds uncommitted changes and `force` is not set (`WriteRefusedError`). `design.write` checks every file before it
+  writes any, and a lock on the root refuses a change to any sheet.
 
-What `Sheet` does not do yet: hierarchical sheets, hierarchical and global labels. A design that needs them is split
-by hand or finished in KiCad.
+What the builder does not do yet: global labels; more than two levels (the root and the sheets on it); the KiCad 10
+file format (it writes version 20250114, the KiCad 9 form, which KiCad 10 reads and upgrades when it saves the sheet).
 
 ## Restructuring a netlist-style schematic
 
@@ -180,11 +298,13 @@ by hand or finished in KiCad.
    - Export its netlist: `kicad-cli sch export netlist -o before.net old.kicad_sch`. This netlist is the truth the new
      drawing must reproduce, and the input `Sheet` reads.
 2. Plan the blocks from the netlist and the design notes: which parts belong together, and which nets cross blocks
-   (only those keep labels). Write the plan (blocks, page areas, signal flow) and show it to the user before drawing
-   anything.
-3. Draw one block at a time in code, as above. Run `problems()` after each block; fix every line before the next.
+   (only those keep labels). Write the plan (blocks, sheets, page areas, signal flow) and show it to the user before
+   drawing anything.
+3. Draw one block at a time in code, as above. Run `problems()` and `lint()` after each block; fix every problem, and
+   fix or accept every finding, before the next.
 4. Prove that nothing changed electrically. `Sheet`'s own check is not the proof; KiCad's netlist is.
-   - `kicad-cli sch export netlist -o after.net new.kicad_sch`
+   - `kicad-cli sch export netlist -o after.net new.kicad_sch` (for a design, name the root file: the export and the
+     ERC below cover every sheet)
    - Compare the joined pin groups of both netlists, net names ignored:
 
      ```python
@@ -202,8 +322,8 @@ by hand or finished in KiCad.
 
    - `kicad-cli sch erc --format json --severity-all --exit-code-violations -o erc.json new.kicad_sch`: 0 errors;
      every remaining warning explained.
-   - The user opens the sheet, checks it visually, and runs Update PCB from Schematic (F8). The board must show no
-     changes except, at most, net names.
+   - Render it (step 7 of "Drawing a design from code") and check the drawer rules. The user opens the sheet, checks
+     it, and runs Update PCB from Schematic (F8). The board must show no changes except, at most, net names.
 5. Repeat per block. Small steps keep each diff reviewable.
 
 ## Rules when touching schematic files

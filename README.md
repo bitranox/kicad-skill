@@ -32,9 +32,11 @@ You can use it in three ways:
 - It never writes a file that KiCad has open. A tracked file with uncommitted
   changes is written only with `--force`, and a `.bak` keeps the old content. Each write reports
   what it changed.
-- From Python you can draw a readable schematic sheet from a netlist (`kicad_skill.schematic`),
-  derive footprints from KiCad's stock library (`kicad_skill.footprint`), and run the checks and
-  exports above from your own build script.
+- From Python you can draw a readable schematic from a netlist (`kicad_skill.schematic`): one
+  sheet, or a root sheet with child sheets, with parts placed by rule instead of by coordinates
+  and a readability lint beside the connectivity check. You can also derive footprints from
+  KiCad's stock library (`kicad_skill.footprint`), and run the checks and exports above from your
+  own build script.
 
 ## Install
 
