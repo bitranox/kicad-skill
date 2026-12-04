@@ -75,10 +75,12 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
    `47u/50V`, `0.1uF`). **drawer** for a capacitor on every supply pin.
 6. A pull-up sits above the line it pulls, a pull-down below it. Series resistors and RC filters sit at the pin or
    label they belong to, wired. **Layout** `pull(ref, at)`: above when the resistor's rail pin is a supply, below when
-   it is a ground. A pair that pulls one point both ways (two clamp diodes to the supply and to ground) stands
-   `2 * GRID` (2.54 mm) apart, one above and one below the line, so it reads as one pair: on one point the two would
-   make a four-way junction (rule 13), and farther apart they read as two unrelated parts.
-   `layout.pull("D6", (x, y))` and `layout.pull("D5", (x + 2 * GRID, y))`. **drawer** for series parts and filters.
+   it is a ground. A pair that pulls one point both ways (two clamp diodes to the supply and to ground) stands in one
+   column, one above and one below the line, so it reads as one pair. Put that point where the line has one other
+   connection only: its end, where the label of an incoming net sits. On a line running through it, the point would
+   be a four-way junction (rule 13); there the two stand `2 * GRID` apart instead.
+   `layout.edge_label(net, (4 * GRID, y), "left")` draws the label at x 0, then `layout.pull("D6", (0, y))` and
+   `layout.pull("D5", (0, y))`. **drawer** for series parts and filters.
 7. Design intent is written on the sheet: divider ratios and the voltage they set, the shunt voltage at full current,
    LED current, jumper and solder-bridge settings and the mode each gives, why a value was chosen, every ERC warning
    that stays. They go in the notes area left of the title block: `sheet.notes("Notes", [...])`. **drawer** for the
@@ -93,8 +95,10 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
    grid.
 10. Wires only horizontal or vertical. **built in**: `sheet.wire(a, b, first="h")` adds one corner between two points
     not in line, so no diagonal is drawn.
-11. A junction dot at every T and none at a crossing. **built in**: `Sheet` adds a dot wherever three wire ends meet
-    or a wire ends on the middle of another; wires that only cross do not connect and get no dot.
+11. A junction dot at every T and none at a crossing. **built in**: `Sheet` adds a dot wherever wire ends and pins,
+    a power symbol's pin included, make three or more connections (two wires meeting a ground symbol under a bus's
+    last drop), or a wire ends on the middle of another; a label does not count, and wires that only cross do not
+    connect and get no dot.
 12. No hop-over arcs. **built in**: `Sheet` has no arc, so a crossing is two straight wires without a dot. Keep
     crossings few by mirroring, turning or moving a part. **lint()** `crossings` (info): one finding per crossing,
     with its position. The `Layout` helpers keep clear of parts and text, not of wires, so a crossing a helper draws
@@ -217,8 +221,9 @@ is skipped, not forced. The helpers do not apply them, and `lint()` does not rep
     supplies upward. Within one group, give the parts that end at different heights one level the same way (a shunt
     regulator's anode level with the capacitor next to it: place it with `ByPin(anode, (x, capacitor_bottom))`).
     Take the height from the group that hangs lowest; one that would cross a wire or land on a part to reach it
-    stays where it is. **Layout** `power_pin(ref, pin, level=y)` and `chain(..., ground_level=y)` put the symbol
-    or the ground bus at that height, and refuse one nearer the part than its own stub would end (`ValueError`);
+    stays where it is. A decoupling capacitor takes part too: it stays at its supply pin (rule 5) and only its ground
+    wire runs on down to the level. **Layout** `power_pin(ref, pin, level=y)` and `chain(..., ground_level=y)` put the symbol
+    or the ground bus at that height, `decouple(..., ground_level=y)` each capacitor's ground symbol, and refuse one nearer the part than its own stub would end (`ValueError`);
     **drawer** for choosing the height.
 
     ```python
@@ -235,14 +240,18 @@ is skipped, not forced. The helpers do not apply them, and `lint()` does not rep
     before it. Give both groups the same x for each column instead of spacing each group on its own. Parts that are
     alternatives for one input (an on-board trimmer and the terminal for a panel pot, where one of them is fitted)
     stand in one column, one above the other, with their supply symbols in one column and their ground symbols in
-    one column: route the pins of the one whose pins point elsewhere out to that column. **drawer**.
+    one column: route the pins of the one whose pins point elsewhere out to that column. The power symbols of stacked
+    groups follow their parts into the shared columns, and the connectors and jumpers of one block (its interfaces
+    to the outside and its settings) stand in one column at the block's edge. **drawer**.
 32. Two wires that enter one part from above and from below (a line coming down to a jumper's top pin and another
     coming up to its bottom pin) run in one column. The wire to the middle pin between them stays clear, since the
     two stop at their own pins. **drawer**.
 33. Spacing is even. Where the sheet has room, the columns of a group stand at one pitch, the groups of a block are
     the same distance apart, and the rows of stacked groups too, in both directions; a cramped corner beside an
     empty half of the frame reads as an afterthought. Spread the parts over the room the frame has instead of
-    packing them at the left and top. **drawer**.
+    packing them at the left and top. The same holds between unrelated items: a wire, label or flag that keeps only
+    the minimum distance from a symbol it does not join, while the room beside is free, moves out to the block's
+    pitch. **drawer**.
 
 ## Drawing a design from code
 

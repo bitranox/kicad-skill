@@ -841,7 +841,13 @@ class Layout:
     # ---- decoupling and pulls ----------------------------------------------------------------
 
     def decouple(
-        self, ref: str, pin: str, caps: Sequence[str], *, side: Literal["left", "right"] = "right"
+        self,
+        ref: str,
+        pin: str,
+        caps: Sequence[str],
+        *,
+        side: Literal["left", "right"] = "right",
+        ground_level: float | None = None,
     ) -> list[Placed]:
         """Capacitors beside supply pin ``pin`` of ``ref``, wired pin -> capacitor -> ground symbol.
 
@@ -851,14 +857,17 @@ class Layout:
         beyond the part's outline; a pin facing left or right gets a stub out, the supply
         symbol on a stub up from there, and the capacitors further out. Each capacitor takes
         the nearest grid place where it, its text and its ground symbol cover nothing. ``ref`` must have been
-        placed with :meth:`part` (any unit; the one holding ``pin`` is used).
+        placed with :meth:`part` (any unit; the one holding ``pin`` is used). ``ground_level`` sets the
+        y of every capacitor's ground symbol, to stand level with the symbols beside it; the
+        capacitors stay at the pin, only their ground wires run on down.
 
         Returns:
             The capacitors, nearest first.
 
         Raises:
             KeyError: ``ref`` holds no placed unit with ``pin``, or a capacitor is not in the netlist.
-            ValueError: ``pin`` is on no net or faces down, or a capacitor is not a two-pin part on its net.
+            ValueError: ``pin`` is on no net or faces down, a capacitor is not a two-pin part on its net, or
+                ``ground_level`` is off the grid or nearer a capacitor than its own stub would end.
             OverlapError: something would cover a part placed earlier.
         """
         spot, pin_number = self._spot(ref, pin)
@@ -875,7 +884,7 @@ class Layout:
             self._power_end(net, corner, "up")
         edge = spot.box.x1 if toward == "right" else spot.box.x0
         nearest = max(edge, corner[0]) if toward == "right" else min(edge, corner[0])
-        placed, points = self._cap_row(sorted(caps, key=self._size_order), net, corner, toward, nearest)
+        placed, points = self._cap_row(sorted(caps, key=self._size_order), net, corner, toward, (nearest, ground_level))
         self._wire(corner, *points)
         return placed
 
@@ -904,8 +913,15 @@ class Layout:
         return farads is None, farads or 0.0
 
     def _cap_row(
-        self, caps: Sequence[str], net: str, corner: Point, toward: Literal["left", "right"], cursor: float
+        self,
+        caps: Sequence[str],
+        net: str,
+        corner: Point,
+        toward: Literal["left", "right"],
+        start: tuple[float, float | None],
     ) -> tuple[list[Placed], list[Point]]:
+        """``start`` is the x the row starts from and the ground symbols' y (``None``: one gap below each cap)."""
+        cursor, ground_level = start
         placed: list[Placed] = []
         points: list[Point] = []
         top_y = key((0.0, corner[1] + self.gap))[1]
@@ -918,7 +934,7 @@ class Layout:
             parts, first, last = self._column((step,), x, top_y)
             points.append((x, corner[1]))
             self._wire(points[-1], first)
-            self._power_end(self._part(cap).pins[step.bottom], last, "down")
+            self._power_end(self._part(cap).pins[step.bottom], last, "down", level=(cap, ground_level))
             cursor = x + room.x1 if toward == "right" else x + room.x0
             placed += parts
         return placed, points

@@ -18,6 +18,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   Without `around` such a pin is still refused.
 - lint rule `decoupling-order` (warning): a capacitor drawn nearer the supply pin or power output
   it serves than a smaller capacitor serving the same pin.
+- `Layout.decouple(..., ground_level=y)` sets the height of each capacitor's ground symbol; the
+  capacitors stay at the supply pin.
 - `Layout.power_pin(..., level=y)` and `Layout.chain(..., ground_level=y)` set the height of the
   power symbol or the ground bus, so the symbols of neighbouring groups can stand level. A height
   nearer the part than its own stub or bus would end is refused with `ValueError`.
@@ -28,7 +30,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   environment: every child starts from this process's environment, so it keeps what Windows needs
   to start a program, and `SYSTEMROOT` cannot be dropped. `git_environment` and `krt_environment`
   return an `EnvChange`; `child_environment(change)` builds the mapping.
-- Skill text (schematic readability): a clamp pair stands 2.54 mm apart across its line; parts that
+- Skill text (schematic readability): a clamp pair stands in one column at the end of its line, where
+  the incoming net's label sits (2.54 mm apart only on a line running through); parts that
   belong to an MCU pin on the same sheet are wired to it rather than joined by labels; new
   alignment rules 29-33 (ground and supply symbols of neighbouring groups at one height, signal
   labels and input pin ends in one column per side, stacked groups and alternative inputs sharing
@@ -36,6 +39,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   only where it adds no crossing.
 - `Layout.chain` hangs the ground symbol straight under the ground bus's last column instead of
   on a stub one gap past it.
+- `Sheet` draws a junction dot wherever wire ends and pins, a power symbol's included, make three
+  or more connections, not only where three wire ends meet; a label does not count.
 - `Layout.chain` draws the single capacitors hung after a part smallest nearest that part when its
   pin on the net is a power pin (a regulator's OUT), else nearest the next part when its pin is (a
   regulator's IN). Other columns keep their places; `hang(..., keep_order=True)` keeps the order

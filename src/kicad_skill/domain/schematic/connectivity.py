@@ -94,7 +94,7 @@ def _pin(p: PinRef) -> str:
     return f"{p[0]}.{p[1]}"
 
 
-_TEE = 3  # three or more wire ends meeting at one point get a junction dot
+_TEE = 3  # three or more connections (wire ends, wires passing, pins) at one point get a junction dot
 
 
 class DisjointSets:
@@ -180,6 +180,19 @@ class _Builder:
             if p in pin_nodes:
                 self.sets.join(node, pin_nodes[p])
             self.sets.join(node, by_name.setdefault(tag.name, node))
+
+    def mark_pin_joins(self) -> None:
+        """A dot where wire ends and pins, a power symbol's included, make three or more connections.
+
+        Two wires meeting a pin (a ground symbol under a bus's last drop) are one node, but with
+        no third wire end the wire pass leaves them undotted. Labels do not count: a label on a
+        corner names the wire, it does not branch it.
+        """
+        held: Counter[Point] = Counter(key(pin.at) for pin in self.pins)
+        held.update(key(tag.at) for tag in self.tags if tag.is_power)
+        for p, n in held.items():
+            if len(self.ends.get(p, [])) + n >= _TEE and p not in self.drawing.junctions:
+                self.drawing.junctions.append(p)
 
     def join_ports(self) -> None:
         """A sheet pin connects to what is at its point; one that meets nothing is not wired."""
@@ -279,6 +292,7 @@ def connect(
     builder.join_wires()
     builder.join_pins()
     builder.join_tags()
+    builder.mark_pin_joins()
     builder.join_ports()
     builder.join_flags()
     builder.report_dangling_labels()

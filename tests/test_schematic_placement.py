@@ -154,6 +154,14 @@ def test_the_ground_symbol_sits_under_the_last_column_not_beside_it(library: Sym
     assert (line.ground.x1, line.ground.y) in symbols
 
 
+def test_a_junction_dot_marks_two_wires_meeting_a_pin(library: SymbolLibrary) -> None:
+    # The ground symbol hangs under the bus's last column: the drop, the bus and the symbol's pin
+    # meet there, three connections that read as one node only with a dot.
+    sheet, _, line = _power(library)
+    assert line.ground is not None
+    assert (line.ground.x1, line.ground.y) in sheet.drawing().junctions
+
+
 def test_chain_ground_level_lowers_the_ground_bus(library: SymbolLibrary) -> None:
     _, _, line = _power(library)
     assert line.ground is not None
@@ -274,6 +282,18 @@ def test_decouple_puts_the_smallest_capacitor_nearest_the_supply_pin(library: Sy
     assert [p for p in sheet.problems() if not p.startswith(open_pins)] == []
     assert _names(sheet, "C6.2") == frozenset({"GND"})
     assert _names(sheet, "C6.1") == frozenset({"+5V"})
+
+
+def test_decouple_ground_level_sets_the_height_of_each_capacitor_s_ground_symbol(library: SymbolLibrary) -> None:
+    sheet, layout, u2 = _mcu(library)
+    gnd = layout.power_pin("U2", "GND")  # the MCU's own ground symbol, below it
+    caps = layout.decouple("U2", "VCC", ["C5", "C6"], side="left", ground_level=gnd[1])
+    for cap in caps:
+        assert (cap["2"][0], gnd[1]) in [p.at for p in sheet.geometry().powers if p.name == "GND"]
+    assert u2["VCC"][1] < caps[0]["2"][1] < gnd[1]
+    with pytest.raises(ValueError, match=r"GND symbol at y .* would sit nearer the pin than"):
+        _, again, _ = _mcu(library)
+        again.decouple("U2", "VCC", ["C6"], side="left", ground_level=u2["VCC"][1])
 
 
 def test_decouple_moves_past_a_part_in_the_way(library: SymbolLibrary) -> None:
