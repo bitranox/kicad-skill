@@ -1668,7 +1668,7 @@ requires-dist = [
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.15" },
     { name = "jaraco-context", marker = "extra == 'dev'", specifier = ">=6.1.2" },
     { name = "lib-cli-exit-tools", specifier = ">=2.5.0" },
-    { name = "lib-layered-config", specifier = ">=9.0.3" },
+    { name = "lib-layered-config", specifier = ">=9.0.4" },
     { name = "lib-log-rich", specifier = ">=8.2.2" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "orjson", marker = "python_full_version < '3.14'", specifier = ">=3.13.0" },
@@ -1713,7 +1713,7 @@ wheels = [
 
 [[package]]
 name = "lib-layered-config"
-version = "9.0.3"
+version = "9.0.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lib-cli-exit-tools" },
@@ -1722,9 +1722,9 @@ dependencies = [
     { name = "rtoml", marker = "python_full_version < '3.14'" },
     { name = "tomli", marker = "python_full_version == '3.14.*'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/a8/d8b5dc3ea8a1d6b18d4b4d327424f5dc35a4f8dcea8acc4d031f0a3e03c2/lib_layered_config-9.0.3.tar.gz", hash = "sha256:ccfb21baab23426069b0de6e9acf39d5256a72bb94b116d4a6d72d370c25a689", size = 580890, upload-time = "2026-11-20T08:30:26.699Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2f/be/98a9d1b19d9b8c905302c9fd138043b56aff6ea79d6e31b7293bd6958a8d/lib_layered_config-9.0.4.tar.gz", hash = "sha256:fd7f79d9e4f1179a3c21a2c335620a1f3ae37b8e1548b56d6ef6a8a0d3e254f0", size = 581905, upload-time = "2026-12-04T08:53:45.017Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6c/11/5b2f03b5a01fa43ce7eab00c989c75feeda34728541c5c45b098652e0ccb/lib_layered_config-9.0.3-py3-none-any.whl", hash = "sha256:a089f0ef586b3ddf8d113798e139970bd584bb67a22c757a3575f1bf558f6c3e", size = 231768, upload-time = "2026-11-20T08:30:25.195Z" },
+    { url = "https://files.pythonhosted.org/packages/66/2c/fa950059f6910fd173e156149ce6b1fff7eeb7bb30dbf00250e43e50746a/lib_layered_config-9.0.4-py3-none-any.whl", hash = "sha256:97aa1a4e0186f1a0ce1f10d3700641f3cfb01da38c275e0ea8a73371f8190e98", size = 231802, upload-time = "2026-12-04T08:53:43.65Z" },
 ]
 
 [[package]]
