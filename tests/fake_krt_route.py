@@ -48,7 +48,7 @@ def _edit(text: str, args: list[str]) -> str:
         return text
     width = (_values(args, "--track-width") or ["0.25"])[0]
     added = "".join(
-        f'\n\t(segment (start 1 {i}) (end 2 {i}) (width {width}) (layer "F.Cu") (net "{net}"))'
+        f'\n\t(segment (start 1 {10 + i}) (end 2 {10 + i}) (width {width}) (layer "F.Cu") (net "{net}"))'
         for i, net in enumerate(nets)
     )
     return text.rstrip()[:-1].rstrip() + added + "\n)\n"

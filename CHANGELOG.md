@@ -117,8 +117,9 @@ write, the schematic and footprint builders as a Python API, an MCP server and a
   exit codes 0/1/2, every board write through the guard with `--force`/`force`. Rules per run:
   `--track-width`, `--clearance`, `--via-size`, `--via-drill`, `--power-net PATTERN=WIDTH`,
   `--escalation off|board|fab` (default `off`), `--rip-existing PATTERN`; `nets` and `component`
-  take `--reroute` (delete that copper first). The loop after turning a part:
-  `board move BOARD R8 --rotate 90`, a commit (or `--force` on the next write), then
+  take `--reroute` (delete that copper first); `all`, `nets` and `component` take `--keep-partial`
+  (MCP `route`: `keep_partial`) to write a result that leaves nets unconnected or DRC errors.
+  The loop after turning a part: `board move BOARD R8 --rotate 90`, a commit (or `--force` on the next write), then
   `route component BOARD R8 --reroute`. The router build
   comes from the new `[krt]` configuration section (documented in CONFIG.md); `kicad-skill mcp`
   reads it at start, so a configuration that does not load stops it with exit 78. `route` and
@@ -142,11 +143,15 @@ write, the schematic and footprint builders as a Python API, an MCP server and a
   patterns with their widths, `escalation` defaulting to `off` so sizes stay exact, nets that may
   be ripped up). The write guard is asked before the router is even built; KiCadRoutingTools runs
   on a copy of the board, its `.kicad_pro` and `.kicad_dru` (a re-route is an undo then a route on
-  that copy), and only a complete result replaces the board through the guard. The outcome names
-  every net whose tracks or vias changed (compared by geometry, read with the package's own
-  s-expression reader), and KiCad's DRC of the written board (zones refilled for the check only)
-  gives unconnected items and errors by type; the answer is yes when every run succeeded and,
-  for a route, nothing is unconnected and no error is left. `route_setup` builds or finds the
+  that copy), and KiCad's DRC checks the routed copy beside the board's own project and rules
+  (zones refilled for the check only). A route or re-route replaces the board, through the guard,
+  only when every run succeeded and the DRC shows no unconnected item and no error; otherwise the
+  board stays as it was, the answer is no and `data.not_written` says why (`keep_partial` writes it
+  anyway, still answering no). An undo is written once its run succeeded. The outcome names every
+  net whose tracks or vias changed, or would have changed (compared by geometry, read with the
+  package's own s-expression reader), and the DRC's unconnected items and errors by type; the
+  answer is yes when every run succeeded and, for a route, nothing is unconnected and no error is
+  left. `route_setup` builds or finds the
   router. Measured on a real two-layer THT board: re-routing two nets at 0.5 mm took 5.7 s,
   changed exactly those two nets (19 others unchanged), 0 unconnected, 0 errors.
 - The process runner starts the router's tools too (`find_tool`, `run_tool`, `ToolMissingError`);

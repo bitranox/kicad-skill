@@ -116,8 +116,10 @@ kicad-skill route component board.kicad_pcb R2 --reroute --track-width 0.5 --jso
 
 Trust `answer` and `data.drc`, not the router. KiCadRoutingTools exits 0 even when it leaves nets
 unrouted, so kicad-skill runs KiCad's DRC on the result and answers `yes` only when nothing is
-unconnected and there are no errors. Commit between steps. Each write leaves the board with
-uncommitted changes, and the next write refuses such a board unless you pass `--force`.
+unconnected and there are no errors. Only such a result is written; otherwise the board stays as
+it was and `data.not_written` says why (`--keep-partial` writes it anyway). Commit between steps.
+Each write leaves the board with uncommitted changes, and the next write refuses such a board
+unless you pass `--force`.
 
 ## MCP quick start
 

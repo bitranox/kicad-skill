@@ -11,7 +11,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from board_fixtures import HAVE_PWM, HAVE_STOCK_AXIAL, PWM_STEM, Placed, copy_pwm_board, write_board
+from board_fixtures import HAVE_PWM, HAVE_STOCK_AXIAL, PWM_STEM, Placed, copy_pwm_board, ring_board, write_board
 from cli_helpers import kicad_report, violation_keys, violation_kinds
 from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
 from krt_fixtures import fake_build
@@ -41,13 +41,16 @@ def _jobset(folder: Path) -> Path:
     return path
 
 
-def _route_calls(board: Path) -> list[ToolCall]:
+def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
+    """Route calls; the last two route the ring board, where the stand-in router leaves nets unconnected."""
     request = {"scope": "nets", "names": ["A"], "reroute": True, "rules": {"track_width": 0.5}}
     return [
         ToolCall("route_setup", {}),
         ToolCall("footprint_move", {"board": str(board), "move": {"reference": "R1", "rotate": 90}}),
         ToolCall("route", {"board": str(board), "request": request}),
         ToolCall("route_undo", {"board": str(board), "scope": "nets", "names": ["B"]}),
+        ToolCall("route", {"board": str(ring), "request": request}),
+        ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
     ]
 
 
@@ -83,7 +86,9 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     routed = routed_board_file(tmp_path / "routed", with_parts=True)
     cache = tmp_path / "krt-cache"
     fake_build(cache)
-    calls = _calls(small, pwm, tmp_path) + _route_calls(routed)
+    ring = ring_board(tmp_path / "ring" / "ring.kicad_pcb")
+    ring_before = ring.read_bytes()
+    calls = _calls(small, pwm, tmp_path) + _route_calls(routed, ring)
     env = {"KICAD_SKILL___KRT__CACHE_DIR": str(cache)}
     _, replies = mcp_session(calls, errlog=tmp_path / "server.err", extra_env=env)
     by_call: dict[str, ToolReply] = {}
@@ -118,3 +123,9 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     rerouted = by_call["route"].envelope["data"]
     assert [(c["net"], c["widths_after"]) for c in rerouted["changed_nets"]] == [("A", [0.5])]
     assert [c["net"] for c in by_call["route_undo"].envelope["data"]["changed_nets"]] == ["B"]
+
+    held, kept = (reply.envelope for reply in replies[-2:])
+    assert (held["answer"], held["data"]["write"], kept["answer"]) == ("no", None, "no")
+    assert held["data"]["not_written"].startswith(f"not written: {held['data']['drc']['unconnected']} unconnected, ")
+    assert kept["data"]["write"]["verdict"] == "allow_with_backup"
+    assert (ring.parent / "ring.kicad_pcb.bak").read_bytes() == ring_before

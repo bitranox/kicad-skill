@@ -49,6 +49,8 @@ def _route_lines(data: RouteData) -> list[str]:
         lines.append(
             f"DRC: {data.drc.unconnected} unconnected, {data.drc.errors} error(s){f' ({by_type})' if by_type else ''}"
         )
+    if data.not_written:
+        lines.append(data.not_written)
     return lines
 
 

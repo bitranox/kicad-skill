@@ -45,6 +45,10 @@ if TYPE_CHECKING:
 __all__ = ["cli_board", "cli_route"]
 
 _FORCE_HELP = "Overwrite a board with uncommitted changes (a .bak keeps them); never overrides a KiCad lock."
+_KEEP_PARTIAL_HELP = (
+    "Write the result even when nets stay unconnected or the DRC finds errors (the answer stays no); "
+    "without it such a result leaves the board as it was."
+)
 _REROUTE_HELP = (
     "Delete the scope's tracks and vias first, then route it again (after moving a part, or with new rules)."
 )
@@ -78,6 +82,7 @@ def _rule_options(command: Callable[..., Any]) -> Callable[..., Any]:
         option(
             "--rip-existing", multiple=True, metavar="PATTERN", help="Routed nets the router may rip up when blocked."
         ),
+        option("--keep-partial", is_flag=True, default=False, help=_KEEP_PARTIAL_HELP),
         option("--force", is_flag=True, default=False, help=_FORCE_HELP),
     ]
     for decorate in reversed(decorators):
@@ -104,11 +109,12 @@ def _route(
     section = _config_section()
     mode = output_mode(json_out=options.pop("json_out"), json_bare=options.pop("json_bare"))
     force = options.pop("force")
+    keep_partial = options.pop("keep_partial")
 
     def action_() -> Outcome:
         request = RouteRequest(action=action, scope=RouteScope(kind=kind, names=names), rules=_rules(options))
         settings: KrtSettings = settings_from_config(section)
-        return route_board(board, request=request, settings=settings, force=force)
+        return route_board(board, request=request, settings=settings, force=force, keep_partial=keep_partial)
 
     run_operation("route" if action is RouteAction.ROUTE else f"route {action.value}", mode, action_)
 
@@ -117,8 +123,10 @@ def _route(
 def cli_route() -> None:
     """Route a board with KiCadRoutingTools: all nets, named nets, or a component's nets; undo; re-route.
 
-    The router runs on a copy; only a complete result replaces the board, through the write guard.
-    The answer is yes when every net is connected and the DRC finds no error.
+    The router runs on a copy and KiCad's DRC checks it. A route or re-route replaces the board,
+    through the write guard, only when every net is connected and the DRC finds no error; then the
+    answer is yes. Otherwise the board stays as it was, the answer is no, and the result says what
+    would have changed; --keep-partial writes such a result anyway. An undo is always written.
 
     \f
     Example:
@@ -245,7 +253,8 @@ def cli_route_undo(*, board: str, names: tuple[str, ...], components: bool, forc
     kind = ScopeKind.COMPONENTS if components else ScopeKind.NETS
     rules = {"track_width": None, "clearance": None, "via_size": None, "via_drill": None}
     defaults = {**rules, "power_nets": (), "escalation": Escalation.OFF.value, "rip_existing": ()}
-    _route(board, kind=kind, names=names, action=RouteAction.UNDO, options={**defaults, **options, "force": force})
+    undo = {**defaults, **options, "force": force, "keep_partial": False}
+    _route(board, kind=kind, names=names, action=RouteAction.UNDO, options=undo)
 
 
 @click.group("board", context_settings=CLICK_CONTEXT_SETTINGS)

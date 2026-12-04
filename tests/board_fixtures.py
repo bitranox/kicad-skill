@@ -19,7 +19,7 @@ from typing import Any, cast
 import pytest
 from kicad_fixtures import HAVE_KICAD_CLI
 
-from kicad_skill.domain.sexpr import Symbol, dumps, head, loads
+from kicad_skill.domain.sexpr import Span, Symbol, dumps, head, loads, spans
 from kicad_skill.footprint import default_footprint_dirs
 
 STOCK_DIRS = default_footprint_dirs()
@@ -131,6 +131,49 @@ def board_text(parts: list[Placed], *, inner_layers: int = 0) -> str:
 def write_board(path: Path, parts: list[Placed], *, inner_layers: int = 0) -> Path:
     """Write :func:`board_text` to ``path`` and return it."""
     path.write_text(board_text(parts, inner_layers=inner_layers), encoding="utf-8")
+    return path
+
+
+#: A ring of four nets over four axial resistors: R1.2-R2.1 is A, R2.2-R3.1 B, R3.2-R4.1 C, R4.2-R1.1 D.
+RING_NETS: dict[tuple[str, str], str] = {
+    ("R1", "2"): "A",
+    ("R2", "1"): "A",
+    ("R2", "2"): "B",
+    ("R3", "1"): "B",
+    ("R3", "2"): "C",
+    ("R4", "1"): "C",
+    ("R4", "2"): "D",
+    ("R1", "1"): "D",
+}
+#: board_text writes KiCad 9's net table entry; a KiCad 10 board names nets on the pads only, and
+#: with the table left in, KRT reads the pads' nets wrong and routes shorts.
+NET_TABLE = '\t(net 0 "")\n'
+
+
+def _reference(footprint: Span) -> str:
+    return next(i.items[2].text for i in footprint.items if i.head == "property" and i.items[1].text == "Reference")
+
+
+def ring_board(path: Path, *, nets: dict[tuple[str, str], str] | None = None) -> Path:
+    """Four stock resistors on a 60 x 50 mm board, their pads joined in a ring of four nets.
+
+    ``nets`` names each pad's net by (reference, pad number); by default :data:`RING_NETS`.
+    """
+    names = RING_NETS if nets is None else nets
+    text = board_text([Placed("R1", 10, 10), Placed("R2", 25, 22), Placed("R3", 10, 34), Placed("R4", 40, 40)])
+    assert text.count(NET_TABLE) == 1
+    text = text.replace(NET_TABLE, "")
+    footprints = [item for item in spans(text).items if item.head == "footprint"]
+    inserts = [
+        (pad.end - 1, f' (net "{names[_reference(footprint), pad.items[1].text]}")')
+        for footprint in footprints
+        for pad in footprint.items
+        if pad.head == "pad"
+    ]
+    for at, insert in sorted(inserts, reverse=True):
+        text = text[:at] + insert + text[at:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
     return path
 
 

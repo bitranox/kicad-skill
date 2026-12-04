@@ -94,7 +94,7 @@ class NetChange(BaseModel, frozen=True):
 
 
 class DrcSummary(BaseModel, frozen=True):
-    """KiCad's DRC of the board after the write, zones refilled for the check (the file keeps its fill).
+    """KiCad's DRC of the routed copy beside the board's project, zones refilled for the check only.
 
     Attributes:
         unconnected: unconnected items.
@@ -120,10 +120,13 @@ class RouteData(BaseModel, frozen=True):
         rules: the rules the route run was given (an undo takes none).
         krt: the router build.
         runs: the ``route.py`` runs, in order; the request stops at the first that fails.
-        changed_nets: the nets whose tracks or vias differ after the request.
+        changed_nets: the nets whose tracks or vias differ after the request; when the result was
+            held back, the nets that would have changed.
         unchanged_nets: how many nets with copper kept it byte for byte.
-        drc: the DRC after the write; ``None`` when nothing was written.
-        write: the board write; ``None`` when a run failed and nothing was written.
+        drc: the DRC of the routed result, before it was written or held back; ``None`` when a run failed.
+        write: the board write; ``None`` when nothing was written.
+        not_written: why the board was not written (a failed run, or a route that left items
+            unconnected or DRC errors and was not asked to keep the partial result); empty when it was.
         seconds: wall time of the routing runs.
     """
 
@@ -138,6 +141,7 @@ class RouteData(BaseModel, frozen=True):
     unchanged_nets: int
     drc: DrcSummary | None
     write: WriteData | None
+    not_written: str
     seconds: float
 
 

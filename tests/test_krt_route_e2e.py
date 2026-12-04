@@ -12,7 +12,7 @@ import os
 from typing import TYPE_CHECKING
 
 import pytest
-from board_fixtures import HAVE_PWM, Placed, board_text, copy_pwm_board, needs_cli_and_footprints
+from board_fixtures import HAVE_PWM, copy_pwm_board, needs_cli_and_footprints, ring_board
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.provision import find_build_tools
@@ -22,7 +22,6 @@ from kicad_skill.adapters.operations.routing import route_board, route_setup
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.placement import FootprintMove
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteRules, RouteScope, ScopeKind
-from kicad_skill.domain.sexpr import Span, spans
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -43,44 +42,6 @@ pytestmark = [
     pytest.mark.krt,
     pytest.mark.skipif(bool(_cargo_missing()), reason=f"KiCadRoutingTools cannot be built: {_cargo_missing()}"),
 ]
-
-#: A ring of four nets over four axial resistors: R1.2-R2.1 is A, R2.2-R3.1 B, R3.2-R4.1 C, R4.2-R1.1 D.
-NETS = {
-    ("R1", "2"): "A",
-    ("R2", "1"): "A",
-    ("R2", "2"): "B",
-    ("R3", "1"): "B",
-    ("R3", "2"): "C",
-    ("R4", "1"): "C",
-    ("R4", "2"): "D",
-    ("R1", "1"): "D",
-}
-#: board_text writes KiCad 9's net table entry; a KiCad 10 board names nets on the pads only, and
-#: with the table left in, KRT reads the pads' nets wrong and routes shorts.
-NET_TABLE = '\t(net 0 "")\n'
-
-
-def _reference(footprint: Span) -> str:
-    return next(i.items[2].text for i in footprint.items if i.head == "property" and i.items[1].text == "Reference")
-
-
-def ring_board(path: Path) -> Path:
-    """Four stock resistors on a 60 x 50 mm board, their pads joined in a ring of four nets."""
-    text = board_text([Placed("R1", 10, 10), Placed("R2", 25, 22), Placed("R3", 10, 34), Placed("R4", 40, 40)])
-    assert text.count(NET_TABLE) == 1
-    text = text.replace(NET_TABLE, "")
-    footprints = [item for item in spans(text).items if item.head == "footprint"]
-    inserts = [
-        (pad.end - 1, f' (net "{NETS[_reference(footprint), pad.items[1].text]}")')
-        for footprint in footprints
-        for pad in footprint.items
-        if pad.head == "pad"
-    ]
-    for at, insert in sorted(inserts, reverse=True):
-        text = text[:at] + insert + text[at:]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
 
 
 @pytest.fixture(scope="session")

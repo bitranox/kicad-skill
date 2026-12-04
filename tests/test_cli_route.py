@@ -82,6 +82,13 @@ def test_a_reroute_whose_router_run_fails_answers_no_and_writes_nothing(
     assert board.read_bytes() == before
 
 
+@pytest.mark.parametrize("command", ["all", "nets", "component"])
+def test_every_route_command_offers_keep_partial(command: str) -> None:
+    code, text = _invoke(["route", command, "--help"])
+    assert code == 0
+    assert "--keep-partial" in text
+
+
 def test_a_board_open_in_kicad_is_refused_with_exit_1(tmp_path: Path) -> None:
     board = routed_board_file(tmp_path / "p")
     (board.parent / "~b.kicad_pcb.lck").write_text("{}", encoding="utf-8")

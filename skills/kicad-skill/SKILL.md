@@ -78,8 +78,8 @@ Generated outputs (Gerbers, BOM, CPL, PDF, renders) are overwritten freely.
 
 ## Change part of a board: move, then re-route only those nets
 
-Each command writes the board, so after a write the board has uncommitted changes and the next
-write is refused with `refuse_dirty`. Commit between steps (each step is then one undoable
+A command that writes the board leaves it with uncommitted changes, and the next write is refused
+with `refuse_dirty`. Commit between steps (each step is then one undoable
 commit), or pass `--force` on the later steps and accept a `.bak` each time.
 
 ```bash
@@ -108,20 +108,24 @@ kicad-skill route component board.kicad_pcb R2 --reroute --track-width 0.5 --jso
 
 **Judge the result by the envelope, never by the router's exit.** KiCadRoutingTools exits 0 even
 when nets stay unrouted; `kicad-skill` therefore runs KiCad's DRC (zones refilled, not saved) on the
-written board and answers `yes` only when every router run exited 0 AND `data.drc` shows 0
-unconnected and 0 errors. Read:
+routed copy, beside the board's own project and rules, and answers `yes` only when every router
+run exited 0 AND `data.drc` shows 0 unconnected and 0 errors. Read:
 
 - `data.changed_nets`: every net whose copper changed, with tracks, vias, widths and length before
   and after. It must hold only the nets you asked for; `data.unchanged_nets` counts the rest.
 - `data.drc`: `{unconnected, errors, warnings, errors_by_type}`.
+- `data.not_written`: why the board was not written; empty when it was.
 - `data.runs[].log`: the router's own output, for why a net failed.
 
-**An answer `no` after a write leaves the partial result on disk.** When the router runs but
-cannot connect every net, the board is still written (`data.write.verdict` is `allow`): with
-`--reroute` the scope's old copper is gone and `data.drc.unconnected` counts what is missing. Go
-back with `git checkout -- board.kicad_pcb` (why committing before each step pays) or the `.bak`
-the write named, then try other rules, another position, or `--rip-existing`. Only a router run
-that exits non-zero writes nothing.
+**A route or re-route that leaves anything unconnected is not written.** When the DRC of the
+routed copy shows unconnected items or errors, the board on disk stays as it was, the answer is
+`no`, `data.write` is `null`, and `data.not_written` reads `not written: <n> unconnected, <m>
+errors; pass --keep-partial ...`. `data.changed_nets` and `data.drc` still describe the result
+that was held back, so try other rules, another position, or `--rip-existing`, and run again.
+`--keep-partial` (MCP: `keep_partial=true`) writes such a result anyway, through the guard, and
+the answer stays `no`; go back from it with `git checkout -- board.kicad_pcb` or the `.bak` the
+write named. `route undo` is always written and answers `yes` once its run succeeded: it leaves
+its nets unconnected by design.
 
 ## Before calling a board done, or files ready to order
 

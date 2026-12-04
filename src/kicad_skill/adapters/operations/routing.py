@@ -2,23 +2,30 @@
 
 Every operation that changes a board asks the write guard first, before the router is even
 built, so a board open in KiCad or holding uncommitted work is refused at once. The router runs
-on a copy (:func:`kicad_skill.adapters.krt.router.route_copy`); only a complete result replaces
-the board, through the guard. The outcome says which nets' copper changed, and KiCad's DRC of
-the written board (zones refilled for the check only) says whether everything is connected.
+on a copy (:func:`kicad_skill.adapters.krt.router.route_copy`), and KiCad's DRC checks that copy
+beside the board's own project and rules (zones refilled for the check only). Only a complete
+result replaces the board, through the guard: a route or re-route is written when every run
+exited 0 and the DRC shows no unconnected item and no error. An incomplete result is written
+only when the caller asks for it (``keep_partial``); an undo, which leaves its nets unconnected
+by design, is written once its run succeeded. The outcome says which nets' copper changed, or
+would have changed when nothing was written.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from kicad_skill.adapters.kicad_cli.checks import drc
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.provision import provision
-from kicad_skill.adapters.krt.router import route_copy
+from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES, route_copy
 from kicad_skill.adapters.krt.settings import SECTION, krt_settings
 from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
@@ -37,8 +44,6 @@ from kicad_skill.domain.routing.krt import KrtSourceError
 from kicad_skill.domain.routing.rules import RouteAction
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from kicad_skill.adapters.krt.provision import ProvisionResult
     from kicad_skill.adapters.krt.router import RoutedBoard
     from kicad_skill.adapters.krt.settings import KrtSettings
@@ -46,7 +51,10 @@ if TYPE_CHECKING:
     from kicad_skill.domain.check.report import DrcReport
     from kicad_skill.domain.routing.rules import RouteRequest, RouteRules
 
-__all__ = ["build_data", "drc_summary", "route_board", "route_setup", "settings_from_config"]
+__all__ = ["KEEP_PARTIAL_HINT", "build_data", "drc_summary", "route_board", "route_setup", "settings_from_config"]
+
+#: How a caller asks for an incomplete route to be written anyway, on the CLI and over MCP.
+KEEP_PARTIAL_HINT = "pass --keep-partial (MCP: keep_partial=true) to write it anyway"
 
 
 def settings_from_config(config_section: object) -> KrtSettings:
@@ -158,13 +166,44 @@ class _Routing:
         return _command(self.request.action)
 
 
+def _clean(summary: DrcSummary) -> bool:
+    return summary.unconnected == 0 and summary.errors == 0
+
+
 def _answer(routing: _Routing, summary: DrcSummary | None) -> Answer:
-    if not routing.routed.ok:
+    if not routing.routed.ok or summary is None:
         return Answer.NO
     if routing.request.action is RouteAction.UNDO:
         return Answer.YES
-    clean = summary is not None and summary.unconnected == 0 and summary.errors == 0
-    return Answer.YES if clean else Answer.NO
+    return Answer.YES if _clean(summary) else Answer.NO
+
+
+def _held_back(action: RouteAction, summary: DrcSummary, *, keep_partial: bool) -> str:
+    """Why a finished result is not written, or ``""`` when it is.
+
+    An undo leaves its nets unconnected by design, so the DRC does not hold it back.
+    """
+    if action is RouteAction.UNDO or keep_partial or _clean(summary):
+        return ""
+    return f"not written: {summary.unconnected} unconnected, {summary.errors} errors; {KEEP_PARTIAL_HINT}"
+
+
+def _failed_run(routed: RoutedBoard) -> str:
+    failed = next(run for run in routed.runs if run.returncode != 0)
+    return f"not written: route.py run {len(routed.runs)} ({' '.join(failed.args)}) exited {failed.returncode}"
+
+
+def _routed_drc(pcb: Path, content: bytes) -> DrcSummary:
+    """KiCad's DRC of ``content`` as ``pcb`` would hold it: beside a copy of the board's own project and rules."""
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_routed_") as tmp:
+        folder = Path(tmp)
+        for suffix in PROJECT_SUFFIXES:
+            source = pcb.with_suffix(suffix)
+            if suffix != pcb.suffix and source.is_file():
+                shutil.copyfile(source, folder / source.name)
+        staged = folder / pcb.name
+        staged.write_bytes(content)
+        return drc_summary(drc(staged, schematic_parity=False, refill_zones=True))
 
 
 def route_board(
@@ -173,12 +212,23 @@ def route_board(
     request: RouteRequest,
     settings: KrtSettings,
     force: bool = False,
+    keep_partial: bool = False,
 ) -> Outcome:
     """Carry out ``request`` (route, undo or re-route its scope) on ``board`` and write the result through the guard.
 
-    The answer is ``yes`` when every run succeeded and, for a route or re-route, the written
-    board has no unconnected item and no DRC error; an undo answers ``yes`` once its run succeeded.
-    A failed run writes nothing.
+    A route or re-route is written only when every run succeeded and KiCad's DRC of the routed
+    copy shows no unconnected item and no error; otherwise the board stays as it was, the
+    answer is ``no`` and ``data.not_written`` says why, while ``data.changed_nets`` and
+    ``data.drc`` describe the result that was held back. ``keep_partial`` writes such a result
+    anyway, through the guard, and the answer stays ``no``. An undo is written once its run
+    succeeded and answers ``yes``. A failed run writes nothing.
+
+    Args:
+        board: the ``.kicad_pcb``.
+        request: what to do, to which nets, under which rules.
+        settings: the router build to use.
+        force: overwrite a board with uncommitted changes (a ``.bak`` keeps them).
+        keep_partial: write a route or re-route that left nets unconnected or DRC errors.
 
     Raises:
         InputError: ``board`` is not an existing ``.kicad_pcb``.
@@ -194,29 +244,44 @@ def route_board(
     before = net_copper(read_text(pcb))
     routed = route_copy(built.installation, pcb, request.runs())
     routing = _Routing(request=request, built=built, routed=routed, before=before)
-    return _finish(pcb, routing, force=force)
+    return _finish(pcb, routing, force=force, keep_partial=keep_partial)
 
 
-def _finish(pcb: Path, routing: _Routing, *, force: bool) -> Outcome:
-    write, after, summary = None, routing.before, None
-    if routing.routed.board is not None:
+@dataclass(frozen=True)
+class _Result:
+    """What came of a request on the board: the copper after, the DRC, the write, or why there was none."""
+
+    after: Mapping[str, NetCopper]
+    drc: DrcSummary | None = None
+    write: WriteData | None = None
+    not_written: str = ""
+
+
+def _finish(pcb: Path, routing: _Routing, *, force: bool, keep_partial: bool) -> Outcome:
+    routed = routing.routed.board
+    if routed is None:
+        result = _Result(after=routing.before, not_written=_failed_run(routing.routed))
+        return Outcome(command=routing.command, answer=Answer.NO, data=_route_data(pcb, routing, result))
+    summary = _routed_drc(pcb, routed)
+    result = _Result(
+        after=net_copper(routed.decode("utf-8")),
+        drc=summary,
+        not_written=_held_back(routing.request.action, summary, keep_partial=keep_partial),
+    )
+    if not result.not_written:
         try:
-            done = guarded_write(pcb, routing.routed.board, force=force)
+            done = guarded_write(pcb, routed, force=force)
         except WriteRefusedError as refused:  # the board changed state while the router ran
             return Outcome(
                 command=routing.command, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision))
             )
-        write = write_data(done.decision, done.summary)
-        after = net_copper(routing.routed.board.decode("utf-8"))
-        summary = drc_summary(drc(pcb, schematic_parity=False, refill_zones=True))
-    return Outcome(
-        command=routing.command, answer=_answer(routing, summary), data=_route_data(pcb, routing, after, write, summary)
-    )
+        result = _Result(after=result.after, drc=summary, write=write_data(done.decision, done.summary))
+    answer = _answer(routing, summary) if result.write is not None else Answer.NO
+    return Outcome(command=routing.command, answer=answer, data=_route_data(pcb, routing, result))
 
 
-def _route_data(
-    pcb: Path, routing: _Routing, after: Mapping[str, NetCopper], write: WriteData | None, summary: DrcSummary | None
-) -> RouteData:
+def _route_data(pcb: Path, routing: _Routing, result: _Result) -> RouteData:
+    after = result.after
     changes = _changes(routing.before, after)
     changed = {change.net for change in changes}
     return RouteData(
@@ -229,7 +294,8 @@ def _route_data(
         runs=[KrtRunData(args=list(r.args), returncode=r.returncode, log=r.log) for r in routing.routed.runs],
         changed_nets=changes,
         unchanged_nets=sum(1 for net in after if net and net not in changed),
-        drc=summary,
-        write=write,
+        drc=result.drc,
+        write=result.write,
+        not_written=result.not_written,
         seconds=routing.routed.seconds,
     )

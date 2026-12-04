@@ -188,13 +188,18 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
         return _envelope(lambda: route_setup(settings=settings_from_config(krt_section)))
 
     @server.tool(annotations=_WRITE_DESIGN)
-    def route(*, board: str, request: RouteArgs, force: bool = False) -> dict[str, Any]:
-        """Route all nets, named nets or the nets of named components on a copy of the board and write the result
-        through the write guard. reroute=true deletes the scope's copper first. Answer yes: every run worked, nothing
-        unconnected, no DRC error."""
+    def route(*, board: str, request: RouteArgs, force: bool = False, keep_partial: bool = False) -> dict[str, Any]:
+        """Route all nets, named nets or the nets of named components on a copy of the board; KiCad's DRC checks the
+        copy. reroute=true deletes the scope's copper first. Only a complete result (nothing unconnected, no DRC error)
+        is written, through the write guard, and answers yes. Otherwise the board stays as it was, the answer is no,
+        data.not_written says why and data.changed_nets what would have changed; keep_partial=true writes it anyway."""
         return _envelope(
             lambda: route_board(
-                board, request=request.to_request(), settings=settings_from_config(krt_section), force=force
+                board,
+                request=request.to_request(),
+                settings=settings_from_config(krt_section),
+                force=force,
+                keep_partial=keep_partial,
             )
         )
 
