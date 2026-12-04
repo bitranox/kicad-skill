@@ -8,6 +8,7 @@ from placement_fixtures import mcu_block, power_block
 
 from kicad_skill.schematic import (
     ByPin,
+    Fit,
     Layout,
     Line,
     Netlist,
@@ -154,6 +155,18 @@ def test_the_ground_symbol_sits_under_the_last_column_not_beside_it(library: Sym
     assert (line.ground.x1, line.ground.y) in symbols
 
 
+def test_chain_end_x_puts_the_last_series_part_in_a_given_column(library: SymbolLibrary) -> None:
+    _, _, natural = _power(library)
+    u1_in = natural.parts["U1"]["1"]
+    sheet = Sheet(power_block(), library)
+    moved = Layout(sheet).chain(POWER_ITEMS, start=(0.0, 0.0), fit=Fit(end_x=u1_in[0] + 12.7))
+    assert moved.parts["U1"]["1"] == (u1_in[0] + 12.7, 0.0)
+    assert moved.parts["D1"]["1"] == natural.parts["D1"]["1"]  # the parts before stay; the line stretches
+    assert sheet.problems() == []
+    with pytest.raises(ValueError, match=r"end_x .* left of where U1 can go"):
+        Layout(Sheet(power_block(), library)).chain(POWER_ITEMS, start=(0.0, 0.0), fit=Fit(end_x=u1_in[0] - 2.54))
+
+
 def test_a_junction_dot_marks_two_wires_meeting_a_pin(library: SymbolLibrary) -> None:
     # The ground symbol hangs under the bus's last column: the drop, the bus and the symbol's pin
     # meet there, three connections that read as one node only with a dot.
@@ -167,7 +180,7 @@ def test_chain_ground_level_lowers_the_ground_bus(library: SymbolLibrary) -> Non
     assert line.ground is not None
     lower = line.ground.y + 7.62
     sheet = Sheet(power_block(), library)
-    moved = Layout(sheet).chain(POWER_ITEMS, start=(0.0, 0.0), ground_level=lower)
+    moved = Layout(sheet).chain(POWER_ITEMS, start=(0.0, 0.0), fit=Fit(ground_y=lower))
     assert moved.ground is not None
     assert moved.ground.y == lower
     assert sheet.problems() == []
@@ -177,7 +190,7 @@ def test_chain_refuses_a_ground_level_above_the_lowest_part(library: SymbolLibra
     _, _, line = _power(library)
     assert line.ground is not None
     with pytest.raises(ValueError, match=r"GND bus at y 0 would sit above .* \(lowest it can go: "):
-        Layout(Sheet(power_block(), library)).chain(POWER_ITEMS, start=(0.0, 0.0), ground_level=0.0)
+        Layout(Sheet(power_block(), library)).chain(POWER_ITEMS, start=(0.0, 0.0), fit=Fit(ground_y=0.0))
 
 
 def test_power_symbols_sit_on_their_rails_and_ground(library: SymbolLibrary) -> None:

@@ -20,7 +20,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   it serves than a smaller capacitor serving the same pin.
 - `Layout.decouple(..., ground_level=y)` sets the height of each capacitor's ground symbol; the
   capacitors stay at the supply pin.
-- `Layout.power_pin(..., level=y)` and `Layout.chain(..., ground_level=y)` set the height of the
+- `Layout.chain(..., fit=Fit(end_x=x))` stands the chain's last series part in a given column
+  (a connector at the block's edge, over the last part of the row below); the line stretches to it.
+- `Layout.power_pin(..., level=y)` and `Layout.chain(..., fit=Fit(ground_y=y))` set the height of the
   power symbol or the ground bus, so the symbols of neighbouring groups can stand level. A height
   nearer the part than its own stub or bus would end is refused with `ValueError`.
 

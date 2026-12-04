@@ -220,10 +220,13 @@ is skipped, not forced. The helpers do not apply them, and `lint()` does not rep
     the ground symbol of the group beside it, run its wire down to that height and put the symbol there; the same for
     supplies upward. Within one group, give the parts that end at different heights one level the same way (a shunt
     regulator's anode level with the capacitor next to it: place it with `ByPin(anode, (x, capacitor_bottom))`).
-    Take the height from the group that hangs lowest; one that would cross a wire or land on a part to reach it
-    stays where it is. A decoupling capacitor takes part too: it stays at its supply pin (rule 5) and only its ground
-    wire runs on down to the level. **Layout** `power_pin(ref, pin, level=y)` and `chain(..., ground_level=y)` put the symbol
-    or the ground bus at that height, `decouple(..., ground_level=y)` each capacitor's ground symbol, and refuse one nearer the part than its own stub would end (`ValueError`);
+    Take the height from the group that hangs lowest, a signal route counted too: when a pull-up's line loops below
+    the IC, the block's lowest line is that loop, and the ground row stands at its height rather than just under the
+    IC, so the grounds form the block's bottom edge. One that would cross a wire or land on a part to reach it stays
+    where it is. A decoupling capacitor takes part too: it stays at its supply pin (rule 5) and only its ground wire
+    runs on down to the level. **Layout** `power_pin(ref, pin, level=y)` and `chain(..., fit=Fit(ground_y=y))` put
+    the symbol or the ground bus at that height, `decouple(..., ground_level=y)` each capacitor's ground symbol, and
+    refuse one nearer the part than its own stub would end (`ValueError`);
     **drawer** for choosing the height.
 
     ```python
@@ -242,7 +245,10 @@ is skipped, not forced. The helpers do not apply them, and `lint()` does not rep
     stand in one column, one above the other, with their supply symbols in one column and their ground symbols in
     one column: route the pins of the one whose pins point elsewhere out to that column. The power symbols of stacked
     groups follow their parts into the shared columns, and the connectors and jumpers of one block (its interfaces
-    to the outside and its settings) stand in one column at the block's edge. **drawer**.
+    to the outside and its settings) stand in one column at the block's edge. That column is the block's rightmost
+    part column when one exists below or above: a chain's output connector stands over the last part of the row
+    under it, and the line stretches to it. **Layout** `chain(..., fit=Fit(end_x=x))` puts the chain's last series
+    part with its line pin at `x`; **drawer** for choosing the column.
 32. Two wires that enter one part from above and from below (a line coming down to a jumper's top pin and another
     coming up to its bottom pin) run in one column. The wire to the middle pin between them stays clear, since the
     two stop at their own pins. **drawer**.
@@ -334,7 +340,7 @@ The `Layout` helpers (`help(Layout)` has every argument):
 
 | Helper | Draws |
 |---|---|
-| `chain(items, start=, ground="GND", flags=False, ground_level=None)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus, whose ground symbol hangs under its last column (`ground_level=y` puts the bus at that height, rule 29); `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`, and `flags`: the points where a flag went) |
+| `chain(items, start=, ground="GND", flags=False, fit=None)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus, whose ground symbol hangs under its last column (`fit=Fit(ground_y=y)` puts the bus at that height, rule 29; `fit=Fit(end_x=x)` puts the last series part's line pin at `x`, rule 31); `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`, and `flags`: the points where a flag went) |
 | `rail(net, start, end)`, `shunt(refs, x=, top=, bottom=)` | a horizontal wire ending in its power symbol or a label; upright parts between two such `Rail`s |
 | `decouple(ref, pin, caps, side="right")` | capacitors beside a supply pin toward `side`, each wired to the pin, smallest capacitance nearest, each to its own ground symbol |
 | `pull(ref, at)` | a resistor from the line at `at` up to its supply, or down to its ground |

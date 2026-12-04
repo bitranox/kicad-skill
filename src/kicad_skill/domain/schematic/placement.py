@@ -59,7 +59,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.schematic.sheet_symbol import LabelShape
     from kicad_skill.domain.schematic.symbols import LibSymbol
 
-__all__ = ["ByPin", "Facing", "Hang", "Layout", "Line", "OverlapError", "Rail", "hang"]
+__all__ = ["ByPin", "Facing", "Fit", "Hang", "Layout", "Line", "OverlapError", "Rail", "hang"]
 
 _STEP = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "up": (0.0, -1.0), "down": (0.0, 1.0)}
 _LABEL_ROTATION = {"right": 0, "up": 90, "left": 180, "down": 270}
@@ -105,6 +105,27 @@ class ByPin:
 
     pin: str
     at: Point
+
+
+@dataclass(frozen=True)
+class Fit:
+    """Where a :meth:`Layout.chain` must meet the block around it; ``None`` lets the chain decide.
+
+    Attributes:
+        ground_y: the ground bus's y, to stand level with the ground symbols of a group beside
+            the chain; by default one ``gap`` below the lowest part.
+        end_x: the x of the last series part's pin on the line, to stand it in a column of the
+            block (a connector at the block's edge, above a part of the row below); the line
+            stretches to it and the parts before keep their places. By default one ``gap`` past
+            the part or column before it.
+
+    Examples:
+        >>> Fit(end_x=60.96).ground_y is None
+        True
+    """
+
+    ground_y: float | None = None
+    end_x: float | None = None
 
 
 @dataclass(frozen=True)
@@ -615,7 +636,7 @@ class Layout:
         start: Point,
         ground: str = "GND",
         flags: bool = False,
-        ground_level: float | None = None,
+        fit: Fit | None = None,
     ) -> Line:
         """Series parts left to right on one line, with columns hanging from it down to a ground bus.
 
@@ -638,8 +659,8 @@ class Layout:
                 on the ground bus at its left end pointing down. Use it on the one sheet where such
                 a net enters the design (through a connector); a net driven on another sheet needs
                 no flag here.
-            ground_level: the ground bus's y, to stand level with the ground symbols of a group
-                beside the chain; ``None`` puts it one ``gap`` below the lowest part.
+            fit: the ground bus's height and the last part's column, where the chain must meet
+                the block around it (:class:`Fit`).
 
         Returns:
             The parts placed, the line's nets, the ground bus and where the flags went.
@@ -648,17 +669,26 @@ class Layout:
             KeyError: a reference is not in the netlist.
             ValueError: ``start`` is off the grid, the chain does not follow the netlist (see
                 :func:`~kicad_skill.domain.schematic.placement_nets.plan_chain`), a ground pin faces up,
-                or ``ground_level`` is off the grid or above the lowest place the bus can go.
+                ``fit.ground_y`` is off the grid or above the lowest place the bus can go, or
+                ``fit.end_x`` is off the grid, given for a chain of one series part, or left of where
+                the last part can go.
             OverlapError: something would cover a part placed earlier.
         """
+        fit = fit or Fit()
+        ground_level, end_x = fit.ground_y, fit.end_x
         _require_grid(start, (start[0], start[1] if ground_level is None else ground_level))
+        if end_x is not None:
+            _require_grid((end_x, start[1]))
         links = plan_chain(self.sheet.netlist, items, ground=ground)
+        if end_x is not None and len(links) == 1:
+            raise ValueError(f"end_x places the last of several series parts; {links[0].ref} is the only one")
         block = {link.ref for link in links} | {s.ref for link in links for c in link.columns for s in c}
         run = _Run(y=start[1], cursor=start[0], bottom=start[1], flags=flags)
         parts: dict[str, Placed] = {}
         rails: dict[str, Rail] = {}
         for i, link in enumerate(links):
-            spot = self._chain_part(link, run, start if i == 0 else None, rails)
+            at_x = end_x if i == len(links) - 1 else None
+            spot = self._chain_part(link, run, start if i == 0 else None, rails, at_x=at_x)
             parts[link.ref] = spot.placed
             self._chain_grounds(link, spot, run)
             if link.out_pin is not None and link.out_net is not None:
@@ -708,7 +738,10 @@ class Layout:
         last = run.pending[-1][0] if run.pending else run.cursor
         return snap_up(max(run.cursor + self.gap - left, last + self.gap))
 
-    def _chain_part(self, link: Link, run: _Run, start: Point | None, rails: dict[str, Rail]) -> _Spot:
+    def _chain_part(
+        self, link: Link, run: _Run, start: Point | None, rails: dict[str, Rail], *, at_x: float | None = None
+    ) -> _Spot:
+        """Place ``link``'s part on the line: at ``start``, at ``at_x``, or one gap past what came before."""
         want: dict[str, Facing] = {}
         if link.in_pin is not None:
             want[link.in_pin] = "left"
@@ -721,6 +754,11 @@ class Layout:
         if start is None:
             room = self._room(link.ref, orient, anchor, (0.0, run.y))
             start = (self._next_x(run, room.x0), run.y)
+            if at_x is not None and at_x < start[0]:
+                where = f"{number(at_x)} lies left of where {link.ref} can go ({number(start[0])})"
+                raise ValueError(f"{link.ref}: end_x {where}")
+            if at_x is not None:
+                start = (at_x, run.y)
         spot = self._place(link.ref, self._origin(link.ref, orient, anchor, start), orient)
         if link.in_pin is not None and run.pending:
             run.pending.append(spot.placed.pins[link.in_pin])

@@ -63,7 +63,7 @@ from kicad_skill.domain.schematic.lint import (
     text_width,
 )
 from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef, parse_netlist
-from kicad_skill.domain.schematic.placement import ByPin, Facing, Hang, Layout, Line, OverlapError, Rail, hang
+from kicad_skill.domain.schematic.placement import ByPin, Facing, Fit, Hang, Layout, Line, OverlapError, Rail, hang
 from kicad_skill.domain.schematic.placement_shapes import Box
 from kicad_skill.domain.schematic.sheet import (
     PAPER,
@@ -96,6 +96,7 @@ __all__ = [
     "Drawing",
     "Facing",
     "Finding",
+    "Fit",
     "Group",
     "Hang",
     "LabelShape",
