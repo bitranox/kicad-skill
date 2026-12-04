@@ -58,6 +58,7 @@ os = ["ubuntu-latest", "windows-latest", "macos-latest"]
 # compiler on the runner. A derived project opts in on its own: its dependencies need
 # free-threaded wheels, or a runner that can build them.
 free-threaded = ["3.14", "3.15"]
+free-threaded-exclude-os = ["windows-*"] # pywin32 (mcp needs it on Windows) has no free-threaded wheels; drop when it does
 
 [project.urls]
 Homepage = "https://github.com/bitranox/kicad-skill"
