@@ -1,206 +1,158 @@
-# kicad_skill
+# kicad-skill
 
-<!-- Badges -->
-[![CI](https://github.com/bitranox/kicad_skill/actions/workflows/default_cicd_public.yml/badge.svg)](https://github.com/bitranox/kicad_skill/actions/workflows/default_cicd_public.yml)
-[![CodeQL](https://github.com/bitranox/kicad_skill/actions/workflows/codeql.yml/badge.svg)](https://github.com/bitranox/kicad_skill/actions/workflows/codeql.yml)
+[![CI](https://github.com/bitranox/kicad-skill/actions/workflows/default_cicd_public.yml/badge.svg)](https://github.com/bitranox/kicad-skill/actions/workflows/default_cicd_public.yml)
+[![CodeQL](https://github.com/bitranox/kicad-skill/actions/workflows/codeql.yml/badge.svg)](https://github.com/bitranox/kicad-skill/actions/workflows/codeql.yml)
+[![PyPI](https://img.shields.io/pypi/v/kicad-skill.svg)](https://pypi.org/project/kicad-skill/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Open in Codespaces](https://img.shields.io/badge/Codespaces-Open-blue?logo=github&logoColor=white&style=flat-square)](https://codespaces.new/bitranox/kicad_skill?quickstart=1)
-[![PyPI](https://img.shields.io/pypi/v/kicad_skill.svg)](https://pypi.org/project/kicad_skill/)
-[![PyPI - Downloads](https://img.shields.io/pypi/dm/kicad_skill.svg)](https://pypi.org/project/kicad_skill/)
-[![Code Style: Ruff](https://img.shields.io/badge/Code%20Style-Ruff-46A3FF?logo=ruff&labelColor=000)](https://docs.astral.sh/ruff/)
-[![codecov](https://codecov.io/gh/bitranox/kicad_skill/graph/badge.svg?token=UFBaUDIgRk)](https://codecov.io/gh/bitranox/kicad_skill)
-[![Maintainability](https://qlty.sh/badges/041ba2c1-37d6-40bb-85a0-ec5a8a0aca0c/maintainability.svg)](https://qlty.sh/gh/bitranox/projects/kicad_skill)
-[![security: bandit](https://img.shields.io/badge/security-bandit-yellow.svg)](https://github.com/PyCQA/bandit)
 
+kicad-skill lets you design KiCad 10 boards as code: check them, export them for manufacturing,
+route them, and change parts of them, without `pcbnew`. That matters because KiCad 11 removes the
+`pcbnew` Python module. kicad-skill runs on KiCad's own command-line tool, `kicad-cli`, and on
+plain file access.
 
-`kicad_skill` is a template CLI application demonstrating configuration management and structured logging. It showcases rich-click for ergonomics and lib_cli_exit_tools for exits, providing a solid foundation for building CLI applications.
-- CLI entry point styled with rich-click (rich output + click ergonomics).
-- Layered configuration system with lib_layered_config (defaults -> app -> host -> user -> .env -> env).
-  The `.env` is the first one found from the current directory upward; when there is none,
-  `$XDG_CONFIG_HOME/kicad-skill/.env` (`~/.config/...` when unset) is read on Linux
-  (see [CONFIG.md](CONFIG.md) for macOS and Windows).
-- Rich structured logging with lib_log_rich (console, journald, eventlog, Graylog/GELF).
-- Exit-code and messaging helpers powered by lib_cli_exit_tools.
-- Metadata helpers ready for packaging, testing, and release automation.
+You can use it in three ways:
 
+- a CLI, `kicad-skill`, for shells and scripts;
+- an MCP server (`kicad-skill mcp`) that gives Claude Code or any other MCP client the same
+  operations as tools;
+- a Claude Code skill, shipped in this repository as a plugin, that tells Claude when and how to
+  use the two above.
 
-### Python 3.10+ Baseline
+## What it does
 
-- The project targets **Python 3.10 and newer**.
-- Runtime dependencies are declared with >= floors in pyproject.toml. Dev
-  dependencies (pytest, ruff, pyright, bandit, etc.) are declared the same way.
-- CI workflows exercise GitHub's rolling runner images (`ubuntu-latest`,
-  `macos-latest`, `windows-latest`) and cover CPython 3.10 through 3.15
-  alongside the latest available 3.x release provided by Actions.
+- KiCad runs every check itself: ERC, DRC with schematic parity, and a comparison that tells you
+  whether a schematic, a board and a `.net` file connect the same pins (net names are ignored).
+- For manufacturing it writes Gerbers for every copper layer, drill files with maps, the zip for
+  the board house, the BOM, a schematic PDF, pick-and-place, 3D renders, and JLCPCB's assembly BOM
+  and CPL.
+- It routes with [KiCadRoutingTools](https://github.com/drandyhaas/KiCadRoutingTools): a whole
+  board, named nets, or the nets of chosen parts. You can also delete the tracks of chosen
+  nets, or re-route them with other rules after you move or turn a part. A run never rips up nets
+  outside the request unless you allow it.
+- It never writes a file that KiCad has open. A tracked file with uncommitted
+  changes is written only with `--force`, and a `.bak` keeps the old content. Each write reports
+  what it changed.
+- From Python you can draw a readable schematic sheet from a netlist (`kicad_skill.schematic`),
+  derive footprints from KiCad's stock library (`kicad_skill.footprint`), and run the checks and
+  exports above from your own build script.
 
----
+## Install
 
-## Install - recommended via uv
+You need:
 
-[uv](https://docs.astral.sh/uv/) is an ultrafast Python package manager written in Rust (10-20x faster than pip/poetry).
-
-### Install uv (if not already installed) 
-```bash
-# macOS/Linux
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Copy the actual binaries
-cp /root/.local/bin/uv /usr/local/bin/uv
-cp /root/.local/bin/uvx /usr/local/bin/uvx
-
-# Ensure world-executable
-chmod 755 /usr/local/bin/uv /usr/local/bin/uvx
-
-# Windows (PowerShell)
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-### One-shot run (no install needed)
+- Python 3.10 or newer and [uv](https://docs.astral.sh/uv/).
+- KiCad 10 with `kicad-cli` on `PATH`. To use a different `kicad-cli`, set
+  `KICAD_CLI=/path/to/kicad-cli`.
+- For routing only: git and a Rust toolchain (`cargo`, from [rustup](https://rustup.rs/)).
+  `kicad-skill route setup` downloads KiCadRoutingTools at a pinned commit and compiles its Rust
+  core once, which takes about a minute. Later runs reuse that build. The source, commit and local
+  patches are settings, so you can build your own fork (see [CONFIG.md](CONFIG.md), section
+  `[krt]`).
 
 ```bash
-uvx kicad-skill@latest --help
+uv tool install kicad-skill        # or run it without installing: uvx kicad-skill --help
+kicad-skill version --json         # which kicad-cli runs, and its KiCad version
 ```
 
-### Persistent install as CLI tool
+### Claude Code
+
+The repository is also a Claude Code plugin marketplace. In Claude Code, run:
+
+```text
+/plugin marketplace add bitranox/kicad-skill
+/plugin install kicad-skill@kicad-skill
+```
+
+This installs the skill and registers the MCP server, pinned to the released version
+(`uvx kicad-skill==<version> mcp`). If you only want the MCP server:
 
 ```bash
-# One-time install from PyPI (isolated environment, added to PATH)
-uv tool install kicad-skill
-# or from the git repository
-uv tool install --from "git+https://github.com/bitranox/kicad_skill.git" kicad-skill
-# Pick the interpreter explicitly if needed, e.g. --python 3.14
-# Update (requires network)
-uv tool upgrade kicad-skill
-# Run
-kicad-skill --help
+claude mcp add kicad-skill -- uvx kicad-skill mcp
 ```
 
-### Install as project dependency
+## CLI quick start
+
+Every command takes `--json` and prints `{ok, command, answer, data, skipped}`. The exit code is
+0 for yes (clean, same, written), 1 for no (violations, differences, a refused write) and 2 when
+the command could not run. `skipped` lists checks that applied but could not run. A skipped check
+is not a pass.
 
 ```bash
-uv venv && source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
-uv pip install kicad-skill
+kicad-skill erc board.kicad_sch --json
+kicad-skill drc board.kicad_pcb --json
+kicad-skill netlist same board.kicad_sch board.kicad_pcb --json
+kicad-skill schematic check board.kicad_sch --json
+kicad-skill fab export board.kicad_pcb --positions --json
+kicad-skill jlc board.kicad_pcb --json
 ```
 
-For alternative install paths (pip, pipx, source builds, etc.), see
-[INSTALL.md](INSTALL.md). All supported methods register both the
-`kicad_skill` and `kicad-skill` commands on your PATH.
+`kicad-skill <command> --help` lists every option.
 
-### Why we recommend uv: supply-chain protection
-
-This repository commits a `uv.lock`. It pins every package the project needs, transitive
-dependencies included, to an exact version and to the hashes of that version's files. The
-`exclude-newer` setting under `[tool.uv]` in `pyproject.toml` adds a cooldown: uv leaves any
-release younger than that out of the lock. CI installs from the lock, so a hijacked release that
-gets pulled again within the cooldown never reaches our builds, and a file whose hash does not
-match is refused.
-
-That protection stays in this repository. The installable package declares only lower bounds
-(`>=`) for its dependencies, so a plain `pip install` takes the newest release of every transitive
-dependency at the moment you run it. If one of them was hijacked an hour earlier, you get the
-hijacked version. `pipx install` and `uv tool install` without options do the same.
-
-To install the command line tool with a cooldown of your own (uv then skips any release younger
-than 7 days, transitive ones included), or to run the exact tree our CI tests:
+## Move a part, then re-route only its nets
 
 ```bash
-uv tool install --exclude-newer "7 days" kicad_skill
-git clone https://github.com/bitranox/kicad_skill.git && cd kicad_skill && uv sync --locked && uv run kicad_skill --help
+kicad-skill route setup                                         # once: build the router
+kicad-skill board move board.kicad_pcb R2 --rotate 90 --json   # turn R2 about its courtyard centre
+git commit -m "Turn R2" board.kicad_pcb
+kicad-skill route component board.kicad_pcb R2 --reroute --track-width 0.5 --json
 ```
 
-If you depend on kicad_skill in your own project, give that project the same cooldown (7 days here, as
-an example) and commit the `uv.lock` that `uv add kicad_skill` writes:
+`route component ... --reroute` deletes the copper of R2's signal nets and routes them again at
+0.5 mm. Nothing else changes. On a small test board the result looks like this (shortened):
 
-```toml
-[tool.uv]
-exclude-newer = "7 days"
+```json
+{
+  "ok": true,
+  "command": "route reroute",
+  "answer": "yes",
+  "data": {
+    "changed_nets": [{"net": "A", "widths_after": [0.5]}, {"net": "B", "widths_after": [0.5]}],
+    "unchanged_nets": 2,
+    "drc": {"unconnected": 0, "errors": 0, "warnings": 0, "errors_by_type": {}}
+  },
+  "skipped": []
+}
 ```
 
----
+Trust `answer` and `data.drc`, not the router. KiCadRoutingTools exits 0 even when it leaves nets
+unrouted, so kicad-skill runs KiCad's DRC on the result and answers `yes` only when nothing is
+unconnected and there are no errors. Commit between steps. Each write leaves the board with
+uncommitted changes, and the next write refuses such a board unless you pass `--force`.
 
-## Configuration
+## MCP quick start
 
-See [CONFIG.md](CONFIG.md) for detailed documentation on the layered configuration system, including precedence rules, profile support, and customization best practices.
+`kicad-skill mcp` serves these tools over stdin and stdout: `version`, `erc`, `drc`,
+`netlist_same`, `schematic_check`, `netlist_export`, `bom`, `fab_export`, `jlc`, `jobset_run`,
+`drc_refill`, `route_setup`, `route`, `route_undo` and `footprint_move`. Each one runs the same
+operation as its CLI command and returns the same envelope. Writes go through the same guard. The
+read-only tools say so in their annotations.
 
----
+## Python API
 
-## Quick Start
+```python
+from pathlib import Path
 
-```bash
-# Install
-uv tool install kicad-skill
+from kicad_skill.check import drc
+from kicad_skill.schematic import Sheet, read_netlist
 
-# Verify
-kicad-skill --version
-
-# deploy config files (user level; --target app or host needs sudo)
-kicad-skill config-deploy --target user
-
-# Try it out
-kicad-skill info
-kicad-skill config
+report = drc(Path("board.kicad_pcb"))
+sheet = Sheet(read_netlist(Path("board.net")), project="board", title="Power supply")
 ```
 
----
+Each public module (`kicad_skill.schematic`, `kicad_skill.footprint`, `kicad_skill.check`,
+`kicad_skill.fab`, `kicad_skill.guard`) opens with a runnable example in its docstring:
+`python -c "import kicad_skill.footprint as m; help(m)"`.
 
-## Usage
+## Documentation
 
-The CLI leverages [rich-click](https://github.com/ewels/rich-click) so help output, validation errors, and prompts render with Rich styling while keeping the familiar click ergonomics.
+- [skills/kicad-skill/SKILL.md](skills/kicad-skill/SKILL.md): the skill, and the shortest
+  complete guide to the CLI, the MCP tools and the write rules.
+- [skills/kicad-skill/references/](skills/kicad-skill/references/): KiCad versions and
+  automation backends, schematic readability, JLCPCB rules, design review, measured gotchas.
+- [CONFIG.md](CONFIG.md): configuration layers and settings. [INSTALL.md](INSTALL.md),
+  [DEVELOPMENT.md](DEVELOPMENT.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md).
 
-### Available Commands
+## Licence
 
-```bash
-# Display package information
-kicad-skill info
-
-# Configuration management
-kicad-skill config                         # Show current configuration
-kicad-skill config --format json           # Show as JSON
-kicad-skill config --section lib_log_rich  # Show specific section
-kicad-skill config --profile production    # Use a named profile
-
-# Deploy configuration templates to target directories
-# Without profile:
-kicad-skill config-deploy --target app    # -> /etc/xdg/{slug}/config.toml
-kicad-skill config-deploy --target host   # -> /etc/xdg/{slug}/hosts/{hostname}.toml
-kicad-skill config-deploy --target user   # -> ~/.config/{slug}/config.toml
-
-# With profile:
-kicad-skill config-deploy --target app --profile production   # -> /etc/xdg/{slug}/profile/production/config.toml
-kicad-skill config-deploy --target host --profile production  # -> /etc/xdg/{slug}/profile/production/hosts/{hostname}.toml
-kicad-skill config-deploy --target user --profile production  # -> ~/.config/{slug}/profile/production/config.toml
-
-# With custom permissions (POSIX only):
-kicad-skill config-deploy --target user --file-mode 640       # Files with rw-r----- (640)
-kicad-skill config-deploy --target user --dir-mode 750        # Directories with rwxr-x--- (750)
-kicad-skill config-deploy --target app --no-permissions       # Skip permission setting (use umask)
-
-# Profile names: alphanumeric, hyphens, underscores; max 64 chars; must start with letter/digit
-# See CONFIG.md for full validation rules
-
-# Deploy configuration examples
-kicad-skill config-generate-examples --destination ./examples
-
-# Load configuration from an explicit .env file (skips upward directory search)
-kicad-skill --env-file /path/to/.env config
-kicad-skill --env-file ./environments/production.env config --format json
-
-# Override configuration at runtime (repeatable --set)
-kicad-skill --set lib_log_rich.console_level=DEBUG config
-kicad-skill --set my_section.hosts='["host1.example.com"]' config --format json
-
-# All commands work with any entry point
-python -m kicad_skill info
-uvx kicad-skill info
-```
-
----
-
-## Further Documentation
-
-- [Install Guide](INSTALL.md)
-- [Development Handbook](DEVELOPMENT.md)
-- [Contributor Guide](CONTRIBUTING.md)
-- [Changelog](CHANGELOG.md)
-- [Module Reference](docs/systemdesign/module_reference.md)
-- [License](LICENSE)
+MIT, see [LICENSE](LICENSE). Parts are adapted from other open-source projects. Their notices
+and licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
