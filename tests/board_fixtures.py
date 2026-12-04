@@ -119,7 +119,11 @@ def _layers(inner: int) -> list[Any]:
 
 
 def board_text(parts: list[Placed], *, inner_layers: int = 0) -> str:
-    """A ``.kicad_pcb`` holding ``parts`` inside a 60 x 50 mm outline, with ``inner_layers`` inner copper layers."""
+    """A ``.kicad_pcb`` holding ``parts`` inside a 60 x 50 mm outline, with ``inner_layers`` inner copper layers.
+
+    Written in KiCad 10's form: no board-level net table (KiCad 10 names a net on each pad), since a
+    reader given KiCad 9's ``(net 0 "")`` table in a KiCad 10 board can take the pads' nets wrong.
+    """
     outline = [
         Symbol("gr_rect"),
         [Symbol("start"), 0, 0],
@@ -138,7 +142,6 @@ def board_text(parts: list[Placed], *, inner_layers: int = 0) -> str:
         [Symbol("paper"), "A4"],
         _layers(inner_layers),
         [Symbol("setup")],
-        [Symbol("net"), 0, ""],
         *[_footprint(part) for part in parts],
         outline,
     ]
@@ -162,9 +165,6 @@ RING_NETS: dict[tuple[str, str], str] = {
     ("R4", "2"): "D",
     ("R1", "1"): "D",
 }
-#: board_text writes KiCad 9's net table entry; a KiCad 10 board names nets on the pads only, and
-#: with the table left in, KRT reads the pads' nets wrong and routes shorts.
-NET_TABLE = '\t(net 0 "")\n'
 
 
 def _reference(footprint: Span) -> str:
@@ -178,8 +178,6 @@ def ring_board(path: Path, *, nets: dict[tuple[str, str], str] | None = None) ->
     """
     names = RING_NETS if nets is None else nets
     text = board_text([Placed("R1", 10, 10), Placed("R2", 25, 22), Placed("R3", 10, 34), Placed("R4", 40, 40)])
-    assert text.count(NET_TABLE) == 1
-    text = text.replace(NET_TABLE, "")
     footprints = [item for item in spans(text).items if item.head == "footprint"]
     inserts = [
         (pad.end - 1, f' (net "{names[_reference(footprint), pad.items[1].text]}")')
