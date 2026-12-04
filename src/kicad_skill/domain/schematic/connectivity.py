@@ -4,7 +4,9 @@ The rules follow KiCad's: wires connect where an end meets another wire's end or
 middle (a tee, drawn with a junction dot); crossing wires do not connect; a pin
 connects to a wire end on it; a label connects to the wire it sits on; labels and
 power symbols with the same name are one net. A pin lying on the middle of a wire is
-refused, because a reader cannot tell whether it is meant to connect.
+refused, because a reader cannot tell whether it is meant to connect. A power flag
+(KiCad's PWR_FLAG) is a one-pin symbol that names no net: it must sit where something
+connects (a wire end, a pin, a label or power symbol), never on the middle of a wire.
 """
 
 from __future__ import annotations
@@ -87,8 +89,10 @@ class _Sets:
 
 
 class _Builder:
-    def __init__(self, wires: Sequence[Wire], pins: Sequence[PinAt], tags: Sequence[NameTag]) -> None:
-        self.wires, self.pins, self.tags = wires, pins, tags
+    def __init__(
+        self, wires: Sequence[Wire], pins: Sequence[PinAt], tags: Sequence[NameTag], flags: Sequence[Point]
+    ) -> None:
+        self.wires, self.pins, self.tags, self.flags = wires, pins, tags, flags
         self.sets = _Sets(len(wires) + len(pins) + len(tags))
         self.ends: dict[Point, list[int]] = defaultdict(list)
         for i, w in enumerate(wires):
@@ -142,6 +146,17 @@ class _Builder:
                 self.sets.join(node, pin_nodes[p])
             self.sets.join(node, by_name.setdefault(tag.name, node))
 
+    def join_flags(self) -> None:
+        """A power flag connects like a pin, but joins nothing to a net and names none."""
+        targets = {key(pin.at) for pin in self.pins} | {key(tag.at) for tag in self.tags} | set(self.ends)
+        for at in self.flags:
+            p = key(at)
+            self.touches[p] += 1
+            if self.wires_through(p):
+                self.drawing.problems.append(f"power flag at {_pos(p)} lies on the middle of a wire")
+            elif p not in targets:
+                self.drawing.problems.append(f"power flag at {_pos(p)} connects to nothing")
+
     def report_loose_ends(self) -> None:
         for p, members in self.ends.items():
             if len(members) == 1 and not self.touches[p] and not self.wires_through(p):
@@ -161,12 +176,19 @@ class _Builder:
         return [Group(frozenset(pins[r]), frozenset(names[r]), r in wired) for r in sorted(roots)]
 
 
-def connect(wires: Sequence[Wire], pins: Sequence[PinAt], tags: Sequence[NameTag]) -> Drawing:
-    """Group the pins, labels and power symbols that the wires connect."""
-    builder = _Builder(wires, pins, tags)
+def connect(
+    wires: Sequence[Wire], pins: Sequence[PinAt], tags: Sequence[NameTag], *, flags: Sequence[Point] = ()
+) -> Drawing:
+    """Group the pins, labels and power symbols that the wires connect.
+
+    ``flags`` are the connection points of power flags: each must meet a wire end, a pin or a
+    label, and keeps the wire end it sits on from counting as loose.
+    """
+    builder = _Builder(wires, pins, tags, flags)
     builder.join_wires()
     builder.join_pins()
     builder.join_tags()
+    builder.join_flags()
     builder.report_loose_ends()
     builder.drawing.groups = builder.groups()
     builder.drawing.junctions.sort()

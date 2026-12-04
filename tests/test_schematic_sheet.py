@@ -258,3 +258,106 @@ def test_writing_an_unchanged_sheet_again_leaves_the_file_untouched(
     sheet.label("VIN", (38.1, 55.88), rotation=270)  # a second label on the same spot changes the text
     sheet.write(path)
     assert path.stat().st_mtime_ns != 1_000_000_000
+
+
+def _open_r2(library: SymbolLibrary) -> tuple[Sheet, Any, Any]:
+    """R1 and R2 joined at pin 1 as net A; R1.2 is in no net, R2.2 is a single-pin ``unconnected-`` net."""
+    netlist = make_netlist(
+        {"R1": ("Device:R", "1k"), "R2": ("Device:R", "2k")},
+        {"A": {("R1", "1"), ("R2", "1")}, "unconnected-(R2-Pad2)": {("R2", "2")}},
+    )
+    sheet = Sheet(netlist, library, project="open")
+    r1, r2 = sheet.place("R1", (50.8, 50.8)), sheet.place("R2", (63.5, 50.8))
+    sheet.wire(r1["1"], (50.8, 43.18), (63.5, 43.18), r2["1"])
+    return sheet, r1, r2
+
+
+def test_no_connect_flags_on_open_pins_are_written(library: SymbolLibrary, tmp_path: Path) -> None:
+    sheet, r1, r2 = _open_r2(library)
+    sheet.no_connect(r1["2"])
+    sheet.no_connect(r2["2"])
+    assert sheet.problems() == []
+    tree = loads(sheet.write(tmp_path / "nc.kicad_sch").read_text(encoding="utf-8"))
+    assert sorted(tuple(map(float, n[1][1:])) for n in _items(tree, "no_connect")) == sorted([r1["2"], r2["2"]])
+
+
+def test_a_no_connect_on_a_connected_pin_or_on_no_pin_is_a_problem(library: SymbolLibrary) -> None:
+    sheet, r1, _ = _open_r2(library)
+    sheet.no_connect(r1["1"])
+    sheet.no_connect((25.4, 25.4))
+    assert sheet.problems() == [
+        "no-connect flag on R1.1, which is on net A",
+        "no-connect flag at (25.4, 25.4) is on no pin",
+    ]
+
+
+def test_a_no_connect_off_the_grid_is_refused(library: SymbolLibrary) -> None:
+    sheet, _, _ = _open_r2(library)
+    with pytest.raises(ValueError, match="grid"):
+        sheet.no_connect((10.0, 10.0))
+
+
+def test_a_power_flag_is_written_as_kicads_pwr_flag_and_names_no_net(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path
+) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.power_flag((38.1, 55.88))
+    sheet.power_flag((50.8, 91.44), rotation=180)
+    assert sheet.problems() == []
+    tree = loads(sheet.write(tmp_path / "flags.kicad_sch").read_text(encoding="utf-8"))
+    flags = [s for s in _items(tree, "symbol") if _prop(s, "Reference").startswith("#FLG")]
+    assert [(_prop(s, "Reference"), _prop(s, "Value"), str(_items(s, "lib_id")[0][1])) for s in flags] == [
+        ("#FLG01", "PWR_FLAG", "power:PWR_FLAG"),
+        ("#FLG02", "PWR_FLAG", "power:PWR_FLAG"),
+    ]
+    assert [tuple(map(float, _items(s, "at")[0][1:])) for s in flags] == [(38.1, 55.88, 0.0), (50.8, 91.44, 180.0)]
+    assert "power:PWR_FLAG" in [str(s[1]) for s in _items(_items(tree, "lib_symbols")[0], "symbol")]
+
+
+def test_a_power_flag_that_touches_nothing_or_a_wire_middle_is_a_problem(
+    divider: Netlist, library: SymbolLibrary
+) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.power_flag((25.4, 25.4))
+    sheet.power_flag((38.1, 53.34))  # the middle of the wire from U1.IN down to the VIN label
+    assert sheet.problems() == [
+        "power flag at (25.4, 25.4) connects to nothing",
+        "power flag at (38.1, 53.34) lies on the middle of a wire",
+    ]
+
+
+def test_a_power_flag_at_a_wire_end_keeps_that_end_from_being_loose(divider: Netlist, library: SymbolLibrary) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.wire((38.1, 55.88), (30.48, 55.88))
+    assert sheet.problems() == ["wire end at (30.48, 55.88) is connected to nothing"]
+    sheet.power_flag((30.48, 55.88))
+    assert sheet.problems() == []
+
+
+def test_flags_move_with_the_drawing(divider: Netlist, library: SymbolLibrary, tmp_path: Path) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    sheet.power_flag((38.1, 55.88))
+    sheet.frame((25.4, 38.1), (101.6, 96.52), "Power supply")
+    sheet.position_on_page()
+    dx, dy = sheet.offset
+    assert sheet.problems() == []
+    tree = loads(sheet.write(tmp_path / "moved.kicad_sch").read_text(encoding="utf-8"))
+    flag = next(s for s in _items(tree, "symbol") if _prop(s, "Reference") == "#FLG01")
+    assert tuple(map(float, _items(flag, "at")[0][1:3])) == pytest.approx((38.1 + dx, 55.88 + dy))
+
+
+def test_no_connect_flags_move_with_the_drawing(library: SymbolLibrary, tmp_path: Path) -> None:
+    sheet, r1, _ = _open_r2(library)
+    sheet.no_connect(r1["2"])
+    before = r1["2"]
+    sheet.frame((38.1, 38.1), (76.2, 63.5), "Block")
+    sheet.position_on_page()
+    assert sheet.problems() == []
+    tree = loads(sheet.write(tmp_path / "moved.kicad_sch").read_text(encoding="utf-8"))
+    dx, dy = sheet.offset
+    [nc] = _items(tree, "no_connect")
+    assert tuple(map(float, nc[1][1:])) == pytest.approx((before[0] + dx, before[1] + dy))

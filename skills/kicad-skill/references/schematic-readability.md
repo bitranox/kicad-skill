@@ -36,9 +36,10 @@ blocks use labels.
    - No four-way junctions: offset them into two T junctions.
    - Text never overlaps a wire or another part. Choose the side of each part's reference and value with
      `place(..., fields="right" | "left" | "above" | "below" | "auto")`.
-9. Every unused pin gets a no-connect flag, and ERC must pass with 0 errors; every ERC warning that stays is explained
-   in the notes. `Sheet` does not draw no-connect flags yet: until it does, expect ERC to report unconnected pins on a
-   generated sheet and list them in the review instead of calling ERC clean.
+9. Every unused pin gets a no-connect flag (`sheet.no_connect(u3["7"])`), and ERC must pass with 0 errors; every ERC
+   warning that stays is explained in the notes. A rail that enters through a connector gets a `PWR_FLAG`
+   (`sheet.power_flag(at)`): only a power-output pin drives a rail for ERC, and a connector's passive pin does not, so
+   without the flag ERC reports `power_pin_not_driven` there.
 10. Values stay visible: the value, plus the voltage rating or the 1 % tolerance where it matters. Ordering numbers
     (LCSC, MPN) are hidden fields. Part selection: see `fab-jlcpcb.md`.
 11. Explanations that do not belong to one part (operating range, why a value was chosen) go in the notes area left of
@@ -72,16 +73,22 @@ sheet.write(Path("power.kicad_sch"))  # raises SheetError while problems() is no
   left-right flip, applied after the turn. Do not compute pin positions by hand.
 - `wire(*points, first="h")`, `label(name, at, rotation=0)`, `power(name, at, rotation=0)` and
   `frame(top_left, bottom_right, title)` add drawing items.
+- `no_connect(at)` puts a no-connect flag on the pin at `at` (`u3["7"]`); the netlist must leave that pin open (in no
+  net, or alone in its net).
+- `power_flag(at, rotation=0)` puts KiCad's `power:PWR_FLAG` at `at`, which must be a wire end, a pin, a label or a
+  power symbol on the rail. The flag names no net. Use it, never `power("PWR_FLAG", at)`: `power()` names a net after
+  its symbol.
 - `position_on_page()` moves the whole drawing above the title block, centred, on the grid; call it after drawing.
 - `problems()` lists every way the drawing disagrees with the netlist: a wire joining two nets, a net drawn in two
-  pieces, a pin left unconnected, a label naming the wrong net, a part placed twice, a loose wire end.
+  pieces, a pin left unconnected that the netlist connects (a pin the netlist leaves open is no problem), a label
+  naming the wrong net, a part placed twice, a loose wire end, a no-connect flag on no pin or on a connected pin, a
+  power flag that touches nothing or sits on the middle of a wire.
 - `write(path, force=False)` writes the `.kicad_sch` through the write guard and raises `SheetError` with every
   problem while the list is not empty. An unchanged file is left untouched; a changed one is refused while KiCad has
   it open, or while it holds uncommitted changes and `force` is not set (`WriteRefusedError`).
 
-What `Sheet` does not do yet: hierarchical sheets, hierarchical and global labels, no-connect flags, `PWR_FLAG`
-symbols. A design that needs them is split by hand or finished in KiCad. Without a `PWR_FLAG` (or a part whose output
-pin drives the rail), ERC reports `power_pin_not_driven` on every rail that only power-input pins touch.
+What `Sheet` does not do yet: hierarchical sheets, hierarchical and global labels. A design that needs them is split
+by hand or finished in KiCad.
 
 ## Restructuring a netlist-style schematic
 

@@ -26,8 +26,12 @@ if TYPE_CHECKING:
 
 __all__ = ["PAPER", "Placed", "Sheet", "SheetError", "field_spots", "free_area", "notes_area", "stored_field"]
 
-FILE_VERSION = 20250114  # the schematic format KiCad 9 and 10 write
+# The KiCad 9 schematic format, which is the form the writer below produces. KiCad 10.0.8 writes
+# 20260306 and adds fields this writer does not emit (body_style and in_pos_files on each symbol);
+# it reads a 20250114 sheet and upgrades it when the sheet is saved there.
+FILE_VERSION = 20250114
 FONT = 1.27
+_POWER_FLAG = "power:PWR_FLAG"
 _UPRIGHT = Orientation()
 
 
@@ -98,6 +102,8 @@ class _Content:
     tags: list[_Tag] = field(default_factory=lambda: [])
     frames: list[tuple[Point, Point, str]] = field(default_factory=lambda: [])
     notes: tuple[str, list[str]] | None = None
+    no_connects: list[Point] = field(default_factory=lambda: [])
+    flags: list[tuple[Point, int]] = field(default_factory=lambda: [])  # power flag point, rotation
 
 
 # KiCad's landscape page sizes in mm.
@@ -151,6 +157,8 @@ def _shifted(content: _Content, shift: Point) -> _Content:
         tags=[replace(t, at=_move(t.at, shift)) for t in content.tags],
         frames=[(_move(a, shift), _move(b, shift), title) for a, b, title in content.frames],
         notes=content.notes,  # notes keep their place beside the title block
+        no_connects=[_move(p, shift) for p in content.no_connects],
+        flags=[(_move(p, shift), rotation) for p, rotation in content.flags],
     )
 
 
@@ -238,6 +246,26 @@ class Sheet:
         self.library.load(f"power:{name}")
         self.content.tags.append(_Tag(name, key(at), rotation, is_power=True))
 
+    def power_flag(self, at: Point, *, rotation: int = 0) -> None:
+        """KiCad's ``power:PWR_FLAG`` with its pin at ``at``: the net there is powered from off the sheet.
+
+        ERC reports a power input pin no power output drives (``power_pin_not_driven``); a net fed
+        through a connector or another sheet has no such output here, and the flag tells ERC it is
+        driven. The flag names no net. ``at`` must be a wire end, a pin, a label or a power symbol.
+        """
+        _require_grid(at)
+        self.library.load(_POWER_FLAG)
+        self.content.flags.append((key(at), rotation))
+
+    def no_connect(self, at: Point) -> None:
+        """A no-connect flag on the pin at ``at``: that pin stays unconnected on purpose.
+
+        ERC then no longer reports the pin as unconnected. The pin must be one the netlist leaves
+        open (in no net, or alone in its net); ``problems()`` reports a flag anywhere else.
+        """
+        _require_grid(at)
+        self.content.no_connects.append(key(at))
+
     def frame(self, top_left: Point, bottom_right: Point, title: str) -> None:
         """A dashed box around a functional block, with ``title`` inside its top-left corner."""
         self.content.frames.append((key(top_left), key(bottom_right), title))
@@ -300,7 +328,22 @@ class Sheet:
         sheet_pins: dict[PinRef, str | None] = {p.pin: self.netlist.parts[p.pin[0]].pins.get(p.pin[1]) for p in pins}
         wires = [Wire(a, b) for a, b in self.content.wires]
         tags = [NameTag(t.at, t.name, t.is_power) for t in self.content.tags]
-        return found + check(connect(wires, pins, tags), sheet_pins, self.netlist)
+        flags = [at for at, _ in self.content.flags]
+        drawing = connect(wires, pins, tags, flags=flags)
+        return found + check(drawing, sheet_pins, self.netlist) + self._no_connect_problems(pins)
+
+    def _no_connect_problems(self, pins: list[PinAt]) -> list[str]:
+        at_pin = {p.at: p.pin for p in pins}
+        problems: list[str] = []
+        for at in self.content.no_connects:
+            if at not in at_pin:
+                problems.append(f"no-connect flag at ({number(at[0])}, {number(at[1])}) is on no pin")
+                continue
+            ref, number_ = at_pin[at]
+            net = self.netlist.parts[ref].pins.get(number_)
+            if net is not None and len(self.netlist.nets.get(net, ())) > 1:
+                problems.append(f"no-connect flag on {ref}.{number_}, which is on net {net}")
+        return problems
 
     def text(self) -> str:
         """The sheet as the text of a ``.kicad_sch`` file.
@@ -401,16 +444,21 @@ class _Writer:
 
     def power(self, tag: _Tag) -> list[Any]:
         self.power_count += 1
-        ref = f"#PWR{self.power_count:02d}"
-        lib = self.sheet.library.load(f"power:{tag.name}")
-        value_at = to_sheet(tag.at, tag.rotation, lib.fields.get("Value", (0.0, 0.0)))
+        return self.power_symbol(f"power:{tag.name}", f"#PWR{self.power_count:02d}", tag.at, tag.rotation)
+
+    def power_symbol(self, lib_id: str, ref: str, at: Point, rotation: int) -> list[Any]:
+        lib = self.sheet.library.load(lib_id)
+        value_at = to_sheet(at, rotation, lib.fields.get("Value", (0.0, 0.0)))
         props = [
-            _prop("Reference", ref, tag.at, hide=True),
-            _prop("Value", tag.name, value_at, **_level(tag.rotation, mirror=False, justify="")),
-            _prop("Footprint", "", tag.at, hide=True),
-            _prop("Datasheet", "", tag.at, hide=True),
+            _prop("Reference", ref, at, hide=True),
+            _prop("Value", lib_id.split(":", 1)[1], value_at, **_level(rotation, mirror=False, justify="")),
+            _prop("Footprint", "", at, hide=True),
+            _prop("Datasheet", "", at, hide=True),
         ]
-        return self.symbol(_Instance(lib, tag.at, tag.rotation, 1, ref), props)
+        return self.symbol(_Instance(lib, at, rotation, 1, ref), props)
+
+    def no_connect(self, at: Point) -> list[Any]:
+        return [Symbol("no_connect"), [Symbol("at"), at[0], at[1]], [Symbol("uuid"), self.uid("no_connect", at)]]
 
     def label(self, tag: _Tag, index: int) -> list[Any]:
         justify = "left bottom" if tag.rotation in (0, 90) else "right bottom"
@@ -488,9 +536,12 @@ class _Writer:
         for tag in content.tags:
             if tag.is_power:
                 libs[f"power:{tag.name}"] = self.sheet.library.load(f"power:{tag.name}")
+        if content.flags:
+            libs[_POWER_FLAG] = self.sheet.library.load(_POWER_FLAG)
         wires = [Wire(a, b) for a, b in content.wires]
         pins = [PinAt(at, (u.part.ref, n)) for u in content.units for n, at in u.placed.pins.items()]
-        junctions = connect(wires, pins, [NameTag(t.at, t.name, t.is_power) for t in content.tags]).junctions
+        tags = [NameTag(t.at, t.name, t.is_power) for t in content.tags]
+        junctions = connect(wires, pins, tags, flags=[at for at, _ in content.flags]).junctions
         tree: list[Any] = [
             Symbol("kicad_sch"),
             [Symbol("version"), FILE_VERSION],
@@ -506,10 +557,15 @@ class _Writer:
         if content.notes is not None:
             tree += self.notes(*content.notes)
         tree += [self.junction(p) for p in junctions]
+        tree += [self.no_connect(p) for p in content.no_connects]
         tree += [self.wire(a, b, i) for i, (a, b) in enumerate(content.wires)]
         tree += [self.label(t, i) for i, t in enumerate(content.tags) if not t.is_power]
         tree += [self.part(u) for u in content.units]
         tree += [self.power(t) for t in content.tags if t.is_power]
+        tree += [
+            self.power_symbol(_POWER_FLAG, f"#FLG{i:02d}", at, rotation)
+            for i, (at, rotation) in enumerate(content.flags, start=1)
+        ]
         tree.append([Symbol("sheet_instances"), [Symbol("path"), "/", [Symbol("page"), "1"]]])
         tree.append([Symbol("embedded_fonts"), Symbol("no")])
         return tree

@@ -6,6 +6,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `Sheet.no_connect(at)` draws a no-connect flag on a pin the netlist leaves open, and
+  `Sheet.power_flag(at, rotation=0)` draws KiCad's `power:PWR_FLAG` on a rail fed from off the
+  sheet, so KiCad's ERC on a generated sheet no longer reports `pin_not_connected` for unused
+  pins or `power_pin_not_driven` for connector-fed rails. `problems()` reports a no-connect flag
+  on no pin or on a connected pin, and a power flag that touches nothing or sits on the middle of
+  a wire.
+
 ### Fixed
 
 - The Quickstart notebook, run outside a checkout of this repository, installed from
