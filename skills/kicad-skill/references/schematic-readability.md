@@ -45,23 +45,34 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
 3. One block per function: power input with protection; regulator; MCU with its decoupling, crystal and reset;
    programming header; each analog front end; each output driver; LEDs and buttons. Each block sits in a dashed frame
    with its title, with blank space between blocks. **drawer** for the split; **Layout** `frame(title)` draws the frame
-   around everything that `Layout` drew (`sheet.frame(top_left, bottom_right, title)` by hand).
+   around everything that `Layout` drew (`sheet.frame(top_left, bottom_right, title)` by hand). A wire drawn with
+   `sheet.wire` is not counted and can stick out of the frame: draw hand-made branches and bends between placed parts
+   with `layout.wire(*points)`.
 4. Signal flows left to right: inputs left, outputs right. Supply at the top, ground at the bottom. A feedback path is
    the one run that may go right to left. **Layout** `chain()`: series parts left to right on one line, each turned so
    its pin on the incoming net faces left, columns hanging down to a ground bus below the block; every helper draws a
    supply symbol above and a ground symbol below its pin. **lint()** `flow-direction` (info): an output pin right of
    an input pin it drives on the same net (a feedback path shows up here too). **drawer** for the rest.
-5. Decoupling capacitors sit at the supply pin they serve, wired: the 100 nF capacitor nearest the pin, then the bulk
-   capacitor, each wired to ground; every supply pin gets its own, the pins taken in pin order. For a multi-unit part
-   they sit at the unit that holds the supply pins (`place(ref, at, unit=n)`). Never grouped in a corner or on another
-   sheet. **Layout** `decouple(ref, pin, caps)`: each capacitor wired to the pin, smallest capacitance nearest, each to
-   its own ground symbol. **lint()** `decoupling-distance`: the pins a capacitor `C<n>` between a ground net (a name
-   holding `GND` or starting with `VSS`) and another net serves are the pins on that net, on the same sheet, that are a
-   `power_in` pin of any IC (any reference `U<n>`) or a `power_out` pin of any part (a regulator's output). A capacitor
-   joined to one of them by wires passes whatever the wire's length; one reached only through a label or a power symbol,
-   whose non-ground pin lies farther than 12.7 mm in a straight line from the nearest of them, is a warning ("wire it to
-   the pin or keep it within 12.7 mm"; `lint(decoupling_distance=...)` sets the limit in mm); one on a rail with no such
-   pin on the sheet is an info. **drawer** for a capacitor on every supply pin.
+5. Decoupling capacitors sit at the supply pin they serve, wired: the smallest capacitor (the 100 nF) nearest the pin,
+   then the bulk capacitor, each wired to ground, on a regulator's input and output alike, so the drawing says which
+   connection must be shortest on the board; every supply pin gets its own, the pins taken in pin order. For a
+   multi-unit part they sit at the unit that holds the supply pins (`place(ref, at, unit=n)`). Never grouped in a corner
+   or on another sheet. **Layout** `decouple(ref, pin, caps)`: each capacitor wired to the pin, smallest capacitance
+   nearest, each to its own ground symbol. **Layout** `chain()`: among the single capacitors hung after a part
+   (`hang("C3", "C4")`), the smallest is drawn nearest the part driving the net when that part's pin there is a power
+   pin (a regulator's OUT), else nearest the next part when its pin is (a regulator's IN); other columns (a diode
+   `"D2"`, a series `("R1", "D3")`) keep their places, a capacitor whose value it cannot read goes farthest out, and
+   `hang(..., keep_order=True)` keeps the order given. **lint()** `decoupling-distance`: the pins a capacitor `C<n>`
+   between a ground net (a name holding `GND` or starting with `VSS`) and another net serves are the pins on that net,
+   on the same sheet, that are a `power_in` pin of any IC (any reference `U<n>`) or a `power_out` pin of any part (a
+   regulator's output). A capacitor joined to one of them by wires passes whatever the wire's length; one reached only
+   through a label or a power symbol, whose non-ground pin lies farther than 12.7 mm in a straight line from the nearest
+   of them, is a warning ("wire it to the pin or keep it within 12.7 mm"; `lint(decoupling_distance=...)` sets the limit
+   in mm); one on a rail with no such pin on the sheet is an info. **lint()** `decoupling-order` (warning): a capacitor
+   nearer the served pin than a smaller one serving the same pin ("draw the smallest capacitor nearest the pin it
+   serves"); each capacitor serves the served pin on its net nearest to it, distances in a straight line from its
+   non-ground pin, and a value it cannot read is not compared (RKM and plain notation are read: `100n`, `4u7`,
+   `47u/50V`, `0.1uF`). **drawer** for a capacitor on every supply pin.
 6. A pull-up sits above the line it pulls, a pull-down below it. Series resistors and RC filters sit at the pin or
    label they belong to, wired. **Layout** `pull(ref, at)`: above when the resistor's rail pin is a supply, below when
    it is a ground. **drawer** for series parts and filters.
@@ -83,7 +94,8 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     or a wire ends on the middle of another; wires that only cross do not connect and get no dot.
 12. No hop-over arcs. **built in**: `Sheet` has no arc, so a crossing is two straight wires without a dot. Keep
     crossings few by mirroring, turning or moving a part. **lint()** `crossings` (info): one finding per crossing,
-    with its position.
+    with its position. The `Layout` helpers keep clear of parts and text, not of wires, so a crossing a helper draws
+    shows up only here: read the info findings too.
 13. No four-way junctions: two T junctions at least one grid step apart instead. **lint()** `four-way-junction`
     (error): four or more wire ends, wires passing through and pins at one point. Nothing else reports it: four wires
     ending at one point give an empty `problems()`, a junction dot, and no ERC violation with `--severity-all` (KiCad
@@ -110,6 +122,19 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     - A label reads level: rotation 0 or 180. **Layout** `edge_label` draws the label at the end of a stub running
       up or down at rotation 0; the stub still leaves the pin the way the pin faces. **lint()** `text-not-level`
       (warning): a label at 90 or 270.
+    - A local label's text sits above its wire, a hierarchical label's is centred on it. On pins 2.54 mm apart, a
+      local label on the pin below a hierarchical one reaches up into it; `edge_label` does not refuse that, and
+      neither `problems()` nor lint reports it (two labels of the same kind there stay clear). Start the hierarchical
+      label past the end of the local label's text, on a longer stub drawn with `layout.wire`: `8 * GRID` clears a
+      three-letter name, and `text_width(name)` gives a longer one's length in mm. A stub end is no pin, so name the
+      label's shape (`edge_label` would take `"passive"` and put the sheet pin on the left edge). **drawer**.
+
+      ```python
+      layout.edge_label("LED", u2["7"], hierarchical=False)  # stays on the sheet
+      end = (u2["6"][0] + 8 * GRID, u2["6"][1])  # past the end of the local label's text
+      layout.wire(u2["6"], end)
+      layout.edge_label("PWM_OUT", end, "right", shape="bidirectional")  # leaves the sheet; U2 pin 6 is bidirectional
+      ```
 17. A label carries its net's name from the netlist. **problems()**: "label ... sits on net ...". A net that continues
     on another sheet carries a label on this one: **problems()** ("net ... continues off this sheet but carries no
     label here"). A label that leads nowhere is reported like KiCad's `label_dangling`: **problems()** ("label ...
@@ -254,20 +279,22 @@ The `Layout` helpers (`help(Layout)` has every argument):
 
 | Helper | Draws |
 |---|---|
-| `chain(items, start=, ground="GND", flags=False)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net; ground pins drop to one ground bus; `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`, and `flags`: the points where a flag went) |
+| `chain(items, start=, ground="GND", flags=False)` | series parts left to right from `start`; a `hang(...)` after a part hangs upright columns (`"C1"`, or a series `("R1", "D3")`) from its output net, the single capacitors among them smallest nearest the part they decouple (rule 5; `hang(..., keep_order=True)` keeps the order given); ground pins drop to one ground bus; `flags=True` adds a `PWR_FLAG` on each net of the line, its ground bus included, that holds a power input and no power output; returns a `Line` (`parts`, `rails`, `ground`, and `flags`: the points where a flag went) |
 | `rail(net, start, end)`, `shunt(refs, x=, top=, bottom=)` | a horizontal wire ending in its power symbol or a label; upright parts between two such `Rail`s |
 | `decouple(ref, pin, caps, side="right")` | capacitors beside a supply pin toward `side`, each wired to the pin, smallest capacitance nearest, each to its own ground symbol |
 | `pull(ref, at)` | a resistor from the line at `at` up to its supply, or down to its ground |
-| `part(ref, at, facing={pin: side})`, `pins(ref, side)` | an anchor part turned so the named pins face the named sides (without `facing` it keeps its library orientation); the pin numbers facing a side |
+| `part(ref, at, facing={pin: side}, unit=1)`, `pins(ref, side)` | an anchor part (or one unit of it) turned so the named pins face the named sides (without `facing` it keeps its library orientation), its symbol origin at `at`, or with `at=ByPin(pin, point)` that pin's end at `point` (`ByPin("K", (50.8, 30.48))`: a TL431's cathode on a line; `pin` a number or a unique pin name as a string, `KeyError` otherwise; `ByPin` from `kicad_skill.schematic`); the pin numbers facing a side |
+| `wire(*points)` | a wire through the points, counted in the room `frame()` encloses: draw hand-made branches and bends with it, not with `sheet.wire` |
 | `edge_label(net, at, side=None, hierarchical=True, shape=None)` | a stub from a pin or wire end (`side=None`: the way that pin faces), ending in a hierarchical label (`shape=None`: from the pin's electrical type, `passive` for a point that is no pin) or a local one; the label reads level |
-| `power_pin(ref, pin)`, `frame(title)` | a pin to its net's power symbol on a stub, returning where the symbol sits, first one step outward from a pin facing left or right (`ValueError` when the net has none, or when the pin faces away from its symbol, a supply pin facing down or a ground pin facing up: turn the part with `part(..., facing=)`); a dashed frame around everything the layout drew |
+| `power_pin(ref, pin, around=None)`, `frame(title)` | a pin to its net's power symbol on a stub, returning where the symbol sits, first one step outward from a pin facing left or right (`ValueError` when the net has none, or when the pin faces away from its symbol, a supply pin facing down or a ground pin facing up: turn the part with `part(..., facing=)`, or pass `around="left"` or `"right"` to run the wire out past the part's body, pins and text on that side to a symbol the right way up there, for a gate whose input and output must stay left and right); a dashed frame around everything the layout drew |
 
 The netlist decides which pin of a part faces where, so polarity follows the board: a diode's cathode and an
 electrolytic's + face the net the netlist puts them on. A pin faces the way its line points, from the body to its tip,
 whatever graphics reach past the tip (an LED's light arrows). Each unit of a multi-unit part is measured on its own, so
 a gate takes the room of its own graphics, not that of the unit with the power pins. Every helper refuses a point off
 the grid (`ValueError`) and a part, text or symbol that would cover something the same `Layout` placed before
-(`OverlapError`).
+(`OverlapError`). They do not keep clear of wires: a helper's wire may cross a wire drawn before (lint `crossings`,
+info) and a part may land on one (lint `wire-through-body`, error), so read every lint finding, info included.
 
 A one-sheet design uses `Sheet` alone, placed by hand or with a `Layout`:
 

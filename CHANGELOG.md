@@ -6,6 +6,31 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `Layout.part(ref, ByPin(pin, point))` places a part so that the named pin (a number or a unique
+  pin name) ends at `point`, instead of its symbol origin. `ByPin` is exported from
+  `kicad_skill.schematic`.
+- `Layout.wire(*points)` draws a wire that `frame()` encloses, for hand-drawn branches and bends
+  between placed parts.
+- `Layout.power_pin(..., around="left" | "right")` routes a pin that faces away from its power
+  symbol out past the part's body, pins and text to a symbol the right way up beside the part.
+  Without `around` such a pin is still refused.
+- lint rule `decoupling-order` (warning): a capacitor drawn nearer the supply pin or power output
+  it serves than a smaller capacitor serving the same pin.
+
+### Changed
+
+- `Layout.chain` draws the single capacitors hung after a part smallest nearest that part when its
+  pin on the net is a power pin (a regulator's OUT), else nearest the next part when its pin is (a
+  regulator's IN). Other columns keep their places; `hang(..., keep_order=True)` keeps the order
+  given.
+
+### Fixed
+
+- A gate unit's reference and value are placed beside that unit's own graphics, not beside the
+  whole package's outline, so they stay inside the block's frame.
+
 
 ## [0.2.0] - 2026-12-04
 
