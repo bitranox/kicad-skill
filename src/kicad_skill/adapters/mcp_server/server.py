@@ -39,6 +39,7 @@ from kicad_skill.adapters.operations import (
 )
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import FootprintMoveInput, RouteRequestInput
 from kicad_skill.domain.check.report import Severity
@@ -194,16 +195,28 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
         """Route all nets, named nets or the nets of named components on a copy of the board; KiCad's DRC checks the
         copy. reroute=true deletes the scope's copper first. Only a complete result (nothing unconnected, no DRC error)
         is written, through the write guard, and answers yes. Otherwise the board stays as it was, the answer is no,
-        data.not_written says why and data.changed_nets what would have changed; keep_partial=true writes it anyway."""
-        return _envelope(
-            lambda: route_board(
-                board,
-                request=request.to_request(),
-                settings=settings_from_config(krt_section),
-                force=force,
-                keep_partial=keep_partial,
+        data.not_written says why and data.changed_nets what would have changed; keep_partial=true writes it anyway.
+        Scope "all" routes in order: supply nets first and wide (request.supply_width), then signals, ground last
+        through its pour (the one ground net without a zone pours over the rest), only the ground pads the fill missed
+        routed; request.roles (a roles.toml path) names heat parts, which get cooling copper, and the power entry
+        chain; request.one_pass=true routes everything in one run instead."""
+
+        def action() -> Outcome:
+            built = request.to_request()
+            if built.scope.kind is ScopeKind.ALL and built.action is RouteAction.ROUTE and not request.one_pass:
+                order = order_request(built.rules, supply_width=request.supply_width, roles_file=request.roles)
+                return route_board_ordered(
+                    board,
+                    order=order,
+                    settings=settings_from_config(krt_section),
+                    force=force,
+                    keep_partial=keep_partial,
+                )
+            return route_board(
+                board, request=built, settings=settings_from_config(krt_section), force=force, keep_partial=keep_partial
             )
-        )
+
+        return _envelope(action)
 
     @server.tool(annotations=_WRITE_DESIGN)
     def route_undo(

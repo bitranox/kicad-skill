@@ -158,5 +158,8 @@ where parts go.
 8. Check: `kicad-skill drc` clean of courtyard overlaps; measure every drawer rule above that the design has a number
    for (decoupling distances, edge distance, hot-part distances) from the pad positions, and prove each check goes red
    on a part moved out of place.
-9. Route, then judge the routed board and the rendered board (`kicad-skill board move` and re-route only the nets a
-   fix touches, see SKILL.md).
+9. Route (`kicad-skill route all`): supply nets first and wide while the board is empty, then the signals, ground
+   last through its pour; only the ground pads the filled pour leaves unconnected get tracks. Heat parts get their
+   cooling copper laid out anew where they stand after untangling (rule 17), never carried over from before a turn.
+   Then judge the routed board and the rendered board (`kicad-skill board move` and re-route only the nets a fix
+   touches, see SKILL.md).

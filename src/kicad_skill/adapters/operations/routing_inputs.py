@@ -11,6 +11,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from kicad_skill.domain.placement import FootprintMove, Pivot, PlacementError
+from kicad_skill.domain.routing.order import SUPPLY_WIDTH
 from kicad_skill.domain.routing.rules import (
     Escalation,
     PowerNet,
@@ -72,12 +73,20 @@ class RouteRequestInput(BaseModel, frozen=True, extra="forbid"):
         reroute: delete the scope's tracks and vias first, then route it again (after moving a
             part, or to route it with other rules).
         rules: the rules of the route run.
+        one_pass: with scope ``all``, route every net in one run instead of in order (supply, signals,
+            ground through its pour).
+        roles: with scope ``all``, a ``roles.toml`` naming the heat parts (they get cooling copper) and the
+            power entry chain.
+        supply_width: with scope ``all``, the width of supply and ground tracks no power-net pattern names, mm.
     """
 
     scope: ScopeKind = ScopeKind.ALL
     names: list[str] = Field(default_factory=list[str], max_length=1024)
     reroute: bool = False
     rules: RouteRulesInput = Field(default_factory=RouteRulesInput)
+    one_pass: bool = False
+    roles: str | None = Field(default=None, max_length=4096)
+    supply_width: float = Field(default=SUPPLY_WIDTH, gt=0)
 
     def to_request(self) -> RouteRequest:
         """The domain's request; raises ``RouteRequestError`` for an empty scope or a bad size."""

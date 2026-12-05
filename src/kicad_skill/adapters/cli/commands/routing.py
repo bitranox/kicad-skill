@@ -19,9 +19,11 @@ import rich_click as click
 
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import footprint_move
 from kicad_skill.domain.placement import Pivot
+from kicad_skill.domain.routing.order import SUPPLY_WIDTH
 from kicad_skill.domain.routing.rules import (
     Escalation,
     RouteAction,
@@ -179,10 +181,37 @@ def cli_route_setup(*, json_out: bool, json_bare: bool) -> None:
 
 @cli_route.command("all", context_settings=CLICK_CONTEXT_SETTINGS)
 @argument("board")
+@option(
+    "--one-pass",
+    is_flag=True,
+    default=False,
+    help="Route every net in one router run, ground included, with no pours (the order below skipped).",
+)
+@option(
+    "--roles",
+    "roles_file",
+    default=None,
+    metavar="FILE",
+    help="A roles.toml naming the heat parts (cooling copper) and the power entry chain (the supply pass).",
+)
+@option(
+    "--supply-width",
+    type=float,
+    default=SUPPLY_WIDTH,
+    show_default=True,
+    help="Width in mm of supply and ground tracks no --power-net pattern names.",
+)
 @_rule_options
 @output_options
-def cli_route_all(*, board: str, **options: Any) -> None:
-    """Route every net of BOARD that is not routed yet.
+def cli_route_all(*, board: str, one_pass: bool, roles_file: str | None, supply_width: float, **options: Any) -> None:
+    """Route every net of BOARD that is not routed yet: supply first, then signals, ground last through its pour.
+
+    The supply nets (the power entry chain's, and every net a bulk capacitor of 10 uF or more
+    decouples) go first and wide, then every signal net. Ground is not routed with them: the one
+    ground net without a zone pours over the rest of the board on both layers (the board's other
+    ground zones are kept), each heat part gets its cooling copper on its tab side, KiCad fills
+    them, and only the ground pads the fill left unconnected are routed, each ground with the other
+    grounds' zones fenced off. --one-pass routes everything in one run instead.
 
     \f
     Example:
@@ -194,7 +223,20 @@ def cli_route_all(*, board: str, **options: Any) -> None:
         >>> result.exit_code, json.loads(result.stdout)["type"]
         (2, 'InputError')
     """
-    _route(board, scope=(ScopeKind.ALL, (), ()), action=RouteAction.ROUTE, options=options)
+    if one_pass:
+        _route(board, scope=(ScopeKind.ALL, (), ()), action=RouteAction.ROUTE, options=options)
+        return
+    section = _config_section()
+    mode = output_mode(json_out=options.pop("json_out"), json_bare=options.pop("json_bare"))
+    force, keep_partial = options.pop("force"), options.pop("keep_partial")
+
+    def action_() -> Outcome:
+        order = order_request(_rules(options), supply_width=supply_width, roles_file=roles_file)
+        return route_board_ordered(
+            board, order=order, settings=settings_from_config(section), force=force, keep_partial=keep_partial
+        )
+
+    run_operation("route", mode, action_)
 
 
 @cli_route.command("nets", context_settings=CLICK_CONTEXT_SETTINGS)

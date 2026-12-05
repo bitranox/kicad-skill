@@ -1,0 +1,337 @@
+"""``route all`` in order: supply, signals, ground through its pour, then only the ground pads it missed (plan 5d).
+
+Everything happens on a staged copy of the board; only the finished result reaches the board, through
+the write guard, exactly as :func:`~kicad_skill.adapters.operations.routing.route_board` writes it.
+
+1. **Cooling copper** for each heat part, laid out where it stands now
+   (:mod:`~kicad_skill.domain.pcb.cooling`): its tab pad set to a solid zone connection, its thermal
+   vias, and a keep-out over its box that keeps every track out.
+2. **Supply pass**, then **signal pass** (:func:`~kicad_skill.domain.routing.order.order_runs`).
+3. **Pours**: the board's ground zones are kept; the one ground net without a zone gets the rest of
+   the board on both copper layers (the board minus every other ground's zone, a split gap away).
+   Each heat part gets its solid cooling zones. KiCad fills them (``--refill-zones --save-board``).
+4. **Ground pass** for each ground net KiCad's DRC still lists unconnected items of after the fill:
+   that net alone, every other ground's zone fenced off, the fence taken away afterwards. The router
+   reaches only what the pour left unconnected: copper already joined by the fill counts as joined.
+5. **Starved reliefs**: a pad KiCad's DRC finds fed by fewer relief spokes than the zone asks for
+   (``starved_thermal``: tracks took the room of the others) joins its zones solidly instead, and the
+   zones are filled once more. A solid joint never starves.
+6. The DRC that decides the write.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.guarded_write import check_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.krt.router import RoutedBoard, run_on_copy, stage_copy
+from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing import RouteRun, finish_route
+from kicad_skill.adapters.operations.routing_results import CoolingData, OrderData, PassData
+from kicad_skill.domain.pcb.cooling import (
+    cooling_layout,
+    cooling_zones,
+    keepout_items,
+    solid_pad,
+    thermal_resistance,
+    via_items,
+)
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.roles import derive_roles, given_roles_from_toml
+from kicad_skill.domain.pcb.zones import (
+    COPPER_LAYERS,
+    PourRules,
+    ZoneError,
+    filled_areas,
+    insert_items,
+    keepout_item,
+    pour_shapes,
+    remove_named,
+    zone_item,
+)
+from kicad_skill.domain.routing.copper import net_copper
+from kicad_skill.domain.routing.order import (
+    SUPPLY_WIDTH,
+    OrderRequest,
+    ground_run,
+    item_nets,
+    net_groups,
+    order_runs,
+)
+from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from kicad_skill.adapters.krt.provision import KrtInstallation
+    from kicad_skill.adapters.krt.router import KrtRun
+    from kicad_skill.adapters.krt.settings import KrtSettings
+    from kicad_skill.domain.check.report import DrcReport
+    from kicad_skill.domain.pcb.cooling import Cooling
+    from kicad_skill.domain.pcb.geometry import BoardGeometry
+    from kicad_skill.domain.pcb.polygon import Polygon
+    from kicad_skill.domain.routing.order import NetGroups
+    from kicad_skill.domain.routing.rules import RouteRules
+
+__all__ = ["order_request", "route_board_ordered"]
+
+_FENCE = "fence"
+_AT = 0.005  # mm: a DRC item's position names the pad whose centre lies this close
+
+
+def _zoned(board: BoardGeometry, grounds: Sequence[str]) -> dict[str, tuple[Polygon, ...]]:
+    """Each ground net's own board zones (their outlines), for the grounds that have any."""
+    out: dict[str, tuple[Polygon, ...]] = {}
+    for zone in board.zones:
+        if zone.net in grounds and not zone.is_keepout and zone.polygons:
+            out[zone.net] = (*out.get(zone.net, ()), zone.polygons[0])
+    return out
+
+
+def _rest_pour(board: BoardGeometry, grounds: Sequence[str], zoned: Mapping[str, tuple[Polygon, ...]]) -> str | None:
+    """The one ground net without a zone, which pours over the rest of the board; ``None`` when all have one.
+
+    Raises:
+        InputError: two ground nets or more have no zone, or the board has no outline.
+    """
+    bare = [net for net in grounds if net not in zoned]
+    if not bare:
+        return None
+    if len(bare) > 1:
+        raise InputError(
+            f"ground nets {', '.join(bare)} have no zone; draw the zones of all of them but one "
+            "(that one pours over the rest of the board)"
+        )
+    if board.outline is None:
+        raise InputError("the board has no outline to pour the ground over")
+    return bare[0]
+
+
+def _pour_items(
+    board: BoardGeometry, rest: str | None, zoned: Mapping[str, tuple[Polygon, ...]], rules: PourRules
+) -> list[str]:
+    """The rest pour's zones, one per copper layer; none when every ground has its own zone."""
+    if rest is None or board.outline is None:
+        return []
+    given: dict[str, Polygon | None] = {
+        f"{net} {i}": outline for net, outlines in zoned.items() for i, outline in enumerate(outlines)
+    }
+    shapes = pour_shapes({**given, rest: None}, board.outline, split_gap=rules.split_gap)
+    return [zone_item(rest, layer, shapes[rest], name=f"pour {rest}", rules=rules) for layer in COPPER_LAYERS]
+
+
+def _prepare(text: str, coolings: Sequence[Cooling]) -> str:
+    for cooling in coolings:
+        text = solid_pad(text, cooling.reference, cooling.tab_pad)
+    return insert_items(text, [*keepout_items(coolings), *via_items(coolings)])
+
+
+def _ground_tracks(text: str, grounds: Sequence[str]) -> int:
+    copper = net_copper(text)
+    return sum(copper[net].tracks for net in grounds if net in copper)
+
+
+class _Run:
+    """The staged copy and the runs made on it, stopping at the first that fails."""
+
+    def __init__(self, installation: KrtInstallation, copy: Path) -> None:
+        self.installation = installation
+        self.copy = copy
+        self.runs: list[KrtRun] = []
+
+    def route(self, args: Sequence[str]) -> bool:
+        self.runs.append(run_on_copy(self.installation, self.copy, args))
+        return self.runs[-1].returncode == 0
+
+    def edit(self, change: str) -> None:
+        self.copy.write_text(change, encoding="utf-8")
+
+    @property
+    def text(self) -> str:
+        return read_text(self.copy)
+
+
+def _ground_passes(
+    run: _Run,
+    open_nets: Sequence[str],
+    *,
+    zoned: Mapping[str, tuple[Polygon, ...]],
+    order: OrderRequest,
+    passes: list[PassData],
+) -> bool:
+    for net in open_nets:
+        fences = [
+            keepout_item(outline, COPPER_LAYERS, name=f"{_FENCE} {other} {i}")
+            for other, outlines in zoned.items()
+            if other != net
+            for i, outline in enumerate(outlines)
+        ]
+        run.edit(insert_items(run.text, fences) if fences else run.text)
+        passes.append(PassData(name=f"ground {net}", nets=[net]))
+        ok = run.route(ground_run(net, order.rules, supply_width=order.supply_width))
+        run.edit(remove_named(run.text, [_FENCE]))
+        if not ok:
+            return False
+    return True
+
+
+def _cooling_data(text: str, coolings: Sequence[Cooling]) -> list[CoolingData]:
+    out: list[CoolingData] = []
+    for cooling in coolings:
+        area = round(sum(filled_areas(text, f"cooling {cooling.reference}").values()), 1)
+        rth = thermal_resistance(cooling.footprint, area)
+        box = cooling.box
+        out.append(
+            CoolingData(
+                reference=cooling.reference,
+                net=cooling.net,
+                tab_pad=cooling.tab_pad,
+                box=[round(v, 3) for v in (box.x0, box.y0, box.x1, box.y1)],
+                vias=len(cooling.vias),
+                area_mm2=area,
+                rth_c_per_w=None if rth is None else round(rth, 1),
+            )
+        )
+    return out
+
+
+def order_request(
+    rules: RouteRules, *, supply_width: float = SUPPLY_WIDTH, roles_file: str | None = None
+) -> OrderRequest:
+    """The ordered route's request, with the roles read from ``roles_file`` (a ``roles.toml``) when one is given.
+
+    Raises:
+        InputError: ``roles_file`` is not an existing ``.toml`` file.
+    """
+    given = None
+    if roles_file is not None:
+        given = given_roles_from_toml(read_text(existing_file(roles_file, suffixes=(".toml",), role="roles file")))
+    return OrderRequest(rules=rules, supply_width=supply_width, given=given)
+
+
+def route_board_ordered(
+    board: str | Path,
+    *,
+    order: OrderRequest,
+    settings: KrtSettings,
+    force: bool = False,
+    keep_partial: bool = False,
+) -> Outcome:
+    """Route every net of ``board`` in the order of the module text and write the result through the guard.
+
+    Args:
+        board: the ``.kicad_pcb``.
+        order: the rules, the supply width, the pours' settings and the roles only the caller knows.
+        settings: the router build to use.
+        force: overwrite a board with uncommitted changes (a ``.bak`` keeps them).
+        keep_partial: write a result that left nets unconnected or DRC errors.
+
+    Raises:
+        InputError: ``board`` is not an existing ``.kicad_pcb``, or two ground nets have no zone.
+        KrtSourceError, ToolMissingError, KrtBuildError: the router could not be built.
+        ToolError: the router could not start or ran past its timeout.
+        KicadCliError, ReportError: a refill or the DRC could not run or be read.
+    """
+    pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
+    rules = order.rules
+    request = RouteRequest(action=RouteAction.ROUTE, scope=RouteScope(kind=ScopeKind.ALL), rules=rules)
+    decision = check_write(pcb, force=force)
+    if not decision.allowed:
+        return Outcome(command="route", answer=Answer.NO, data=RefusedData(write=write_data(decision)))
+    text = read_text(pcb)
+    geo = read_board(text)
+    roles = derive_roles(geo, given=order.given)
+    nets = net_groups(geo, roles)
+    zoned = _zoned(geo, nets.ground)
+    try:
+        rest = _rest_pour(geo, nets.ground, zoned)
+    except ZoneError as error:
+        raise InputError(str(error)) from error
+    coolings = cooling_layout(geo, roles.heat_sources)
+    built = provision(settings)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_order_") as tmp:
+        run = _Run(built.installation, stage_copy(pcb, Path(tmp)))
+        run.edit(_prepare(text, coolings))
+        passes, ok = _passes(run, nets, rules, order.supply_width)
+        open_after: dict[str, int] = {}
+        solid: list[tuple[str, str]] = []
+        if ok:
+            pours = _pour_items(geo, rest, zoned, order.pour)
+            run.edit(insert_items(run.text, [*pours, *cooling_zones(coolings, order.pour)]))
+            open_after = _open_grounds(refill_and_check(run.copy), nets.ground)
+            ok = _ground_passes(run, sorted(open_after), zoned=zoned, order=order, passes=passes)
+            solid = _starved_pads(refill_and_check(run.copy), read_board(run.text))
+            if solid:
+                edited = run.text
+                for reference, number in solid:
+                    edited = solid_pad(edited, reference, number)
+                run.edit(edited)
+                refill_and_check(run.copy)
+        content = run.copy.read_bytes() if ok else None
+        final = run.text
+    routed = RoutedBoard(runs=tuple(run.runs), board=content, seconds=round(time.monotonic() - started, 2))
+    report = OrderData(
+        passes=passes,
+        pours=[rest] if rest is not None else [],
+        solid_pads=[f"{reference}.{number}" for reference, number in solid],
+        ground_open_after_fill=open_after,
+        ground_tracks=_ground_tracks(final, nets.ground),
+        cooling=_cooling_data(final, coolings),
+    )
+    routing = RouteRun(request=request, built=built, routed=routed, before=net_copper(text))
+    return finish_route(pcb, routing, force=force, keep_partial=keep_partial, order=report)
+
+
+def _passes(run: _Run, nets: NetGroups, rules: RouteRules, supply_width: float) -> tuple[list[PassData], bool]:
+    """The supply and signal passes on the copy, and whether every run of them succeeded."""
+    names: list[PassData] = []
+    if nets.supply:
+        names.append(PassData(name="supply", nets=list(nets.supply)))
+    if nets.signal:
+        names.append(PassData(name="signal", nets=list(nets.signal)))
+    passes: list[PassData] = []
+    for data, args in zip(names, order_runs(nets, rules, supply_width=supply_width), strict=True):
+        passes.append(data)
+        if not run.route(args):
+            return passes, False
+    return passes, True
+
+
+def _starved_pads(report: DrcReport, board: BoardGeometry) -> list[tuple[str, str]]:
+    """The pads (reference, number) KiCad's DRC names in a ``starved_thermal`` finding, found by their position."""
+    found: list[tuple[str, str]] = []
+    for violation in report.violations:
+        if violation.type != "starved_thermal":
+            continue
+        for item in violation.items:
+            if item.pos is None:
+                continue
+            pad = next(
+                (
+                    (fp.reference, p.number)
+                    for fp in board.footprints
+                    for p in fp.pads
+                    if abs(p.centre.x - item.pos.x) < _AT and abs(p.centre.y - item.pos.y) < _AT
+                ),
+                None,
+            )
+            if pad is not None and pad not in found:
+                found.append(pad)
+    return found
+
+
+def _open_grounds(report: DrcReport, grounds: Sequence[str]) -> dict[str, int]:
+    """Per ground net, how many unconnected items KiCad's DRC lists that name it; nets with none left out."""
+    counts: dict[str, int] = {}
+    for item in report.unconnected_items:
+        for net in item_nets(i.description for i in item.items) & set(grounds):
+            counts[net] = counts.get(net, 0) + 1
+    return counts

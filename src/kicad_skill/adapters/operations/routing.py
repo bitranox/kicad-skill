@@ -34,6 +34,7 @@ from kicad_skill.adapters.operations.routing_results import (
     KrtBuildData,
     KrtRunData,
     NetChange,
+    OrderData,
     PowerNetData,
     RouteData,
     RouteRulesData,
@@ -52,7 +53,16 @@ if TYPE_CHECKING:
     from kicad_skill.domain.check.report import DrcReport
     from kicad_skill.domain.routing.rules import RouteRequest, RouteRules
 
-__all__ = ["KEEP_PARTIAL_HINT", "build_data", "drc_summary", "route_board", "route_setup", "settings_from_config"]
+__all__ = [
+    "KEEP_PARTIAL_HINT",
+    "RouteRun",
+    "build_data",
+    "drc_summary",
+    "finish_route",
+    "route_board",
+    "route_setup",
+    "settings_from_config",
+]
 
 #: How a caller asks for an incomplete route to be written anyway, on the CLI and over MCP.
 KEEP_PARTIAL_HINT = "pass --keep-partial (MCP: keep_partial=true) to write it anyway"
@@ -154,7 +164,7 @@ def _command(action: RouteAction) -> str:
 
 
 @dataclass(frozen=True)
-class _Routing:
+class RouteRun:
     """One request and what came of it: the router build, the runs, and the board's copper before."""
 
     request: RouteRequest
@@ -171,7 +181,7 @@ def _clean(summary: DrcSummary) -> bool:
     return summary.unconnected == 0 and summary.errors == 0
 
 
-def _answer(routing: _Routing, summary: DrcSummary | None) -> Answer:
+def _answer(routing: RouteRun, summary: DrcSummary | None) -> Answer:
     if not routing.routed.ok or summary is None:
         return Answer.NO
     if routing.request.action is RouteAction.UNDO:
@@ -258,8 +268,8 @@ def route_board(
     text = read_text(pcb)
     before = net_copper(text)
     routed = route_copy(built.installation, pcb, request.runs(_power_nets(text, request)))
-    routing = _Routing(request=request, built=built, routed=routed, before=before)
-    return _finish(pcb, routing, force=force, keep_partial=keep_partial)
+    routing = RouteRun(request=request, built=built, routed=routed, before=before)
+    return finish_route(pcb, routing, force=force, keep_partial=keep_partial)
 
 
 @dataclass(frozen=True)
@@ -270,18 +280,31 @@ class _Result:
     drc: DrcSummary | None = None
     write: WriteData | None = None
     not_written: str = ""
+    order: OrderData | None = None
 
 
-def _finish(pcb: Path, routing: _Routing, *, force: bool, keep_partial: bool) -> Outcome:
+def finish_route(
+    pcb: Path, routing: RouteRun, *, force: bool, keep_partial: bool, order: OrderData | None = None
+) -> Outcome:
+    """Check the routed copy with KiCad's DRC and write it through the guard when it may be written (module text).
+
+    Args:
+        pcb: the board.
+        routing: the request, the router build, the runs and the board they produced.
+        force: overwrite a board with uncommitted changes.
+        keep_partial: write a result that left items unconnected or DRC errors.
+        order: what an ordered ``route all`` adds to the report.
+    """
     routed = routing.routed.board
     if routed is None:
-        result = _Result(after=routing.before, not_written=_failed_run(routing.routed))
+        result = _Result(after=routing.before, not_written=_failed_run(routing.routed), order=order)
         return Outcome(command=routing.command, answer=Answer.NO, data=_route_data(pcb, routing, result))
     summary = _routed_drc(pcb, routed)
     result = _Result(
         after=net_copper(routed.decode("utf-8")),
         drc=summary,
         not_written=_held_back(routing.request.action, summary, keep_partial=keep_partial),
+        order=order,
     )
     if not result.not_written:
         try:
@@ -290,12 +313,12 @@ def _finish(pcb: Path, routing: _Routing, *, force: bool, keep_partial: bool) ->
             return Outcome(
                 command=routing.command, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision))
             )
-        result = _Result(after=result.after, drc=summary, write=write_data(done.decision, done.summary))
+        result = _Result(after=result.after, drc=summary, write=write_data(done.decision, done.summary), order=order)
     answer = _answer(routing, summary) if result.write is not None else Answer.NO
     return Outcome(command=routing.command, answer=answer, data=_route_data(pcb, routing, result))
 
 
-def _route_data(pcb: Path, routing: _Routing, result: _Result) -> RouteData:
+def _route_data(pcb: Path, routing: RouteRun, result: _Result) -> RouteData:
     after = result.after
     changes = _changes(routing.before, after)
     changed = {change.net for change in changes}
@@ -313,4 +336,5 @@ def _route_data(pcb: Path, routing: _Routing, result: _Result) -> RouteData:
         write=result.write,
         not_written=result.not_written,
         seconds=routing.routed.seconds,
+        order=result.order,
     )

@@ -12,12 +12,15 @@ from kicad_skill.adapters.operations.results import WriteData
 from kicad_skill.domain.routing.rules import Escalation, RouteAction, ScopeKind
 
 __all__ = [
+    "CoolingData",
     "DrcSummary",
     "KrtBuildData",
     "KrtRunData",
     "MoveData",
     "NetChange",
     "NetRenameData",
+    "OrderData",
+    "PassData",
     "PlacementData",
     "PowerNetData",
     "RouteData",
@@ -110,6 +113,55 @@ class DrcSummary(BaseModel, frozen=True):
     errors_by_type: dict[str, int]
 
 
+class PassData(BaseModel, frozen=True):
+    """One pass of an ordered route: what it routed (``supply``, ``signal``, ``ground <net>``) and its nets."""
+
+    name: str
+    nets: list[str]
+
+
+class CoolingData(BaseModel, frozen=True):
+    """A heat part's cooling copper, laid out where the part stands now.
+
+    Attributes:
+        reference: the heat part.
+        net: its tab's net.
+        tab_pad: the tab pad.
+        box: the cooling box, ``[x0, y0, x1, y1]`` in mm.
+        vias: the thermal vias added (none when the footprint brings its own).
+        area_mm2: the filled copper of its zones, both layers together.
+        rth_c_per_w: rule 17's estimate from that area; ``None`` when the package has no table.
+    """
+
+    reference: str
+    net: str
+    tab_pad: str
+    box: list[float]
+    vias: int
+    area_mm2: float
+    rth_c_per_w: float | None
+
+
+class OrderData(BaseModel, frozen=True):
+    """How an ordered ``route all`` went (plan 5d).
+
+    Attributes:
+        passes: the router passes in order.
+        pours: the ground nets poured by this request (a pour the board already held is refilled, not listed).
+        solid_pads: pads (``U3.1``) joined to their zones solidly because their relief spokes starved.
+        ground_open_after_fill: per ground net, the unconnected items KiCad's DRC listed once the pours were filled.
+        ground_tracks: track segments of ground nets on the result.
+        cooling: each heat part's cooling copper.
+    """
+
+    passes: list[PassData]
+    pours: list[str]
+    solid_pads: list[str]
+    ground_open_after_fill: dict[str, int]
+    ground_tracks: int
+    cooling: list[CoolingData]
+
+
 class RouteData(BaseModel, frozen=True):
     """A routing request on a board: what was asked, what the router did and what it changed.
 
@@ -129,6 +181,7 @@ class RouteData(BaseModel, frozen=True):
         not_written: why the board was not written (a failed run, or a route that left items
             unconnected or DRC errors and was not asked to keep the partial result); empty when it was.
         seconds: wall time of the routing runs.
+        order: the passes, pours and cooling copper of an ordered ``route all``; ``None`` otherwise.
     """
 
     board: str
@@ -144,6 +197,7 @@ class RouteData(BaseModel, frozen=True):
     write: WriteData | None
     not_written: str
     seconds: float
+    order: OrderData | None = None
 
 
 class PlacementData(BaseModel, frozen=True):

@@ -16,6 +16,8 @@ from board_fixtures import (
     HAVE_REAL_BOARD,
     REAL_BOARD_SKIP_REASON,
     RING_NETS,
+    Placed,
+    board_text,
     copy_real_board,
     needs_cli_and_footprints,
     ring_board,
@@ -25,15 +27,22 @@ from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.provision import find_build_tools
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.route_order import route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.polygon import Box
+from kicad_skill.domain.pcb.zones import insert_items
 from kicad_skill.domain.placement import FootprintMove
+from kicad_skill.domain.routing.order import OrderRequest
 from kicad_skill.domain.routing.rules import PowerNet, RouteAction, RouteRequest, RouteRules, RouteScope, ScopeKind
+from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from kicad_skill.adapters.operations.results import Outcome
+    from kicad_skill.domain.sexpr import Span
 
 
 def _cargo_missing() -> str:
@@ -133,3 +142,90 @@ def test_a_component_reroute_takes_the_power_nets_its_power_net_patterns_match(
     with_gnd = RouteScope(kind=ScopeKind.COMPONENTS, names=("R1",), power_nets=("GND",))
     undone = _route(board, RouteRequest(action=RouteAction.UNDO, scope=with_gnd), krt)
     assert [(c.net, c.tracks_after) for c in undone.changed_nets] == [("A", 0), ("GND", 0)]
+
+
+SMD_R = "Resistor_SMD:R_1206_3216Metric"
+
+#: Four SMD resistors, each with one pad on GND, joined in pairs by the signals A and B.
+POUR_NETS: dict[tuple[str, str], str] = {
+    ("R1", "1"): "GND",
+    ("R1", "2"): "A",
+    ("R2", "1"): "A",
+    ("R2", "2"): "GND",
+    ("R3", "1"): "GND",
+    ("R3", "2"): "B",
+    ("R4", "1"): "B",
+    ("R4", "2"): "GND",
+}
+
+#: R3 at (15, 35): a closed ring of B tracks on F.Cu round its GND pad 1 (at x 13.5375), through its pad 2.
+RING = ((10.5, 32.0), (16.4625, 32.0), (16.4625, 38.0), (10.5, 38.0))
+
+
+def _pour_board(path: Path, *, ring: bool) -> Path:
+    parts = [
+        Placed("R1", 15, 15, SMD_R),
+        Placed("R2", 40, 15, SMD_R),
+        Placed("R3", 15, 35, SMD_R),
+        Placed("R4", 40, 35, SMD_R),
+    ]
+    text = board_text(parts)
+    footprints = [item for item in spans(text).items if item.head == "footprint"]
+    inserts = [
+        (pad.end - 1, f' (net "{POUR_NETS[_ref_of(footprint), pad.items[1].text]}")')
+        for footprint in footprints
+        for pad in footprint.items
+        if pad.head == "pad"
+    ]
+    for at, insert in sorted(inserts, reverse=True):
+        text = text[:at] + insert + text[at:]
+    if ring:
+        tracks = [
+            f'\t(segment (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (width 0.25) (layer "F.Cu") (net "B"))\n'
+            for a, b in zip(RING, (*RING[1:], RING[0]), strict=True)
+        ]
+        text = insert_items(text, tracks)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _ref_of(footprint: Span) -> str:
+    return next(i.items[2].text for i in footprint.items if i.head == "property" and i.items[1].text == "Reference")
+
+
+def _ordered(board: Path, settings: KrtSettings) -> RouteData:
+    outcome = route_board_ordered(board, order=OrderRequest(), settings=settings)
+    assert isinstance(outcome.data, RouteData)
+    assert all(run.returncode == 0 for run in outcome.data.runs), [run.log for run in outcome.data.runs]
+    return outcome.data
+
+
+def test_ground_the_pour_reaches_everywhere_is_routed_with_no_track(krt: KrtSettings, tmp_path: Path) -> None:
+    board = _pour_board(tmp_path / "pour" / "pour.kicad_pcb", ring=False)
+    data = _ordered(board, krt)
+    assert data.order is not None
+    assert [p.name for p in data.order.passes] == ["signal"]
+    assert data.order.pours == ["GND"]
+    assert data.order.ground_open_after_fill == {}
+    assert data.order.ground_tracks == 0
+    assert data.drc is not None
+    assert (data.drc.unconnected, data.drc.errors) == (0, 0)
+    assert data.write is not None
+
+
+def test_a_ground_pad_the_pour_cannot_reach_is_the_only_ground_routed(krt: KrtSettings, tmp_path: Path) -> None:
+    board = _pour_board(tmp_path / "island" / "island.kicad_pcb", ring=True)
+    data = _ordered(board, krt)
+    assert data.order is not None
+    assert [p.name for p in data.order.passes] == ["signal", "ground GND"]
+    assert data.order.ground_open_after_fill == {"GND": 1}
+    assert data.drc is not None
+    assert (data.drc.unconnected, data.drc.errors) == (0, 0)
+    geo = read_board(board.read_text(encoding="utf-8"))
+    points = [p for t in geo.tracks if t.net == "GND" for p in (t.start, t.end)]
+    points += [v.position for v in geo.vias if v.net == "GND"]
+    inside = Box(10.5, 32.0, 16.4625, 38.0)
+    pads = [pad.outline.box for fp in geo.footprints for pad in fp.pads if pad.net == "GND"]
+    assert any(inside.contains(p) for p in points), "the island-cut pad was not routed"
+    assert all(inside.contains(p) or any(box.contains(p) for box in pads) for p in points), points

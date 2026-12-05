@@ -50,6 +50,8 @@ __all__ = [
     "RouteScope",
     "ScopeKind",
     "component_power_nets",
+    "krt_name",
+    "krt_rule_args",
     "krt_runs",
     "parse_power_net",
     "power_net_pattern",
@@ -208,7 +210,7 @@ class RouteRules:
             )
 
 
-def _name(name: str) -> str:
+def krt_name(name: str) -> str:
     """``name`` as KRT's command line takes it: a leading ``-`` would read as a flag, ``[-]`` matches it."""
     return f"[-]{name[1:]}" if name.startswith("-") else name
 
@@ -217,7 +219,7 @@ def _scope_args(scope: RouteScope) -> tuple[str, ...]:
     if scope.kind is ScopeKind.ALL:
         return ()
     flag = "--nets" if scope.kind is ScopeKind.NETS else "--component"
-    return (flag, *(_name(name) for name in scope.names))
+    return (flag, *(krt_name(name) for name in scope.names))
 
 
 def _mm(value: float) -> str:
@@ -229,7 +231,13 @@ def _size(flag: str, value: float | None) -> tuple[str, ...]:
     return () if value is None else (flag, _mm(value))
 
 
-def _rule_args(rules: RouteRules) -> tuple[str, ...]:
+def krt_rule_args(rules: RouteRules) -> tuple[str, ...]:
+    """The ``route.py`` arguments that carry ``rules`` (sizes, power-net widths, rip-up, escalation).
+
+    Example:
+        >>> krt_rule_args(RouteRules(track_width=0.4))[:2]
+        ('--track-width', '0.4')
+    """
     args = (
         *_size("--track-width", rules.track_width),
         *_size("--clearance", rules.clearance),
@@ -237,10 +245,10 @@ def _rule_args(rules: RouteRules) -> tuple[str, ...]:
         *_size("--via-drill", rules.via_drill),
     )
     if rules.power_nets:
-        patterns = tuple(_name(p.pattern) for p in rules.power_nets)
+        patterns = tuple(krt_name(p.pattern) for p in rules.power_nets)
         args += ("--power-nets", *patterns, "--power-nets-widths", *(_mm(p.width) for p in rules.power_nets))
     if rules.rip_existing:
-        args += ("--rip-existing-nets", *(_name(p) for p in rules.rip_existing))
+        args += ("--rip-existing-nets", *(krt_name(p) for p in rules.rip_existing))
     else:
         # KRT rips up to 3 blocking nets by default, outside the scope too, and does not always put
         # them back (measured: re-routing two nets broke a third). Only nets the caller names may go.
@@ -294,9 +302,9 @@ def krt_runs(
     """
     scopes = [_scope_args(scope)]
     if power_nets and scope.kind is ScopeKind.COMPONENTS:
-        scopes.append((*_scope_args(scope), "--nets", *(_name(net) for net in power_nets)))
+        scopes.append((*_scope_args(scope), "--nets", *(krt_name(net) for net in power_nets)))
     undo = tuple((*args, "--undo") for args in scopes)
-    route = tuple((*args, *_rule_args(rules)) for args in scopes)
+    route = tuple((*args, *krt_rule_args(rules)) for args in scopes)
     if action is RouteAction.UNDO:
         return undo
     if action is RouteAction.REROUTE:

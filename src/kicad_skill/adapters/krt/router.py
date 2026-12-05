@@ -23,7 +23,17 @@ if TYPE_CHECKING:
 
     from kicad_skill.adapters.krt.provision import KrtInstallation
 
-__all__ = ["LOG_LINES", "PROJECT_SUFFIXES", "ROUTE_TIMEOUT", "KrtRun", "RoutedBoard", "krt_environment", "route_copy"]
+__all__ = [
+    "LOG_LINES",
+    "PROJECT_SUFFIXES",
+    "ROUTE_TIMEOUT",
+    "KrtRun",
+    "RoutedBoard",
+    "krt_environment",
+    "route_copy",
+    "run_on_copy",
+    "stage_copy",
+]
 
 #: The files of a board's project KRT reads beside the board.
 PROJECT_SUFFIXES = (".kicad_pcb", ".kicad_pro", ".kicad_dru")
@@ -69,6 +79,22 @@ def krt_environment() -> EnvChange:
         [True, False, False]
     """
     return EnvChange(drop=frozenset(_FOREIGN_PYTHON))
+
+
+def stage_copy(board: Path, folder: Path) -> Path:
+    """Copy ``board`` and its project files into ``folder``; returns the copy of the board."""
+    return _stage(board, folder)
+
+
+def run_on_copy(
+    installation: KrtInstallation, copy: Path, args: Sequence[str], *, timeout: float = ROUTE_TIMEOUT
+) -> KrtRun:
+    """One ``route.py`` run that edits ``copy`` in place (a staged copy, never the user's board).
+
+    Raises:
+        ToolError: the router's Python cannot start or the run passes ``timeout``.
+    """
+    return _run(installation, copy, args, timeout=timeout)
 
 
 def _stage(board: Path, folder: Path) -> Path:
