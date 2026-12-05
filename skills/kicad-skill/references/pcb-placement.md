@@ -1,0 +1,157 @@
+# PCB placement
+
+The rules for placing parts on a board from code, who checks each rule, the facts to settle before the first
+coordinate, and the order to place in. The sources behind each rule, their numbers and where they disagree are in
+the project's `docs/research/2026-12-05-pcb-placement-rules.md`.
+
+A placement is not judged by how it looks, nor by a placer's own score: it is judged by the checks below, by the
+routed board, and by a person reading the rendered board.
+
+## Who checks a rule
+
+Each rule ends with who handles it in kicad-skill today:
+
+- **DRC**: `kicad-skill drc` (KiCad's own DRC) reports it, given the footprints' courtyards and the board's rules.
+- **drawer**: nothing in kicad-skill checks it. A clean DRC says nothing about a drawer rule; measure it from the
+  pad positions (a script or a test in the board project) or check it by eye on the rendered board.
+
+## Settle these before placing
+
+Ask about each one the design does not already state, one question at a time, with a recommendation. Each changes
+where parts go.
+
+- The package of every IC (pin numbering decides which side its supply and analog pins face) and which net a power
+  package's tab carries (a 78xx tab is GND, an AMS1117 tab is VOUT, an LM317 tab is OUT): the tab's copper takes that
+  net.
+- The fab and assembly house and the panel method: they set the edge clearance (rule 22). While the house is still
+  open, say which edge clearance you assumed.
+- Board outline limits, connector positions, the enclosure (metal or plastic) and the screw size: they fix the
+  immovable parts and the hole keep-outs.
+- Which grounds exist and where they meet (rules 6 to 9), and the power lost in each hot part (rule 17).
+
+## Rules
+
+### Partitioning and signal flow
+
+1. Place the blocks in signal-path order: input connector, protection, regulator, analog front end, converter or MCU,
+   driver, output connector. Short paths and fewer crossings follow from the order. **drawer**
+2. Give analog, digital and power parts their own zones that do not overlap: references, op-amps and the ADC front end
+   in the analog zone; logic, clocks and switching drivers in the digital zone. Digital return currents then stay out
+   of the analog area. **drawer**
+3. Build each functional cell first, an IC with its decoupling, filter or reference, its short loop closed; then place
+   the cells; then route. **drawer**
+4. Place by how little distance each connection tolerates: immovable parts first, then the power path, decoupling,
+   crystals, bulk capacitors and pull-ups, then the rest. When a large part and a small capacitor compete for a spot
+   at a pin, move the large part. **drawer**
+5. A regulator belongs to the power path: do not pull it onto its load. **drawer**
+
+### Grounding
+
+6. Prefer one unbroken ground plane and separate analog from digital by where the parts sit, not by cuts in the plane.
+   A design that already has two grounds follows rules 8 and 9. **drawer**
+7. A mixed-signal part (an ADC, an MCU with ADC) straddles the boundary: analog pins toward the analog zone, digital
+   pins toward the digital zone. When the pinout mixes them (an ADC pin between PWM pins), turn the part so the analog
+   pin faces the analog zone and route the digital pin away from it. **drawer**
+8. Where the design has two grounds, they meet at one point at the mixed-signal part's ground pin (a net tie right at
+   that pin): an MCU with ADC measures against that pin. **drawer**
+9. No trace crosses a gap in a plane. If a split is unavoidable, every crossing uses one bridge. A plated mounting
+   hole screwed to a metal enclosure is a second ground tie: keep holes non-plated or on one ground only. **drawer**
+
+### Decoupling
+
+10. Every IC supply pin gets its own 100 nF ceramic capacitor, as close as the parts allow, with the smallest loop
+    from the pin through the capacitor and back to the ground pin. **drawer**
+11. Measure decoupling from the capacitor's supply pad to the supply pin it serves, edge to edge, never to the IC's
+    centre. Aim at about 2 mm (human boards measured about 1.9 mm on two layers); more than 5 mm is a warning, more
+    than 8 mm is wrong, and an IC supply pin with no capacitor within 10 mm has no decoupling. **drawer**
+12. Turn the capacitor so its supply pad faces the pin and its ground pad points away, with the ground via right
+    beyond the ground pad. When the ground pin sits across the package (pin 8 and pin 4 of an 8-pin part), serve the
+    supply pin directly and reach ground through the via and the plane. **drawer**
+13. The smallest capacitor sits nearest the pin, the bulk capacitor (10 uF and more) further out, within about 25 mm
+    of that pin. Each supply pin gets its own small capacitor; one bulk capacitor may serve several pins. **drawer**
+14. A regulator's small input and output capacitors sit at its pins on its own side of the board, their ground returns
+    short to the regulator's ground pin through wide copper, with no via between pin and capacitor. Its bulk
+    capacitors follow rule 13; an electrolytic one sits outside the regulator's tab copper, as far from it as rule
+    13's 25 mm allows (rule 18). **drawer**
+15. An ADC's analog supply and reference pins (AVCC, AREF) each get their own 100 nF; the capacitor on a reference pin
+    sits within about 2.5 mm of it, on the same layer, with no via between. A reference IC that feeds an ordinary ADC
+    input gets the capacitor its datasheet asks for at its own output pin (a TL431 oscillates with some values).
+    **drawer**
+
+### Power entry
+
+16. Place the power entry parts in the order the netlist defines along the path from the input connector, typically
+    fuse, TVS, reverse protection, bulk capacitor, regulator; where the TVS goes against the fuse and the reverse
+    diode is a design choice and the sources differ, so never reorder the netlist by placement. Within that order the
+    TVS sits as near the connector as it can, with the shortest path to ground and no stub, and the parts after it in
+    that order sit further from it than it sits from the connector. Power paths are short, direct and wide. **drawer**
+
+### Thermal
+
+17. A power package sheds heat through the copper on its tab. Size it from the part's thermal resistance against
+    copper area (a TO-252 with 2 oz copper: about 103 C/W on the minimum pad, 60 C/W at 194 mm2, 47 C/W at 645 mm2)
+    and the power lost in it, and put thermal vias in and around the tab pad. Copper of the tab's net on the other
+    layer, joined by those vias, counts toward the area. With 1 oz copper the figures are higher: use the part's own
+    table. Vias across the rest of the board add little to cooling. **drawer**
+18. Keep other heat sources out of the regulator's copper, and keep precision analog parts (reference, ADC input
+    filter, op-amps) and electrolytic capacitors away from all hot parts: a gradient adds error to a measurement, and
+    an electrolytic's life halves for every 10 C warmer. No source gives a distance: keep them outside the hot part's
+    copper and as far from it as the zones allow. **drawer**
+
+### Analog front end
+
+19. The ADC input filter (the series resistor and its capacitor) sits right at the ADC pin; a divider sits where the
+    signal enters. **drawer**
+20. Keep reference and analog input nets away from switching edges (PWM drivers, clocks, their traces) and keep
+    high-impedance input traces short. No source gives a distance: put the switching parts on the far side of the
+    mixed-signal part from the analog front end (rule 7). **drawer**
+
+### Edges, holes and mechanics
+
+21. Connectors sit on a board edge with the mating face or wire entry pointing out of the board; keep tall parts out
+    from behind screw terminals so the screws stay reachable. Put the analog input connector apart from the power
+    input. **drawer**
+22. Keep IC and passive pads at least 1.5 mm from the outline; ceramic capacitors and ferrites further in (no source
+    gives a number), parallel to the edge, since they crack where the board flexes. A machine-assembled board needs 3
+    to 5 mm or edge rails, per the assembler. **drawer** (KiCad's copper-to-edge clearance in DRC checks only the fab
+    minimum.)
+23. A mounting hole's keep-out covers the screw head or washer plus room for the tool (an M3 washer is 7 mm across:
+    keep every courtyard's nearest edge about 4.5 mm from the hole centre); no power package, large capacitor or
+    brittle ceramic in it. Corner holes and edge connectors compete for the corners: settle it before placing (move
+    the hole inward, or the connector). **drawer**
+24. Never shrink a courtyard or a keep-out to make a placement pass, and never hide a small part under a large one.
+    **drawer**
+25. A courtyard stays inside the board outline unless the part is meant to overhang (a pot shaft, an edge connector):
+    name those parts. **drawer**
+
+### Assembly
+
+26. Courtyards do not overlap. **DRC** (`courtyards_overlap`; `kicad_skill.check.courtyard_overlaps` in Python)
+27. All SMD parts on one side; THT parts on top. **drawer**
+28. Parts of one kind face the same way, with polarity marks and pin 1 toward one direction; rows of like parts share
+    an x or a y and an equal pitch. Do not force one rotation on every IC. Rule 12 wins for a decoupling capacitor: it
+    faces its own pin. **drawer**
+29. Keep the assembler's part-to-part spacing (JLCPCB: chip to chip 0.15 to 0.35 mm, chip to SOIC 0.4 mm, SOIC to SOIC
+    0.5 mm, QFN to anything 1.0 mm). **drawer**
+
+### Silkscreen
+
+30. Every part's reference designator sits next to it: not under its body, not on pads or open vias, inside the board,
+    readable from at most two directions; pin 1 and polarity marks stay visible after assembly. **DRC** for silk over
+    copper and silk past the edge (`silk_over_copper`, `silk_edge_clearance`), **drawer** for the rest.
+
+## Placement workflow
+
+1. Settle the open facts above.
+2. Place the immovable parts: outline, connectors, mounting holes, controls and anything an enclosure fixes.
+3. Place the power entry chain from the input connector (rule 16), then the regulator with its capacitors at its pins
+   and its tab copper (rules 14, 17).
+4. Place each IC as a cell with its decoupling (rules 10 to 13) and the mixed-signal part on the zone boundary (rules
+   7, 8).
+5. Place the analog front end at the converter (rules 19, 20), then the rest in signal order (rule 1).
+6. Place the reference designators (rule 30).
+7. Check: `kicad-skill drc` clean of courtyard overlaps; measure every drawer rule above that the design has a number
+   for (decoupling distances, edge distance, hot-part distances) from the pad positions, and prove each check goes red
+   on a part moved out of place.
+8. Route, then judge the routed board and the rendered board (`kicad-skill board move` and re-route only the nets a
+   fix touches, see SKILL.md).

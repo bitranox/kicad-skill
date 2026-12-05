@@ -1,6 +1,6 @@
 ---
 name: kicad-skill
-description: Use when working on KiCad schematics, boards or footprints from code or the command line - ERC, DRC, checking that a schematic and a board (or a .net) join the same pins, Gerbers, drill files, BOM, pick-and-place, JLCPCB BOM and CPL, routing a board or re-routing selected nets after moving or turning a part, deleting tracks of chosen nets, writing a .kicad_pcb or .kicad_sch that KiCad may have open or that has uncommitted changes, drawing a schematic sheet or deriving a footprint in Python, or when about to import pcbnew, which KiCad 11 removes.
+description: Use when working on KiCad schematics, boards or footprints from code or the command line - ERC, DRC, checking that a schematic and a board (or a .net) join the same pins, Gerbers, drill files, BOM, pick-and-place, JLCPCB BOM and CPL, placing parts on a board (decoupling distance, power entry order, analog and digital zones, edge and hole clearance), routing a board or re-routing selected nets after moving or turning a part, deleting tracks of chosen nets, writing a .kicad_pcb or .kicad_sch that KiCad may have open or that has uncommitted changes, drawing a schematic sheet or deriving a footprint in Python, or when about to import pcbnew, which KiCad 11 removes.
 ---
 
 # kicad-skill
@@ -79,6 +79,9 @@ Generated outputs (Gerbers, BOM, CPL, PDF, renders) are overwritten freely.
 - Every write reports `bytes_before/after`, `lines_added/removed` and the `.bak` it kept.
 
 ## Change part of a board: move, then re-route only those nets
+
+Where a part should go, before or after a move, follows the placement rules in
+[references/pcb-placement.md](references/pcb-placement.md).
 
 A command that writes the board leaves it with uncommitted changes, and the next write is refused
 with `refuse_dirty`. Commit between steps (each step is then one undoable
@@ -211,6 +214,7 @@ Use the Read tool to load the page a task needs.
 |----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
 | [references/kicad-versions-and-backends.md](references/kicad-versions-and-backends.md) | pcbnew vs IPC (kipy) vs kicad-cli, KiCad 11 changes, the kicad-cli commands and flags, file format versions |
 | [references/schematic-readability.md](references/schematic-readability.md)             | readable-sheet rules, `Schematic`/`Layout`/`lint()`, drawing from code, restructuring a netlist-style sheet |
+| [references/pcb-placement.md](references/pcb-placement.md)                             | where parts go on a board: zones, grounding, decoupling distance, power entry, thermal, edges, holes, silk |
 | [references/fab-jlcpcb.md](references/fab-jlcpcb.md)                                   | JLCPCB board limits, assembly, part selection, the order checklist                                          |
 | [references/design-review.md](references/design-review.md)                             | the review contract, minimum checklist and report                                                           |
 | [references/gotchas.md](references/gotchas.md)                                         | measured traps: kicad-cli, schematic generation, footprints, pcbnew, Freerouting, parts APIs                |
