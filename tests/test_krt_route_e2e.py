@@ -27,6 +27,7 @@ from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.placer import PlacerOptions, groups_document, placed_seeds
 from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.route_order import route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup
@@ -34,6 +35,7 @@ from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteD
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
 from kicad_skill.domain.pcb.polygon import Box
+from kicad_skill.domain.pcb.roles import GivenRoles
 from kicad_skill.domain.pcb.zones import insert_items
 from kicad_skill.domain.placement import FootprintMove
 from kicad_skill.domain.routing.order import OrderRequest
@@ -275,3 +277,32 @@ def test_a_groups_file_naming_a_part_the_board_lacks_is_refused_before_placing(
     with placed_seeds(provision(krt).installation, board, groups, PlacerOptions(fixed=(), jobs=1, seeds="0")) as run:
         assert not run.ok
         assert (run.steps[-1].tool, run.steps[-1].returncode) == ("check_groups.py", 4), run.steps[-1].log
+
+
+def test_place_auto_routes_every_seed_and_writes_the_best(krt: KrtSettings, tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "auto" / "ring.kicad_pcb")
+    before = read_board(board.read_text(encoding="utf-8"))
+    given = GivenRoles(blocks={"R1": "left", "R2": "left", "R3": "right", "R4": "right"})
+    request = PlaceRequest(order=OrderRequest(given=given), fixed=("R4",), seeds="0-1", jobs=2)
+    outcome = place_board_auto(board, request=request, settings=krt)
+    data = outcome.data
+    assert isinstance(data, PlaceData)
+    assert [step.returncode for step in data.steps] == [0] * len(data.steps)
+    assert sorted(s.seed for s in data.seeds) == [0, 1]
+    assert data.chosen == data.seeds[0].seed
+    assert data.seeds[0].unconnected == 0
+    assert data.seeds[0].drc_errors == 0
+    assert outcome.answer.value == "yes"
+    assert data.write is not None
+    after = read_board(board.read_text(encoding="utf-8"))
+    assert {fp.reference: fp.position for fp in after.footprints}["R4"] == {
+        fp.reference: fp.position for fp in before.footprints
+    }["R4"]
+    assert after.tracks, "the written board is the routed seed"
+
+
+def test_place_auto_refuses_to_fix_a_part_the_board_lacks(krt: KrtSettings, tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "unknown" / "ring.kicad_pcb")
+    request = PlaceRequest(order=OrderRequest(), fixed=("R9",), seeds="0", jobs=1)
+    with pytest.raises(ValueError, match="R9"):
+        place_board_auto(board, request=request, settings=krt)
