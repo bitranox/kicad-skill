@@ -44,6 +44,22 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   inboard is no longer a finding.
 - `parse_netlist` reads each pin's electrical type (`Part.pin_types`) and the tool that wrote the netlist
   (`Netlist.tool`).
+- `kicad_skill.domain.pcb.placer.Placer(text)`: places parts in a board text, never writing a file and never
+  flipping a part. `place` moves a part to a courtyard centre and absolute angle (one footprint move each, so a
+  locked part is refused and its keep-outs move with it); `pack` fills a region in reading order around what
+  already sits there, keeping 1 mm between courtyards, 1.5 mm from the edge and 4.5 mm from a mounting hole's
+  centre, and raises `RegionFullError` naming every part that found no spot; `fill` puts each part nearest the
+  placed parts on its signal nets, refills biggest first when a part finds no spot, and may spill into an
+  overflow area; `mate` puts a pad at an offset from another part's pad; `decouple` puts a capacitor's pad on
+  the pin's net facing the pin about 2 mm from it, widening up to 5 mm before it gives up the facing; `apply`
+  places a frozen `PlacementSpec` (fixed spots, regions, mates, decoupling, a power entry chain kept in order,
+  parts kept from hot parts where room allows). A part turns a quarter only when it fits no other way.
+- `kicad_skill.domain.pcb.floorplan.plan_blocks(board, roles, *, fixed=(), order=None, regions=None)`: a
+  `PlacementSpec` that keeps each schematic block together: one strip per block, side by side along the edge
+  its fixed edge connectors line, in the order those connectors sit (a block without one goes where its signal
+  nets pull it), each strip's free area in proportion to its parts' courtyards grown by the part gap. Inside a
+  block the power entry chain comes first, then the ICs, each small decoupling capacitor and net tie at its pin
+  and each bulk capacitor near its pin. The caller may give the order or the regions.
 
 ### Changed
 

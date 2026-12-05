@@ -11,6 +11,8 @@ Contents:
     * :mod:`.lint` - :func:`~kicad_skill.domain.pcb.lint.lint_board`: the placement rules a script can measure
     * :mod:`.role_lint` - the rules that need the roles: decoupling, thermal, blocks, power entry
     * :mod:`.lint_support` - the limits and helpers both rule sets share
+    * :mod:`.placer` - :class:`~kicad_skill.domain.pcb.placer.Placer`: parts placed in the board text
+    * :mod:`.floorplan` - :func:`~kicad_skill.domain.pcb.floorplan.plan_blocks`: one region per schematic block
 """
 
 from __future__ import annotations
