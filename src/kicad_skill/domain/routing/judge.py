@@ -1,0 +1,94 @@
+"""Judge routed placements: the copper a routed board costs, and which grounds get a traced pour before routing.
+
+A placement is judged by routing it for real (the cheap stand-ins, airwire crossings and wire length, did not
+predict the routed result on pwm-pump-controller's boards: the THT seed with the most crossings of its round
+routed best). Seeds rank by, in order:
+
+1. unconnected items after a zone refill, fewest first;
+2. DRC errors, fewest first;
+3. copper cost: total track length plus :data:`VIA_MM` per signal via, lowest first (the user's method: a via
+   costs about as much as 10 mm of track). A via on a ground net or on a net with a zone of its own (a
+   regulator's cooling copper) is part of that copper, not a routing detour, and is not counted.
+
+Before routing, a board with two ground nets or more needs a pour outline for every ground but one (the
+remaining one pours over the rest of the board). The one that pours the rest is the ground the power entry
+block mostly uses, since that block feeds every other; without a power entry chain it is the ground with the
+most pads. A ground the board already has a zone for keeps that zone.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from itertools import pairwise
+from math import hypot
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
+    from kicad_skill.domain.pcb.geometry import BoardGeometry
+    from kicad_skill.domain.pcb.roles import Roles
+
+__all__ = ["VIA_MM", "CopperCost", "copper_cost", "seed_key", "traced_grounds"]
+
+#: What one signal via costs, in mm of track.
+VIA_MM = 10.0
+
+
+@dataclass(frozen=True)
+class CopperCost:
+    """A routed board's copper: track length and signal vias, and the cost they add up to.
+
+    Attributes:
+        track_mm: the length of every track, mm.
+        signal_vias: vias on nets that are neither a ground nor carry a zone of their own.
+    """
+
+    track_mm: float
+    signal_vias: int
+
+    @property
+    def cost(self) -> float:
+        """Track length plus :data:`VIA_MM` per signal via, mm."""
+        return self.track_mm + VIA_MM * self.signal_vias
+
+
+def copper_cost(board: BoardGeometry, grounds: Collection[str]) -> CopperCost:
+    """The copper cost of a routed ``board`` (see the module text).
+
+    Example:
+        >>> from kicad_skill.domain.pcb.geometry import read_board
+        >>> text = '(kicad_pcb (segment (start 0 0) (end 3 4) (width 0.25) (layer "F.Cu") (net "A")))'
+        >>> copper_cost(read_board(text), ()).track_mm
+        5.0
+    """
+    length = sum(hypot(b.x - a.x, b.y - a.y) for t in board.tracks for a, b in pairwise(t.points))
+    zoned = {zone.net for zone in board.zones if zone.net}
+    vias = sum(1 for via in board.vias if via.net not in grounds and via.net not in zoned)
+    return CopperCost(track_mm=length, signal_vias=vias)
+
+
+def seed_key(unconnected: int, drc_errors: int, cost: float) -> tuple[int, int, float]:
+    """The sort key a routed seed ranks by: fewest unconnected, then fewest DRC errors, then lowest cost.
+
+    Example:
+        >>> sorted([seed_key(0, 1, 5.0), seed_key(0, 0, 9.0)])[0]
+        (0, 0, 9.0)
+    """
+    return (unconnected, drc_errors, round(cost, 3))
+
+
+def traced_grounds(board: BoardGeometry, roles: Roles) -> tuple[str, ...]:
+    """The ground nets that need a traced pour outline before routing (see the module text), in name order."""
+    zoned = {zone.net for zone in board.zones if zone.net}
+    if not roles.grounds:
+        return ()
+    entry = roles.blocks.get(roles.power_entry[0], "") if roles.power_entry else ""
+    counts: Counter[str] = Counter()
+    for fp in board.footprints:
+        if entry and roles.blocks.get(fp.reference, "") != entry:
+            continue
+        counts.update(pad.net for pad in fp.pads if pad.net in roles.grounds)
+    rest = counts.most_common(1)[0][0] if counts else min(roles.grounds)
+    return tuple(sorted(net for net in roles.grounds if net != rest and net not in zoned))
