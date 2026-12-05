@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
 ### Added
 
 - `board rename-net BOARD OLD NEW` (MCP `net_rename`): renames one net on every pad, track, via and zone of a

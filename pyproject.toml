@@ -1,6 +1,6 @@
 [project]
 name = "kicad-skill"
-version = "0.2.0"
+version = "0.3.0"
 description = "KiCad 10 boards as code on kicad-cli, without the SWIG bindings: checks, fab and JLCPCB output, routing and guarded writes, as a CLI, an MCP server and a Claude Code skill"
 readme = "README.md"
 requires-python = ">=3.10"
