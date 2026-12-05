@@ -68,6 +68,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   (1.0 mm) only when nothing fits, and a `reference-no-spot` finding names a reference that found no spot even
   then (it keeps its place and never travels further out). Checked with KiCad's DRC (`silk_over_copper`,
   `silk_overlap`, `silk_edge_clearance`) on placed copies of a real board.
+- `kicad_skill.domain.pcb.ratsnest`: per net the minimum spanning tree over its pad centres (the airwires KiCad
+  draws), the pairs of airwires of different nets that properly cross, and the total airwire length. Lint gains
+  `airwire-crossings` (info, the count, ground nets left out).
+- `Placer.untangle(refs=None, *, fixed=(), exclude_nets=None, include_ground=False, roles=None)` (plan 5b):
+  turns parts half a turn about their courtyard centre where that lowers the airwire crossings, or keeps them
+  and shortens the airwires; a tie in both is never kept, and passes repeat until one keeps nothing, in a fixed
+  order. Locked parts, edge connectors, mounting holes and the caller's fixed parts never turn; ground nets are
+  left out of the count unless asked for; a turn that would stop a small decoupling capacitor's supply pad
+  facing its pin is undone (rule 12). The result lists the crossings before and after, every turned part, and
+  the turned ICs and polarised parts for review (rules 7 and 28).
 - `kicad_skill.domain.pcb.floorplan.plan_blocks(board, roles, *, fixed=(), order=None, regions=None)`: a
   `PlacementSpec` that keeps each schematic block together: one strip per block, side by side along the edge
   its fixed edge connectors line, in the order those connectors sit (a block without one goes where its signal

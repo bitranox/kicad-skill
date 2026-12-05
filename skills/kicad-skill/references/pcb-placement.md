@@ -149,9 +149,12 @@ where parts go.
 4. Place each IC as a cell with its decoupling (rules 10 to 13) and the mixed-signal part on the zone boundary (rules
    7, 8).
 5. Place the analog front end at the converter (rules 19, 20), then the rest in signal order (rule 1).
-6. Place the reference designators (rule 30).
-7. Check: `kicad-skill drc` clean of courtyard overlaps; measure every drawer rule above that the design has a number
+6. Untangle: turn movable parts half a turn where that lowers the airwire crossings (`Placer.untangle`), never
+   the locked parts, edge connectors, mounting holes or parts the enclosure fixes; review every turned IC (rule 7)
+   and polarised part (rule 28) it lists before routing.
+7. Place the reference designators (rule 30).
+8. Check: `kicad-skill drc` clean of courtyard overlaps; measure every drawer rule above that the design has a number
    for (decoupling distances, edge distance, hot-part distances) from the pad positions, and prove each check goes red
    on a part moved out of place.
-8. Route, then judge the routed board and the rendered board (`kicad-skill board move` and re-route only the nets a
+9. Route, then judge the routed board and the rendered board (`kicad-skill board move` and re-route only the nets a
    fix touches, see SKILL.md).

@@ -28,6 +28,9 @@ Rule numbers in the messages are those of ``references/pcb-placement.md``.
 * ``reference-over-courtyard`` (info, rule 30): a shown silkscreen reference over a courtyard on its
   side, its own (under the part) or another part's.
 * ``reference-outside-board`` (warning, rule 30): a shown silkscreen reference not wholly on the board.
+* ``airwire-crossings`` (info, plan 5b): how many pairs of airwires of different nets cross
+  (:mod:`kicad_skill.domain.pcb.ratsnest`), ground nets left out (the roles' grounds, else nets named
+  as ground); one finding with the count, none at zero. ``Placer.untangle`` lowers it.
 
 A reference's box is an estimate from KiCad's stroke font (:mod:`kicad_skill.domain.pcb.texts`), so
 the reference rules can be off by a stroke width near a pad or edge.
@@ -66,8 +69,10 @@ from kicad_skill.domain.pcb.polygon import (
     polygon_inside,
     polygons_overlap,
 )
+from kicad_skill.domain.pcb.ratsnest import ratsnest
 from kicad_skill.domain.pcb.role_lint import ROLE_RULES, role_findings
 from kicad_skill.domain.pcb.roles import is_edge_connector
+from kicad_skill.domain.pcb.untangle import ground_nets
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator
@@ -98,6 +103,7 @@ GEOMETRY_RULES = (
     "reference-over-pad",
     "reference-over-courtyard",
     "reference-outside-board",
+    "airwire-crossings",
 )
 RULES = GEOMETRY_RULES + ROLE_RULES
 
@@ -362,6 +368,19 @@ def _reference_outside(board: BoardGeometry) -> Iterator[Finding]:
         )
 
 
+def _airwire_crossings(board: BoardGeometry, roles: Roles | None) -> Iterator[Finding]:
+    count = ratsnest(board, exclude=ground_nets(board, roles)).crossings
+    if count:
+        yield Finding(
+            "airwire-crossings",
+            "info",
+            f"{count} pair{'s' if count != 1 else ''} of airwires of different nets cross (ground nets left out); "
+            "each is a via or a detour once routed: turning parts half a turn can lower it (Placer.untangle)",
+            None,
+            (),
+        )
+
+
 def lint_board(
     board: BoardGeometry,
     *,
@@ -410,5 +429,6 @@ def lint_board(
         *_reference_over_pad(board),
         *_reference_over_courtyard(board),
         *_reference_outside(board),
+        *_airwire_crossings(board, roles),
         *(role_findings(board, roles, chosen) if roles is not None else ()),
     ]

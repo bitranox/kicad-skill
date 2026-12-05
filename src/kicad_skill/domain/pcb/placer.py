@@ -41,14 +41,17 @@ from kicad_skill.domain.pcb import frame
 from kicad_skill.domain.pcb.geometry import FootprintView, read_board
 from kicad_skill.domain.pcb.lint_support import DECOUPLING_WARNING, HOLE_KEEPOUT, PAD_EDGE_DISTANCE, is_hole
 from kicad_skill.domain.pcb.polygon import Box, Point, boundary_distance, polygon_inside, polygons_overlap
+from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.silk import ReferencePlacement, SilkLimits, place_references
+from kicad_skill.domain.pcb.untangle import UntangleResult, UntangleScope, plan_untangle
 from kicad_skill.domain.placement import PlacementError, move_footprint
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry, PadView
+    from kicad_skill.domain.pcb.roles import Roles
 
 __all__ = [
     "DECOUPLE_GAP",
@@ -761,6 +764,52 @@ class Placer:
             raise PlacementError(f"no free spot for {cap} near {pin}")
         self.place(cap, *pose)
         self.notes.append(f"{cap} found no free spot facing {pin} within 5 mm; it went to the nearest free spot")
+
+    # --- untangle ----------------------------------------------------------------------------
+
+    def untangle(
+        self,
+        refs: Collection[str] | None = None,
+        *,
+        fixed: Collection[str] = (),
+        exclude_nets: Collection[str] | None = None,
+        include_ground: bool = False,
+        roles: Roles | None = None,
+    ) -> UntangleResult:
+        """Turn parts half a turn about their courtyard centre where that lowers the airwire crossings (plan 5b).
+
+        :func:`~kicad_skill.domain.pcb.untangle.plan_untangle` decides; the kept turns are made here, one
+        footprint move each. Run it after placing and before routing.
+
+        Args:
+            refs: the parts that may turn; every part when ``None``.
+            fixed: parts that never turn (a pot, an overhanging part).
+            exclude_nets: the nets left out of the count; ground nets when ``None``.
+            include_ground: count the ground nets too (``exclude_nets``, when given, still wins).
+            roles: the parts' roles; derived from the board when not given.
+
+        Returns:
+            Crossings and airwire length before and after, the parts turned, and the turned ICs and
+            polarised parts to review.
+        """
+        board = read_board(self._text)
+        chosen = roles if roles is not None else derive_roles(board)
+        exclude: frozenset[str] | None = None
+        if exclude_nets is not None:
+            exclude = frozenset(exclude_nets)
+        elif include_ground:
+            exclude = frozenset()
+        pivots = {ref: pose[0] for ref, pose in self._pose.items()}
+        scope = UntangleScope(
+            refs=frozenset(refs) if refs is not None else None,
+            fixed=frozenset(fixed),
+            exclude=exclude,
+        )
+        result = plan_untangle(board, chosen, pivots=pivots, scope=scope)
+        for ref in result.turned:
+            centre, angle = self._pose[ref]
+            self.place(ref, centre, frame.wrap360(angle + 180.0))
+        return result
 
     # --- reference texts ---------------------------------------------------------------------
 

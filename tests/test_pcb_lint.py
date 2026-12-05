@@ -42,6 +42,7 @@ SEVERITY = {
     "reference-over-pad": "warning",
     "reference-over-courtyard": "info",
     "reference-outside-board": "warning",
+    "airwire-crossings": "info",
 }
 
 
