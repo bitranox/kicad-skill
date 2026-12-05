@@ -104,6 +104,7 @@ def test_routing_and_move_tools_are_refused_on_a_board_open_in_kicad(tmp_path: P
         ToolCall("route_undo", {"board": str(board), "scope": "components", "names": ["U1"], "force": True}),
         ToolCall("route", {"board": str(board), "request": {"scope": "all"}, "force": True}),
         ToolCall("footprint_move", {"board": str(board), "move": {"reference": "U1", "rotate": 90}, "force": True}),
+        ToolCall("net_rename", {"board": str(board), "old": "RESET", "new": "NRST", "force": True}),
     ]
     _, replies = mcp_session(
         calls, errlog=tmp_path / "server.err", extra_env={"KICAD_SKILL___KRT__CACHE_DIR": str(cache)}

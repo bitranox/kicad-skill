@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from kicad_fixtures import HAVE_KICAD_CLI
+from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
 
 from kicad_skill.domain.sexpr import Span, Symbol, dumps, head, loads, spans
 from kicad_skill.footprint import default_footprint_dirs
@@ -212,3 +212,24 @@ def copy_real_board(dest: Path) -> Path:
         for source in REAL_BOARD_DIR.glob(pattern):
             shutil.copy2(source, dest / source.name)
     return dest / f"{REAL_BOARD_STEM}.kicad_pcb"
+
+
+def pad_nets(board: Path) -> list[str]:
+    """The net name on every pad of every footprint of ``board``, as the file writes it."""
+    return [
+        net.items[1].text
+        for footprint in spans(board.read_text(encoding="utf-8")).items
+        if footprint.head == "footprint"
+        for pad in footprint.items
+        if pad.head == "pad"
+        for net in pad.items
+        if net.head == "net"
+    ]
+
+
+def resaved(board: Path) -> Path:
+    """A copy of ``board`` that kicad-cli has loaded and saved again (``pcb upgrade --force``)."""
+    copy = board.with_name(f"resaved-{board.name}")
+    copy.write_bytes(board.read_bytes())
+    kicad_cli("pcb", "upgrade", "--force", str(copy))
+    return copy

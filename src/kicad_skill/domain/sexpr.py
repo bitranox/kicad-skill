@@ -51,6 +51,7 @@ __all__ = [
     "net_name_escape",
     "number",
     "parse",
+    "quoted",
     "raw_text",
     "spans",
     "unescape_string",
@@ -436,6 +437,16 @@ def number(value: float) -> str:
 _QUOTE_ESCAPES = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n"})
 
 
+def quoted(text: str) -> str:
+    """``text`` as a quoted atom, the way KiCad writes a string: backslash, quote and newline escaped.
+
+    Example:
+        >>> quoted('say "hi"')
+        '"say \\\\"hi\\\\""'
+    """
+    return '"' + text.translate(_QUOTE_ESCAPES) + '"'
+
+
 def _atom(node: object) -> str:
     if isinstance(node, Symbol):
         return str(node)
@@ -443,7 +454,7 @@ def _atom(node: object) -> str:
         return "yes" if node else "no"
     if isinstance(node, (int, float)):
         return number(float(node))
-    return '"' + str(node).translate(_QUOTE_ESCAPES) + '"'
+    return quoted(str(node))
 
 
 def _dump(node: object, indent: int, lines: list[str]) -> None:

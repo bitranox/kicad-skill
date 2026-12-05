@@ -52,13 +52,14 @@ def _jobset(folder: Path) -> Path:
 
 
 def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
-    """Route calls; the last two route the ring board, where the stand-in router leaves nets unconnected."""
+    """Route, move and rename calls; the last two route the ring board, where the stand-in router leaves nets open."""
     request = {"scope": "nets", "names": ["A"], "reroute": True, "rules": {"track_width": 0.5}}
     return [
         ToolCall("route_setup", {}),
         ToolCall("footprint_move", {"board": str(board), "move": {"reference": "R1", "rotate": 90}}),
         ToolCall("route", {"board": str(board), "request": request}),
         ToolCall("route_undo", {"board": str(board), "scope": "nets", "names": ["B"]}),
+        ToolCall("net_rename", {"board": str(board), "old": "A", "new": "~{A}"}),
         ToolCall("route", {"board": str(ring), "request": request}),
         ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
     ]
@@ -133,6 +134,9 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     rerouted = by_call["route"].envelope["data"]
     assert [(c["net"], c["widths_after"]) for c in rerouted["changed_nets"]] == [("A", [0.5])]
     assert [c["net"] for c in by_call["route_undo"].envelope["data"]["changed_nets"]] == ["B"]
+    renamed = by_call["net_rename"].envelope
+    assert (renamed["answer"], renamed["data"]["new"]) == ("yes", "~{A}")
+    assert renamed["data"]["count"] >= 1
 
     held, kept = (reply.envelope for reply in replies[-2:])
     assert (held["answer"], held["data"]["write"], kept["answer"]) == ("no", None, "no")

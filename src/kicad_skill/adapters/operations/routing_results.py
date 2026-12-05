@@ -17,6 +17,7 @@ __all__ = [
     "KrtRunData",
     "MoveData",
     "NetChange",
+    "NetRenameData",
     "PlacementData",
     "PowerNetData",
     "RouteData",
@@ -172,4 +173,22 @@ class MoveData(BaseModel, frozen=True):
     after: PlacementData
     pivot: list[float]
     about: str
+    write: WriteData
+
+
+class NetRenameData(BaseModel, frozen=True):
+    """A net renamed at file level: nothing moved, only the atoms naming it changed.
+
+    Attributes:
+        board: the ``.kicad_pcb``.
+        old: the net's name before, as KiCad shows it.
+        new: its name now, as KiCad shows it.
+        count: how many ``(net ...)`` lists named it (pads, tracks, vias, zones, a net table entry).
+        write: the board write.
+    """
+
+    board: str
+    old: str
+    new: str
+    count: int
     write: WriteData

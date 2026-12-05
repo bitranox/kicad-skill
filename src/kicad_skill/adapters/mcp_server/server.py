@@ -37,6 +37,7 @@ from kicad_skill.adapters.operations import (
     run_erc,
     run_jobset,
 )
+from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import FootprintMoveInput, RouteRequestInput
@@ -65,10 +66,11 @@ WRITE_TOOLS = (
     "route",
     "route_undo",
     "footprint_move",
+    "net_rename",
 )
 
 INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
-routing with KiCadRoutingTools (route_setup builds it once; route, route_undo) and footprint_move.
+routing with KiCadRoutingTools (route_setup builds it once; route, route_undo), footprint_move and net_rename.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
 Every tool returns {ok, command, answer, data, skipped}; answer is "yes" (clean, same, written) or "no"
@@ -230,6 +232,13 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
         """Turn a footprint (about its courtyard's centre by default) and/or put its origin at x/y, through the write
         guard. Its tracks stay where they were: re-route its nets next."""
         return _envelope(lambda: move_board_footprint(board, move=move.to_move(), force=force))
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def net_rename(*, board: str, old: str, new: str, force: bool = False) -> dict[str, Any]:
+        """Rename net old to new on every pad, track, via and zone of a board, through the write guard; nothing moves.
+        Names as KiCad shows them (A/B, ~{RESET}); a new name the board already carries is refused (it would join two
+        nets). Net-class assignments in the .kicad_pro are not changed."""
+        return _envelope(lambda: rename_board_net(board, old=old, new=new, force=force))
 
 
 def build_server(*, krt_section: object = None) -> MCPServer[Any]:

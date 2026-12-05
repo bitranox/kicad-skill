@@ -8,6 +8,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- `board rename-net BOARD OLD NEW` (MCP `net_rename`): renames one net on every pad, track, via and zone of a
+  board, and in a KiCad 9 net table, through the write guard; nothing moves. Names as KiCad shows them (`A/B`,
+  `~{RESET}`). A new name the board already carries is refused, since the rename would join two nets.
+  `kicad_skill.domain.sexpr.quoted` writes a quoted atom the way KiCad does.
 - lint rule `text-overlap` now also reports a wire running through a label's text, other than the label's
   own line: a part's ground drop through a column of header labels read as a letter of each name, and no
   rule saw it.

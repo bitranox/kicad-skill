@@ -35,10 +35,11 @@ CLI command and MCP tool names: `erc`, `drc`, `netlist same` / `netlist_same`, `
 `netlist_export`, `schematic check` / `schematic_check`, `bom`, `fab export` / `fab_export`, `jlc`,
 `jobset run` / `jobset_run`, `drc --refill-zones --save-board` / `drc_refill`, `route setup` /
 `route_setup`, `route all|nets|component` / `route`, `route undo` / `route_undo`, `board move` /
-`footprint_move`. The MCP `route` tool takes `request: {scope: all|nets|components, names,
+`footprint_move`, `board rename-net` / `net_rename`. The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
 rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and
-`power_nets` (patterns); `footprint_move` takes `move: {reference, x, y, rotate, about}`.
+`power_nets` (patterns); `footprint_move` takes `move: {reference, x, y, rotate, about}`; `net_rename`
+takes `old`, `new` and `force`.
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
@@ -198,6 +199,7 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
 | `route undo` then `route nets` as two writes     | one `route ... --reroute`: one write, one commit; the second is refused as dirty                                |
 | Trusting a router exit code of 0                 | `answer`, `data.drc` and `data.changed_nets`                                                                    |
 | `import pcbnew` to find a part's nets or move it | `route component REF` finds its nets; `netlist export` lists each net's pins; `board move`                      |
+| `sed` on a board to follow a renamed net         | `board rename-net BOARD OLD NEW`: every pad, track, via and zone; refuses a name already in use (joins nets)   |
 | A skipped check reported as passed               | report `skipped` by name                                                                                        |
 | Copying JLCPCB limits by hand                    | `templates/jlcpcb_2layer.kicad_dru` (and `jlcpcb_4layer`) in this skill's folder, or `kicad_skill.fab.dru_text` |
 

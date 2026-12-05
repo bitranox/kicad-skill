@@ -86,7 +86,9 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
 7. Design intent is written on the sheet: divider ratios and the voltage they set, the shunt voltage at full current,
    LED current, jumper and solder-bridge settings and the mode each gives, why a value was chosen, every ERC warning
    that stays. They go in the notes area left of the title block: `sheet.notes("Notes", [...])`. **drawer** for the
-   content; `notes()` refuses text that does not fit there (`ValueError`).
+   content; `notes()` refuses text that does not fit there (`ValueError`). Write an active-low name in a note as
+   plain words ("the reset pin"), not with KiCad's overbar markup: KiCad draws the bar in the gap between the note's
+   lines, where it reads as an underline of the line above.
 8. The title block: `Sheet` writes the sheet title (`title=...`) and nothing else. Revision, date and author are filled
    in KiCad (File > Page Settings). **drawer**.
 

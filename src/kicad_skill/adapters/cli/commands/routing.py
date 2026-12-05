@@ -1,7 +1,8 @@
-"""The routing commands (``route setup|all|nets|component|undo``) and ``board move``.
+"""The routing commands (``route setup|all|nets|component|undo``), ``board move`` and ``board rename-net``.
 
 Each runs one shared operation (:mod:`kicad_skill.adapters.operations.routing` and
-:mod:`~kicad_skill.adapters.operations.placement`). Every board write goes through the write
+:mod:`~kicad_skill.adapters.operations.placement`,
+:mod:`~kicad_skill.adapters.operations.net_rename`). Every board write goes through the write
 guard and takes ``--force``. The router build comes from the ``[krt]`` configuration section
 (``--set krt.commit=...``, ``--set krt.cache_dir=...``). The root group loads this module only
 when one of these commands runs (see ``root.LAZY_COMMANDS``).
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import rich_click as click
 
+from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import footprint_move
@@ -292,7 +294,7 @@ def cli_route_undo(
 
 @click.group("board", context_settings=CLICK_CONTEXT_SETTINGS)
 def cli_board() -> None:
-    """Edit a board file: move or turn parts.
+    """Edit a board file: move or turn parts, rename a net.
 
     \f
     Example:
@@ -351,3 +353,33 @@ def cli_board_move(
         return move_board_footprint(board, move=move, force=force)
 
     run_operation("board move", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_board.command("rename-net", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@argument("old")
+@argument("new")
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_rename_net(*, board: str, old: str, new: str, force: bool, json_out: bool, json_bare: bool) -> None:
+    """Rename net OLD of BOARD to NEW on every pad, track, via and zone; nothing moves.
+
+    Names as KiCad shows them (A/B, ~{RESET}). A NEW the board already carries is refused, since
+    the rename would join two nets. Net-class assignments in the .kicad_pro are not changed.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "rename-net", "notes.txt", "RESET", "NRST", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board rename-net",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: rename_board_net(board, old=old, new=new, force=force),
+    )
