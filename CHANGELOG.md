@@ -6,8 +6,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
 ### Added
 
+- The skill's `references/pcb-placement.md`: 30 numbered placement rules for boards placed from code
+  (partitioning and signal flow, grounding, decoupling, power entry, thermal, analog front end, edges and holes,
+  assembly, silkscreen), each naming who checks it, the facts to settle before placing, and a placement workflow;
+  its sources and where they disagree are in `docs/research/2026-12-05-pcb-placement-rules.md`. SKILL.md and
+  `references/design-review.md` point to it.
 - `kicad_skill.domain.pcb.geometry.read_board(text)`: a board read as geometry from its text alone (KiCad's Python
   board module not needed): the outline and cut-outs chained from every `Edge.Cuts` drawing, each footprint
   (reference, value, side, origin, angle, locked, attributes, sheet data), its pads (board centre, absolute angle,
