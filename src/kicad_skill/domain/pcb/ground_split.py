@@ -20,12 +20,13 @@ each spreading pass is linear in the cells whatever the distance, since it works
 from __future__ import annotations
 
 from itertools import accumulate
+from math import hypot
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb.polygon import Point, Polygon
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Collection, Iterable, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.polygon import Box
@@ -122,12 +123,48 @@ def _corners(loop: Sequence[_Cell]) -> list[_Cell]:
     return turns
 
 
-def ground_outline(board: BoardGeometry, net: str) -> tuple[Polygon, ...]:
+def _sources(board: BoardGeometry, net: str, others: Collection[str]) -> list[Box]:
+    """What the outline is traced from: each part's courtyard, but only the pads on ``net`` of a part that
+    also has a pad on another ground (a net tie), whose courtyard would take in that ground's pad."""
+    boxes: list[Box] = []
+    for fp in board.footprints:
+        own = [pad.outline.box for pad in fp.pads if pad.net == net]
+        if not own:
+            continue
+        bridging = any(pad.net in others for pad in fp.pads)
+        boxes.extend(own if bridging else [fp.courtyard_box])
+    return boxes
+
+
+def _box_distance(point: Point, box: Box) -> float:
+    return hypot(max(box.x0 - point.x, 0.0, point.x - box.x1), max(box.y0 - point.y, 0.0, point.y - box.y1))
+
+
+def _carve(grid: _Grid, frame: Box, foreign: Sequence[Box], own: Sequence[Box]) -> None:
+    """Clear every cell within :data:`GROW` of another ground's pad that lies nearer that pad than any pad
+    of this ground, so the boundary runs midway between a net tie's two pads and the other ground's pour can
+    reach its pad. Only a cut at a piece's edge opens it: a pad deep inside a piece leaves a hole, which the
+    trace fills in again (outer loops only)."""
+    ny, nx = len(grid), len(grid[0])
+    reach = round(GROW / STEP) + 1
+    for box in foreign:
+        i0, j0 = int((box.x0 - frame.x0) / STEP) - reach, int((box.y0 - frame.y0) / STEP) - reach
+        i1, j1 = int((box.x1 - frame.x0) / STEP) + reach, int((box.y1 - frame.y0) / STEP) + reach
+        for j in range(max(0, j0), min(ny - 1, j1) + 1):
+            for i in range(max(0, i0), min(nx - 1, i1) + 1):
+                centre = Point(frame.x0 + (i + 0.5) * STEP, frame.y0 + (j + 0.5) * STEP)
+                gap = _box_distance(centre, box)
+                if grid[j][i] and gap <= GROW and all(gap < _box_distance(centre, o) for o in own):
+                    grid[j][i] = 0
+
+
+def ground_outline(board: BoardGeometry, net: str, *, others: Collection[str]) -> tuple[Polygon, ...]:
     """The pour outline for ground ``net``: one polygon per cluster of its parts (see the module text).
 
     Args:
         board: the board's geometry; its outline sets the grid's frame.
         net: the ground net whose parts the outline follows.
+        others: the board's other ground nets, whose pads the outline leaves out.
 
     Returns:
         The pieces, each a closed polygon with axis-parallel edges; ``()`` when no part has a pad on ``net``
@@ -140,16 +177,19 @@ def ground_outline(board: BoardGeometry, net: str) -> tuple[Polygon, ...]:
         ...     ' (footprint "L:X" (at 10 10) (property "Reference" "R1")'
         ...     ' (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GNDA"))))'
         ... )
-        >>> len(ground_outline(read_board(text), "GNDA"))
+        >>> len(ground_outline(read_board(text), "GNDA", others=("GNDD",)))
         1
     """
     if board.outline is None:
         return ()
-    boxes = [fp.courtyard_box for fp in board.footprints if any(pad.net == net for pad in fp.pads)]
+    boxes = _sources(board, net, others)
     if not boxes:
         return ()
     frame = board.outline.box
     grid = _erode(_dilate(_fill(boxes, frame), round((CLOSE + GROW) / STEP)), round(CLOSE / STEP))
+    own = [pad.outline.box for fp in board.footprints for pad in fp.pads if pad.net == net]
+    foreign = [pad.outline.box for fp in board.footprints for pad in fp.pads if pad.net in others]
+    _carve(grid, frame, foreign, own)
     # the last grid row and column end up to one STEP past the board's box: corners are clipped back to it.
     # y runs down, so an outer loop with the filled side on its left has a positive signed area
     outer = [loop for loop in _loops(_edges(grid)) if _signed_area(loop) > 0]

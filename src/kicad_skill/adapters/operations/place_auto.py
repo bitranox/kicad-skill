@@ -169,12 +169,12 @@ def _fixed(geo: BoardGeometry, roles: Roles, asked: tuple[str, ...]) -> tuple[st
     return tuple(sorted(fixed))
 
 
-def _with_ground_outlines(text: str, grounds: tuple[str, ...]) -> str:
+def _with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[str]) -> str:
     geo = read_board(text)
     items = [
         zone_item(net, layer, ZoneShape(piece), name=f"place {net}")
-        for net in grounds
-        for piece in ground_outline(geo, net)
+        for net in traced
+        for piece in ground_outline(geo, net, others=grounds - {net})
         for layer in COPPER_LAYERS
     ]
     return insert_items(text, items) if items else text
@@ -193,19 +193,20 @@ def _stage_seed(pcb: Path, folder: Path, text: str) -> Path:
 
 @dataclass(frozen=True)
 class _SeedRouter:
-    """What every seed is routed with: the board it stands for, the request, the router and the traced grounds."""
+    """What every seed is routed with: the board, the request, the router, the traced grounds and every ground."""
 
     pcb: Path
     request: PlaceRequest
     settings: KrtSettings
-    grounds: tuple[str, ...]
+    traced: tuple[str, ...]
+    grounds: frozenset[str]
 
     def route(self, seed: int, text: str) -> tuple[PlaceSeedData, bytes | None]:
         """Route one seed's board on a copy and judge it; the routed bytes when the router wrote a result."""
         started = time.monotonic()
         order = self.request.order
         with tempfile.TemporaryDirectory(prefix="kicad_skill_seed_") as tmp:
-            staged = _stage_seed(self.pcb, Path(tmp), _with_ground_outlines(text, self.grounds))
+            staged = _stage_seed(self.pcb, Path(tmp), _with_ground_outlines(text, self.traced, self.grounds))
             outcome = route_board_ordered(staged, order=order, settings=self.settings, force=True, keep_partial=True)
             routed = staged.read_bytes()
         data = outcome.data
@@ -261,7 +262,7 @@ def place_board_auto(
     groups = placement_groups(geo, roles, order=plan_blocks(geo, roles, fixed=fixed).order)
     grounds = traced_grounds(geo, roles)
     options = PlacerOptions(fixed=fixed, jobs=request.jobs, seeds=request.seeds)
-    router = _SeedRouter(pcb, request, settings, grounds)
+    router = _SeedRouter(pcb, request, settings, grounds, frozenset(roles.grounds))
     judged: list[PlaceSeedData] = []
     best: tuple[tuple[int, int, float], int, bytes] | None = None
     with placed_seeds(provision(settings).installation, pcb, groups_document(groups, pcb.name), options) as run:
