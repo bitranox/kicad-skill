@@ -8,17 +8,27 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
-- `kicad_skill.domain.pcb.geometry.read_board(text)`: a board read as geometry from its text alone (KiCad's
-  Python board module not needed): the outline and cut-outs chained from every `Edge.Cuts` drawing, each
-  footprint (reference, value, side, origin, angle, locked, attributes, sheet data), its pads (board centre,
-  absolute angle, size, drill, net in KiCad 10 and KiCad 9 form, pin function and type, copper outline), its
-  courtyard (each closed piece of the drawing as its own polygon, the hull when the drawing does not close, or
-  without one the box of its drawings and its pads' whole copper) and reference text box, the zones and
-  keep-outs of the board and its footprints, the vias, and the tracks (straight and arc, an arc also as a
-  flattened polyline). Checked against `kicad-cli pcb export pos`, `export ipcd356` and, for tracks, `export
-  ipc2581`, bottom-side parts as KiCad flips them included. `domain.pcb.polygon` holds the
-  plane geometry it needs (point in polygon, crossings, distances, hull, flattened arcs). The footprint move
-  reads footprints through the same `domain.pcb.frame` helpers; its output is unchanged.
+- `kicad_skill.domain.pcb.geometry.read_board(text)`: a board read as geometry from its text alone (KiCad's Python
+  board module not needed): the outline and cut-outs chained from every `Edge.Cuts` drawing, each footprint
+  (reference, value, side, origin, angle, locked, attributes, sheet data), its pads (board centre, absolute angle,
+  size, drill, net in KiCad 10 and KiCad 9 form, pin function and type, copper outline with `roundrect` and `oval`
+  corners rounded), its courtyard (each closed piece of the drawing as its own polygon, the hull when the drawing does
+  not close, or without one the box of its drawings and its pads' whole copper) and reference text box (the ink KiCad
+  draws, matched to `kicad-cli pcb export svg` on every side for capitals and digits), the zones and keep-outs of the
+  board and its footprints, the vias, and the tracks (straight and arc, an arc also as a flattened polyline). Checked
+  against `kicad-cli pcb export pos`, `export ipcd356` and, for tracks, `export ipc2581`, bottom-side parts as KiCad
+  flips them included. `domain.pcb.polygon` holds the plane geometry it needs (point in polygon, crossings, distances,
+  hull, flattened arcs). The footprint move reads footprints through the same `domain.pcb.frame` helpers; its output
+  is unchanged.
+- `kicad_skill.domain.pcb.lint.lint_board(board, *, overhang=(), limits=None)`: the placement page's drawer
+  rules a script can measure, one finding each: `courtyard-outside-board` and `courtyard-overlap` (errors;
+  each closed courtyard piece on its own, touching is not overlapping), `pad-edge-distance` (1.5 mm),
+  `hole-keepout` (4.5 mm from a mounting hole's centre), `reference-over-pad` and `reference-outside-board`
+  (warnings), `connector-edge` (3 mm), `smd-both-sides`, `polarity-orientation` and `reference-over-courtyard`
+  (info). Parts named in `overhang` may stick out past the edge. Checked against KiCad's DRC where it has
+  the same check: `courtyards_overlap`, `copper_edge_clearance` under a 1.5 mm project rule, and
+  `silk_over_copper`. `Finding` and `Severity` now live in `domain.finding`, shared with the schematic
+  lint (still importable from there); a finding also lists the parts and pads it names in `items`.
 
 ## [0.3.0] - 2026-12-05
 

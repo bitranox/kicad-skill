@@ -15,12 +15,16 @@ from kicad_skill.domain.pcb.polygon import (
     Crossing,
     Point,
     Polygon,
+    boundary_distance,
     convex_hull,
     flatten_arc,
     flatten_circle,
+    point_polygon_distance,
     point_segment_distance,
     polygon_distance,
+    polygon_inside,
     polygons_intersect,
+    polygons_overlap,
     regular_polygon,
     segment_crossing,
 )
@@ -207,3 +211,75 @@ def test_the_distance_between_two_squares_matches_their_boxes(x1: float, y1: flo
     dx = max(0.0, max(x1, x2) - min(x1 + 2, x2 + 3))
     dy = max(0.0, max(y1, y2) - min(y1 + 2, y2 + 3))
     assert polygon_distance(a, b) == pytest.approx(math.hypot(dx, dy), abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("other", "overlap"),
+    [
+        (Box(4, 0, 6, 4).polygon(), False),  # sides touch
+        (Box(4, 4, 6, 6).polygon(), False),  # corners touch
+        (Box(5, 0, 6, 4).polygon(), False),  # apart
+        (Box(3, 1, 6, 3).polygon(), True),  # through a side
+        (Box(1, 1, 2, 2).polygon(), True),  # inside
+        (Box(-1, -1, 5, 5).polygon(), True),  # around
+        (Box(0, 0, 4, 4).polygon(), True),  # the same square
+        (Polygon((Point(4, 2), Point(3, 1), Point(3, 3))), True),  # a corner on the side, the rest inside
+        (Polygon((Point(4, 2), Point(5, 1), Point(5, 3))), False),  # a corner on the side, the rest outside
+    ],
+)
+def test_polygons_overlap_only_when_they_share_area(other: Polygon, overlap: bool) -> None:
+    assert polygons_overlap(SQUARE, other) is overlap
+    assert polygons_overlap(other, SQUARE) is overlap
+
+
+def test_a_part_in_the_notch_of_an_ell_shares_no_area_with_it() -> None:
+    assert not polygons_overlap(ELL, Box(2, 2, 4, 4).polygon())
+    assert polygons_overlap(ELL, Box(1.5, 1.5, 4, 4).polygon())
+
+
+@pytest.mark.parametrize(
+    ("inner", "inside"),
+    [
+        (Box(1, 1, 3, 3).polygon(), True),
+        (Box(0, 0, 4, 4).polygon(), True),  # on the edge counts as inside
+        (Box(3, 1, 5, 3).polygon(), False),  # sticks out
+        (Box(5, 5, 6, 6).polygon(), False),  # wholly outside
+        (Box(-1, -1, 5, 5).polygon(), False),  # around it
+    ],
+)
+def test_polygon_inside(inner: Polygon, inside: bool) -> None:
+    assert polygon_inside(inner, SQUARE) is inside
+
+
+def test_a_part_across_the_notch_of_an_ell_is_not_inside_it() -> None:
+    # Every corner lies in the L or on its edge and no edges cross through each other, yet the long side
+    # runs from corner (4, 2) to corner (2, 4) through the notch.
+    across = Polygon((Point(2, 1), Point(4, 2), Point(2, 4)))
+    assert not polygon_inside(across, ELL)
+    assert polygon_inside(Polygon((Point(2, 1), Point(4, 2), Point(2, 2))), ELL)
+
+
+def test_a_part_whose_edge_crosses_a_narrow_slot_is_not_inside() -> None:
+    # A slot cut down from the top edge at x 1: the box's corners, edge middles and mean all lie beside it,
+    # but its top edge runs across it.
+    slotted = Polygon((Point(0, 0), Point(4, 0), Point(4, 4), Point(1.1, 4), Point(1, 1), Point(0.9, 4), Point(0, 4)))
+    assert not polygon_inside(Box(0.5, 0.5, 3.5, 3.5).polygon(), slotted)
+    assert polygon_inside(Box(1.5, 0.5, 3.5, 3.5).polygon(), slotted)
+
+
+@pytest.mark.parametrize(
+    ("other", "distance"),
+    [
+        (Box(1, 1, 3, 3).polygon(), 1.0),  # inside: the gap to the outer outline, not 0
+        (Box(1, 0.5, 2, 2).polygon(), 0.5),
+        (Box(6, 0, 7, 4).polygon(), 2.0),  # outside
+        (Box(3, 1, 5, 3).polygon(), 0.0),  # crossing
+    ],
+)
+def test_boundary_distance_measures_between_outlines_wherever_they_lie(other: Polygon, distance: float) -> None:
+    assert boundary_distance(other, SQUARE) == pytest.approx(distance)
+
+
+@pytest.mark.parametrize(("point", "distance"), [(Point(2, 2), 0.0), (Point(4, 2), 0.0), (Point(7, 4), 3.0)])
+def test_point_polygon_distance(point: Point, distance: float) -> None:
+    assert point_polygon_distance(point, SQUARE) == pytest.approx(distance)

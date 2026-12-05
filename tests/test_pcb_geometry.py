@@ -12,6 +12,7 @@ import math
 import pytest
 
 from kicad_skill.domain.pcb.geometry import BoardGeometryError, CourtyardSource, Side, read_board
+from kicad_skill.domain.pcb.pads import PAD_SAGITTA
 from kicad_skill.domain.pcb.polygon import MAX_SAGITTA, Box, Point
 from kicad_skill.domain.schematic.lint import text_width
 
@@ -113,6 +114,17 @@ def test_a_fallback_courtyard_holds_a_turned_pads_whole_copper() -> None:
     assert fp.courtyard_box.y0 == pytest.approx(20 - reach, abs=1e-6)
 
 
+def test_a_turned_fallback_courtyard_boxes_an_off_centre_pad_where_it_is() -> None:
+    # One 1 x 1 pad at (2, 0) in a part at 90: on the board it sits at (10, 18), and so does the box.
+    text = _board(
+        '\t(footprint "Lib:One" (layer "F.Cu") (at 10 20 90) (property "Reference" "R1" (at 0 -2 90))'
+        ' (pad "1" smd rect (at 2 0 90) (size 1 1) (layers "F.Cu") (net "A")))'
+    )
+    (fp,) = read_board(text).footprints
+    assert [p.number for p in fp.pads] == ["1"]
+    assert fp.courtyard_box == Box(9.5, 17.5, 10.5, 18.5)
+
+
 def test_a_courtyard_of_separate_lines_is_chained_into_its_polygon() -> None:
     lines = "".join(
         f'\t\t(fp_line (start {a}) (end {b}) (layer "F.CrtYd"))\n'
@@ -178,7 +190,7 @@ def test_pad_details_and_its_turned_outline() -> None:
     ("pad", "width", "height"),
     [
         ('(pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu"))', 2.0, 2.0),
-        ('(pad "1" thru_hole oval (at 0 0 30) (size 2 1) (drill oval 1.2 0.6) (layers "*.Cu"))', None, None),
+        ('(pad "1" thru_hole oval (at 0 0 90) (size 2 1) (drill oval 1.2 0.6) (layers "*.Cu"))', 1.0, 2.0),
         (
             '(pad "1" smd custom (at 0 0) (size 1 1) (layers "F.Cu")'
             " (primitives (gr_poly (pts (xy -1 -0.5) (xy 3 -0.5) (xy 3 0.5)) (width 0) (fill yes))))",
@@ -187,15 +199,32 @@ def test_pad_details_and_its_turned_outline() -> None:
         ),
     ],
 )
-def test_pad_outlines_by_shape(pad: str, width: float | None, height: float | None) -> None:
+def test_pad_outlines_by_shape(pad: str, width: float, height: float) -> None:
     text = _board(f'\t(footprint "X" (layer "F.Cu") (at 5 5) (property "Reference" "U1") {pad})')
     outline = read_board(text).footprints[0].pads[0].outline
-    if width is None or height is None:  # the oval: a 2 x 1 rectangle turned by 30 degrees
-        corner = _expected((1, 0.5), 30, (5, 5))
-        assert any(_close(p, corner) for p in outline.points)
-        return
     assert math.isclose(outline.box.width, width, rel_tol=1e-3)
     assert math.isclose(outline.box.height, height, rel_tol=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("pad", "radius"),
+    [
+        ('(pad "1" smd roundrect (at 0 0 30) (size 2 1) (layers "F.Cu") (roundrect_rratio 0.2))', 0.2),
+        ('(pad "1" smd roundrect (at 0 0 30) (size 2 1) (layers "F.Cu"))', 0.25),  # KiCad's default ratio
+        ('(pad "1" thru_hole oval (at 0 0 30) (size 2 1) (drill 0.6) (layers "*.Cu"))', 0.5),  # a stadium
+        ('(pad "1" smd rect (at 0 0 30) (size 2 1) (layers "F.Cu"))', 0.0),
+    ],
+)
+def test_rounded_pads_have_rounded_copper(pad: str, radius: float) -> None:
+    # The corner radius is the ratio times the shorter side; turned 30 degrees, the area and the reach
+    # from the centre tell the rounding apart from the plain rectangle.
+    text = _board(f'\t(footprint "X" (layer "F.Cu") (at 5 5) (property "Reference" "U1") {pad})')
+    outline = read_board(text).footprints[0].pads[0].outline
+    rounded = 2 * 1 - (4 - math.pi) * radius**2
+    assert rounded - 2 * math.pi * radius * MAX_SAGITTA <= outline.area <= rounded + 1e-5  # corners rounded to 1 nm
+    reach = max(math.dist((p.x, p.y), (5, 5)) for p in outline.points)
+    corner_centre = math.hypot(1 - radius, 0.5 - radius)
+    assert corner_centre + radius - PAD_SAGITTA <= reach <= corner_centre + radius + 1e-6
 
 
 def test_a_circular_pad_is_a_16_gon_and_an_oval_drill_is_read() -> None:
@@ -221,29 +250,36 @@ def test_the_reference_text_is_turned_and_boxed() -> None:
     assert ref is not None
     assert (ref.text, ref.layer, ref.angle, ref.size, ref.hidden) == ("R1", "F.SilkS", 90.0, (1.2, 1.0), False)
     assert _close(ref.position, _expected((0, -2), 90.0))
-    width = text_width("R1") * 1.0 / 1.27
-    box = ref.outline.box  # upright text turned a quarter: its width lies along y
-    assert math.isclose(box.height, width, abs_tol=1e-5) and math.isclose(box.width, 1.2, abs_tol=1e-5)
-    assert _close(box.centre, (ref.position.x, ref.position.y))
+    # KiCad's ink, as its SVG export draws it (the oracle test): the advance less R's left bearing of 5
+    # and 1's right bearing of 4 grid units (1/21 of the font width), glyphs the font height tall
+    # whose middle sits 0.04 heights plus 0.0347 pens above the anchor, half the 0.15 pen all round.
+    along = text_width("R1") / 1.27 - 9 / 21 + 0.15
+    across = 1.2 + 0.15
+    box = ref.outline.box  # upright text turned a quarter: its length lies along y
+    assert math.isclose(box.height, along, abs_tol=1e-5) and math.isclose(box.width, across, abs_tol=1e-5)
+    shift = (0.5 / 21, -(0.04 * 1.2 + 0.0347 * 0.15))  # the ink's middle from the anchor, upright
+    assert _close(box.centre, _expected(shift, 90.0, (ref.position.x, ref.position.y)))
+
+
+LEFT_START = 0.0335 * 1.2 + 0.438 * 0.15  # where a left-justified advance starts past the anchor (1.2 high, 0.15 pen)
 
 
 @pytest.mark.parametrize(
-    ("justify", "left_edge"),
+    ("justify", "edge", "offset"),
     [
-        ("(justify left)", True),
-        ("(justify right)", False),
-        ("(justify left mirror)", False),
-        ("(justify right mirror)", True),
+        ("(justify left)", "x0", LEFT_START + 5 / 21 - 0.075),
+        ("(justify right)", "x1", -(LEFT_START + 4 / 21 - 0.075)),
+        ("(justify left mirror)", "x1", -(LEFT_START + 5 / 21 - 0.075)),
+        ("(justify right mirror)", "x0", LEFT_START + 4 / 21 - 0.075),
     ],
 )
-def test_a_justified_text_starts_or_ends_at_its_anchor(justify: str, left_edge: bool) -> None:
+def test_a_justified_text_starts_or_ends_near_its_anchor(justify: str, edge: str, offset: float) -> None:
     text = _board(_part().replace("(thickness 0.15)))", f"(thickness 0.15)) {justify})", 1))
     ref = read_board(text).footprints[0].reference_text
     assert ref is not None
     box = ref.outline.box
-    edge = box.x0 if left_edge else box.x1
-    assert math.isclose(edge, ref.position.x, abs_tol=1e-6)
-    assert math.isclose(box.width, text_width("R1") / 1.27, abs_tol=1e-5)
+    assert math.isclose(getattr(box, edge), ref.position.x + offset, abs_tol=1e-5)
+    assert math.isclose(box.width, text_width("R1") / 1.27 - 9 / 21 + 0.15, abs_tol=1e-5)
 
 
 def test_a_hidden_reference_text() -> None:

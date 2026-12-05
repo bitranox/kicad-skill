@@ -24,9 +24,12 @@ class Finding:
             ``info`` (a count or a hint to look at).
         message: what is wrong and where, for a person.
         at: the point (mm, sheet or board) the finding is about; None when it is about names, not a place.
+        items: what it names, for a program: part references (``R1``) and pads (``R1.2``), the
+            part a finding is about first; empty where the message alone says it.
     """
 
     rule: str
     severity: Severity
     message: str
     at: tuple[float, float] | None = None
+    items: tuple[str, ...] = ()

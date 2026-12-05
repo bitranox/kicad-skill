@@ -2,10 +2,12 @@
 
 A pad's ``(at x y angle)`` holds a position relative to its footprint and an absolute angle (the
 footprint's turn already added in), so the centre is the footprint's frame applied to the position
-and the angle is read as written. The copper outline is approximated for clearance checks: a
-rectangle (``rect``, ``roundrect``, ``oval``, ``trapezoid``, ``chamfered_rect``: corners not
-rounded or cut), a 16-gon for ``circle``, and for ``custom`` the box around its anchor and its
-primitives. A drill ``(offset dx dy)`` moves the copper off the hole, turned with the pad.
+and the angle is read as written. The copper outline is a polygon for clearance checks: a
+rectangle for ``rect``, rounded corners for ``roundrect`` (its ``roundrect_rratio`` times the shorter
+side, KiCad's 0.25 when not written) and ``oval`` (a stadium), each arc flattened within 0.01 mm; a
+16-gon for ``circle``; the plain rectangle for ``trapezoid`` and ``chamfered_rect`` (not cut); and for
+``custom`` the box around its anchor and its primitives. A drill ``(offset dx dy)`` moves the copper
+off the hole, turned with the pad.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from kicad_skill.domain.board import pad_net
 from kicad_skill.domain.pcb.frame import FrameError, child, floats, turn, wrap360, xy
-from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, regular_polygon
+from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, regular_polygon, rounded_box
 from kicad_skill.domain.pcb.shapes import drawing_piece
 from kicad_skill.domain.sexpr import parse
 
@@ -23,10 +25,14 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.frame import XY, FootprintFrame
     from kicad_skill.domain.sexpr import Span
 
-__all__ = ["CIRCLE_SIDES", "PadView", "read_pad"]
+__all__ = ["CIRCLE_SIDES", "DEFAULT_ROUNDRECT_RATIO", "PAD_SAGITTA", "PadView", "read_pad"]
 
 #: Corners of the polygon standing in for a round pad.
 CIRCLE_SIDES = 16
+#: How far a flattened pad corner may fall inside the true arc, mm: pads are small, so finer than drawings.
+PAD_SAGITTA = 0.01
+#: KiCad's corner ratio for a ``roundrect`` pad that writes none.
+DEFAULT_ROUNDRECT_RATIO = 0.25
 
 
 @dataclass(frozen=True)
@@ -128,12 +134,21 @@ def _own_box(pad: Span, shape: str, size: tuple[float, float]) -> Box:
     return Box(-size[0] / 2, -size[1] / 2, size[0] / 2, size[1] / 2)
 
 
+def _corner_radius(pad: Span, shape: str, size: tuple[float, float]) -> float:
+    if shape == "oval":
+        return min(size) / 2
+    if shape != "roundrect":
+        return 0.0
+    ratio = floats(child(pad, "roundrect_rratio"))
+    return (ratio[0] if ratio else DEFAULT_ROUNDRECT_RATIO) * min(size)
+
+
 def _outline(pad: Span, shape: str, copper: Point, angle: float) -> Polygon:
     size = _size(pad)
     if shape == "circle":
         return regular_polygon(copper, size[0] / 2, CIRCLE_SIDES)
-    box = _own_box(pad, shape, size)
-    corners = (turn((p.x, p.y), angle) for p in box.polygon().points)
+    rounded = rounded_box(_own_box(pad, shape, size), _corner_radius(pad, shape, size), sagitta=PAD_SAGITTA)
+    corners = (turn((p.x, p.y), angle) for p in rounded.points)
     return Polygon(tuple(Point(round(copper.x + x, 6), round(copper.y + y, 6)) for x, y in corners))
 
 

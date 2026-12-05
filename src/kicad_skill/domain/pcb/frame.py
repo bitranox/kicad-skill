@@ -209,7 +209,7 @@ class FootprintFrame:
         """The footprint-relative point that :meth:`to_board` places at ``board`` (not rounded).
 
         Example:
-            >>> [round(v, 6) for v in FootprintFrame(origin=(10.0, 20.0), angle=90.0).to_local((10.0, 19.0))]
+            >>> [round(v, 6) + 0.0 for v in FootprintFrame(origin=(10.0, 20.0), angle=90.0).to_local((10.0, 19.0))]
             [1.0, 0.0]
         """
         return turn((board[0] - self.origin[0], board[1] - self.origin[1]), -self.angle)

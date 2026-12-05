@@ -26,13 +26,18 @@ __all__ = [
     "Crossing",
     "Point",
     "Polygon",
+    "boundary_distance",
     "convex_hull",
     "flatten_arc",
     "flatten_circle",
+    "point_polygon_distance",
     "point_segment_distance",
     "polygon_distance",
+    "polygon_inside",
     "polygons_intersect",
+    "polygons_overlap",
     "regular_polygon",
+    "rounded_box",
     "segment_crossing",
 ]
 
@@ -249,6 +254,82 @@ def polygon_distance(first: Polygon, second: Polygon) -> float:
     return min(_segment_distance(a, b, c, d) for a, b in first.edges() for c, d in second.edges())
 
 
+def point_polygon_distance(point: Point, polygon: Polygon) -> float:
+    """How far ``point`` lies from ``polygon``, mm; 0 when it is inside or on the edge.
+
+    Example:
+        >>> point_polygon_distance(Point(7, 1), Box(0, 0, 4, 4).polygon())
+        3.0
+    """
+    if polygon.contains(point):
+        return 0.0
+    return min(point_segment_distance(point, a, b) for a, b in polygon.edges())
+
+
+def boundary_distance(first: Polygon, second: Polygon) -> float:
+    """The gap between the two outlines, mm, whether one lies inside the other or not; 0 when they meet.
+
+    What a part inside a board is from the board's edge, where :func:`polygon_distance` says 0.
+
+    Example:
+        >>> boundary_distance(Box(1, 1, 2, 2).polygon(), Box(0, 0, 4, 4).polygon())
+        1.0
+    """
+    return min(_segment_distance(a, b, c, d) for a, b in first.edges() for c, d in second.edges())
+
+
+def _probes(polygon: Polygon) -> Iterator[Point]:
+    """Points that stand for the polygon's area: its corners, the middle of each edge and its corners' mean.
+
+    A shape that only touches another keeps every probe out of the other's interior; one that shares
+    area with it puts a probe inside, for the convex and near-convex outlines of pads, courtyards and
+    texts (the mean is what catches two equal squares, whose corners and edges all lie on each other).
+    """
+    yield from polygon.points
+    for a, b in polygon.edges():
+        yield Point((a.x + b.x) / 2, (a.y + b.y) / 2)
+    count = len(polygon.points)
+    yield Point(sum(p.x for p in polygon.points) / count, sum(p.y for p in polygon.points) / count)
+
+
+def _strictly_inside(point: Point, polygon: Polygon) -> bool:
+    return polygon.contains(point) and min(point_segment_distance(point, a, b) for a, b in polygon.edges()) > EPSILON
+
+
+def polygons_overlap(first: Polygon, second: Polygon) -> bool:
+    """The two polygons share area; meeting along an edge or at a corner is not overlapping.
+
+    What KiCad's courtyard check calls an overlap: two courtyards that touch are as close as they may be.
+
+    Example:
+        >>> a = Box(0, 0, 2, 2).polygon()
+        >>> polygons_overlap(a, Box(2, 0, 4, 2).polygon()), polygons_overlap(a, Box(1, 0, 4, 2).polygon())
+        (False, True)
+    """
+    if not first.box.overlaps(second.box):
+        return False
+    edges = list(second.edges())
+    if any(segment_crossing(a, b, c, d) is Crossing.PROPER for a, b in first.edges() for c, d in edges):
+        return True
+    return any(_strictly_inside(p, second) for p in _probes(first)) or any(
+        _strictly_inside(p, first) for p in _probes(second)
+    )
+
+
+def polygon_inside(inner: Polygon, outer: Polygon) -> bool:
+    """``inner`` lies wholly within ``outer``; on its edge counts as within.
+
+    Example:
+        >>> outer = Box(0, 0, 4, 4).polygon()
+        >>> polygon_inside(Box(0, 1, 2, 2).polygon(), outer), polygon_inside(Box(3, 1, 5, 2).polygon(), outer)
+        (True, False)
+    """
+    if not all(outer.contains(p) for p in _probes(inner)):
+        return False
+    edges = list(outer.edges())
+    return not any(segment_crossing(a, b, c, d) is Crossing.PROPER for a, b in inner.edges() for c, d in edges)
+
+
 def convex_hull(points: Iterable[Point]) -> Polygon:
     """The convex hull of the points, counter-clockwise in a y-up view (Andrew's monotone chain).
 
@@ -292,6 +373,36 @@ def _steps(radius: float, sweep: float, sagitta: float) -> int:
         return max(1, math.ceil(sweep / (math.pi / 2)))
     largest = 2 * math.acos(1 - sagitta / radius)
     return max(1, math.ceil(sweep / largest - EPSILON))
+
+
+def rounded_box(box: Box, radius: float, *, sagitta: float = MAX_SAGITTA) -> Polygon:
+    """``box`` with each corner rounded to ``radius`` (capped at half the shorter side: a stadium), flattened.
+
+    Example:
+        >>> rounded_box(Box(0, 0, 2, 1), 0.0).points == Box(0, 0, 2, 1).polygon().points
+        True
+        >>> round(rounded_box(Box(0, 0, 2, 1), 0.5, sagitta=1e-5).area, 3)  # 1 + pi / 4: a stadium
+        1.785
+    """
+    r = min(radius, box.width / 2, box.height / 2)
+    if r <= EPSILON:
+        return box.polygon()
+    k = r * math.sqrt(0.5)
+    (x0, y0), (x1, y1) = (box.x0 + r, box.y0 + r), (box.x1 - r, box.y1 - r)  # the corner circles' centres
+    corners = (
+        (Point(box.x0, y0), Point(x0 - k, y0 - k), Point(x0, box.y0)),
+        (Point(x1, box.y0), Point(x1 + k, y0 - k), Point(box.x1, y0)),
+        (Point(box.x1, y1), Point(x1 + k, y1 + k), Point(x1, box.y1)),
+        (Point(x0, box.y1), Point(x0 - k, y1 + k), Point(box.x0, y1)),
+    )
+    points: list[Point] = []
+    for start, mid, end in corners:
+        for point in flatten_arc(start, mid, end, sagitta=sagitta):
+            if not points or math.hypot(point.x - points[-1].x, point.y - points[-1].y) > EPSILON:
+                points.append(point)
+    if math.hypot(points[0].x - points[-1].x, points[0].y - points[-1].y) <= EPSILON:
+        points.pop()
+    return Polygon(tuple(points))
 
 
 def flatten_circle(centre: Point, radius: float, *, sagitta: float = MAX_SAGITTA) -> Polygon:

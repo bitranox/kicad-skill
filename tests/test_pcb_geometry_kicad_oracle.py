@@ -12,6 +12,9 @@ Three oracles, all from kicad-cli 10:
   taken clockwise, ``(360 - angle) % 360``, on both sides; access ``A01`` is top, ``A02`` bottom,
   ``A00`` both (a drilled pad). Vias are listed under the reference ``VIA``, and a record without a pad
   number (a via, a mounting hole) has a blank where the ``-`` and the number go.
+* ``pcb export svg`` of ``F.SilkS``: each reference text drawn as stroke segments under ``<g
+  class="stroked-text"><desc>R1</desc>``; the ink is the segments' extent widened by half the pen.
+  Turned back upright about its anchor, the text box must match the ink's box on every side.
 * ``pcb export ipc2581``: every track, the only export listing them. Under ``<LayerFeature
   layerRef="F.Cu">`` each net's ``<Set net="A">`` holds a ``<Line>`` per straight track and an
   ``<Arc>`` (start, end, centre) per arc track, each followed by its ``<LineDesc lineWidth>``; mm,
@@ -43,11 +46,13 @@ from board_fixtures import (
 )
 from kicad_fixtures import HAVE_KICAD, KICAD_PYTHON, kicad_cli, run_tool
 
+from kicad_skill.domain.pcb.frame import turn
 from kicad_skill.domain.pcb.geometry import BoardGeometry, Side, TrackView, read_board
-from kicad_skill.domain.pcb.polygon import Point
+from kicad_skill.domain.pcb.polygon import Box, Point
 from kicad_skill.domain.placement import Pivot, move_footprint
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
 pytestmark = needs_cli_and_footprints
@@ -334,6 +339,85 @@ def test_a_kicad_9_board_reads_its_nets_by_number_like_kicad(tmp_path: Path) -> 
     assert _assert_pads_match(geometry, board) == 8
     (kicad_via,) = [p for p in _ipc_pads(board) if p.ref == "VIA"]
     assert (geometry.vias[0].net, kicad_via.net) == ("C", "C")
+
+
+_SVG_TEXT = re.compile(r'<g class="stroked-text"><desc>(?P<text>[^<]*)</desc>(?P<body>.*?)</g>', re.DOTALL)
+_SVG_POINT = re.compile(r"(?P<x>-?\d+(?:\.\d+)?) (?P<y>-?\d+(?:\.\d+)?)")
+#: Font height, width, pen, justify, angle and side of each text the ink test draws (one footprint each).
+TEXT_STYLES = [
+    (1.0, 1.0, 0.15, "", 0, "F"),
+    (1.27, 0.8, 0.2, "", 90, "F"),
+    (2.0, 1.5, 0.3, "", 0, "F"),
+    (1.0, 1.0, 0.15, "left", 0, "F"),
+    (2.0, 1.5, 0.3, "right", 0, "F"),
+    (1.0, 1.0, 0.3, "top", 0, "F"),
+    (2.0, 1.5, 0.3, "bottom", 90, "F"),
+    (1.0, 1.0, 0.15, "left top", 30, "F"),
+    (1.0, 1.0, 0.15, "mirror", 0, "B"),
+    (1.27, 1.0, 0.2, "left mirror", 90, "B"),
+]
+INK_WORDS = ["U3", "C10", "RV1", "J5"]
+#: How far a text box may miss KiCad's ink, mm: the SVG's 4 decimals and the 1 nm rounding of the box.
+INK_SLACK = 0.002
+
+
+def _ink(svg: str) -> dict[str, list[tuple[float, float]]]:
+    """Each stroked text's segment ends in the SVG, keyed by its text; mm, the board's own frame."""
+    return {
+        match["text"]: [(float(m["x"]), float(m["y"])) for m in _SVG_POINT.finditer(match["body"])]
+        for match in _SVG_TEXT.finditer(svg)
+    }
+
+
+def _upright_box(points: Iterable[tuple[float, float]], anchor: Point, angle: float) -> Box:
+    """The box around ``points`` in the text's own frame: turned back by its angle about its anchor."""
+    upright = (turn((x - anchor.x, y - anchor.y), -angle) for x, y in points)
+    return Box.around(Point(x, y) for x, y in upright)
+
+
+def test_reference_text_boxes_hold_kicads_ink(tmp_path: Path) -> None:
+    parts: list[str] = []
+    pens: dict[str, tuple[float, float]] = {}
+    for n, (height, width, pen, justify, angle, side) in enumerate(TEXT_STYLES):
+        for m, word in enumerate(INK_WORDS):
+            name = f"{word}{'ABCDEFGHKP'[n]}"  # a capital suffix: an underscore would reach below the line
+            pens[name] = (pen, width)
+            just = f" (justify {justify})" if justify else ""
+            parts.append(
+                f'\t(footprint "Lib:X" (layer "F.Cu") (at {15 + 12 * m} {8 + 10 * n})'
+                f' (property "Reference" "{name}" (at 0 0 {angle}) (layer "{side}.SilkS")'
+                f" (effects (font (size {height} {width}) (thickness {pen})){just})) (attr smd))\n"
+            )
+    board = tmp_path / "texts.kicad_pcb"
+    board.write_text(
+        ring_board(tmp_path / "base.kicad_pcb")
+        .read_text(encoding="utf-8")
+        .replace("\t(gr_rect", "".join(parts) + "\t(gr_rect", 1),
+        encoding="utf-8",
+    )
+    kicad_cli(
+        "pcb",
+        "export",
+        "svg",
+        "--mode-single",
+        "--layers",
+        "F.SilkS,B.SilkS",
+        "--exclude-drawing-sheet",
+        "-o",
+        str(tmp_path / "texts.svg"),
+        str(board),
+    )
+    ink = _ink((tmp_path / "texts.svg").read_text(encoding="utf-8"))
+    geometry = read_board(board.read_text(encoding="utf-8"))
+    assert set(pens) <= set(ink)
+    for name, (pen, width) in pens.items():
+        text = geometry.footprint(name).reference_text
+        assert text is not None
+        box = _upright_box(((p.x, p.y) for p in text.outline.points), text.position, text.angle)
+        strokes = _upright_box(ink[name], text.position, text.angle)
+        drawn = (strokes.x0 - pen / 2, strokes.y0 - pen / 2, strokes.x1 + pen / 2, strokes.y1 + pen / 2)
+        gaps = (box.x0 - drawn[0], box.y0 - drawn[1], drawn[2] - box.x1, drawn[3] - box.y1)
+        assert all(abs(gap) <= INK_SLACK for gap in gaps), (name, width, [round(g, 3) for g in gaps])
 
 
 def _arc_board(tmp_path: Path) -> Path:
