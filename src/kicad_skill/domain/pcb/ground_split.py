@@ -1,0 +1,163 @@
+"""A second ground's pour outline, traced from the parts on that ground (rule 6, a split ground).
+
+A board with two ground nets (an analog and a digital one, joined at one net tie) pours one ground over the
+board and gives the other its own area. That area has to follow the parts on its ground: a box around them
+takes in every part of the other ground that sits between them, and cuts the first ground's pour into
+islands (measured on pwm-pump-controller, 2026-12-05: 59 to 151 orphaned stitching vias and 10 to 22 open
+pads with a box, against 1 to 2 open pads with this outline).
+
+The outline is found on a grid of :data:`STEP` mm over the board's box: every courtyard box of a part with a
+pad on the ground is filled, gaps narrower than ``2 x`` :data:`CLOSE` are closed (grown by
+``CLOSE + GROW``, then shrunk by ``CLOSE``), and each filled cluster is traced as one polygon. Its edges run
+along the axes, corners mitred, never rounded: Freerouting drops a keep-out with rounded corners, and the
+same outline feeds both routers. Holes inside a cluster are filled in. The grid covers the board's box, so a
+piece never reaches past it; on an outline that is not a rectangle KiCad clips the fill to the board edge.
+
+Cost: one byte per grid cell, the board's area over ``STEP**2`` (an 80 x 40 mm board is 51,200 cells), and
+each spreading pass is linear in the cells whatever the distance, since it works on running sums.
+"""
+
+from __future__ import annotations
+
+from itertools import accumulate
+from typing import TYPE_CHECKING
+
+from kicad_skill.domain.pcb.polygon import Point, Polygon
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from kicad_skill.domain.pcb.geometry import BoardGeometry
+    from kicad_skill.domain.pcb.polygon import Box
+
+__all__ = ["CLOSE", "GROW", "STEP", "ground_outline"]
+
+#: Grid pitch the outline is traced on, mm.
+STEP = 0.25
+#: Gaps between parts narrower than twice this are closed, mm.
+CLOSE = 2.0
+#: How far the outline stands off the parts' courtyards, mm.
+GROW = 1.0
+
+_Grid = list[bytearray]
+_Cell = tuple[int, int]
+
+
+def _spread(cells: Sequence[int], reach: int) -> bytearray:
+    """1 where any cell within ``reach`` is set, by running sums."""
+    total = [0, *accumulate(cells)]
+    n = len(cells)
+    return bytearray(1 if total[min(n, i + reach + 1)] - total[max(0, i - reach)] else 0 for i in range(n))
+
+
+def _dilate(grid: _Grid, reach: int) -> _Grid:
+    rows = [_spread(row, reach) for row in grid]
+    columns = [_spread(column, reach) for column in zip(*rows, strict=True)]
+    return [bytearray(row) for row in zip(*columns, strict=True)]
+
+
+def _erode(grid: _Grid, reach: int) -> _Grid:
+    """Shrink by ``reach``; cells past the grid's border count as filled, so a piece at the edge keeps it."""
+    inverted = [bytearray(1 - c for c in row) for row in grid]
+    return [bytearray(1 - c for c in row) for row in _dilate(inverted, reach)]
+
+
+def _fill(boxes: Iterable[Box], frame: Box) -> _Grid:
+    nx, ny = int(frame.width / STEP) + 1, int(frame.height / STEP) + 1
+    grid = [bytearray(nx) for _ in range(ny)]
+    for box in boxes:
+        i0, i1 = max(0, int((box.x0 - frame.x0) / STEP)), min(nx - 1, int((box.x1 - frame.x0) / STEP))
+        for j in range(max(0, int((box.y0 - frame.y0) / STEP)), min(ny - 1, int((box.y1 - frame.y0) / STEP)) + 1):
+            grid[j][i0 : i1 + 1] = b"\x01" * max(0, i1 - i0 + 1)
+    return grid
+
+
+def _edges(grid: _Grid) -> dict[_Cell, _Cell]:
+    """Every boundary edge of the filled cells, as corner to next corner, the filled side on the left."""
+    ny, nx = len(grid), len(grid[0])
+
+    def filled(i: int, j: int) -> bool:
+        return 0 <= i < nx and 0 <= j < ny and bool(grid[j][i])
+
+    step: dict[_Cell, _Cell] = {}
+    for j in range(ny):
+        for i in range(nx):
+            if not grid[j][i]:
+                continue
+            if not filled(i, j - 1):
+                step[(i, j)] = (i + 1, j)
+            if not filled(i + 1, j):
+                step[(i + 1, j)] = (i + 1, j + 1)
+            if not filled(i, j + 1):
+                step[(i + 1, j + 1)] = (i, j + 1)
+            if not filled(i - 1, j):
+                step[(i, j + 1)] = (i, j)
+    return step
+
+
+def _loops(step: dict[_Cell, _Cell]) -> list[list[_Cell]]:
+    loops: list[list[_Cell]] = []
+    while step:
+        start = next(iter(step))
+        loop, corner = [start], step.pop(start)
+        while corner != start and corner in step:
+            loop.append(corner)
+            corner = step.pop(corner)
+        loops.append(loop)
+    return loops
+
+
+def _signed_area(loop: Sequence[_Cell]) -> float:
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(loop, [*loop[1:], loop[0]], strict=True)) / 2
+
+
+def _corners(loop: Sequence[_Cell]) -> list[_Cell]:
+    """Only the corners where the direction turns."""
+    n = len(loop)
+    turns: list[_Cell] = []
+    for k in range(n):
+        a, b, c = loop[k - 1], loop[k], loop[(k + 1) % n]
+        if (b[0] - a[0]) * (c[1] - b[1]) != (b[1] - a[1]) * (c[0] - b[0]):
+            turns.append(b)
+    return turns
+
+
+def ground_outline(board: BoardGeometry, net: str) -> tuple[Polygon, ...]:
+    """The pour outline for ground ``net``: one polygon per cluster of its parts (see the module text).
+
+    Args:
+        board: the board's geometry; its outline sets the grid's frame.
+        net: the ground net whose parts the outline follows.
+
+    Returns:
+        The pieces, each a closed polygon with axis-parallel edges; ``()`` when no part has a pad on ``net``
+        or the board has no outline.
+
+    Example:
+        >>> from kicad_skill.domain.pcb.geometry import read_board
+        >>> text = (
+        ...     '(kicad_pcb (gr_rect (start 0 0) (end 40 20) (layer "Edge.Cuts"))'
+        ...     ' (footprint "L:X" (at 10 10) (property "Reference" "R1")'
+        ...     ' (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GNDA"))))'
+        ... )
+        >>> len(ground_outline(read_board(text), "GNDA"))
+        1
+    """
+    if board.outline is None:
+        return ()
+    boxes = [fp.courtyard_box for fp in board.footprints if any(pad.net == net for pad in fp.pads)]
+    if not boxes:
+        return ()
+    frame = board.outline.box
+    grid = _erode(_dilate(_fill(boxes, frame), round((CLOSE + GROW) / STEP)), round(CLOSE / STEP))
+    # the last grid row and column end up to one STEP past the board's box: corners are clipped back to it.
+    # y runs down, so an outer loop with the filled side on its left has a positive signed area
+    outer = [loop for loop in _loops(_edges(grid)) if _signed_area(loop) > 0]
+    return tuple(
+        Polygon(
+            tuple(
+                Point(min(frame.x0 + i * STEP, frame.x1), min(frame.y0 + j * STEP, frame.y1)) for i, j in _corners(loop)
+            )
+        )
+        for loop in outer
+    )
