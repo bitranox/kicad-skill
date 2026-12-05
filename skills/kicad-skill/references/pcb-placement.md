@@ -152,7 +152,9 @@ where parts go.
 6. Untangle: turn movable parts half a turn where that lowers the airwire crossings (`Placer.untangle`), never
    the locked parts, edge connectors, mounting holes or parts the enclosure fixes; review every turned IC (rule 7)
    and polarised part (rule 28) it lists before routing.
-7. Place the reference designators (rule 30).
+7. Place the reference designators (rule 30). `Placer` keeps room beside each part for its label while it packs
+   (`PlacementSpec.label_room`), so every reference finds a spot; that room costs board area, and a board packed
+   without it leaves references wedged between parts with no spot that reads as theirs.
 8. Check: `kicad-skill drc` clean of courtyard overlaps; measure every drawer rule above that the design has a number
    for (decoupling distances, edge distance, hot-part distances) from the pad positions, and prove each check goes red
    on a part moved out of place.

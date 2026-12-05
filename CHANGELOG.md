@@ -93,6 +93,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   cannot give every strip that much is one sized for its part turned a quarter). Inside a block the power entry
   chain comes first (its regulator leading), then the ICs, each small decoupling capacitor and net tie at its pin
   and each bulk capacitor near its pin. The caller may give the order or the regions.
+- The placer keeps room for every part's reference label while it packs and fills
+  (`kicad_skill.domain.pcb.label_room`): a part takes, besides its courtyard, the box its reference will need at its
+  own size, upright, 0.25 mm out on the first free side in the order `place_references` tries them (a connector's
+  board side first), then turned. A label box keeps the first offset plus the label's own margin (0.75 mm) from
+  every other courtyard and a text height from every other label, and stays on the board. `PlacementSpec.label_room`
+  turns it off. `domain.pcb.silk` exports the label geometry it shares with `place_references`.
 
 ### Changed
 

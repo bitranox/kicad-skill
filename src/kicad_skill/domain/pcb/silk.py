@@ -52,13 +52,24 @@ from kicad_skill.domain.pcb.texts import ink_box, read_text, reference_item
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView
     from kicad_skill.domain.pcb.texts import TextView
     from kicad_skill.domain.sexpr import Span
 
-__all__ = ["ReferencePlacement", "SilkLimits", "place_references"]
+__all__ = [
+    "LABEL_SIDES",
+    "ReferencePlacement",
+    "SilkLimits",
+    "label_centres",
+    "pad_span",
+    "place_references",
+    "shown_reference",
+    "sides_toward",
+    "span_of",
+    "turned_box",
+]
 
 _SHRINK_STEP = 0.1
 _NAMED = 2  # a text list's leading atoms: its name or kind, then what it says
@@ -148,7 +159,7 @@ def _text_side(text: TextView) -> Side:
     return Side.BACK if text.layer.startswith("B.") else Side.FRONT
 
 
-def _shown(fp: FootprintView) -> TextView | None:
+def shown_reference(fp: FootprintView) -> TextView | None:
     text = fp.reference_text
     return text if text is not None and not text.hidden and "Silk" in text.layer else None
 
@@ -299,12 +310,12 @@ class _Board:
         )
 
 
-def _turned(box: Box, angle: float) -> Box:
+def turned_box(box: Box, angle: float) -> Box:
     """The board-axis box of ``box`` turned by ``angle`` about the origin."""
     return Box.around(Point(*turn((p.x, p.y), angle)) for p in box.polygon().points)
 
 
-_SIDES = ("above", "below", "left", "right")
+LABEL_SIDES = ("above", "below", "left", "right")
 _NORMALS = {"above": (0.0, -1.0), "below": (0.0, 1.0), "left": (-1.0, 0.0), "right": (1.0, 0.0)}
 
 
@@ -314,10 +325,10 @@ def _gap(first: Box, second: Box) -> float:
     return (dx * dx + dy * dy) ** 0.5
 
 
-def _sides_toward(courtyard: Box, interior: Point) -> tuple[str, ...]:
+def sides_toward(courtyard: Box, interior: Point) -> tuple[str, ...]:
     """The four sides, the one facing ``interior`` first (stable for ties)."""
     dx, dy = interior.x - courtyard.centre.x, interior.y - courtyard.centre.y
-    return tuple(sorted(_SIDES, key=lambda s: -(_NORMALS[s][0] * dx + _NORMALS[s][1] * dy)))
+    return tuple(sorted(LABEL_SIDES, key=lambda s: -(_NORMALS[s][0] * dx + _NORMALS[s][1] * dy)))
 
 
 def _shifts(low: float, high: float) -> Iterator[float]:
@@ -331,7 +342,7 @@ def _shifts(low: float, high: float) -> Iterator[float]:
         step += 1
 
 
-def _candidates(
+def label_centres(
     courtyard: Box, ink: Box, offset: float, sides: tuple[str, ...], span: Box
 ) -> Iterator[tuple[str, Point]]:
     """Where the turned ink box's centre goes: along each side of the courtyard, ``offset`` out from it.
@@ -357,9 +368,18 @@ def _candidates(
                 yield side, Point(lines[side], along[index])
 
 
-def _pad_span(fp: FootprintView) -> Box:
+def pad_span(fp: FootprintView) -> Box:
     """The box of the part's pad centres (its courtyard's centre without pads), grown by the slide tolerance."""
-    centres = [pad.centre for pad in fp.pads] or [fp.courtyard_box.centre]
+    return span_of([pad.centre for pad in fp.pads] or [fp.courtyard_box.centre])
+
+
+def span_of(centres: Sequence[Point]) -> Box:
+    """The box of ``centres`` (a part's pad centres, wherever the part stands), grown by the slide tolerance.
+
+    Example:
+        >>> span_of([Point(0, 0), Point(2, 0)])
+        Box(x0=-0.5, y0=-0.5, x1=2.5, y1=0.5)
+    """
     grow = _SLIDE_TOLERANCE
     return Box(
         min(c.x for c in centres) - grow,
@@ -385,15 +405,15 @@ def _sizes(style: _Style, limits: SilkLimits, *, written: bool) -> Iterator[_Sty
 def _find_spot(area: _Board, fp: FootprintView, text: TextView, *, written: bool) -> _Spot | None:
     courtyard = fp.courtyard_box
     side = _text_side(text)
-    span = _pad_span(fp)
-    sides = _sides_toward(courtyard, area.interior()) if is_connector(fp) else _SIDES
+    span = pad_span(fp)
+    sides = sides_toward(courtyard, area.interior()) if is_connector(fp) else LABEL_SIDES
     style = _Style(text.size, text.pen, text.justify)
     for size in _sizes(style, area.limits, written=written):
         own = ink_box(text.text, size.size, size.pen, size.justify)
         for offset in area.limits.offsets:
             for angle in (0.0, 90.0):
-                turned = _turned(own, angle)
-                for _, centre in _candidates(courtyard, turned, offset, sides, span):
+                turned = turned_box(own, angle)
+                for _, centre in label_centres(courtyard, turned, offset, sides, span):
                     ink = Box(
                         centre.x - turned.width / 2,
                         centre.y - turned.height / 2,
@@ -476,14 +496,14 @@ def _place_all(
     area = _Board(board, text, chosen)
     order = sorted(board.footprints, key=lambda f: natural(f.reference))
     for fp in order:
-        if fp.reference in stuck and (shown := _shown(fp)) is not None:
+        if fp.reference in stuck and (shown := shown_reference(fp)) is not None:
             area.placed[_text_side(shown)].append(_Label(shown.outline.box, shown.size[0], shown.angle % 180 == 0))
     edits: list[tuple[int, int, str]] = []
     moved: list[str] = []
     shrunk: list[str] = []
     findings: list[Finding] = []
     for fp in order:
-        shown = _shown(fp)
+        shown = shown_reference(fp)
         found = reference_item(items[fp.reference]) if fp.reference in items else None
         if shown is None or found is None:
             continue
@@ -495,7 +515,7 @@ def _place_all(
                 area.placed[_text_side(shown)].append(_Label(shown.outline.box, shown.size[0], shown.angle % 180 == 0))
             continue
         own = ink_box(shown.text, spot.style.size, spot.style.pen, spot.style.justify)
-        turned = _turned(own, spot.angle)
+        turned = turned_box(own, spot.angle)
         ink = Box(
             spot.anchor.x + turned.x0, spot.anchor.y + turned.y0, spot.anchor.x + turned.x1, spot.anchor.y + turned.y1
         )

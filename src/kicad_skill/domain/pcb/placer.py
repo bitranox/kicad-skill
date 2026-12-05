@@ -10,7 +10,10 @@ Free space is judged on courtyard boxes at the rotation a part would take: a spo
 box keeps ``gap`` from every other courtyard box on the same side, ``edge_margin`` from the board
 edge and cut-outs, and ``hole_keepout`` from a mounting hole's centre (rule 23). Parts that a spec
 or a call is about to place do not count as obstacles until they are placed. Candidate spots lie on
-a 0.5 mm grid.
+a 0.5 mm grid. Each part also takes the box its reference label will need
+(:mod:`~kicad_skill.domain.pcb.label_room`): a spot is free only when one of the part's label boxes
+is free there too, and no courtyard comes near a label box already kept, so every reference finds a
+spot afterwards (:attr:`PlacementSpec.label_room` turns this off).
 
 * :meth:`Placer.place`: one part to a centre and rotation.
 * :meth:`Placer.pack`: parts into a region, each at the first free spot in reading order (top row
@@ -39,10 +42,24 @@ from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb import frame
 from kicad_skill.domain.pcb.geometry import FootprintView, read_board
-from kicad_skill.domain.pcb.lint_support import DECOUPLING_WARNING, HOLE_KEEPOUT, PAD_EDGE_DISTANCE, is_hole
+from kicad_skill.domain.pcb.label_room import Label, label_boxes, label_clear, label_gap, label_ink, label_on_board
+from kicad_skill.domain.pcb.lint_support import (
+    DECOUPLING_WARNING,
+    HOLE_KEEPOUT,
+    PAD_EDGE_DISTANCE,
+    is_connector,
+    is_hole,
+)
 from kicad_skill.domain.pcb.polygon import Box, Point, boundary_distance, polygon_inside, polygons_overlap
 from kicad_skill.domain.pcb.roles import derive_roles
-from kicad_skill.domain.pcb.silk import ReferencePlacement, SilkLimits, place_references
+from kicad_skill.domain.pcb.silk import (
+    LABEL_SIDES,
+    ReferencePlacement,
+    SilkLimits,
+    place_references,
+    sides_toward,
+    span_of,
+)
 from kicad_skill.domain.pcb.untangle import UntangleResult, UntangleScope, plan_untangle
 from kicad_skill.domain.placement import PlacementError, move_footprint
 from kicad_skill.domain.sexpr import spans
@@ -170,6 +187,9 @@ class PlacementSpec:
         quiet_nets: nets :attr:`Fill.NETS` ignores when it looks for a part's neighbours.
         edge_margin: a courtyard's least distance from the board edge, mm (rule 22).
         hole_keepout: a courtyard's least distance from a mounting hole's centre, mm (rule 23).
+        label_room: keep room beside each part for its reference label while packing and filling
+            (:mod:`~kicad_skill.domain.pcb.label_room`); off packs parts a courtyard gap apart and
+            leaves the labels to find what room is left.
     """
 
     fixed: Mapping[str, Spot] = field(default_factory=lambda: {})
@@ -182,6 +202,7 @@ class PlacementSpec:
     quiet_nets: frozenset[str] = frozenset()
     edge_margin: float = PAD_EDGE_DISTANCE
     hole_keepout: float = HOLE_KEEPOUT
+    label_room: bool = True
 
     def refs(self) -> frozenset[str]:
         """Every part the spec moves."""
@@ -212,10 +233,16 @@ def _grid(low: float, high: float) -> list[float]:
 
 @dataclass(frozen=True)
 class _Field:
-    """What a part being placed must keep clear of: other courtyards grown by the gap, and hole centres."""
+    """What a part being placed must keep clear of: other courtyards grown by the gap, hole centres, labels.
+
+    ``courtyards`` are the same courtyards as ``obstacles``, not grown: a label box keeps its own
+    gap from them. ``labels`` are the label boxes kept for the other parts.
+    """
 
     obstacles: tuple[Box, ...]
     holes: tuple[Point, ...]
+    courtyards: tuple[Box, ...] = ()
+    labels: tuple[Label, ...] = ()
 
 
 def _grown(box: Box, by: float) -> Box:
@@ -279,6 +306,11 @@ class Placer:
         self._pending: set[str] = set()
         self._spec = PlacementSpec()
         self.notes: list[str] = []
+        self._inks = {ref: label_ink(part.view) for ref, part in self._parts.items()}
+        self._labels: dict[str, tuple[tuple[Point, float], Label]] = {}
+        self._fitted: dict[tuple[str, tuple[Point, float]], Label] = {}
+        self._unkept: dict[tuple[str, tuple[Point, float]], Label | None] = {}
+        self._silk = SilkLimits()
 
     # --- what the board holds now ------------------------------------------------------------
 
@@ -349,6 +381,7 @@ class Placer:
         turn = frame.wrap180(angle - self._pose[ref][1])
         self._text = move_footprint(self._text, ref, to=(origin.x, origin.y), rotate=turn).text
         self._pose[ref] = (centre, angle)
+        self._reserve_label(ref)
         self._pending.discard(ref)
         if ref not in self._placed:
             self._placed.append(ref)
@@ -371,17 +404,21 @@ class Placer:
 
     def _field(self, ref: str, gap: float) -> _Field:
         side = self._parts[ref].view.side
-        obstacles: list[Box] = []
+        courtyards: list[Box] = []
+        labels: list[Label] = []
         holes: list[Point] = []
         for other, part in self._parts.items():
             if other == ref or other in self._pending:
                 continue
             if part.view.side is side:
-                obstacles.extend(_grown(box, gap) for box in self.boxes(other))
+                courtyards.extend(self.boxes(other))
+                if self._spec.label_room and (label := self._label(other)) is not None:
+                    labels.append(label)
             if is_hole(part.view) and not is_hole(self._parts[ref].view):
                 drilled = [self._at(other, pad.centre) for pad in part.view.pads if pad.drill is not None]
                 holes.extend(drilled or [self._pose[other][0]])
-        return _Field(tuple(obstacles), tuple(holes))
+        obstacles = tuple(_grown(box, gap) for box in courtyards)
+        return _Field(obstacles, tuple(holes), tuple(courtyards), tuple(labels))
 
     def _on_board(self, box: Box) -> bool:
         outline, margin = self._board.outline, self._spec.edge_margin
@@ -404,7 +441,81 @@ class Placer:
         keepout = self._spec.hole_keepout
         if any(_box_point_gap(box, hole) < keepout - _EPSILON for box in boxes for hole in field.holes):
             return False
-        return all(self._on_board(box) for box in boxes)
+        if not all(self._on_board(box) for box in boxes):
+            return False
+        around = label_gap(self._silk)
+        if any(not _apart(box, _grown(label.box, around)) for box in boxes for label in field.labels):
+            return False
+        return self._free_label(ref, pose, field)
+
+    # --- label room --------------------------------------------------------------------------
+
+    def _label_choices(self, ref: str, pose: tuple[Point, float]) -> Iterator[Label]:
+        """The label boxes :mod:`~kicad_skill.domain.pcb.label_room` tries for ``ref`` at ``pose``, in order."""
+        ink = self._inks[ref]
+        if ink is None:
+            return
+        view = self._parts[ref].view
+        courtyard = Box.around(p for box in self.boxes(ref, pose) for p in _corners(box))
+        span = span_of([self._at(ref, pad.centre, pose) for pad in view.pads] or [courtyard.centre])
+        outline = self._board.outline
+        sides = (
+            sides_toward(courtyard, outline.box.centre) if is_connector(view) and outline is not None else LABEL_SIDES
+        )
+        for box in label_boxes(ink.box, courtyard, span, sides, self._silk.offsets[0]):
+            yield Label(box, ink.height)
+
+    def _label_fits(self, label: Label, field: _Field) -> bool:
+        board = self._board
+        if not label_on_board(label.box, board.outline, board.cutouts, self._silk.edge):
+            return False
+        return label_clear(label, courtyards=field.courtyards, labels=field.labels, gap=label_gap(self._silk))
+
+    def _free_label(self, ref: str, pose: tuple[Point, float], field: _Field) -> bool:
+        """True when ``ref`` shows no label or one of its label boxes at ``pose`` is free (kept for :meth:`place`)."""
+        if self._inks[ref] is None or not self._spec.label_room:
+            return True
+        label = next((label for label in self._label_choices(ref, pose) if self._label_fits(label, field)), None)
+        if label is None:
+            return False
+        self._fitted[(ref, pose)] = label
+        return True
+
+    def _reserve_label(self, ref: str) -> None:
+        """Keep a label box for ``ref`` where it now stands: the one its fit found, else the first free one.
+
+        A part put somewhere without a fit (a fixed spot, a mate, an untangle turn) takes the first
+        free label box, or the first on the board when none is free.
+        """
+        pose = self._pose[ref]
+        label = self._fitted.get((ref, pose))
+        self._fitted.clear()
+        if label is None:
+            field = self._field(ref, PART_GAP)
+            choices = list(self._label_choices(ref, pose))
+            label = next((c for c in choices if self._label_fits(c, field)), None) or self._preferred(choices)
+        if label is not None:
+            self._labels[ref] = (pose, label)
+
+    def _preferred(self, choices: Sequence[Label]) -> Label | None:
+        """The first label box on the board, else the first of all."""
+        board = self._board
+        on_board = [c for c in choices if label_on_board(c.box, board.outline, board.cutouts, self._silk.edge)]
+        return (on_board or [*choices, None])[0]
+
+    def _label(self, ref: str) -> Label | None:
+        """The label box kept for ``ref`` where it stands now, else the first one on the board there.
+
+        A part moved only in the placer's bookkeeping (a capacitor seat being tried) has no box kept
+        for that spot, so its preferred one stands in, unkept.
+        """
+        pose = self._pose[ref]
+        kept = self._labels.get(ref)
+        if kept is not None and kept[0] == pose:
+            return kept[1]
+        if (ref, pose) not in self._unkept:
+            self._unkept[(ref, pose)] = self._preferred(list(self._label_choices(ref, pose)))
+        return self._unkept[(ref, pose)]
 
     def _spots(self, ref: str, region: Box, rotation: float) -> list[Point]:
         """Grid centres where the part's courtyard box at ``rotation`` lies inside ``region``."""
