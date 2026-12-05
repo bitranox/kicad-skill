@@ -165,10 +165,34 @@ def test_a_block_with_no_fixed_part_sits_beside_the_block_its_nets_pull_it_to() 
     assert plan.order == ("middle", "output", "aux", "input")
 
 
-def test_no_strip_is_narrower_than_its_widest_parts_narrow_side_plus_a_gap_each_side() -> None:
+def _wide(ref: str, net: str, half: float = 6.0) -> str:
+    """A part 2 * ``half`` mm wide along x and 2 mm high, like a long axial resistor lying flat."""
+    return (
+        f'\t(footprint "Lib:Axial" (layer "F.Cu") (at 40 20) (property "Reference" "{ref}" (at 0 -2.5) (layer "F.Fab"))'
+        f' (attr through_hole) (fp_rect (start -{half} -1) (end {half} 1) (layer "F.CrtYd")) {pad("1", 0, 0, net)})'
+    )
+
+
+def test_a_strip_holds_its_widest_part_as_it_lies_taking_the_room_from_its_neighbours() -> None:
     crowd = [part(f"R{i}", 40, 20, pad("1", 0, 0, f"N{i}")) for i in range(1, 25)]
-    lone = part("R99", 40, 20, pad("1", 0, 0, "OUT"))
-    text = _board(_terminal("J1", 70, "IN"), _terminal("J2", 10, "OUT"), *crowd, lone)
+    text = _board(_terminal("J1", 70, "IN"), _terminal("J2", 10, "OUT"), *crowd, _wide("R99", "OUT"))
     blocks = {"J1": "busy", "J2": "lone", "R99": "lone", **{f"R{i}": "busy" for i in range(1, 25)}}
     _, _, plan = _plan(text, blocks, fixed=("J1", "J2"))
-    assert plan.regions["lone"].width >= 2 + 2 * 1.0 - 1e-6
+    assert plan.regions["lone"].width >= 12 + 2 * 1.0 - 1e-6
+    placer = Placer(text)
+    placer.apply(plan.spec)
+    assert read_board(placer.text()).footprint("R99").angle == 0.0
+
+
+def test_strips_that_cannot_all_hold_their_widest_part_as_it_lies_turn_the_one_shortest_of_it() -> None:
+    # Six 12 mm parts in six blocks need 6 * 14 = 84 mm across a 77 mm usable width: one strip is
+    # sized for its part turned (2 mm plus gaps), the others still hold theirs as they lie.
+    names = [f"b{i}" for i in range(6)]
+    parts = [_wide(f"R{i}", f"N{i}") for i in range(6)]
+    terminals = [_terminal(f"J{i}", 7 + 13 * i, f"N{i}") for i in range(6)]
+    blocks = {**{f"R{i}": names[i] for i in range(6)}, **{f"J{i}": names[i] for i in range(6)}}
+    _, _, plan = _plan(_board(*terminals, *parts), blocks, fixed=tuple(f"J{i}" for i in range(6)))
+    widths = sorted(plan.regions[name].width for name in names)
+    assert widths[0] >= 2 + 2 * 1.0 - 1e-6
+    assert widths[0] < 12 + 2 * 1.0
+    assert all(width >= 12 + 2 * 1.0 - 1e-6 for width in widths[1:])

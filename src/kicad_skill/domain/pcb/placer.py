@@ -41,6 +41,7 @@ from kicad_skill.domain.pcb import frame
 from kicad_skill.domain.pcb.geometry import FootprintView, read_board
 from kicad_skill.domain.pcb.lint_support import DECOUPLING_WARNING, HOLE_KEEPOUT, PAD_EDGE_DISTANCE, is_hole
 from kicad_skill.domain.pcb.polygon import Box, Point, boundary_distance, polygon_inside, polygons_overlap
+from kicad_skill.domain.pcb.silk import ReferencePlacement, SilkLimits, place_references
 from kicad_skill.domain.placement import PlacementError, move_footprint
 from kicad_skill.domain.sexpr import spans
 
@@ -62,6 +63,7 @@ __all__ = [
     "Region",
     "RegionFullError",
     "Spot",
+    "chain_rank",
 ]
 
 #: Courtyard to courtyard, mm: room for a track between two parts and for their reference texts.
@@ -71,6 +73,7 @@ DECOUPLE_GAP = 2.0
 #: Candidate spots lie on this grid, mm.
 GRID = 0.5
 _GAP_STEP = 0.5
+_CELL_TRIES = 400  # free spots an IC tries for one that seats all its capacitors, before it gives up on that
 _TURNS = (0.0, 90.0, 180.0, 270.0)
 _EPSILON = 1e-6
 
@@ -154,8 +157,12 @@ class PlacementSpec:
         decouple: capacitors and net ties placed at a pin.
         near: parts that :attr:`Fill.NETS` puts nearest a pin (``U1.3``) instead of nearest their signal
             nets: a bulk capacitor shares only supply and ground with the rest (rule 13).
-        chain: the power entry chain, input connector first: where a free spot allows, each part sits
-            no nearer the connector than the one before it (rule 16).
+        chain: the power entry chain in netlist order, input connector first, regulator last (rule
+            16). :attr:`Fill.NETS` lays it as a path: the regulator first, as far from the connector
+            as the parts between need, then each part at the free spot nearest the chain part
+            before it, edge to edge, and among those nearest the regulator; where a free spot
+            allows, no nearer the connector than the part before it and no farther from the
+            regulator.
         away: parts kept from hot parts where a free spot allows.
         quiet_nets: nets :attr:`Fill.NETS` ignores when it looks for a part's neighbours.
         edge_margin: a courtyard's least distance from the board edge, mm (rule 22).
@@ -410,24 +417,40 @@ class Placer:
         *,
         gap: float,
         key: Callable[[Point, float], tuple[float, ...]],
-        prefer: Sequence[Callable[[Point, float], bool]] = (),
+        prefer: Sequence[Sequence[Callable[[Point, float], bool]]] = (),
     ) -> tuple[Point, float] | None:
-        """The first free pose by ``key`` meeting every ``prefer`` test, else the first free pose at all.
+        """The first free pose by ``key`` meeting every test of the first ``prefer`` tier that any meets.
+
+        Each tier holds fewer tests than the one before; after the last, any free pose does.
 
         The part keeps its angle; only when no spot fits that way is it tried a quarter turn round
         (a 12 mm axial resistor in a 10 mm wide strip).
         """
+        return next(self._poses(ref, region, gap=gap, key=key, prefer=prefer), None)
+
+    def _poses(
+        self,
+        ref: str,
+        region: Box,
+        *,
+        gap: float,
+        key: Callable[[Point, float], tuple[float, ...]],
+        prefer: Sequence[Sequence[Callable[[Point, float], bool]]] = (),
+    ) -> Iterator[tuple[Point, float]]:
+        """Every free pose in :meth:`_first_fit`'s order, each once."""
         field = self._field(ref, gap)
         current = self._pose[ref][1]
+        seen: set[tuple[Point, float]] = set()
         for rotation in (current, frame.wrap360(current + 90.0)):
             spots = sorted(self._spots(ref, region, rotation), key=lambda p, r=rotation: key(p, r))
-            for wanted in (prefer, ()) if prefer else ((),):
+            for wanted in (*prefer, ()):
                 for spot in spots:
-                    if all(test(spot, rotation) for test in wanted) and self._fits(
-                        ref, (spot, rotation), region, field
-                    ):
-                        return spot, rotation
-        return None
+                    pose = (spot, rotation)
+                    if pose in seen or not all(test(spot, rotation) for test in wanted):
+                        continue
+                    if self._fits(ref, pose, region, field):
+                        seen.add(pose)
+                        yield pose
 
     # --- regions -----------------------------------------------------------------------------
 
@@ -458,8 +481,9 @@ class Placer:
 
         A part with no placed neighbour goes to the free spot nearest the region's centre. Decoupling
         in :meth:`apply`'s spec follows each IC at once. When a part finds no spot, the region is filled
-        once more with its biggest parts first (decoupling again following its IC): small parts placed
-        first can split the room so no big part fits, while big parts first leave gaps small parts fill.
+        once more with its biggest parts first (decoupling again following its IC; the power entry
+        chain still first, regulator leading): small parts placed first can split the room so no big part
+        fits, while big parts first leave gaps small parts fill.
         A part that still finds no spot goes to the free spot of ``overflow`` nearest its target, when
         given, and :attr:`notes` names it.
 
@@ -473,7 +497,15 @@ class Placer:
             return
         cells = {dec.cap for dec in self._spec.decouple if _pin(dec.pin)[0] in refs}
         self._pending |= set(refs) | cells
-        biggest = sorted(refs, key=lambda ref: -sum(box.width * box.height for box in self.boxes(ref)))
+        chain = self._spec.chain
+        biggest = sorted(
+            refs,
+            key=lambda ref: (
+                (0, chain_rank(chain, ref), 0.0)
+                if ref in chain
+                else (1, 0, -sum(box.width * box.height for box in self.boxes(ref)))
+            ),
+        )
         self.notes.append(
             f"region ({region.x0:g}, {region.y0:g})-({region.x1:g}, {region.y1:g}) was filled biggest first"
         )
@@ -503,40 +535,157 @@ class Placer:
             return region.centre
         return Point(sum(p.x for p in near) / len(near), sum(p.y for p in near) / len(near))
 
-    def _fill_one(self, ref: str, region: Box, gap: float) -> bool:
+    def _awaits(self, ref: str) -> bool:
+        """Not placed yet, or taken up again by a refill (pending though placed once)."""
+        return ref not in self._placed or ref in self._pending
+
+    def _in_place(self, ref: str) -> bool:
+        return ref in self._parts and ref not in self._pending
+
+    def _chain_ends(self, ref: str) -> tuple[str | None, str | None]:
+        """The chain parts in place nearest before and after ``ref``; ``(None, None)`` off the chain."""
+        chain = self._spec.chain
+        if ref not in chain[1:]:
+            return None, None
+        at = chain.index(ref)
+        before = next((r for r in reversed(chain[:at]) if self._in_place(r)), None)
+        after = next((r for r in chain[at + 1 :] if self._in_place(r)), None)
+        return before, after
+
+    def _key(self, ref: str, region: Box) -> Callable[[Point, float], tuple[float, ...]]:
+        """How :meth:`fill` ranks the free spots for ``ref``: as a chain part, the regulator, or by its nets."""
+        before, after = self._chain_ends(ref)
+        if before is None:
+            return self._nearest_key(ref, region)
+        between = [r for r in self._spec.chain[1:-1] if r in self._parts and not self._in_place(r)]
+        if ref == self._spec.chain[-1] and between:
+            return self._regulator_key(ref, before, between, region)
+        return self._chain_key(ref, before, after)
+
+    def _regulator_key(
+        self, ref: str, before: str, between: Sequence[str], region: Box
+    ) -> Callable[[Point, float], tuple[float, ...]]:
+        """The regulator laid ahead of the chain parts between: as far from the part before as they need.
+
+        That reach is the parts between stacked one after another, as they are turned, along the axis
+        from the part before into the region (x or y, whichever is longer), :data:`PART_GAP` apart: the
+        parts laid after it then have a direct way to fill that keeps their order, and the regulator
+        still ends the chain.
+        """
+        axis = _axis(region.centre, self._pose[before][0])
+        own = [Box.around(p for box in self.boxes(r) for p in _corners(box)) for r in between]
+        reach = PART_GAP + sum((box.width if axis[0] else box.height) + PART_GAP for box in own)
+        first = self.boxes(before)
+
+        def key(spot: Point, rotation: float) -> tuple[float, ...]:
+            span = min(_box_gap(a, b) for a in self.boxes(ref, (spot, rotation)) for b in first)
+            return (round(abs(span - reach), 6), round(dist(_xy(spot), _xy(self._pose[before][0])), 6), spot.y, spot.x)
+
+        return key
+
+    def _chain_key(self, ref: str, before: str, after: str | None) -> Callable[[Point, float], tuple[float, ...]]:
+        """Nearest the part before, edge to edge; among those, nearest the next chain part in place.
+
+        So the chain fills the way from the connector's end, each part beside the one before it and
+        turned towards the regulator. Ranking by the sum of the two distances instead lets a long
+        part bridge the whole way at once and leaves the parts after it no room in order (a 13 mm
+        axial diode between a fuse and a TO-220 did). A tie left goes nearest the connector, which
+        winds a chain with no end in place round the connector rather than along a strip.
+        """
+        first = self.boxes(before)
+        last = self.boxes(after) if after is not None else []
+        connector = _xy(self._pose[self._spec.chain[0]][0])
+
+        def key(spot: Point, rotation: float) -> tuple[float, ...]:
+            own = self.boxes(ref, (spot, rotation))
+            near = min(_box_gap(a, b) for a in own for b in first)
+            onward = min((_box_gap(a, b) for a in own for b in last), default=0.0)
+            return (round(near, 6), round(onward, 6), round(dist(_xy(spot), connector), 6), spot.y, spot.x)
+
+        return key
+
+    def _nearest_key(self, ref: str, region: Box) -> Callable[[Point, float], tuple[float, ...]]:
         target = self._target(ref, region)
-        pose = self._first_fit(
-            ref,
-            region,
-            gap=gap,
-            key=lambda p, _r: (round(dist((p.x, p.y), (target.x, target.y)), 6), p.y, p.x),
-            prefer=self._preferences(ref),
-        )
-        if pose is None:
+        return lambda p, _r: (round(dist(_xy(p), _xy(target)), 6), p.y, p.x)
+
+    def _fill_one(self, ref: str, region: Box, gap: float) -> bool:
+        key = self._key(ref, region)
+        cells = [d for d in self._spec.decouple if _pin(d.pin)[0] == ref and self._awaits(d.cap)]
+        poses = self._poses(ref, region, gap=gap, key=key, prefer=self._preferences(ref))
+        first = next(poses, None)
+        if first is None:
             return False
-        self.place(ref, *pose)
-        for dec in self._spec.decouple:
-            if _pin(dec.pin)[0] == ref and dec.cap not in self._placed:
+        seats = self._seats(ref, first, cells, region)
+        tries = 1
+        while seats is None and tries < _CELL_TRIES and (pose := next(poses, None)) is not None:
+            tries += 1
+            if (seats := self._seats(ref, pose, cells, region)) is not None:
+                first = pose
+        self.place(ref, *first)
+        if seats is None:
+            for dec in cells:
                 self.decouple(dec.cap, dec.pin, dec.gap, region=dec.region or region)
+            return True
+        for cap, seat in seats.items():
+            self.place(cap, *seat)
         return True
 
-    def _preferences(self, ref: str) -> list[Callable[[Point, float], bool]]:
-        tests: list[Callable[[Point, float], bool]] = []
-        chain = self._spec.chain
-        if ref in chain[1:]:
-            earlier = [r for r in chain[1 : chain.index(ref)] if r in self._placed]
-            origin = self._pose[chain[0]][0]
-            least = max((dist(_xy(self._pose[r][0]), _xy(origin)) for r in earlier), default=0.0)
-            tests.append(lambda p, _r: dist(_xy(p), _xy(origin)) >= least)
+    def _seats(
+        self, ref: str, pose: tuple[Point, float], cells: Sequence[Decouple], region: Box
+    ) -> dict[str, tuple[Point, float]] | None:
+        """Where each cell would sit, facing its pin, with ``ref`` at ``pose``; ``None`` if one finds no seat.
+
+        Rule 4 gives the spot at a pin to the small capacitor, so an IC with capacitors to seat takes
+        the first spot that leaves each of them room at its pin. Nothing is moved: the poses are tried
+        in the placer's bookkeeping and put back.
+        """
+        saved = {ref: self._pose[ref], **{d.cap: self._pose[d.cap] for d in cells}}
+        pending = set(self._pending)
+        self._pose[ref] = pose
+        self._pending.discard(ref)
+        self._pending |= {d.cap for d in cells}
+        seats: dict[str, tuple[Point, float]] | None = {}
+        try:
+            for dec in cells:
+                seat = self._facing_seat(dec.cap, dec.pin, dec.gap, dec.region or region)
+                if seat is None:
+                    seats = None
+                    break
+                seats[dec.cap] = seat
+                self._pose[dec.cap] = seat
+                self._pending.discard(dec.cap)
+        finally:
+            self._pose.update(saved)
+            self._pending = pending
+        return seats
+
+    def _preferences(self, ref: str) -> list[list[Callable[[Point, float], bool]]]:
+        """The soft rules for ``ref`` as tiers, the weakest rule dropped first.
+
+        Strongest to weakest: a chain part no nearer the connector than the part before it (rule 16,
+        what the lint checks), no farther from the regulator than that part, and away from hot parts
+        (rule 18, an estimate).
+        """
+        ranked: list[Callable[[Point, float], bool]] = []
+        before, _ = self._chain_ends(ref)
+        if before is not None:
+            origin = _xy(self._pose[self._spec.chain[0]][0])
+            least = dist(_xy(self._pose[before][0]), origin)
+            ranked.append(lambda p, _r: dist(_xy(p), origin) >= least)
+            end = self._spec.chain[-1]
+            if end != ref and self._in_place(end):
+                regulator = _xy(self._pose[end][0])
+                most = dist(_xy(self._pose[before][0]), regulator)
+                ranked.append(lambda p, _r: dist(_xy(p), regulator) <= most)
         for away in self._spec.away:
             if away.ref == ref and away.source in self._parts:
                 hot = self.boxes(away.source)
-                tests.append(
+                ranked.append(
                     lambda p, r, hot=hot, need=away.distance: (
                         min(_box_gap(a, b) for a in self.boxes(ref, (p, r)) for b in hot) >= need
                     )
                 )
-        return tests
+        return [ranked[:n] for n in range(len(ranked), 0, -1)]
 
     # --- decoupling --------------------------------------------------------------------------
 
@@ -553,12 +702,21 @@ class Placer:
         if not own:
             raise PlacementError(f"{cap} has no pad on {pin}'s net {net or '(none)'}")
         self._pending.add(cap)
-        field = self._field(cap, PART_GAP / 2)
-        for spot, rotation in self._decouple_spots(cap, own[0].number, pin, gap):
-            if self._fits(cap, (spot, rotation), region, field):
-                self.place(cap, spot, rotation)
-                return
+        seat = self._facing_seat(cap, pin, gap, region)
+        if seat is not None:
+            self.place(cap, *seat)
+            return
         self._decouple_fallback(cap, pin, region)
+
+    def _facing_seat(self, cap: str, pin: str, gap: float, region: Box | None) -> tuple[Point, float] | None:
+        """The first free pose facing ``pin`` within rule 11's 5 mm, or ``None``."""
+        net = self.pad(*_pin(pin)).net
+        supply = next(pad.number for pad in self._part(cap).view.pads if pad.number and pad.net == net)
+        field = self._field(cap, PART_GAP / 2)
+        return next(
+            (pose for pose in self._decouple_spots(cap, supply, pin, gap) if self._fits(cap, pose, region, field)),
+            None,
+        )
 
     def _decouple_spots(self, cap: str, supply: str, pin: str, gap: float) -> Iterator[tuple[Point, float]]:
         ic, number = _pin(pin)
@@ -604,6 +762,17 @@ class Placer:
         self.place(cap, *pose)
         self.notes.append(f"{cap} found no free spot facing {pin} within 5 mm; it went to the nearest free spot")
 
+    # --- reference texts ---------------------------------------------------------------------
+
+    def place_references(self, limits: SilkLimits | None = None) -> ReferencePlacement:
+        """Put every shown reference beside its part (rule 30, :func:`~kicad_skill.domain.pcb.silk.place_references`).
+
+        Run it after the parts are placed: a later :meth:`place` carries a part's reference with it.
+        """
+        placed = place_references(self._text, limits=limits)
+        self._text = placed.text
+        return placed
+
     # --- a whole spec ------------------------------------------------------------------------
 
     def apply(self, spec: PlacementSpec) -> None:
@@ -629,8 +798,17 @@ class Placer:
         for mate in spec.mates:
             self.mate(mate.ref, mate.pad, mate.anchor, mate.offset, mate.rotation)
         for dec in spec.decouple:
-            if dec.cap not in self._placed:
+            if self._awaits(dec.cap):
                 self.decouple(dec.cap, dec.pin, dec.gap, region=dec.region)
+
+
+def chain_rank(chain: Sequence[str], ref: str) -> int:
+    """Where ``ref`` comes when the chain is laid: the regulator (its last part) first, then netlist order.
+
+    The regulator is the chain's biggest part and seats its own capacitors (rule 5); laid first, next
+    to the connector where they fit, it leaves the parts between to fill the way from one to the other.
+    """
+    return 0 if ref == chain[-1] else chain.index(ref) + 1
 
 
 def _pin(name: str) -> tuple[str, str]:

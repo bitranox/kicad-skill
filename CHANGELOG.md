@@ -41,7 +41,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `decoupling-orientation` (info), `decoupling-order`, `thermal-distance` (an estimate, 10 mm), `thermal-vias`
   (info), `group-intrusion`, `group-spread` and `power-entry-order` (warnings). `connector-edge` now asks the
   roles, or without them the footprint, whether a connector belongs at an edge, so a pin header (an ISP header)
-  inboard is no longer a finding.
+  inboard is no longer a finding. `group-intrusion` leaves every connector out of a block's area, and lets a part
+  that shares a signal net with the other block, or the decoupling capacitor of such a part, sit at that block's
+  border.
 - `parse_netlist` reads each pin's electrical type (`Part.pin_types`) and the tool that wrote the netlist
   (`Netlist.tool`).
 - `kicad_skill.domain.pcb.placer.Placer(text)`: places parts in a board text, never writing a file and never
@@ -53,12 +55,23 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   overflow area; `mate` puts a pad at an offset from another part's pad; `decouple` puts a capacitor's pad on
   the pin's net facing the pin about 2 mm from it, widening up to 5 mm before it gives up the facing; `apply`
   places a frozen `PlacementSpec` (fixed spots, regions, mates, decoupling, a power entry chain kept in order,
-  parts kept from hot parts where room allows). A part turns a quarter only when it fits no other way.
+  parts kept from hot parts where room allows). A part turns a quarter only when it fits no other way. The power
+  entry chain is laid as a path: the regulator first, as far from the input connector as the parts between need,
+  then each part beside the one before it on the way to the regulator. An IC goes only where its decoupling
+  capacitors also find their facing spot. `place_references` puts every reference designator beside its part.
+- `kicad_skill.domain.pcb.silk.place_references(text, *, limits=None)` (rule 30): each shown silkscreen reference
+  moved to the first free spot beside its part's courtyard, upright or turned a quarter only: off pad copper and
+  vias, off every courtyard, clear of other silkscreen and of the board edge. Kept at its size; shrunk in 0.1 mm
+  steps to the fab minimum (1.0 mm) only when nothing fits, and a `reference-no-spot` finding names a reference
+  that found no spot even then. Checked with KiCad's DRC (`silk_over_copper`, `silk_overlap`,
+  `silk_edge_clearance`) on placed copies of a real board.
 - `kicad_skill.domain.pcb.floorplan.plan_blocks(board, roles, *, fixed=(), order=None, regions=None)`: a
   `PlacementSpec` that keeps each schematic block together: one strip per block, side by side along the edge
   its fixed edge connectors line, in the order those connectors sit (a block without one goes where its signal
-  nets pull it), each strip's free area in proportion to its parts' courtyards grown by the part gap. Inside a
-  block the power entry chain comes first, then the ICs, each small decoupling capacitor and net tie at its pin
+  nets pull it), each strip's free area in proportion to its parts' courtyards grown by the part gap, and no
+  strip narrower than its widest part as it lies (the room taken from the other strips; only when the board
+  cannot give every strip that much is one sized for its part turned a quarter). Inside a block the power entry
+  chain comes first (its regulator leading), then the ICs, each small decoupling capacitor and net tie at its pin
   and each bulk capacitor near its pin. The caller may give the order or the regions.
 
 ### Changed

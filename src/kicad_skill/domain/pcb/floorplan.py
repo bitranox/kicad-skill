@@ -11,15 +11,18 @@
    fixed parts' courtyards grown by the part gap and the mounting holes' keep-out squares) is in
    proportion to what the block needs: the sum, over its moving parts and its decoupling, of each
    courtyard box grown by the part gap. Proportional cutting hands every block the same share of the
-   board's spare room, which is the margin; :attr:`BlockPlan.room` says how much that came to.
+   board's spare room, which is the margin; :attr:`BlockPlan.room` says how much that came to. No
+   strip is narrower than its widest part as that part lies now, plus a part gap each side: the room
+   comes from the other strips, in proportion. Only when the board cannot give every strip that much
+   is the strip furthest short of it sized for its widest part turned a quarter instead.
 3. **Order** (rule 1). Blocks are laid out by where their fixed parts sit along the strip axis: the
    connectors the case fixes are already in signal order along the edge. A block with no fixed part
    takes the place its signal nets pull it to: the mean position of the blocks it shares signal nets
    with, weighted by how many, found by repeating that mean until it settles. A caller's ``order``
    wins.
-4. **Inside a block** parts go in rule 4's order: the power entry chain in netlist order, then the
-   ICs, most signal nets first, then the rest, most signal nets first. Each takes the free spot of its
-   strip nearest the parts it shares a signal net with (:attr:`Fill.NETS
+4. **Inside a block** parts go in rule 4's order: the power entry chain (its regulator first, then the
+   rest in netlist order), then the ICs, most signal nets first, then the rest, most signal nets
+   first. Each takes the free spot of its strip nearest the parts it shares a signal net with (:attr:`Fill.NETS
    <kicad_skill.domain.pcb.placer.Fill.NETS>`), so a part with nets into a neighbouring block (an MCU,
    a front-end resistor) settles at the strip boundary on that block's side. Supply and ground nets
    are left out of that pull: they join everything.
@@ -45,11 +48,21 @@ from kicad_skill.domain.pcb.lint_support import (
     natural,
     polarised_kind,
 )
-from kicad_skill.domain.pcb.placer import DECOUPLE_GAP, GRID, PART_GAP, Away, Decouple, Fill, PlacementSpec, Region
+from kicad_skill.domain.pcb.placer import (
+    DECOUPLE_GAP,
+    GRID,
+    PART_GAP,
+    Away,
+    Decouple,
+    Fill,
+    PlacementSpec,
+    Region,
+    chain_rank,
+)
 from kicad_skill.domain.pcb.polygon import Box
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView
     from kicad_skill.domain.pcb.roles import Roles
@@ -225,7 +238,7 @@ def _cells(board: BoardGeometry, roles: Roles, movable: frozenset[str]) -> dict[
 def _order_key(fp: FootprintView, chain: Sequence[str], quiet: frozenset[str]) -> tuple[int, int, int, str, int]:
     degree = len(_nets(fp) - quiet)
     if fp.reference in chain:
-        return (0, chain.index(fp.reference), 0, *natural(fp.reference))
+        return (0, chain_rank(chain, fp.reference), 0, *natural(fp.reference))
     return (1 if _IC.fullmatch(fp.reference) else 2, 0, -degree, *natural(fp.reference))
 
 
@@ -364,11 +377,27 @@ def _members(board: BoardGeometry, roles: Roles, movable: frozenset[str]) -> dic
 def _regions(
     layout: _Board, names: Sequence[str], members: Mapping[str, list[FootprintView]], need: Mapping[str, float]
 ) -> dict[str, Box]:
-    """Strips, each at least as wide as its widest part's narrow side plus a part gap each side."""
-    floors = {
-        block: max(min(_box(fp).width, _box(fp).height) for fp in members[block]) + 2 * PART_GAP for block in names
-    }
-    return _strips(layout, names, need, floors)
+    """Strips, each wide enough for its widest part as it is turned now, plus a part gap each side.
+
+    The room comes from the neighbours (:func:`_widen`). When the board cannot give every strip that
+    much, the strips furthest short of it (their proportional width against that floor) are sized for
+    their widest part turned a quarter instead, one at a time until the floors fit, and the placer
+    turns only the parts that do not fit as they are.
+    """
+    low, high = layout.along(layout.usable)
+
+    def floors(extent: Callable[[Box], float]) -> dict[str, float]:
+        return {block: max(extent(_box(fp)) for fp in members[block]) + 2 * PART_GAP for block in names}
+
+    chosen = floors(lambda box: layout.along(box)[1] - layout.along(box)[0])
+    turned = floors(lambda box: min(box.width, box.height))
+    total = sum(need[block] for block in names)
+    share = {block: need[block] / total * (high - low) for block in names}
+    for block in sorted(names, key=lambda b: (share[b] - chosen[b], b)):
+        if sum(chosen.values()) <= high - low:
+            break
+        chosen[block] = turned[block]
+    return _strips(layout, names, need, chosen)
 
 
 def _given_regions(regions: Mapping[str, Box], names: Sequence[str]) -> dict[str, Box]:
@@ -414,14 +443,25 @@ def _block_order(context: _Context, blocks: Collection[str], order: Sequence[str
 
 
 def _widen(cuts: list[float], floors: Sequence[float]) -> list[float]:
-    """Strip boundaries with every strip at least its floor wide, the room taken from strips wider than theirs."""
+    """Strip boundaries with every strip at least its floor wide, the rest shared in proportion.
+
+    Each strip gets ``max(floor, scale * width)`` with one ``scale`` for all, found so the widths
+    still fill the board: the strips a floor props up take their room evenly from all the others,
+    which keep their proportions to each other (and so the same room for their need).
+    """
     widths = [b - a for a, b in pairwise(cuts)]
-    short = sum(max(f - w, 0.0) for w, f in zip(widths, floors, strict=True))
-    spare = sum(max(w - f, 0.0) for w, f in zip(widths, floors, strict=True))
-    if short <= 0 or spare <= 0:
+    total = cuts[-1] - cuts[0]
+    if all(w >= f for w, f in zip(widths, floors, strict=True)) or sum(floors) >= total:
         return cuts
-    scale = max(1.0 - short / spare, 0.0)
-    fitted = [f if w <= f else f + (w - f) * scale for w, f in zip(widths, floors, strict=True)]
+    low, high = 0.0, 1.0
+    for _ in range(60):
+        scale = (low + high) / 2
+        if sum(max(f, scale * w) for w, f in zip(widths, floors, strict=True)) > total:
+            high = scale
+        else:
+            low = scale
+    fitted = [max(f, low * w) for w, f in zip(widths, floors, strict=True)]
+    fitted[-1] += total - sum(fitted)
     edges = [cuts[0]]
     for width in fitted:
         edges.append(round(edges[-1] + width, 6))

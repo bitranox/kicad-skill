@@ -199,12 +199,26 @@ def test_group_intrusion_fires_on_a_part_inside_another_blocks_area() -> None:
     assert rules(lint(*square, part("R5", 40, 15), given=given), "group-intrusion") == []
 
 
-def test_group_intrusion_leaves_an_edge_connector_out_of_its_blocks_area() -> None:
+def test_group_intrusion_leaves_every_connector_out_of_its_blocks_area() -> None:
     pair = (part("R1", 10, 10), part("R2", 14, 10), part("J1", 45, 35, fp_id="TerminalBlock:TB_1x02"))
     given = blocks(a=["R1", "R2", "J1"], b=["R5"])
     assert rules(lint(*pair, part("R5", 30, 22), given=given), "group-intrusion") == []
     inboard = GivenRoles(blocks=dict(given.blocks), inboard_connectors=frozenset({"J1"}))
-    assert len(rules(lint(*pair, part("R5", 30, 22), given=inboard), "group-intrusion")) == 1
+    assert rules(lint(*pair, part("R5", 30, 22), given=inboard), "group-intrusion") == []
+    header = (part("R1", 10, 10), part("R2", 14, 10), part("J5", 45, 35, fp_id=PIN_HEADER))
+    assert (
+        rules(lint(*header, part("R5", 30, 22), given=blocks(a=["R1", "R2", "J5"], b=["R5"])), "group-intrusion") == []
+    )
+
+
+def test_group_intrusion_lets_a_part_sharing_a_signal_net_sit_at_the_other_blocks_border() -> None:
+    square = (part("R1", 10, 10), part("R2", 20, 10), part("R3", 10, 20), part("R4", 20, 20, pad("1", 0, 0, "PWM")))
+    given = blocks(a=["R1", "R2", "R3", "R4"], b=["U9", "C9"])
+    bordering = ic("U9", 15, 15).replace('(net "SIG")', '(net "PWM")')
+    assert rules(lint(*square, bordering, cap("C9", 13, 13, "100n"), given=given), "group-intrusion") == []
+    grounded = ic("U9", 15, 15)
+    found = rules(lint(*square, grounded, cap("C9", 13, 13, "100n"), given=given), "group-intrusion")
+    assert sorted(f.items[0] for f in found) == ["C9", "U9"]
 
 
 def test_group_intrusion_ignores_parts_in_no_block() -> None:

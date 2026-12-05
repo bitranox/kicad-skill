@@ -21,10 +21,12 @@ from kicad_skill.domain.pcb.polygon import Box, Point, Polygon
 from kicad_skill.domain.schematic.lint import text_width
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from kicad_skill.domain.pcb.frame import FootprintFrame
     from kicad_skill.domain.sexpr import Span
 
-__all__ = ["DEFAULT_FONT", "DEFAULT_PEN", "TextView", "read_reference_text"]
+__all__ = ["DEFAULT_FONT", "DEFAULT_PEN", "TextView", "ink_box", "read_reference_text", "read_text", "reference_item"]
 
 #: KiCad's default board text size, height and width in mm, for a text that names none.
 DEFAULT_FONT = (1.0, 1.0)
@@ -54,6 +56,8 @@ class TextView:
         layer: the layer it is on (``F.SilkS``).
         hidden: KiCad does not draw it.
         outline: the estimated box its glyphs fill, turned with it.
+        pen: the stroke width, mm.
+        justify: its justification words (``left``, ``top``, ``mirror``), empty when centred.
     """
 
     text: str
@@ -63,6 +67,8 @@ class TextView:
     layer: str
     hidden: bool
     outline: Polygon
+    pen: float = DEFAULT_PEN
+    justify: frozenset[str] = frozenset()
 
 
 def _yes(span: Span | None) -> bool:
@@ -102,8 +108,15 @@ def _justify(item: Span) -> set[str]:
     return {i.text for i in found.items[1:]} if found is not None else set()
 
 
-def _box(text: str, size: tuple[float, float], pen: float, justify: set[str]) -> Box:
-    """The ink box in the text's own frame, its anchor at the origin (see the module text)."""
+def ink_box(text: str, size: tuple[float, float], pen: float, justify: Collection[str] = ()) -> Box:
+    """The ink box in the text's own frame, its anchor at the origin, before it is turned (see the module text).
+
+    Example:
+        >>> box = ink_box("R1", (1.0, 1.0), 0.15)
+        >>> round(box.height, 2), box.centre.x < 0.1
+        (1.15, True)
+    """
+    justify = set(justify)
     height, width = size
     advance = text_width(text) * width / _MEASURED_AT
     first = _LEFT_BEARING.get(text[:1], _BEARING_UNITS) * _GLYPH_UNIT * width
@@ -120,7 +133,7 @@ def _box(text: str, size: tuple[float, float], pen: float, justify: set[str]) ->
     return Box(left - pen / 2, top - pen / 2, left + strokes + pen / 2, top + height + pen / 2)
 
 
-def _reference_item(footprint: Span) -> tuple[Span, str] | None:
+def reference_item(footprint: Span) -> tuple[Span, str] | None:
     """The list holding the reference text, and the text."""
     for item in footprint.items:
         match [i.text for i in item.items[1:3] if not i.is_list]:
@@ -149,14 +162,24 @@ def read_reference_text(footprint: Span, frame: FootprintFrame) -> TextView | No
     Raises:
         FrameError: a number of the text is not a number.
     """
-    found = _reference_item(footprint)
+    found = reference_item(footprint)
     if found is None:
         return None
     item, text = found
+    return read_text(item, text, frame)
+
+
+def read_text(item: Span, text: str, frame: FootprintFrame) -> TextView:
+    """Any footprint text (a ``property`` or ``fp_text`` list saying ``text``) placed by its ``frame``.
+
+    Raises:
+        FrameError: a number of the text is not a number.
+    """
     local, angle = _at(item)
     position = Point(*frame.to_board(local))
     size = _font(item)
-    box = _box(text, size, _pen(item, size[0]), _justify(item))
+    pen, justify = _pen(item, size[0]), _justify(item)
+    box = ink_box(text, size, pen, justify)
     corners = (turn((p.x, p.y), angle) for p in box.polygon().points)
     outline = Polygon(tuple(Point(round(position.x + x, 6), round(position.y + y, 6)) for x, y in corners))
     return TextView(
@@ -167,4 +190,6 @@ def read_reference_text(footprint: Span, frame: FootprintFrame) -> TextView | No
         layer=layer(item),
         hidden=_hidden(item),
         outline=outline,
+        pen=pen,
+        justify=frozenset(justify),
     )

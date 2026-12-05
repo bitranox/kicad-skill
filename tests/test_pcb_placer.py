@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from itertools import combinations, pairwise
 
 import pytest
 from role_fixtures import board, cap, ic, pad, part
@@ -19,7 +20,7 @@ from kicad_skill.domain.pcb.placer import (
     RegionFullError,
     Spot,
 )
-from kicad_skill.domain.pcb.polygon import Box, Point
+from kicad_skill.domain.pcb.polygon import Box, Point, polygons_overlap
 from kicad_skill.domain.placement import PlacementError
 
 
@@ -363,3 +364,76 @@ def test_a_part_kept_away_from_a_hot_part_keeps_its_distance_where_room_allows()
     region = Region(Box(2, 2, 48, 38), ("C5",), Fill.NETS)
     placer.apply(PlacementSpec(regions=(region,), away=(Away("C5", "U1", 10.0),)))
     assert _gap(_box(placer.text(), "C5"), _box(placer.text(), "U1")) >= 10.0
+
+
+def _chain_parts(start: tuple[float, float]) -> tuple[str, ...]:
+    """A power entry chain J1 > F1 > D1 > C1 > U1 on nets A, B, C; every part but J1 starts at ``start``."""
+    x, y = start
+    return (
+        part("F1", x, y, pad("1", -1, 0, "A"), pad("2", 1, 0, "B")),
+        part("D1", x, y, pad("1", -1, 0, "B"), pad("2", 1, 0, "C")),
+        cap("C1", x, y, "47u", supply="C"),
+        part("U1", x, y, pad("1", -1, 0, "C"), pad("2", 1, 0, "+5V")),
+    )
+
+
+CHAIN = ("J1", "F1", "D1", "C1", "U1")
+
+
+def _chain_gaps(text: str) -> list[float]:
+    return [_gap(_box(text, a), _box(text, b)) for a, b in pairwise(CHAIN)]
+
+
+def test_a_chain_on_an_open_board_lands_as_a_compact_path() -> None:
+    placer = Placer(board(part("J1", 5, 20, pad("1", 0, 0, "A")), *_chain_parts((45, 35))))
+    region = Region(Box(2, 2, 48, 38), CHAIN[1:], Fill.NETS)
+    placer.apply(PlacementSpec(regions=(region,), chain=CHAIN, quiet_nets=frozenset({"GND", "+5V"})))
+    assert _chain_gaps(placer.text()) == pytest.approx([1.0] * 4)
+    j1 = placer.centre("J1")
+    reach = [math.hypot(placer.centre(r).x - j1.x, placer.centre(r).y - j1.y) for r in CHAIN[1:]]
+    assert reach == sorted(reach)
+
+
+def test_a_bulk_cap_in_the_chain_sits_on_the_path_not_by_its_regulators_old_spot() -> None:
+    # The regulator starts in the far corner, and the bulk cap is asked to sit near the regulator's pin:
+    # the chain path decides, so the cap follows the diode and the regulator follows the cap.
+    parts = _chain_parts((25, 20))
+    parts = (*parts[:3], parts[3].replace("(at 25 20)", "(at 45 4)"))
+    placer = Placer(board(part("J1", 5, 35, pad("1", 0, 0, "A")), *parts))
+    region = Region(Box(2, 2, 48, 38), CHAIN[1:], Fill.NETS)
+    spec = PlacementSpec(regions=(region,), chain=CHAIN, near={"C1": "U1.1"}, quiet_nets=frozenset({"GND", "+5V"}))
+    placer.apply(spec)
+    assert _chain_gaps(placer.text()) == pytest.approx([1.0] * 4)
+
+
+def _big(ref: str, x: float, y: float, *, w: float, h: float, net: str) -> str:
+    """A part with a ``2 * w`` by ``2 * h`` courtyard and one pad on ``net``."""
+    return (
+        f'\t(footprint "Lib:B" (layer "F.Cu") (at {x} {y}) (property "Reference" "{ref}" (at 0 -2.5) (layer "F.Fab"))'
+        f' (attr smd) (fp_rect (start -{w} -{h}) (end {w} {h}) (layer "F.CrtYd")) {pad("1", 0, 0, net)})'
+    )
+
+
+@pytest.mark.parametrize("region", [Box(2, 2, 22, 14), Box(2, 2, 24, 16)])
+def test_a_refill_biggest_first_seats_the_decoupling_cap_again(region: Box) -> None:
+    # The small parts split the room so X1 does not fit; the refill places X1 first, over the spot the
+    # cap had: the cap must follow its IC again, not stay behind under X1.
+    parts = (
+        ic("U1", 40, 30),
+        cap("C1", 40, 34, "100n"),
+        part("R1", 44, 30, pad("1", 0, 0, "SIG")),
+        part("R2", 44, 34, pad("1", 0, 0, "SIG")),
+        _big("X1", 30, 30, w=region.width / 2 - 3, h=region.height / 2 - 2.5, net="SIG"),
+    )
+    placer = Placer(board(*parts))
+    filled = Region(region, ("U1", "R1", "R2", "X1"), Fill.NETS)
+    placer.apply(
+        PlacementSpec(regions=(filled,), decouple=(Decouple("C1", "U1.8"),), quiet_nets=frozenset({"GND", "+5V"}))
+    )
+    assert any("biggest first" in note for note in placer.notes)
+    fps = read_board(placer.text()).footprints
+    assert not [
+        (a.reference, b.reference)
+        for a, b in combinations(fps, 2)
+        if any(polygons_overlap(x, y) for x in a.courtyards for y in b.courtyards)
+    ]

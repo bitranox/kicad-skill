@@ -22,9 +22,11 @@ edge to edge between copper or courtyard outlines unless a rule says otherwise.
   no drilled pad of another part, on the pad's net within 1 mm of the pad.
 * ``group-intrusion`` (warning, plan 5a): a part whose courtyard centre lies inside another block's
   area, the convex hull of that block's courtyards. Parts in no block (mounting holes, parts at the
-  root sheet) are neither checked nor counted, and neither are edge connectors and overhanging parts:
-  the case fixes where they sit, so a block's terminal on the far edge would stretch its area over
-  the middle of the board.
+  root sheet) are neither checked nor counted, and neither are connectors and overhanging parts:
+  the case, a cable or a programmer fixes where they sit (rule 21), so a block's terminal on the far
+  edge, or its ISP header in a corner, would stretch its area over its neighbours. A part that shares
+  a signal net (not a ground or supply net) with the other block may sit at its border, and so may
+  the decoupling capacitor of such a part: neither is an intrusion there.
 * ``group-spread`` (warning, plan 5a): a block of two or more such parts whose area (the hull of their
   courtyards) is more than 3 times the sum of their courtyards' areas. Parts packed edge to edge cover
   about their courtyard area, and with as much again left between them for the tracks about twice
@@ -43,7 +45,15 @@ from math import dist
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.finding import Finding
-from kicad_skill.domain.pcb.lint_support import BoardLintLimits, at, names, natural, polarised_kind, pos
+from kicad_skill.domain.pcb.lint_support import (
+    BoardLintLimits,
+    at,
+    is_connector,
+    names,
+    natural,
+    polarised_kind,
+    pos,
+)
 from kicad_skill.domain.pcb.polygon import Point, Polygon, convex_hull, point_polygon_distance, polygon_distance
 
 if TYPE_CHECKING:
@@ -259,23 +269,50 @@ def _hull(members: list[FootprintView]) -> Polygon:
 
 
 def _block_members(roles: Roles, pads: _Pads) -> dict[str, list[FootprintView]]:
-    """Each block's movable parts: edge connectors and overhanging parts sit where the case puts them."""
+    """Each block's parts that its grouping places: connectors and overhanging parts sit where the outside puts them."""
     fixed = roles.edge_connectors | roles.overhang
     found: dict[str, list[FootprintView]] = {}
     for ref, block in roles.blocks.items():
-        if block and ref not in fixed:
+        if block and ref not in fixed and not is_connector(pads.footprints[ref]):
             found.setdefault(block, []).append(pads.footprints[ref])
+    return found
+
+
+def _signal_nets(fp: FootprintView, roles: Roles) -> frozenset[str]:
+    quiet = roles.grounds | {pin.net for pin in roles.supply_pins}
+    return frozenset(pad.net for pad in fp.pads if pad.net and pad.net not in quiet)
+
+
+def _borders(roles: Roles, members: dict[str, list[FootprintView]]) -> set[tuple[str, str]]:
+    """(part, block) pairs where the part may sit at that block's border: it shares a signal net with the block.
+
+    A decoupling capacitor goes with the IC it serves (rule 11), so it borders wherever that IC does.
+    """
+    reach: dict[str, frozenset[str]] = {
+        block: frozenset(net for fp in parts for net in _signal_nets(fp, roles)) for block, parts in members.items()
+    }
+    found = {
+        (fp.reference, other)
+        for parts in members.values()
+        for fp in parts
+        for other, nets in reach.items()
+        if _signal_nets(fp, roles) & nets
+    }
+    found |= {
+        (dec.capacitor, block) for dec in roles.decoupling for ref, block in set(found) if ref == dec.serves.reference
+    }
     return found
 
 
 def _group_intrusion(roles: Roles, pads: _Pads) -> Iterator[Finding]:
     members = _block_members(roles, pads)
     hulls = {block: _hull(parts) for block, parts in members.items()}
+    borders = _borders(roles, members)
     for block, parts in sorted(members.items()):
         for fp in parts:
             centre = fp.courtyard_box.centre
             for other in sorted(hulls):
-                if other == block or not hulls[other].contains(centre):
+                if other == block or (fp.reference, other) in borders or not hulls[other].contains(centre):
                     continue
                 owners = sorted((p.reference for p in members[other]), key=natural)
                 yield Finding(
