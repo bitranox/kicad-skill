@@ -68,6 +68,7 @@ __all__ = [
     "given_roles_from_toml",
     "is_edge_connector",
     "is_ground_net",
+    "is_ic",
     "normalise_block",
 ]
 
@@ -279,6 +280,16 @@ def normalise_block(path: str, *, skidl: bool = False, siblings: Iterable[str] =
     return "/".join(named)
 
 
+def is_ic(reference: str) -> bool:
+    """An integrated circuit by its reference: ``U`` or ``IC`` and a number.
+
+    Example:
+        >>> is_ic("U4"), is_ic("IC2"), is_ic("R1"), is_ic("U4A")
+        (True, True, False, False)
+    """
+    return bool(_IC.fullmatch(reference))
+
+
 def is_edge_connector(fp: FootprintView) -> bool:
     """A connector (reference ``J``/``P`` and a number) whose footprint takes a wire from outside the board.
 
@@ -350,7 +361,7 @@ def _supply_pins(board: BoardGeometry, netlist: Netlist | None) -> tuple[list[Su
                 if kind is not None:
                     pins.append(SupplyPin(fp.reference, pad.number, pad.net, kind, typed[pad.number][1]))
             continue
-        if not _IC.fullmatch(fp.reference):
+        if not is_ic(fp.reference):
             continue
         guessed = [p for p in pads if _SUPPLY_NAME.fullmatch(p.net.rsplit("/", 1)[-1])]
         pins.extend(SupplyPin(fp.reference, p.number, p.net, SupplyKind.INPUT, PinTypeSource.NET_NAME) for p in guessed)

@@ -35,7 +35,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING
@@ -60,6 +59,7 @@ from kicad_skill.domain.pcb.placer import (
     chain_rank,
 )
 from kicad_skill.domain.pcb.polygon import Box
+from kicad_skill.domain.pcb.roles import is_ic
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -72,7 +72,6 @@ __all__ = ["NET_TIE_GAP", "BlockPlan", "FloorplanError", "plan_blocks"]
 #: A net tie's pad to the IC pin it serves, edge to edge, mm: as close as the courtyards allow.
 NET_TIE_GAP = 0.5
 
-_IC = re.compile(r"(U|IC)\d+")
 _SETTLE_ROUNDS = 50
 _SPREAD = 2  # connectors that show a direction
 
@@ -217,7 +216,7 @@ def _net_tie_pin(fp: FootprintView, board: BoardGeometry, roles: Roles) -> str |
     for ref, number in pins:
         other = board.footprint(ref)
         pad = next(p for p in other.pads if p.number == number)
-        if _IC.fullmatch(ref) and pad.net in nets and roles.blocks.get(ref, "") == block:
+        if is_ic(ref) and pad.net in nets and roles.blocks.get(ref, "") == block:
             return f"{ref}.{number}"
     return None
 
@@ -239,7 +238,7 @@ def _order_key(fp: FootprintView, chain: Sequence[str], quiet: frozenset[str]) -
     degree = len(_nets(fp) - quiet)
     if fp.reference in chain:
         return (0, chain_rank(chain, fp.reference), 0, *natural(fp.reference))
-    return (1 if _IC.fullmatch(fp.reference) else 2, 0, -degree, *natural(fp.reference))
+    return (1 if is_ic(fp.reference) else 2, 0, -degree, *natural(fp.reference))
 
 
 # --- block order -----------------------------------------------------------------------------

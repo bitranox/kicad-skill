@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 from kicad_skill.domain.pcb.lint_support import is_hole, natural, polarised_kind
 from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.pcb.ratsnest import Airwire, airwires, crossing_pairs
-from kicad_skill.domain.pcb.roles import is_ground_net
+from kicad_skill.domain.pcb.roles import is_ground_net, is_ic
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -42,7 +42,6 @@ if TYPE_CHECKING:
 
 __all__ = ["UntangleResult", "UntangleScope", "ground_nets", "plan_untangle"]
 
-_IC = re.compile(r"(U|IC)\d+")
 _TRANSISTOR = re.compile(r"Q\d+")
 _LENGTH_EPSILON = 1e-6
 
@@ -247,7 +246,7 @@ def plan_untangle(
         length_before=round(start.length, 6),
         length_after=round(current.length, 6),
         turned=turned,
-        review_ics=tuple(ref for ref in turned if _IC.fullmatch(ref)),
+        review_ics=tuple(ref for ref in turned if is_ic(ref)),
         review_polarised=tuple(
             ref for ref in turned if polarised_kind(views[ref]) is not None or _TRANSISTOR.fullmatch(ref)
         ),
