@@ -24,13 +24,15 @@ from board_fixtures import (
 )
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
-from kicad_skill.adapters.krt.provision import find_build_tools
+from kicad_skill.adapters.krt.placer import PlacerOptions, groups_document, placed_seeds
+from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.route_order import route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.groups import PlacementGroup
 from kicad_skill.domain.pcb.polygon import Box
 from kicad_skill.domain.pcb.zones import insert_items
 from kicad_skill.domain.placement import FootprintMove
@@ -235,3 +237,41 @@ def test_a_ground_pad_the_pour_cannot_reach_is_the_only_ground_routed(krt: KrtSe
     pads = [pad.outline.box for fp in geo.footprints for pad in fp.pads if pad.net == "GND"]
     assert any(inside.contains(p) for p in points), "the island-cut pad was not routed"
     assert all(inside.contains(p) or any(box.contains(p) for box in pads) for p in points), points
+
+
+_PAIRS = (
+    PlacementGroup("left", ("R1", "R2"), "R1", ("right",), ()),
+    PlacementGroup("right", ("R3", "R4"), "R3", ("left",), ()),
+)
+
+
+def test_krt_places_every_seed_inside_the_board_and_keeps_the_locked_part(krt: KrtSettings, tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "place" / "ring.kicad_pcb")
+    before = {fp.reference: fp.position for fp in read_board(board.read_text(encoding="utf-8")).footprints}
+    installation = provision(krt).installation
+    groups = groups_document(_PAIRS, board.name)
+    with placed_seeds(installation, board, groups, PlacerOptions(fixed=("R4",), jobs=2, seeds="0-1")) as run:
+        assert run.ok, [(s.tool, s.returncode, s.log) for s in run.steps]
+        assert [s.seed for s in run.seeds] == [0, 1]
+        for seed in run.seeds:
+            geo = read_board(seed.board.read_text(encoding="utf-8"))
+            assert geo.outline is not None
+            edge = geo.outline.box
+            for fp in geo.footprints:
+                box = fp.courtyard_box
+                assert edge.x0 <= box.x0 and box.x1 <= edge.x1 and edge.y0 <= box.y0 and box.y1 <= edge.y1, fp.reference
+            assert {fp.reference: fp.position for fp in geo.footprints}["R4"] == before["R4"]
+    assert not run.seeds[0].board.exists(), "the seed boards outlive the with block"
+    assert board.read_text(encoding="utf-8") == ring_board(tmp_path / "again" / "ring.kicad_pcb").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_a_groups_file_naming_a_part_the_board_lacks_is_refused_before_placing(
+    krt: KrtSettings, tmp_path: Path
+) -> None:
+    board = ring_board(tmp_path / "refused" / "ring.kicad_pcb")
+    groups = groups_document((*_PAIRS, PlacementGroup("ghost", ("R9",), "R9", (), ())), board.name)
+    with placed_seeds(provision(krt).installation, board, groups, PlacerOptions(fixed=(), jobs=1, seeds="0")) as run:
+        assert not run.ok
+        assert (run.steps[-1].tool, run.steps[-1].returncode) == ("check_groups.py", 4), run.steps[-1].log
