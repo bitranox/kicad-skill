@@ -38,7 +38,7 @@ from kicad_skill.adapters.operations.route_order import order_request, route_boa
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.floorplan import plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.ground_split import ground_outline
+from kicad_skill.domain.pcb.ground_split import GroundOutline, ground_outline
 from kicad_skill.domain.pcb.groups import placement_groups
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, zone_item
@@ -106,6 +106,9 @@ class PlaceSeedData(BaseModel, frozen=True):
         track_mm: total track length, mm.
         signal_vias: vias neither on a ground nor on a net with a zone of its own.
         cost: track length plus 10 mm per signal via.
+        outside_pour: parts of a traced ground left outside its pour so the other ground's pour stays one
+            piece; their ground pads are reached by routed tracks.
+        pour_split: a traced pour still cuts another ground's pour in two (no single part left out joins it).
         seconds: wall time of its routing.
     """
 
@@ -116,6 +119,8 @@ class PlaceSeedData(BaseModel, frozen=True):
     signal_vias: int
     cost: float
     seconds: float
+    outside_pour: list[str]
+    pour_split: bool
 
 
 class PlaceData(BaseModel, frozen=True):
@@ -169,15 +174,22 @@ def _fixed(geo: BoardGeometry, roles: Roles, asked: tuple[str, ...]) -> tuple[st
     return tuple(sorted(fixed))
 
 
-def _with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[str]) -> str:
+def _with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[str]) -> tuple[str, GroundOutline]:
+    """The board text with a traced pour outline for each ground in ``traced``, and what tracing left out."""
     geo = read_board(text)
+    outlines = [(net, ground_outline(geo, net, others=grounds - {net})) for net in traced]
     items = [
         zone_item(net, layer, ZoneShape(piece), name=f"place {net}")
-        for net in traced
-        for piece in ground_outline(geo, net, others=grounds - {net})
+        for net, outline in outlines
+        for piece in outline.pieces
         for layer in COPPER_LAYERS
     ]
-    return insert_items(text, items) if items else text
+    summary = GroundOutline(
+        (),
+        left_out=tuple(ref for _, outline in outlines for ref in outline.left_out),
+        split=any(outline.split for _, outline in outlines),
+    )
+    return (insert_items(text, items) if items else text), summary
 
 
 def _stage_seed(pcb: Path, folder: Path, text: str) -> Path:
@@ -206,7 +218,8 @@ class _SeedRouter:
         started = time.monotonic()
         order = self.request.order
         with tempfile.TemporaryDirectory(prefix="kicad_skill_seed_") as tmp:
-            staged = _stage_seed(self.pcb, Path(tmp), _with_ground_outlines(text, self.traced, self.grounds))
+            poured, outline = _with_ground_outlines(text, self.traced, self.grounds)
+            staged = _stage_seed(self.pcb, Path(tmp), poured)
             outcome = route_board_ordered(staged, order=order, settings=self.settings, force=True, keep_partial=True)
             routed = staged.read_bytes()
         data = outcome.data
@@ -219,6 +232,8 @@ class _SeedRouter:
             drc_errors=drc.errors if drc is not None else None,
             track_mm=round(cost.track_mm, 1),
             signal_vias=cost.signal_vias,
+            outside_pour=list(outline.left_out),
+            pour_split=outline.split,
             cost=round(cost.cost, 1),
             seconds=round(time.monotonic() - started, 1),
         )

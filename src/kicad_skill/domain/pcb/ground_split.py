@@ -13,25 +13,36 @@ along the axes, corners mitred, never rounded: Freerouting drops a keep-out with
 same outline feeds both routers. Holes inside a cluster are filled in. The grid covers the board's box, so a
 piece never reaches past it; on an outline that is not a rectangle KiCad clips the fill to the board edge.
 
+A part with pads on this ground and another (a net tie) adds only its pads on this ground, and the cells
+nearer another ground's pad than any pad of this one are cut out, so the edge runs between a tie's pads.
+
+The outline must not cut the other grounds' pour in two: an area that reaches from one board edge to the
+other walls off what lies beyond it. When it would, one part of the ground is left outside the outline (its
+ground pad is then reached by a routed track): the one whose leaving out joins the other pour again with the
+fewest pieces left, preferring a part that is not an edge connector, then the fewest pads on the ground. On
+pwm-pump-controller that is the pot on the top edge, while the input terminals on the bottom edge stay in.
+
 Cost: one byte per grid cell, the board's area over ``STEP**2`` (an 80 x 40 mm board is 51,200 cells), and
 each spreading pass is linear in the cells whatever the distance, since it works on running sums.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from itertools import accumulate
 from math import hypot
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb.polygon import Point, Polygon
+from kicad_skill.domain.pcb.roles import is_edge_connector
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Sequence
 
-    from kicad_skill.domain.pcb.geometry import BoardGeometry
+    from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView
     from kicad_skill.domain.pcb.polygon import Box
 
-__all__ = ["CLOSE", "GROW", "STEP", "ground_outline"]
+__all__ = ["CLOSE", "GROW", "STEP", "GroundOutline", "ground_outline"]
 
 #: Grid pitch the outline is traced on, mm.
 STEP = 0.25
@@ -123,17 +134,121 @@ def _corners(loop: Sequence[_Cell]) -> list[_Cell]:
     return turns
 
 
-def _sources(board: BoardGeometry, net: str, others: Collection[str]) -> list[Box]:
+@dataclass(frozen=True)
+class GroundOutline:
+    """A ground's traced pour outline.
+
+    Attributes:
+        pieces: the outline, one closed polygon per cluster of the ground's parts.
+        left_out: parts of the ground left outside it so the other grounds' pour stays one piece; their
+            ground pads are reached by routed tracks.
+        split: the outline still cuts the other grounds' pour in two, and no single part left out joins it.
+    """
+
+    pieces: tuple[Polygon, ...]
+    left_out: tuple[str, ...] = ()
+    split: bool = False
+
+
+@dataclass(frozen=True)
+class _Ground:
+    """What one ground's outline is traced from: the board, the ground, the other grounds."""
+
+    board: BoardGeometry
+    net: str
+    others: Collection[str]
+    frame: Box
+
+    def bridging(self, fp: FootprintView) -> bool:
+        """The part has pads on this ground and another (a net tie)."""
+        return any(pad.net in self.others for pad in fp.pads)
+
+    def members(self) -> list[FootprintView]:
+        """The parts with a pad on this ground."""
+        return [fp for fp in self.board.footprints if any(pad.net == self.net for pad in fp.pads)]
+
+    def rest(self) -> list[Point]:
+        """Where the other grounds' pads are."""
+        return [pad.centre for fp in self.board.footprints for pad in fp.pads if pad.net in self.others]
+
+    def grid(self, skip: str = "") -> _Grid | None:
+        """The traced cells, part ``skip`` left out; ``None`` when no part is left to trace."""
+        boxes = _sources(self, skip)
+        if not boxes:
+            return None
+        grid = _erode(_dilate(_fill(boxes, self.frame), round((CLOSE + GROW) / STEP)), round(CLOSE / STEP))
+        own = [pad.outline.box for fp in self.board.footprints for pad in fp.pads if pad.net == self.net]
+        foreign = [pad.outline.box for fp in self.board.footprints for pad in fp.pads if pad.net in self.others]
+        _carve(grid, self.frame, foreign, own)
+        return grid
+
+
+def _sources(ground: _Ground, skip: str) -> list[Box]:
     """What the outline is traced from: each part's courtyard, but only the pads on ``net`` of a part that
     also has a pad on another ground (a net tie), whose courtyard would take in that ground's pad."""
     boxes: list[Box] = []
-    for fp in board.footprints:
-        own = [pad.outline.box for pad in fp.pads if pad.net == net]
-        if not own:
+    for fp in ground.members():
+        if fp.reference == skip:
             continue
-        bridging = any(pad.net in others for pad in fp.pads)
-        boxes.extend(own if bridging else [fp.courtyard_box])
+        own = [pad.outline.box for pad in fp.pads if pad.net == ground.net]
+        boxes.extend(own if ground.bridging(fp) else [fp.courtyard_box])
     return boxes
+
+
+def _rest_whole(grid: _Grid, frame: Box, rest: Sequence[Point]) -> bool:
+    """The other grounds' pads all lie in one free region of ``grid`` (the carve has cleared each pad's own
+    cells, so a pad the outline encloses is a region of its own and counts as cut off, which it is: the
+    trace fills that hole in). The closing makes every free path at least
+    ``2 x (CLOSE - GROW)`` wide, between two pieces and between a piece and the board edge alike, so a
+    path found here is wide enough for a pour."""
+    ny, nx = len(grid), len(grid[0])
+    cells = {(int((p.x - frame.x0) / STEP), int((p.y - frame.y0) / STEP)) for p in rest}
+    cells = {(i, j) for i, j in cells if 0 <= i < nx and 0 <= j < ny}
+    if len(cells) <= 1:  # one pad, or none, is always in one piece
+        return True
+    start = next(iter(cells))
+    seen, todo = {start}, [start]
+    while todo:
+        i, j = todo.pop()
+        for step in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+            a, b = step
+            if 0 <= a < nx and 0 <= b < ny and not grid[b][a] and step not in seen:
+                seen.add(step)
+                todo.append(step)
+    return cells <= seen
+
+
+def _trace(grid: _Grid, frame: Box) -> tuple[Polygon, ...]:
+    # the last grid row and column end up to one STEP past the board's box: corners are clipped back to it.
+    # y runs down, so an outer loop with the filled side on its left has a positive signed area
+    outer = [loop for loop in _loops(_edges(grid)) if _signed_area(loop) > 0]
+    return tuple(
+        Polygon(
+            tuple(
+                Point(min(frame.x0 + i * STEP, frame.x1), min(frame.y0 + j * STEP, frame.y1)) for i, j in _corners(loop)
+            )
+        )
+        for loop in outer
+    )
+
+
+def _opened(ground: _Ground) -> GroundOutline | None:
+    """The outline with the one part left out that joins the other grounds' pour again, preferring fewest
+    pieces (a part at the end of the wall, not in its middle), then a part that is not an edge connector (a
+    connector's ground pin carries the outside circuit's return current, so it stays in the pour), then
+    fewest pads on the ground, then the reference; ``None`` when no single part does it."""
+    best: tuple[tuple[int, bool, int, str], GroundOutline] | None = None
+    rest = ground.rest()
+    for fp in ground.members():
+        grid = ground.grid(skip=fp.reference)
+        if grid is None or not _rest_whole(grid, ground.frame, rest):
+            continue
+        pieces = _trace(grid, ground.frame)
+        pads = sum(1 for pad in fp.pads if pad.net == ground.net)
+        key = (len(pieces), is_edge_connector(fp), pads, fp.reference)
+        if best is None or key < best[0]:
+            best = (key, GroundOutline(pieces, left_out=(fp.reference,)))
+    return None if best is None else best[1]
 
 
 def _box_distance(point: Point, box: Box) -> float:
@@ -158,7 +273,7 @@ def _carve(grid: _Grid, frame: Box, foreign: Sequence[Box], own: Sequence[Box]) 
                     grid[j][i] = 0
 
 
-def ground_outline(board: BoardGeometry, net: str, *, others: Collection[str]) -> tuple[Polygon, ...]:
+def ground_outline(board: BoardGeometry, net: str, *, others: Collection[str]) -> GroundOutline:
     """The pour outline for ground ``net``: one polygon per cluster of its parts (see the module text).
 
     Args:
@@ -177,27 +292,16 @@ def ground_outline(board: BoardGeometry, net: str, *, others: Collection[str]) -
         ...     ' (footprint "L:X" (at 10 10) (property "Reference" "R1")'
         ...     ' (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GNDA"))))'
         ... )
-        >>> len(ground_outline(read_board(text), "GNDA", others=("GNDD",)))
+        >>> len(ground_outline(read_board(text), "GNDA", others=("GNDD",)).pieces)
         1
     """
     if board.outline is None:
-        return ()
-    boxes = _sources(board, net, others)
-    if not boxes:
-        return ()
-    frame = board.outline.box
-    grid = _erode(_dilate(_fill(boxes, frame), round((CLOSE + GROW) / STEP)), round(CLOSE / STEP))
-    own = [pad.outline.box for fp in board.footprints for pad in fp.pads if pad.net == net]
-    foreign = [pad.outline.box for fp in board.footprints for pad in fp.pads if pad.net in others]
-    _carve(grid, frame, foreign, own)
-    # the last grid row and column end up to one STEP past the board's box: corners are clipped back to it.
-    # y runs down, so an outer loop with the filled side on its left has a positive signed area
-    outer = [loop for loop in _loops(_edges(grid)) if _signed_area(loop) > 0]
-    return tuple(
-        Polygon(
-            tuple(
-                Point(min(frame.x0 + i * STEP, frame.x1), min(frame.y0 + j * STEP, frame.y1)) for i, j in _corners(loop)
-            )
-        )
-        for loop in outer
-    )
+        return GroundOutline(())
+    ground = _Ground(board, net, others, board.outline.box)
+    grid = ground.grid()
+    if grid is None:
+        return GroundOutline(())
+    if _rest_whole(grid, ground.frame, ground.rest()):
+        return GroundOutline(_trace(grid, ground.frame))
+    opened = _opened(ground)
+    return opened if opened is not None else GroundOutline(_trace(grid, ground.frame), split=True)

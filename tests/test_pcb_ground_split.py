@@ -6,7 +6,7 @@ import pytest
 from role_fixtures import pad, part
 
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.ground_split import CLOSE, GROW, ground_outline
+from kicad_skill.domain.pcb.ground_split import CLOSE, GROW, GroundOutline, ground_outline
 from kicad_skill.domain.pcb.polygon import Point, Polygon
 
 OUTLINE = '\t(gr_rect (start 0 0) (end 80 40) (layer "Edge.Cuts"))'
@@ -20,8 +20,12 @@ def _r(ref: str, x: float, y: float, ground: str) -> str:
     return part(ref, x, y, pad("1", -1, 0, f"{ref}_A"), pad("2", 1, 0, ground))
 
 
-def _outline(*items: str, net: str = "GNDA", others: tuple[str, ...] = ("GNDD",)) -> tuple[Polygon, ...]:
+def _traced(*items: str, net: str = "GNDA", others: tuple[str, ...] = ("GNDD",)) -> GroundOutline:
     return ground_outline(read_board(_board(*items)), net, others=others)
+
+
+def _outline(*items: str, net: str = "GNDA", others: tuple[str, ...] = ("GNDD",)) -> tuple[Polygon, ...]:
+    return _traced(*items, net=net, others=others).pieces
 
 
 def _tie(x: float, y: float, *, flip: bool = False) -> str:
@@ -46,7 +50,7 @@ def test_parts_far_apart_get_a_piece_each() -> None:
 
 def test_a_piece_covers_its_parts_grown_by_grow() -> None:
     board = read_board(_board(_r("R1", 40, 20, "GNDA")))
-    (piece,) = ground_outline(board, "GNDA", others=())
+    (piece,) = ground_outline(board, "GNDA", others=()).pieces
     box = board.footprints[0].courtyard_box
     assert piece.box.x0 == pytest.approx(box.x0 - GROW, abs=0.3)
     assert piece.box.x1 == pytest.approx(box.x1 + GROW, abs=0.3)
@@ -104,3 +108,65 @@ def test_a_pad_of_another_ground_at_a_pieces_edge_is_cut_out() -> None:
     assert not _inside(pieces, Point(32.6, 22.25))
     assert _inside(pieces, Point(31, 20))
     assert _inside(pieces, Point(31, 24.5))
+
+
+def _wall(x: float, first: int = 1) -> list[str]:
+    """GNDA parts stacked from the top edge to the bottom edge at ``x``, closer than 2 x CLOSE: one piece.
+
+    The two end parts sit alike, so leaving either out opens a CORRIDOR at its edge."""
+    return [_r(f"R{first + k}", x, y, "GNDA") for k, y in enumerate((1, 6, 11, 16, 21, 26, 31, 34, 39))]
+
+
+def _digital() -> list[str]:
+    return [_r("D1", 10, 20, "GNDD"), _r("D2", 70, 20, "GNDD")]
+
+
+def test_a_piece_without_a_wall_leaves_nothing_out() -> None:
+    traced = _traced(_r("R1", 40, 20, "GNDA"), *_digital())
+    assert (traced.left_out, traced.split) == ((), False)
+
+
+def test_a_wall_across_the_board_leaves_out_the_part_at_its_edge_and_stays_one_piece() -> None:
+    traced = _traced(*_wall(40), *_digital())
+    assert traced.left_out == ("R1",)
+    assert traced.split is False
+    (piece,) = traced.pieces
+    assert piece.box.y0 > 2
+    assert not piece.contains(Point(40, 1))
+
+
+def test_two_walls_no_single_part_opens_are_reported_split() -> None:
+    traced = _traced(*_wall(30), *_wall(50, first=20), *_digital())
+    assert traced.split is True
+    assert traced.left_out == ()
+    assert len(traced.pieces) == 2
+
+
+def test_a_wall_ending_in_an_edge_connector_leaves_out_the_part_at_the_other_end() -> None:
+    wall = _wall(40)
+    wall[0] = part("J1", 40, 1, pad("1", -1, 0, "SIG"), pad("2", 1, 0, "GNDA"), fp_id="TerminalBlock:TB_1x02")
+    traced = _traced(*wall, *_digital())
+    assert traced.left_out == ("R9",)
+    assert traced.split is False
+
+
+def test_a_part_in_the_middle_of_a_wall_is_not_left_out_even_when_its_reference_sorts_first() -> None:
+    wall = [w.replace('"R5"', '"R0"') for w in _wall(40)]
+    traced = _traced(*wall, *_digital())
+    assert traced.left_out == ("R1",)
+    assert len(traced.pieces) == 1
+
+
+def test_a_part_nearer_the_board_edge_than_close_plus_grow_closes_the_path_along_that_edge() -> None:
+    wall = _wall(40)
+    wall[0] = _r("R1", 40, 3.5, "GNDA")  # courtyard 2.5 mm from the top edge: the closing fills the gap
+    traced = _traced(*wall, *_digital())
+    assert traced.left_out == ("R1",)
+    assert traced.split is False
+
+
+def test_of_two_parts_that_open_the_wall_the_one_with_fewer_ground_pads_is_left_out() -> None:
+    wall = _wall(40)
+    wall[0] = part("R1", 40, 1, pad("1", -1, 0, "GNDA"), pad("2", 1, 0, "GNDA"))
+    traced = _traced(*wall, *_digital())
+    assert traced.left_out == ("R9",)
