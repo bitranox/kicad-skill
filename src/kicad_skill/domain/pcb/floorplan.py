@@ -381,8 +381,10 @@ def _regions(
     The room comes from the neighbours (:func:`_widen`). When the board cannot give every strip that
     much, the strips furthest short of it (their proportional width against that floor) are sized for
     their widest part turned a quarter instead, one at a time until the floors fit, and the placer
-    turns only the parts that do not fit as they are.
+    turns only the parts that do not fit as they are. A board whose parts all stay has no strips.
     """
+    if not names:
+        return {}
     low, high = layout.along(layout.usable)
 
     def floors(extent: Callable[[Box], float]) -> dict[str, float]:

@@ -18,10 +18,11 @@ from typing import TYPE_CHECKING, Any
 import rich_click as click
 
 from kicad_skill.adapters.operations.net_rename import rename_board_net
+from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
-from kicad_skill.adapters.operations.routing_inputs import footprint_move
+from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, footprint_move
 from kicad_skill.domain.placement import Pivot
 from kicad_skill.domain.routing.order import SUPPLY_WIDTH
 from kicad_skill.domain.routing.rules import (
@@ -425,3 +426,60 @@ def cli_board_rename_net(*, board: str, old: str, new: str, force: bool, json_ou
         output_mode(json_out=json_out, json_bare=json_bare),
         lambda: rename_board_net(board, old=old, new=new, force=force),
     )
+
+
+@cli_board.command("place-auto", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option("--netlist", default=None, metavar="FILE", help="The board's .net; its sheet paths name each part's block.")
+@option(
+    "--roles",
+    "roles_file",
+    default=None,
+    metavar="FILE",
+    help="A roles.toml naming the heat parts, the power entry chain and any blocks the netlist lacks.",
+)
+@option("--fixed", "fixed", multiple=True, metavar="REF", help="A part that stays where it is (repeatable).")
+@option(
+    "--seeds", default=None, metavar="LIST", help="Seeds to place, e.g. 0-3 or 0,2,5; default: the placer's twelve."
+)
+@option("--jobs", type=int, default=4, show_default=True, help="Seeds placed in parallel.")
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_place_auto(
+    *,
+    board: str,
+    netlist: str | None,
+    roles_file: str | None,
+    fixed: tuple[str, ...],
+    seeds: str | None,
+    jobs: int,
+    force: bool,
+    json_out: bool,
+    json_bare: bool,
+) -> None:
+    """Place BOARD with KiCadRoutingTools' placer, route every seed, and write the one that routes best.
+
+    Each schematic block becomes one group, kept near its neighbours on the signal path and, on a
+    board with an analog and a digital ground, apart from the blocks on the other ground. Parts in
+    no block stay where they are. Every seed is routed in order (supply, signals, ground through its
+    pour) and judged by what is left unconnected, then DRC errors, then track length plus 10 mm per
+    signal via; the best one is written. The answer is no when even the best leaves something open.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "place-auto", "notes.txt", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    section = _config_section()
+
+    def action() -> Outcome:
+        args = PlaceAutoInput(netlist=netlist, roles=roles_file, fixed=fixed, seeds=seeds, jobs=jobs)
+        return place_board_auto(board, request=place_request(args), settings=settings_from_config(section), force=force)
+
+    run_operation("board place-auto", output_mode(json_out=json_out, json_bare=json_bare), action)

@@ -8,7 +8,9 @@ smaller than its via, a move that moves something) apply to both.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
 
 from kicad_skill.domain.placement import FootprintMove, Pivot, PlacementError
 from kicad_skill.domain.routing.order import SUPPLY_WIDTH
@@ -22,7 +24,7 @@ from kicad_skill.domain.routing.rules import (
     ScopeKind,
 )
 
-__all__ = ["FootprintMoveInput", "RouteRequestInput", "RouteRulesInput", "footprint_move"]
+__all__ = ["FootprintMoveInput", "PlaceAutoInput", "RouteRequestInput", "RouteRulesInput", "footprint_move"]
 
 #: Room for any reference designator or net pattern a board holds; a longer value is refused.
 _NAME = 256
@@ -128,3 +130,30 @@ def footprint_move(*, reference: str, x: float | None, y: float | None, rotate: 
         raise PlacementError("give x and y together (the new origin), or neither")
     to = (x, y) if x is not None and y is not None else None
     return FootprintMove(reference=reference, to=to, rotate=rotate, about=about)
+
+
+#: ``place_simple``'s ``--seeds`` list: numbers and ranges joined by commas, such as ``0-3`` or ``0,2,5-7``.
+SEED_LIST = r"\d+(-\d+)?(,\d+(-\d+)?)*"
+
+#: Seeds a run may place in parallel: each is its own process holding a copy of the board.
+_MAX_JOBS = 64
+
+
+class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
+    """A placement run with KiCadRoutingTools' placer, as the CLI and the MCP tool take it.
+
+    Attributes:
+        netlist: the board's ``.net``; its sheet paths name each part's schematic block.
+        roles: a ``roles.toml`` naming heat parts, the power entry chain, and blocks the netlist lacks.
+        fixed: references that stay where they are; parts in no block stay anyway.
+        seeds: the seeds to place (``0-3``, ``0,2,5``); ``None`` for the placer's default twelve.
+        jobs: seeds placed in parallel.
+    """
+
+    netlist: str | None = Field(default=None, max_length=4096)
+    roles: str | None = Field(default=None, max_length=4096)
+    fixed: tuple[Annotated[str, StringConstraints(min_length=1, max_length=_NAME)], ...] = Field(
+        default=(), max_length=1024
+    )
+    seeds: str | None = Field(default=None, max_length=_NAME, pattern=rf"^{SEED_LIST}$")
+    jobs: int = Field(default=4, ge=1, le=_MAX_JOBS)

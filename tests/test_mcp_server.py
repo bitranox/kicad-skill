@@ -105,6 +105,7 @@ def test_routing_and_move_tools_are_refused_on_a_board_open_in_kicad(tmp_path: P
         ToolCall("route", {"board": str(board), "request": {"scope": "all"}, "force": True}),
         ToolCall("footprint_move", {"board": str(board), "move": {"reference": "U1", "rotate": 90}, "force": True}),
         ToolCall("net_rename", {"board": str(board), "old": "RESET", "new": "NRST", "force": True}),
+        ToolCall("board_place_auto", {"board": str(board), "place": {}, "force": True}),
     ]
     _, replies = mcp_session(
         calls, errlog=tmp_path / "server.err", extra_env={"KICAD_SKILL___KRT__CACHE_DIR": str(cache)}
@@ -129,3 +130,13 @@ def test_route_takes_keep_partial_and_route_undo_takes_power_nets(tmp_path: Path
     schemas = {tool.name: tool.input_schema["properties"] for tool in tools}
     assert schemas["route"]["keep_partial"]["default"] is False
     assert "power_nets" in schemas["route_undo"]
+
+
+def test_a_bad_seed_list_is_a_typed_tool_error(tmp_path: Path) -> None:
+    board = tmp_path / "b.kicad_pcb"
+    board.write_text("(kicad_pcb)\n", encoding="utf-8")
+    call = ToolCall("board_place_auto", {"board": str(board), "place": {"seeds": "0-3; rm -rf /"}})
+    _, replies = mcp_session([call], errlog=tmp_path / "e")
+    assert replies[0].is_error
+    assert "seeds" in replies[0].text
+    assert board.read_text(encoding="utf-8") == "(kicad_pcb)\n"

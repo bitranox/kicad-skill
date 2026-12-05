@@ -38,10 +38,11 @@ from kicad_skill.adapters.operations import (
     run_jobset,
 )
 from kicad_skill.adapters.operations.net_rename import rename_board_net
+from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
-from kicad_skill.adapters.operations.routing_inputs import FootprintMoveInput, RouteRequestInput
+from kicad_skill.adapters.operations.routing_inputs import FootprintMoveInput, PlaceAutoInput, RouteRequestInput
 from kicad_skill.domain.check.report import Severity
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
 
@@ -68,10 +69,12 @@ WRITE_TOOLS = (
     "route_undo",
     "footprint_move",
     "net_rename",
+    "board_place_auto",
 )
 
 INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
-routing with KiCadRoutingTools (route_setup builds it once; route, route_undo), footprint_move and net_rename.
+routing with KiCadRoutingTools (route_setup builds it once; route, route_undo), footprint_move and net_rename;
+board_place_auto places a whole board with KRT's placer, routes every seed and writes the best.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
 Every tool returns {ok, command, answer, data, skipped}; answer is "yes" (clean, same, written) or "no"
@@ -89,6 +92,7 @@ FailOn = Literal["error", "warning"]
 # models are bound here, at run time, rather than imported for type checking only.
 RouteArgs = RouteRequestInput
 MoveArgs = FootprintMoveInput
+PlaceArgs = PlaceAutoInput
 
 
 def _envelope(action: Callable[[], Outcome]) -> dict[str, Any]:
@@ -252,6 +256,21 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
         Names as KiCad shows them (A/B, ~{RESET}); a new name the board already carries is refused (it would join two
         nets). Net-class assignments in the .kicad_pro are not changed."""
         return _envelope(lambda: rename_board_net(board, old=old, new=new, force=force))
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def board_place_auto(*, board: str, place: PlaceArgs, force: bool = False) -> dict[str, Any]:
+        """Place every part of a board with KiCadRoutingTools' placer, route each seed it places (supply, signals,
+        ground through its pour), and write the one that routes best through the write guard. Each schematic block
+        (from place.netlist's sheet paths, or place.roles' [blocks]) becomes one group kept near its signal-path
+        neighbours and, on a board with two grounds, apart from the other ground's blocks; parts in no block and
+        place.fixed stay where they are. Seeds rank by unconnected items, then DRC errors, then track mm + 10 per
+        signal via; data.seeds lists every seed, data.chosen the one written. The answer is no when even the best
+        leaves something open (it is written all the same). Twelve seeds take minutes each; place.seeds narrows."""
+        return _envelope(
+            lambda: place_board_auto(
+                board, request=place_request(place), settings=settings_from_config(krt_section), force=force
+            )
+        )
 
 
 def build_server(*, krt_section: object = None) -> MCPServer[Any]:

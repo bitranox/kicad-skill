@@ -52,7 +52,9 @@ def _jobset(folder: Path) -> Path:
 
 
 def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
-    """Route, move and rename calls; the last two route the ring board, where the stand-in router leaves nets open."""
+    """Route, move, rename and place calls; two route the ring board, where the stand-in router leaves nets open."""
+    roles = board.parent / "roles.toml"
+    roles.write_text('[blocks]\nR1 = "only"\n', encoding="utf-8")
     request = {"scope": "nets", "names": ["A"], "reroute": True, "rules": {"track_width": 0.5}}
     return [
         ToolCall("route_setup", {}),
@@ -60,6 +62,7 @@ def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
         ToolCall("route", {"board": str(board), "request": request}),
         ToolCall("route_undo", {"board": str(board), "scope": "nets", "names": ["B"]}),
         ToolCall("net_rename", {"board": str(board), "old": "A", "new": "~{A}"}),
+        ToolCall("board_place_auto", {"board": str(board), "place": {"roles": str(roles), "seeds": "0", "jobs": 1}}),
         ToolCall("route", {"board": str(ring), "request": request}),
         ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
     ]
@@ -81,6 +84,12 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("jobset_run", {"project": str(real.with_suffix(".kicad_pro")), "jobset": str(_jobset(real.parent))}),
         ToolCall("drc_refill", {"board": str(small), "schematic_parity": False}),
     ]
+
+
+def _assert_placer_stopped(placed: dict[str, Any]) -> None:
+    """The stand-in KRT build has the router only, so the first placer step fails and nothing is written."""
+    assert (placed["answer"], placed["data"]["seeds"], placed["data"]["write"]) == ("no", [], None)
+    assert placed["data"]["steps"][-1]["returncode"] != 0
 
 
 def _sheet_violations(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -134,6 +143,7 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     rerouted = by_call["route"].envelope["data"]
     assert [(c["net"], c["widths_after"]) for c in rerouted["changed_nets"]] == [("A", [0.5])]
     assert [c["net"] for c in by_call["route_undo"].envelope["data"]["changed_nets"]] == ["B"]
+    _assert_placer_stopped(by_call["board_place_auto"].envelope)
     renamed = by_call["net_rename"].envelope
     assert (renamed["answer"], renamed["data"]["new"]) == ("yes", "~{A}")
     assert renamed["data"]["count"] >= 1

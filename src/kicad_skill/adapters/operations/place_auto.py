@@ -34,7 +34,7 @@ from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
-from kicad_skill.adapters.operations.route_order import route_board_ordered
+from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.floorplan import plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
@@ -43,16 +43,18 @@ from kicad_skill.domain.pcb.groups import placement_groups
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, zone_item
 from kicad_skill.domain.routing.judge import copper_cost, seed_key, traced_grounds
+from kicad_skill.domain.routing.rules import RouteRules
 from kicad_skill.domain.schematic.netlist import parse_netlist
 
 if TYPE_CHECKING:
     from kicad_skill.adapters.krt.settings import KrtSettings
+    from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.roles import Roles
     from kicad_skill.domain.routing.order import OrderRequest
     from kicad_skill.domain.write_guard import Decision
 
-__all__ = ["PlaceData", "PlaceRequest", "PlaceSeedData", "PlacerStepData", "place_board_auto"]
+__all__ = ["PlaceData", "PlaceRequest", "PlaceSeedData", "PlacerStepData", "place_board_auto", "place_request"]
 
 _COMMAND = "board place-auto"
 
@@ -74,6 +76,16 @@ class PlaceRequest:
     fixed: tuple[str, ...] = ()
     seeds: str | None = None
     jobs: int = 4
+
+
+def place_request(args: PlaceAutoInput) -> PlaceRequest:
+    """The run's request from the CLI's or the MCP tool's arguments, the roles file read when one is named.
+
+    Raises:
+        InputError: the roles file is not an existing ``.toml`` file.
+    """
+    order = order_request(RouteRules(), roles_file=args.roles)
+    return PlaceRequest(order=order, netlist=args.netlist, fixed=args.fixed, seeds=args.seeds, jobs=args.jobs)
 
 
 class PlacerStepData(BaseModel, frozen=True):
@@ -146,7 +158,15 @@ def _fixed(geo: BoardGeometry, roles: Roles, asked: tuple[str, ...]) -> tuple[st
     if unknown:
         raise InputError(f"the board has no part {', '.join(unknown)} to fix")
     blockless = {ref for ref in references if not roles.blocks.get(ref, "")}
-    return tuple(sorted(set(asked) | blockless))
+    if blockless == references:
+        raise InputError(
+            "no part of the board belongs to a schematic block: pass --netlist (its sheet paths name each"
+            " part's block) or list the blocks under [blocks] in --roles"
+        )
+    fixed = set(asked) | blockless
+    if fixed == references:
+        raise InputError("every part in a block is fixed: nothing to place")
+    return tuple(sorted(fixed))
 
 
 def _with_ground_outlines(text: str, grounds: tuple[str, ...]) -> str:

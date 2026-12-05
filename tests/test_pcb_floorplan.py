@@ -111,6 +111,13 @@ def test_locked_parts_and_mounting_holes_stay() -> None:
     assert plan.spec.refs() == {"R1"}
 
 
+def test_a_board_whose_parts_all_stay_has_no_blocks_to_lay_out() -> None:
+    text, blocks = _two_blocks()
+    _, _, plan = _plan(text, blocks, fixed=("J1", "J2", "R1", "R2", "R3"))
+    assert (plan.order, dict(plan.regions), plan.spec.refs()) == ((), {}, set())
+    assert plan.fixed == {"J1", "J2", "R1", "R2", "R3"}
+
+
 def test_small_capacitors_and_net_ties_go_to_their_pins_and_bulk_caps_near_them() -> None:
     tie = part("NT1", 50, 30, pad("1", -0.5, 0, "GND"), pad("2", 0.5, 0, "GNDA"), fp_id="NetTie:NetTie-2_SMD_Pad0.5mm")
     text = _board(ic("U1", 40, 20), cap("C1", 10, 10, "100n"), cap("C2", 10, 30, "47u"), tie)
