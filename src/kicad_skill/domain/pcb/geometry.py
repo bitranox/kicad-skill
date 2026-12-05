@@ -1,4 +1,5 @@
-"""A ``.kicad_pcb`` read as board geometry, without KiCad: outline, footprints, pads, courtyards, texts, zones, vias.
+"""A ``.kicad_pcb`` read as board geometry, without KiCad: outline, footprints, pads, courtyards, texts, zones,
+vias and tracks.
 
 Read-only, from the board text alone (:func:`read_board`); KiCad's Python board module is not
 needed. Every position is in the board's frame: mm, y pointing down, angles counter-clockwise on
@@ -9,15 +10,16 @@ export pos`` and ``export ipcd356``, a bottom-side part included.
 * **Outline**: every drawing on ``Edge.Cuts``, the board's and the footprints', chained into
   closed polygons; the largest is the board, the others cut-outs. Pieces that close nothing are
   listed in ``open_outline``.
-* **Courtyard**: the footprint's courtyard drawing when it closes one polygon (``DRAWN``); the
-  convex hull of its pieces when they are several or do not close (``HULL``); without one, the
-  box around its other drawings and pad centres in its own frame (``FALLBACK``, the box the
-  footprint move turns about).
+* **Courtyards**: every closed polygon the footprint's courtyard drawing makes, each kept as its
+  own polygon (``DRAWN``; a pot's body and shaft are two); the convex hull of its pieces when any
+  of them closes nothing (``HULL``); without a courtyard, the box in its own frame around its
+  other drawings and its pads' whole copper (``FALLBACK``). The footprint move turns about its
+  own box (:func:`kicad_skill.domain.pcb.frame.local_centre`), not this one.
+* **Tracks**: every ``segment`` and ``arc`` track; an arc keeps its three points and is also
+  flattened into a polyline within 0.05 mm of the true arc.
 * **Nets**: KiCad 10 names the net on each item; KiCad 9 writes ``(net 3 "N")`` on pads and only
   ``(net 3)`` on vias and zones, which the board's net table resolves (zones also carry
   ``net_name``). Names are shown the way KiCad shows them (``{slash}`` read as ``/``).
-
-Tracks are not read.
 """
 
 from __future__ import annotations
@@ -35,12 +37,12 @@ from kicad_skill.domain.pcb.frame import (
     floats,
     is_locked,
     layer,
-    outline_points,
     reference,
+    shape_points,
     xy,
 )
 from kicad_skill.domain.pcb.pads import PadView, read_pad
-from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, convex_hull
+from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, convex_hull, flatten_arc
 from kicad_skill.domain.pcb.shapes import Piece, chain, drawing_piece, pts_corners
 from kicad_skill.domain.pcb.texts import TextView, read_reference_text
 from kicad_skill.domain.sexpr import SexprError, spans, unescape_string
@@ -58,6 +60,7 @@ __all__ = [
     "PadView",
     "Side",
     "TextView",
+    "TrackView",
     "ViaView",
     "ZoneView",
     "read_board",
@@ -68,6 +71,7 @@ EDGE_LAYER = "Edge.Cuts"
 _BOARD_SHAPES = frozenset({"gr_line", "gr_rect", "gr_arc", "gr_circle", "gr_poly", "gr_curve"})
 _NET_ENTRY = 3  # KiCad 9's table entry: (net 3 "NAME")
 _MIN_CORNERS = 3
+_TRACKS = frozenset({"segment", "arc"})
 
 
 class BoardGeometryError(ValueError):
@@ -126,6 +130,34 @@ class ViaView:
 
 
 @dataclass(frozen=True)
+class TrackView:
+    """A track: a straight ``segment`` or an ``arc`` from ``start`` through ``mid`` to ``end``.
+
+    Attributes:
+        net: its net, as KiCad shows it.
+        layer: its copper layer.
+        start: where it starts, mm.
+        end: where it ends, mm.
+        width: its copper width, mm.
+        mid: a point on an arc halfway along it; ``None`` for a straight segment.
+        points: its centre line as a polyline from ``start`` to ``end`` (an arc flattened).
+    """
+
+    net: str
+    layer: str
+    start: Point
+    end: Point
+    width: float
+    mid: Point | None
+    points: tuple[Point, ...]
+
+    @property
+    def is_arc(self) -> bool:
+        """It is an arc track."""
+        return self.mid is not None
+
+
+@dataclass(frozen=True)
 class FootprintView:
     """One footprint as it lies on the board.
 
@@ -144,8 +176,8 @@ class FootprintView:
         sheetfile: that sheet's file, when the board carries it.
         path: its symbol's path in the schematic, when the board carries it.
         pads: its pads.
-        courtyard: its courtyard on the board.
-        courtyard_source: where the courtyard came from.
+        courtyards: its courtyard on the board, one polygon per closed piece (see the module text).
+        courtyard_source: where the courtyards came from.
         reference_text: its reference text; ``None`` when it has none.
         zones: the zones it holds (keep-outs), in board coordinates.
     """
@@ -163,10 +195,15 @@ class FootprintView:
     sheetfile: str
     path: str
     pads: tuple[PadView, ...]
-    courtyard: Polygon
+    courtyards: tuple[Polygon, ...]
     courtyard_source: CourtyardSource
     reference_text: TextView | None
     zones: tuple[ZoneView, ...]
+
+    @property
+    def courtyard_box(self) -> Box:
+        """The box around all of its courtyard pieces."""
+        return Box.around(p for polygon in self.courtyards for p in polygon.points)
 
     @property
     def smd(self) -> bool:
@@ -200,6 +237,7 @@ class BoardGeometry:
         footprints: every footprint, in file order.
         zones: the board's own zones (pours and keep-outs); footprint zones are on their footprint.
         vias: every via.
+        tracks: every track, straight and arc, in file order.
     """
 
     outline: Polygon | None
@@ -208,6 +246,7 @@ class BoardGeometry:
     footprints: tuple[FootprintView, ...]
     zones: tuple[ZoneView, ...]
     vias: tuple[ViaView, ...]
+    tracks: tuple[TrackView, ...]
 
     def footprint(self, ref: str) -> FootprintView:
         """The footprint with reference ``ref`` (the first, should two share it).
@@ -291,6 +330,28 @@ def _via(via: Span, table: dict[str, str]) -> ViaView:
     )
 
 
+def _point(span: Span, head: str) -> Point:
+    where = xy(child(span, head))
+    if where is None:
+        raise FrameError(f"a {span.head} has no ({head} x y)")
+    return Point(*where)
+
+
+def _track(track: Span, table: dict[str, str]) -> TrackView:
+    start, end = _point(track, "start"), _point(track, "end")
+    mid = _point(track, "mid") if track.head == "arc" else None
+    width = floats(child(track, "width"))
+    return TrackView(
+        net=_item_net(track, table),
+        layer=layer(track),
+        start=start,
+        end=end,
+        width=width[0] if width else 0.0,
+        mid=mid,
+        points=flatten_arc(start, mid, end) if mid is not None else (start, end),
+    )
+
+
 def _frame(footprint: Span) -> FootprintFrame:
     match floats(child(footprint, "at")):
         case [x, y, angle, *_]:
@@ -309,22 +370,27 @@ def _pieces(footprint: Span, frame: FootprintFrame, layers: frozenset[str]) -> l
     return [piece for shape in shapes if (piece := drawing_piece(shape, place)) is not None]
 
 
-def _courtyard(footprint: Span, frame: FootprintFrame) -> tuple[Polygon, CourtyardSource]:
+def _courtyards(
+    footprint: Span, frame: FootprintFrame, pads: tuple[PadView, ...]
+) -> tuple[tuple[Polygon, ...], CourtyardSource]:
     pieces = _pieces(footprint, frame, COURTYARD_LAYERS)
     if pieces:
         chained = chain(pieces)
-        if len(chained.closed) == 1 and not chained.open:
-            return chained.closed[0], CourtyardSource.DRAWN
-        return convex_hull(p for piece in pieces for p in piece.points), CourtyardSource.HULL
-    local = outline_points(footprint) or [(0.0, 0.0)]
+        if chained.closed and not chained.open:
+            return chained.closed, CourtyardSource.DRAWN
+        return (convex_hull(p for piece in pieces for p in piece.points),), CourtyardSource.HULL
+    drawings = [p for item in footprint.items if item.head in SHAPES for p in shape_points(item)]
+    copper = [frame.to_local((p.x, p.y)) for pad in pads for p in pad.outline.points]
+    local = drawings + copper or [(0.0, 0.0)]
     corners = Box.around(Point(x, y) for x, y in local).polygon().points
-    return Polygon(tuple(Point(*frame.to_board((p.x, p.y))) for p in corners)), CourtyardSource.FALLBACK
+    return (Polygon(tuple(Point(*frame.to_board((p.x, p.y))) for p in corners)),), CourtyardSource.FALLBACK
 
 
 def _footprint(text: str, footprint: Span, table: dict[str, str]) -> FootprintView:
     frame = _frame(footprint)
     ref = reference(footprint)
-    courtyard, source = _courtyard(footprint, frame)
+    pads = tuple(read_pad(text, pad, frame) for pad in footprint.items if pad.head == "pad")
+    courtyards, source = _courtyards(footprint, frame, pads)
     return FootprintView(
         reference=ref,
         value=_property(footprint, "Value"),
@@ -338,8 +404,8 @@ def _footprint(text: str, footprint: Span, table: dict[str, str]) -> FootprintVi
         sheetname=_atom(child(footprint, "sheetname")),
         sheetfile=_atom(child(footprint, "sheetfile")),
         path=_atom(child(footprint, "path")),
-        pads=tuple(read_pad(text, pad, frame) for pad in footprint.items if pad.head == "pad"),
-        courtyard=courtyard,
+        pads=pads,
+        courtyards=courtyards,
         courtyard_source=source,
         reference_text=read_reference_text(footprint, frame),
         zones=tuple(_zone(zone, table, ref) for zone in footprint.items if zone.head == "zone"),
@@ -379,6 +445,7 @@ def _read(text: str, root: Span) -> BoardGeometry:
         footprints=tuple(_footprint(text, item, table) for item in root.items if item.head == "footprint"),
         zones=tuple(_zone(item, table, "") for item in root.items if item.head == "zone"),
         vias=tuple(_via(item, table) for item in root.items if item.head == "via"),
+        tracks=tuple(_track(item, table) for item in root.items if item.head in _TRACKS),
     )
 
 

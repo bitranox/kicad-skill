@@ -78,9 +78,10 @@ def test_a_drawn_courtyard_turns_with_the_footprint(angle: float) -> None:
     (fp,) = read_board(_board(_part(angle))).footprints
     assert fp.courtyard_source is CourtyardSource.DRAWN
     corners = [_expected(c, angle) for c in ((-2, -1), (2, -1), (2, 1), (-2, 1))]
-    assert len(fp.courtyard.points) == 4
-    assert all(any(_close(p, c) for p in fp.courtyard.points) for c in corners)
-    assert math.isclose(fp.courtyard.area, 8.0, rel_tol=1e-5)  # corners rounded to 1 nm
+    (courtyard,) = fp.courtyards
+    assert len(courtyard.points) == 4
+    assert all(any(_close(p, c) for p in courtyard.points) for c in corners)
+    assert math.isclose(courtyard.area, 8.0, rel_tol=1e-5)  # corners rounded to 1 nm
 
 
 def test_a_footprint_on_the_bottom_side_uses_the_same_rule() -> None:
@@ -93,11 +94,23 @@ def test_a_footprint_on_the_bottom_side_uses_the_same_rule() -> None:
     assert fp.pads[0].layers == ("B.Cu",)
 
 
-def test_without_a_courtyard_the_box_of_drawings_and_pads_is_used() -> None:
+def test_without_a_courtyard_the_box_of_drawings_and_pad_copper_is_used() -> None:
     (fp,) = read_board(_board(_part(90.0, courtyard=False))).footprints
     assert fp.courtyard_source is CourtyardSource.FALLBACK
-    # The silk line spans x -3..3 at y 0 and the pads sit at x -1 and 1: the box is a line, turned upright.
-    assert fp.courtyard.box == Box(10, 17, 10, 23)
+    # In the footprint's frame the silk line spans x -3..3 at y 0 and the 1 x 1.5 pads at x -1 and 1 reach
+    # y -0.75..0.75 (a pad written at 90 in a part at 90 is unturned in the part): that box, turned upright.
+    (courtyard,) = fp.courtyards
+    assert courtyard.box == Box(9.25, 17, 10.75, 23)
+
+
+def test_a_fallback_courtyard_holds_a_turned_pads_whole_copper() -> None:
+    # Only pads, one of them 0.6 x 3 and turned 45 degrees in the part: the box reaches its corners.
+    lines = '\t\t(pad "3" smd rect (at 0 0 45) (size 0.6 3) (layers "F.Cu") (net "C"))\n'
+    text = _board(_part(courtyard=False, extra=lines).replace('(fp_line (start -3 0) (end 3 0) (layer "F.SilkS"))', ""))
+    (fp,) = read_board(text).footprints
+    reach = (0.3 + 1.5) / math.sqrt(2)
+    assert fp.courtyard_box.x1 == pytest.approx(10 + max(1.5, reach), abs=1e-6)
+    assert fp.courtyard_box.y0 == pytest.approx(20 - reach, abs=1e-6)
 
 
 def test_a_courtyard_of_separate_lines_is_chained_into_its_polygon() -> None:
@@ -107,21 +120,31 @@ def test_a_courtyard_of_separate_lines_is_chained_into_its_polygon() -> None:
     )
     (fp,) = read_board(_board(_part(courtyard=False, extra=lines))).footprints
     assert fp.courtyard_source is CourtyardSource.DRAWN
-    assert fp.courtyard.box == Box(8, 19, 12, 21)
+    assert [c.box for c in fp.courtyards] == [Box(8, 19, 12, 21)]
 
 
-def test_a_courtyard_of_two_pieces_becomes_their_hull() -> None:
+def test_a_courtyard_of_two_closed_pieces_keeps_each_piece() -> None:
+    # A pot's body and its shaft: two closed outlines, never the hull that would fill the notch between them.
     second = '\t\t(fp_rect (start 3 -1) (end 5 0) (layer "F.CrtYd"))\n'
     (fp,) = read_board(_board(_part(extra=second))).footprints
+    assert fp.courtyard_source is CourtyardSource.DRAWN
+    assert sorted((c.box for c in fp.courtyards), key=lambda b: b.x0) == [Box(8, 19, 12, 21), Box(13, 19, 15, 20)]
+    assert fp.courtyard_box == Box(8, 19, 15, 21)
+
+
+def test_an_open_courtyard_drawing_becomes_the_hull_of_its_pieces() -> None:
+    stray = '\t\t(fp_line (start 3 -1) (end 5 0) (layer "F.CrtYd"))\n'
+    (fp,) = read_board(_board(_part(extra=stray))).footprints
     assert fp.courtyard_source is CourtyardSource.HULL
-    assert fp.courtyard.box == Box(8, 19, 15, 21)
+    (hull,) = fp.courtyards
+    assert hull.box == Box(8, 19, 15, 21)
 
 
 def test_a_round_courtyard_is_flattened() -> None:
     circle = '\t\t(fp_circle (center 0 0) (end 2.5 0) (layer "F.CrtYd"))\n'
     (fp,) = read_board(_board(_part(courtyard=False, extra=circle))).footprints
     assert fp.courtyard_source is CourtyardSource.DRAWN
-    assert _flattened_circle_area(fp.courtyard.area, 2.5)
+    assert _flattened_circle_area(fp.courtyards[0].area, 2.5)
 
 
 def test_footprint_details() -> None:
@@ -320,8 +343,31 @@ def test_a_footprint_drawing_on_edge_cuts_joins_the_outline() -> None:
     assert _close(board.cutouts[0].box.centre, _expected((0, 5), 90.0))
 
 
-def test_tracks_are_not_read_and_footprints_are_found_by_reference() -> None:
-    board = read_board(_board(_part(), '\t(segment (start 0 0) (end 1 1) (width 0.2) (layer "F.Cu") (net "A"))'))
+def test_tracks_and_arc_tracks_are_read() -> None:
+    board = read_board(
+        _board(
+            _part(),
+            '\t(segment (start 0 0) (end 1 1) (width 0.2) (layer "F.Cu") (net "A") (uuid "s1"))',
+            '\t(arc (start 5 0) (mid 5.707107 0.292893) (end 6 1) (width 0.5) (layer "B.Cu") (net "B") (uuid "a1"))',
+        )
+    )
+    line, arc = board.tracks
+    assert (line.net, line.layer, line.start, line.end, line.width) == ("A", "F.Cu", Point(0, 0), Point(1, 1), 0.2)
+    assert (line.mid, line.points, line.is_arc) == (None, (Point(0, 0), Point(1, 1)), False)
+    assert (arc.net, arc.layer, arc.width, arc.is_arc) == ("B", "B.Cu", 0.5, True)
+    assert (arc.start, arc.mid, arc.end) == (Point(5, 0), Point(5.707107, 0.292893), Point(6, 1))
+    assert arc.points[0] == arc.start and arc.points[-1] == arc.end and len(arc.points) > 3
+    # A quarter circle about (5, 1) of radius 1: every flattened corner lies on that circle.
+    assert all(math.isclose(math.dist((p.x, p.y), (5, 1)), 1.0, abs_tol=1e-5) for p in arc.points)
+
+
+def test_a_kicad_9_track_names_its_net_by_number() -> None:
+    text = _board('\t(net 0 "")\n\t(net 4 "VIN")', '\t(segment (start 0 0) (end 2 0) (width 1) (layer "F.Cu") (net 4))')
+    assert read_board(text).tracks[0].net == "VIN"
+
+
+def test_footprints_are_found_by_reference() -> None:
+    board = read_board(_board(_part()))
     assert board.footprint("R1").value == "10k"
     with pytest.raises(KeyError, match="R9"):
         board.footprint("R9")

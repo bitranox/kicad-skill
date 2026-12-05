@@ -20,8 +20,9 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import combinations, pairwise
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
+from kicad_skill.domain.finding import Finding, Severity
 from kicad_skill.domain.schematic.geometry import Point, inside, key
 from kicad_skill.domain.schematic.project_settings import LABEL_OFFSET_RATIO
 from kicad_skill.domain.schematic.values import capacitance
@@ -54,7 +55,6 @@ __all__ = [
     "text_width",
 ]
 
-Severity = Literal["error", "warning", "info"]
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1 on the sheet (y down)
 
 # The rule ids, in the order findings are reported.
@@ -134,24 +134,6 @@ _TWO_PINS = 2
 _TWO_WIRES = 2  # under a label or power symbol, which connects too, two wires make a junction
 _IC = re.compile(r"U\d")  # reference prefix of an integrated circuit
 _CAPACITOR = re.compile(r"C\d")
-
-
-@dataclass(frozen=True)
-class Finding:
-    """One readability finding.
-
-    Attributes:
-        rule: the rule id, one of :data:`RULES` (stable kebab-case).
-        severity: ``error`` (breaks a MUST rule), ``warning`` (a SHOULD rule or an estimate),
-            ``info`` (a count or a hint to look at).
-        message: what is wrong and where, for a person.
-        at: the sheet point the finding is about; None when it is about names, not a place.
-    """
-
-    rule: str
-    severity: Severity
-    message: str
-    at: Point | None = None
 
 
 @dataclass(frozen=True)

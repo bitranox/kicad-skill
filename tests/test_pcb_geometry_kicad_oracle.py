@@ -1,6 +1,6 @@
 """The board geometry reader against KiCad's own exports of the same board file.
 
-Two oracles, both from kicad-cli 10:
+Three oracles, all from kicad-cli 10:
 
 * ``pcb export pos --format csv --units mm``: each footprint's origin, angle and side. Calibrated
   on these boards: ``PosX`` is the file's x and ``PosY`` its y negated (the export is y-up), both
@@ -12,6 +12,10 @@ Two oracles, both from kicad-cli 10:
   taken clockwise, ``(360 - angle) % 360``, on both sides; access ``A01`` is top, ``A02`` bottom,
   ``A00`` both (a drilled pad). Vias are listed under the reference ``VIA``, and a record without a pad
   number (a via, a mounting hole) has a blank where the ``-`` and the number go.
+* ``pcb export ipc2581``: every track, the only export listing them. Under ``<LayerFeature
+  layerRef="F.Cu">`` each net's ``<Set net="A">`` holds a ``<Line>`` per straight track and an
+  ``<Arc>`` (start, end, centre) per arc track, each followed by its ``<LineDesc lineWidth>``; mm,
+  y negated. A set naming a ``componentRef`` holds a footprint's own copper, not a track.
 
 The bottom-side boards are made by KiCad itself (``FOOTPRINT.Flip`` through ``KICAD_PYTHON``), so
 the reader is judged on a bottom part as KiCad writes it, not as a test wrote it.
@@ -39,7 +43,7 @@ from board_fixtures import (
 )
 from kicad_fixtures import HAVE_KICAD, KICAD_PYTHON, kicad_cli, run_tool
 
-from kicad_skill.domain.pcb.geometry import BoardGeometry, Side, read_board
+from kicad_skill.domain.pcb.geometry import BoardGeometry, Side, TrackView, read_board
 from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.placement import Pivot, move_footprint
 
@@ -103,6 +107,70 @@ def _ipc_pads(board: Path) -> list[IpcPad]:
         )
         for m in records
     ]
+
+
+_IPC2581_LAYER = re.compile(r'<LayerFeature layerRef="(?P<layer>[^"]+)"')
+_IPC2581_SET = re.compile(r"<Set (?P<attrs>[^>]*)>")
+_IPC2581_ATTR = re.compile(r'(\w+)="([^"]*)"')
+_IPC2581_TRACK = re.compile(r"<(?P<kind>Line|Arc) (?P<attrs>[^>]*)>")
+_IPC2581_WIDTH = re.compile(r'<LineDesc lineWidth="(?P<width>[-\d.]+)"')
+
+
+@dataclass(frozen=True)
+class TrackKey:
+    """One track as both sides can state it: points and width in mm rounded to 1 um; ``centre`` only for an arc."""
+
+    layer: str
+    net: str
+    start: tuple[float, float]
+    end: tuple[float, float]
+    width: float
+    centre: tuple[float, float] | None
+
+
+def _um(x: float, y: float) -> tuple[float, float]:
+    return (round(x, 3), round(y, 3))
+
+
+def _ipc2581_tracks(board: Path) -> Counter[TrackKey]:
+    """KiCad's tracks from the IPC-2581 export, keyed like :func:`_track_keys`, in the board file's frame."""
+    out = board.with_suffix(".xml")
+    kicad_cli("pcb", "export", "ipc2581", "-o", str(out), str(board))
+    layer, net, pending, found = "", None, None, Counter[TrackKey]()
+    for row in out.read_text(encoding="utf-8").splitlines():
+        if m := _IPC2581_LAYER.search(row):
+            layer = m["layer"]
+        if m := _IPC2581_SET.search(row):
+            attrs = dict(_IPC2581_ATTR.findall(m["attrs"]))
+            net = None if "componentRef" in attrs else attrs.get("net")
+        if (m := _IPC2581_TRACK.search(row)) and layer.endswith(".Cu") and net is not None:
+            pending = {k: float(v) for k, v in _IPC2581_ATTR.findall(m["attrs"]) if k.endswith(("X", "Y"))}
+        if (m := _IPC2581_WIDTH.search(row)) and pending is not None:
+            centre = _um(pending["centerX"], -pending["centerY"]) if "centerX" in pending else None
+            start, end = _um(pending["startX"], -pending["startY"]), _um(pending["endX"], -pending["endY"])
+            found[TrackKey(layer, net or "", start, end, round(float(m["width"]), 3), centre)] += 1
+            pending = None
+    return found
+
+
+def _arc_centre(track: TrackView) -> Point:
+    """The centre of the circle through an arc track's start, mid and end."""
+    assert track.mid is not None
+    (ax, ay), (bx, by), (cx, cy) = ((p.x, p.y) for p in (track.start, track.mid, track.end))
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    ux = ((ax**2 + ay**2) * (by - cy) + (bx**2 + by**2) * (cy - ay) + (cx**2 + cy**2) * (ay - by)) / d
+    uy = ((ax**2 + ay**2) * (cx - bx) + (bx**2 + by**2) * (ax - cx) + (cx**2 + cy**2) * (bx - ax)) / d
+    return Point(ux, uy)
+
+
+def _track_keys(geometry: BoardGeometry) -> Counter[TrackKey]:
+    keys = Counter[TrackKey]()
+    for track in geometry.tracks:
+        centre = _arc_centre(track) if track.is_arc else None
+        start, end = _um(track.start.x, track.start.y), _um(track.end.x, track.end.y)
+        tail = _um(centre.x, centre.y) if centre is not None else None
+        keys[TrackKey(track.layer, track.net, start, end, round(track.width, 3), tail)] += 1
+    return keys
 
 
 def _pos(board: Path) -> dict[str, tuple[float, float, float, str]]:
@@ -268,8 +336,41 @@ def test_a_kicad_9_board_reads_its_nets_by_number_like_kicad(tmp_path: Path) -> 
     assert (geometry.vias[0].net, kicad_via.net) == ("C", "C")
 
 
+def _arc_board(tmp_path: Path) -> Path:
+    board = ring_board(tmp_path / "arcs.kicad_pcb")
+    tracks = (
+        '\t(arc (start 20 20) (mid 20.707107 20.292893) (end 21 21) (width 0.5) (layer "F.Cu") (net "A") (uuid "t1"))\n'
+        '\t(arc (start 30 30) (mid 32 32) (end 30 34) (width 0.3) (layer "B.Cu") (net "B") (uuid "t2"))\n'
+        '\t(segment (start 21 21) (end 25 21) (width 0.5) (layer "F.Cu") (net "A") (uuid "t3"))\n'
+    )
+    text = board.read_text(encoding="utf-8")
+    assert text.count("\t(gr_rect") == 1
+    board.write_text(text.replace("\t(gr_rect", tracks + "\t(gr_rect", 1), encoding="utf-8")
+    return board
+
+
+def test_tracks_and_arc_tracks_match_the_ipc2581_export(tmp_path: Path) -> None:
+    board = _arc_board(tmp_path)
+    geometry = read_board(board.read_text(encoding="utf-8"))
+    theirs = _ipc2581_tracks(board)
+    assert sum(theirs.values()) == 3
+    assert _track_keys(geometry) == theirs
+    for arc in (t for t in geometry.tracks if t.is_arc):
+        centre = _arc_centre(arc)
+        radius = math.hypot(arc.start.x - centre.x, arc.start.y - centre.y)
+        assert all(math.isclose(math.hypot(p.x - centre.x, p.y - centre.y), radius, abs_tol=1e-5) for p in arc.points)
+
+
+def test_control_a_track_moved_by_one_tenth_mm_is_caught(tmp_path: Path) -> None:
+    board = _arc_board(tmp_path)
+    geometry = read_board(board.read_text(encoding="utf-8"))
+    first, *rest = geometry.tracks
+    moved = replace(first, end=Point(first.end.x + 0.1, first.end.y))
+    assert _track_keys(replace(geometry, tracks=(moved, *rest))) != _ipc2581_tracks(board)
+
+
 @pytest.mark.skipif(not HAVE_REAL_BOARD, reason=REAL_BOARD_SKIP_REASON)
-def test_a_real_board_matches_both_exports(tmp_path: Path) -> None:
+def test_a_real_board_matches_its_exports(tmp_path: Path) -> None:
     board = copy_real_board(tmp_path / "real")
     geometry = read_board(board.read_text(encoding="utf-8"))
     assert _assert_footprints_match(geometry, board) > 30
@@ -279,3 +380,6 @@ def test_a_real_board_matches_both_exports(tmp_path: Path) -> None:
     ours = Counter((v.net[:14], round(v.position.x / IPC_UNIT), round(v.position.y / IPC_UNIT)) for v in geometry.vias)
     theirs = Counter((v.net, round(v.x / IPC_UNIT), round(v.y / IPC_UNIT)) for v in kicad_vias)
     assert ours == theirs
+    tracks = _ipc2581_tracks(board)
+    assert sum(tracks.values()) > 100
+    assert _track_keys(geometry) == tracks
