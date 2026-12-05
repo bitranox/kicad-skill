@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.lint import RULES, BoardLintLimits, Finding, lint_board
+from kicad_skill.domain.pcb.lint import GEOMETRY_RULES, ROLE_RULES, RULES, BoardLintLimits, Finding, lint_board
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -80,9 +80,9 @@ def _rules(findings: list[Finding], rule: str) -> list[Finding]:
     return [f for f in findings if f.rule == rule]
 
 
-def test_rules_are_listed_once_with_a_severity_each() -> None:
-    assert len(set(RULES)) == len(RULES) == len(SEVERITY)
-    assert set(RULES) == set(SEVERITY)
+def test_rules_are_listed_once_and_each_geometry_rule_has_a_severity() -> None:
+    assert len(set(RULES)) == len(RULES) == len(GEOMETRY_RULES) + len(ROLE_RULES)
+    assert set(GEOMETRY_RULES) == set(SEVERITY)
 
 
 def test_a_board_breaking_every_rule_gets_each_rule_with_its_severity() -> None:
@@ -100,7 +100,7 @@ def test_a_board_breaking_every_rule_gets_each_rule_with_its_severity() -> None:
         _part("R7", 12, 30, text=(0, 0)),  # its text over its own pads and body
         _part("R8", 25, 37, text=(0, 4)),  # its text past the bottom edge
     )
-    assert {f.rule for f in findings} == set(RULES)
+    assert {f.rule for f in findings} == set(GEOMETRY_RULES)
     assert all(f.severity == SEVERITY[f.rule] for f in findings)
 
 

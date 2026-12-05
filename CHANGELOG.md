@@ -29,6 +29,25 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   the same check: `courtyards_overlap`, `copper_edge_clearance` under a 1.5 mm project rule, and
   `silk_over_copper`. `Finding` and `Severity` now live in `domain.finding`, shared with the schematic
   lint (still importable from there); a finding also lists the parts and pads it names in `items`.
+- `kicad_skill.domain.pcb.roles.derive_roles(board, *, netlist=None, given=None)`: what each part is for. Blocks
+  from the netlist's sheet paths (SKiDL's group counter dropped where the group has one instance), else the board's
+  sheet name, a caller's map winning; supply pins from the pads' pin types, else the netlist's, else guessed from
+  net names and said so in `notes`; decoupling capacitors (bulk from 10 uF) and the supply pin each serves, its
+  own block's first; edge connectors by footprint (terminal blocks and cable connectors, not pin headers or
+  sockets). Heat sources, precision analog parts, overhanging parts and the power entry chain come from
+  `GivenRoles`, or a `roles.toml` through `given_roles_from_toml`.
+- `lint_board(..., roles=...)` runs the role rules after the geometry rules: `decoupling-distance` (warning past
+  5 mm, error past 8 mm, bulk past 12 mm), `decoupling-missing` (error, no small capacitor within 10 mm),
+  `decoupling-orientation` (info), `decoupling-order`, `thermal-distance` (an estimate, 10 mm), `thermal-vias`
+  (info), `group-intrusion`, `group-spread` and `power-entry-order` (warnings). `connector-edge` now asks the
+  roles, or without them the footprint, whether a connector belongs at an edge, so a pin header (an ISP header)
+  inboard is no longer a finding.
+- `parse_netlist` reads each pin's electrical type (`Part.pin_types`) and the tool that wrote the netlist
+  (`Netlist.tool`).
+
+### Changed
+
+- `kicad-skill` needs `tomli` on Python 3.10, where `tomllib` is not in the standard library.
 
 ## [0.3.0] - 2026-12-05
 

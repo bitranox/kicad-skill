@@ -7,7 +7,10 @@ Contents:
     * :mod:`.pads` - pads: centre, absolute angle, size, drill, net and copper outline
     * :mod:`.texts` - a footprint's reference text and the box its ink fills
     * :mod:`.geometry` - :func:`~kicad_skill.domain.pcb.geometry.read_board`: the whole board, tracks included
+    * :mod:`.roles` - :func:`~kicad_skill.domain.pcb.roles.derive_roles`: blocks, supply pins, decoupling, the rest
     * :mod:`.lint` - :func:`~kicad_skill.domain.pcb.lint.lint_board`: the placement rules a script can measure
+    * :mod:`.role_lint` - the rules that need the roles: decoupling, thermal, blocks, power entry
+    * :mod:`.lint_support` - the limits and helpers both rule sets share
 """
 
 from __future__ import annotations

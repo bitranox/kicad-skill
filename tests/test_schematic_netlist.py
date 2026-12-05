@@ -5,6 +5,7 @@ from __future__ import annotations
 from kicad_skill.schematic import parse_netlist
 
 NET = """(export (version "E")
+  (design (source "board.py") (tool "SKiDL (3.0.0)"))
   (components
     (comp (ref "R1") (value "10k") (footprint "Resistor_SMD:R_0603")
       (libsource (lib "Device") (part "R") (description "Resistor")))
@@ -15,8 +16,9 @@ NET = """(export (version "E")
       (sheetpath (names "/power_input1/") (tstamps "/e097af4a-6c7f-5014-a6e4-a6e70e0151af/"))))
   (nets
     (net (code "1") (name "VIN") (node (ref "R1") (pin "1")))
-    (net (code "2") (name "N$1") (node (ref "R1") (pin "2") (pintype "passive")) (node (ref "C1") (pin "1")))
-    (net (code "3") (name "GND") (node (ref "C1") (pin "2")))))
+    (net (code "2") (name "N$1") (node (ref "R1") (pin "2") (pinfunction "A") (pintype "passive"))
+      (node (ref "C1") (pin "1")))
+    (net (code "3") (name "GND") (node (ref "C1") (pin "2") (pintype "POWER-IN")))))
 """
 
 
@@ -46,3 +48,14 @@ def test_parts_carry_the_sheet_path_their_netlist_gives_them() -> None:
     netlist = parse_netlist(NET)
     assert netlist.parts["C1"].sheetpath == "/power_input1/"
     assert netlist.parts["R1"].sheetpath == ""
+
+
+def test_parts_carry_the_pin_types_their_netlist_gives_and_none_for_a_pin_without_one() -> None:
+    netlist = parse_netlist(NET)
+    assert dict(netlist.parts["C1"].pin_types) == {"2": "POWER-IN"}
+    assert dict(netlist.parts["R1"].pin_types) == {"2": "passive"}
+
+
+def test_the_netlist_names_the_tool_that_wrote_it() -> None:
+    assert parse_netlist(NET).tool == "SKiDL (3.0.0)"
+    assert parse_netlist(NET.replace('(design (source "board.py") (tool "SKiDL (3.0.0)"))', "")).tool == ""

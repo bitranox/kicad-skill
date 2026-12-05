@@ -27,6 +27,8 @@ class Part:
     ``sheetpath`` is the sheet path the netlist puts the part on (``(sheetpath (names "/power1/"))``):
     SKiDL writes each ``Group`` there, KiCad each hierarchical sheet, so a drawing script can pick
     a block's parts by it; ``""`` when the netlist gives none.
+    ``pin_types`` holds each pin's electrical type as the netlist writes it (``POWER-IN`` from
+    SKiDL and KiCad 10, ``passive`` from older writers), only for pins whose node names one.
     """
 
     ref: str
@@ -36,14 +38,20 @@ class Part:
     pins: Mapping[str, str]  # pin number -> net name
     fields: Mapping[str, str] = field(default_factory=lambda: {})
     sheetpath: str = ""
+    pin_types: Mapping[str, str] = field(default_factory=lambda: {})  # pin number -> electrical type
 
 
 @dataclass(frozen=True)
 class Netlist:
-    """Every part by reference, and every net with the pins it joins."""
+    """Every part by reference, every net with the pins it joins, and the tool that wrote it.
+
+    ``tool`` is the ``(design (tool ...))`` text (``SKiDL (3.0.0)``, ``Eeschema 10.0.8``), ``""`` when
+    the netlist gives none: what tells a reader whose naming rules the sheet paths follow.
+    """
 
     parts: Mapping[str, Part]
     nets: Mapping[str, frozenset[PinRef]]
+    tool: str = ""
 
 
 def _children(node: Any, name: str) -> list[Any]:
@@ -81,11 +89,18 @@ def parse_netlist(text: str) -> Netlist:
     tree = loads(text)
     parts = {p.ref: p for p in map(_part, _children(_children(tree, "components")[0], "comp"))}
     pins: dict[str, dict[str, str]] = {ref: {} for ref in parts}
+    types: dict[str, dict[str, str]] = {ref: {} for ref in parts}
     nets: dict[str, frozenset[PinRef]] = {}
     for net in _children(_children(tree, "nets")[0], "net"):
         name = _text(net, "name")
-        members = frozenset((_text(n, "ref"), _text(n, "pin")) for n in _children(net, "node"))
-        nets[name] = members
-        for ref, pin in members:
+        nodes = _children(net, "node")
+        nets[name] = frozenset((_text(n, "ref"), _text(n, "pin")) for n in nodes)
+        for node in nodes:
+            ref, pin, kind = _text(node, "ref"), _text(node, "pin"), _text(node, "pintype")
             pins[ref][pin] = name
-    return Netlist({ref: replace(p, pins=pins[ref]) for ref, p in parts.items()}, nets)
+            if kind:
+                types[ref][pin] = kind
+    design = _children(tree, "design")
+    tool = _text(design[0], "tool") if design else ""
+    built = {ref: replace(p, pins=pins[ref], pin_types=types[ref]) for ref, p in parts.items()}
+    return Netlist(built, nets, tool)

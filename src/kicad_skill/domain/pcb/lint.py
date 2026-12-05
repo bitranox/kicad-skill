@@ -13,8 +13,10 @@ Rule numbers in the messages are those of ``references/pcb-placement.md``.
 * ``pad-edge-distance`` (warning, rule 22): a pad's copper nearer the board edge (outline or cut-out)
   than 1.5 mm. Connectors, mounting holes and overhanging parts are exempt: rule 21 puts connectors
   on the edge, rule 23 governs holes, and an overhanging part sits at the edge on purpose.
-* ``connector-edge`` (info, rule 21): a connector (reference ``J`` or ``P`` and a number) whose
-  courtyard keeps more than 3 mm from every edge.
+* ``connector-edge`` (info, rule 21): a connector that belongs at an edge whose courtyard keeps more
+  than 3 mm from every edge. Which connectors belong there comes from the roles when given, else from
+  :func:`~kicad_skill.domain.pcb.roles.is_edge_connector` (terminal blocks and cable connectors yes,
+  pin headers and sockets no).
 * ``hole-keepout`` (warning, rule 23): a courtyard nearer a mounting hole's centre than 4.5 mm, on
   either side (the screw head is on one, the nut or standoff on the other).
 * ``smd-both-sides`` (info, rule 27): surface-mount parts on both sides, or a through-hole part on
@@ -29,19 +31,33 @@ Rule numbers in the messages are those of ``references/pcb-placement.md``.
 
 A reference's box is an estimate from KiCad's stroke font (:mod:`kicad_skill.domain.pcb.texts`), so
 the reference rules can be off by a stroke width near a pad or edge.
+
+Given :class:`~kicad_skill.domain.pcb.roles.Roles`, the role rules of
+:mod:`kicad_skill.domain.pcb.role_lint` (decoupling, thermal, blocks, power entry) run after these.
 """
 
 from __future__ import annotations
 
-import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
 from itertools import combinations
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.finding import Finding, Severity
 from kicad_skill.domain.pcb.frame import wrap360
 from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView, PadView, Side, TextView
+from kicad_skill.domain.pcb.lint_support import (
+    CONNECTOR_EDGE_DISTANCE,
+    HOLE_KEEPOUT,
+    PAD_EDGE_DISTANCE,
+    BoardLintLimits,
+)
+from kicad_skill.domain.pcb.lint_support import at as _at
+from kicad_skill.domain.pcb.lint_support import is_connector as _is_connector
+from kicad_skill.domain.pcb.lint_support import is_hole as _is_hole
+from kicad_skill.domain.pcb.lint_support import names as _names
+from kicad_skill.domain.pcb.lint_support import pad_sides as _pad_sides
+from kicad_skill.domain.pcb.lint_support import polarised_kind as _polarised_kind
+from kicad_skill.domain.pcb.lint_support import pos as _pos
 from kicad_skill.domain.pcb.polygon import (
     Point,
     Polygon,
@@ -50,14 +66,20 @@ from kicad_skill.domain.pcb.polygon import (
     polygon_inside,
     polygons_overlap,
 )
+from kicad_skill.domain.pcb.role_lint import ROLE_RULES, role_findings
+from kicad_skill.domain.pcb.roles import is_edge_connector
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Iterator
+    from collections.abc import Collection, Iterator
+
+    from kicad_skill.domain.pcb.roles import Roles
 
 __all__ = [
     "CONNECTOR_EDGE_DISTANCE",
+    "GEOMETRY_RULES",
     "HOLE_KEEPOUT",
     "PAD_EDGE_DISTANCE",
+    "ROLE_RULES",
     "RULES",
     "BoardLintLimits",
     "Finding",
@@ -65,7 +87,7 @@ __all__ = [
     "lint_board",
 ]
 
-RULES = (
+GEOMETRY_RULES = (
     "courtyard-outside-board",
     "courtyard-overlap",
     "pad-edge-distance",
@@ -77,74 +99,10 @@ RULES = (
     "reference-over-courtyard",
     "reference-outside-board",
 )
-#: Closest a part's pad copper may come to the board edge, mm (rule 22).
-PAD_EDGE_DISTANCE = 1.5
-#: Farthest a connector's courtyard may keep from the nearest edge, mm (rule 21).
-CONNECTOR_EDGE_DISTANCE = 3.0
-#: Closest a courtyard may come to a mounting hole's centre, mm: an M3 washer's 7 mm plus room (rule 23).
-HOLE_KEEPOUT = 4.5
-
-_CONNECTOR = re.compile(r"[JP]\d+")
-_HOLE_REFERENCE = re.compile(r"M?H\d+")
-_DIODE = re.compile(r"(D|LED)\d+")
-_CAPACITOR = re.compile(r"C\d+")
-_POLARISED_CAP = re.compile(r"CP_|Elec|Tantal|Polari[sz]ed", re.IGNORECASE)
-_SHOWN_IN_MESSAGE = 6  # names listed before "and N more"
-
-
-@dataclass(frozen=True)
-class BoardLintLimits:
-    """The distances the board lint measures against, mm (defaults from the placement page)."""
-
-    pad_edge_distance: float = PAD_EDGE_DISTANCE
-    connector_edge_distance: float = CONNECTOR_EDGE_DISTANCE
-    hole_keepout: float = HOLE_KEEPOUT
-
-
-def _pos(point: Point) -> str:
-    return f"({point.x:.2f}, {point.y:.2f})"
-
-
-def _at(point: Point) -> tuple[float, float]:
-    return (point.x, point.y)
-
-
-def _names(names: Iterable[str]) -> str:
-    listed = sorted(set(names), key=_natural)
-    shown = ", ".join(listed[:_SHOWN_IN_MESSAGE])
-    rest = len(listed) - _SHOWN_IN_MESSAGE
-    return f"{shown} and {rest} more" if rest > 0 else shown
-
-
-def _natural(name: str) -> tuple[str, int]:
-    """R2 before R10: the name without its trailing number, then the number."""
-    prefix = name.rstrip("0123456789")
-    digits = name[len(prefix) :]
-    return (prefix, int(digits) if digits else -1)
+RULES = GEOMETRY_RULES + ROLE_RULES
 
 
 # --- what a part, pad and text are -----------------------------------------------------------
-
-
-def _is_hole(fp: FootprintView) -> bool:
-    return bool(_HOLE_REFERENCE.fullmatch(fp.reference)) or "MountingHole" in fp.fp_id
-
-
-def _is_connector(fp: FootprintView) -> bool:
-    return bool(_CONNECTOR.fullmatch(fp.reference))
-
-
-def _pad_sides(pad: PadView) -> frozenset[Side]:
-    """The outer copper sides the pad has copper on (inner layers left out)."""
-    sides: set[Side] = set()
-    for name in pad.layers:
-        if name in {"*.Cu", "F&B.Cu"}:
-            sides |= {Side.FRONT, Side.BACK}
-        elif name == "F.Cu":
-            sides.add(Side.FRONT)
-        elif name == "B.Cu":
-            sides.add(Side.BACK)
-    return frozenset(sides)
 
 
 def _shown_reference(fp: FootprintView) -> TextView | None:
@@ -157,14 +115,6 @@ def _shown_reference(fp: FootprintView) -> TextView | None:
 
 def _text_side(text: TextView) -> Side:
     return Side.BACK if text.layer.startswith("B.") else Side.FRONT
-
-
-def _polarised_kind(fp: FootprintView) -> str | None:
-    if _DIODE.fullmatch(fp.reference):
-        return "diode"
-    if _CAPACITOR.fullmatch(fp.reference) and _POLARISED_CAP.search(fp.fp_id):
-        return "polarised capacitor"
-    return None
 
 
 # --- the board's edge ------------------------------------------------------------------------
@@ -254,11 +204,11 @@ def _pad_edge(board: BoardGeometry, overhang: frozenset[str], limit: float) -> I
         )
 
 
-def _connector_edge(board: BoardGeometry, limit: float) -> Iterator[Finding]:
+def _connector_edge(board: BoardGeometry, edge: frozenset[str], limit: float) -> Iterator[Finding]:
     if board.outline is None:
         return
     for fp in board.footprints:
-        if not _is_connector(fp):
+        if fp.reference not in edge:
             continue
         gap = min(_edge_gap(piece, board) for piece in fp.courtyards)
         if gap <= limit:
@@ -413,15 +363,21 @@ def _reference_outside(board: BoardGeometry) -> Iterator[Finding]:
 
 
 def lint_board(
-    board: BoardGeometry, *, overhang: Collection[str] = (), limits: BoardLintLimits | None = None
+    board: BoardGeometry,
+    *,
+    overhang: Collection[str] = (),
+    limits: BoardLintLimits | None = None,
+    roles: Roles | None = None,
 ) -> list[Finding]:
     """Every placement finding of ``board``, rule by rule in the order of :data:`RULES`.
 
     Args:
         board: the board as :func:`~kicad_skill.domain.pcb.geometry.read_board` reads it.
         overhang: references of parts meant to stick out past the edge (a pot shaft, an edge connector):
-            exempt from ``courtyard-outside-board`` and ``pad-edge-distance``.
+            exempt from ``courtyard-outside-board`` and ``pad-edge-distance``, as are the roles' overhang.
         limits: the distances to measure against; the placement page's defaults when not given.
+        roles: the parts' roles (:func:`~kicad_skill.domain.pcb.roles.derive_roles`); without them the
+            role rules do not run and ``connector-edge`` judges connectors by their footprint.
 
     Raises:
         ValueError: ``overhang`` names a part the board does not have (a typo would exempt nothing).
@@ -434,19 +390,25 @@ def lint_board(
         >>> [f.rule for f in lint_board(board)], lint_board(board, overhang={"R1"})
         (['courtyard-outside-board'], [])
     """
-    exempt = frozenset(overhang)
-    if unknown := exempt - {fp.reference for fp in board.footprints}:
+    if unknown := frozenset(overhang) - {fp.reference for fp in board.footprints}:
         raise ValueError(f"overhang names parts the board does not have: {_names(unknown)}")
     chosen = limits or BoardLintLimits()
+    exempt: frozenset[str] = frozenset(overhang)
+    if roles is not None:
+        exempt |= roles.overhang
+        edge = roles.edge_connectors
+    else:
+        edge = frozenset(fp.reference for fp in board.footprints if is_edge_connector(fp))
     return [
         *_courtyard_outside(board, exempt),
         *_courtyard_overlap(board),
         *_pad_edge(board, exempt, chosen.pad_edge_distance),
-        *_connector_edge(board, chosen.connector_edge_distance),
+        *_connector_edge(board, edge, chosen.connector_edge_distance),
         *_hole_keepout(board, chosen.hole_keepout),
         *_smd_both_sides(board),
         *_polarity(board),
         *_reference_over_pad(board),
         *_reference_over_courtyard(board),
         *_reference_outside(board),
+        *(role_findings(board, roles, chosen) if roles is not None else ()),
     ]
