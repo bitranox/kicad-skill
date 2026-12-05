@@ -77,7 +77,7 @@ def test_a_reference_takes_the_spot_above_its_part_first_and_keeps_its_size() ->
 
 def test_a_crowded_part_shrinks_its_reference_to_the_fab_minimum_and_no_further() -> None:
     # A 1.6 mm text's ink (1.75 mm) plus the 0.15 mm offset does not fit a 1.45 mm gap; 1.1 mm (1.25 mm) does.
-    limits = SilkLimits(offsets=(0.15,))
+    limits = SilkLimits(offsets=(0.15,), own_margin=0.0)  # the walls test the size, not whose label it is
     placed = place_references(board(silk_part("R1", 25, 20, size=1.6), *ring(1.45)), limits=limits)
     assert placed.shrunk == ("R1",)
     assert placed.findings == ()
@@ -103,7 +103,7 @@ def test_a_text_without_a_written_font_size_is_never_shrunk() -> None:
         '\t(footprint "Lib:X" (layer "F.Cu") (at 25 20) (property "Reference" "R1" (at 0 0 0) (layer "F.SilkS"))'
         ' (attr smd) (fp_rect (start -2 -2) (end 2 2) (layer "F.CrtYd")))'
     )
-    placed = place_references(board(bare, *ring(1.1)), limits=SilkLimits(offsets=(0.15,)))
+    placed = place_references(board(bare, *ring(1.1)), limits=SilkLimits(offsets=(0.15,), own_margin=0.0))
     assert placed.shrunk == ()
     assert [f.items for f in placed.findings] == [("R1",)]
 
@@ -148,3 +148,85 @@ def test_a_reference_near_the_board_edge_keeps_the_edge_clearance() -> None:
     text = reference_of(placed.text, "R1")
     assert text.outline.box.y0 >= 5.6
     assert placed.findings == ()
+
+
+def test_a_label_stays_within_its_pads_span_under_a_wide_overhanging_courtyard() -> None:
+    # A pot hanging over the top edge: courtyard 5..35 mm wide, pads only at x 10, 15, 20. A wall
+    # blocks the middle below it; the label slides along beside the pads, never to the courtyard's far end.
+    pads = (pad("1", -10, 0, "A"), pad("2", -5, 0, "B"), pad("3", 0, 0, "C"))
+    pot = silk_part("RV1", 20, 2, *pads, w=15, h=5).replace("(start -15 -5)", "(start -15 -10)")
+    placed = place_references(board(pot, wall("W1", 17, 7.5, 23, 10)))
+    text = reference_of(placed.text, "RV1")
+    assert placed.findings == ()
+    assert 9.5 <= text.outline.box.centre.x <= 20.5
+
+
+def test_two_labels_on_one_line_keep_a_text_height_apart() -> None:
+    # Centred above their parts the two 1.53 mm wide labels would stand 0.5 mm apart: clear of each other
+    # as silk, but read as one word "R1R2".
+    parts = (
+        silk_part("R1", 20, 20, pad("1", 0, 0, "A"), w=0.5),
+        silk_part("R2", 22.03, 20, pad("1", 0, 0, "B"), w=0.5),
+    )
+    placed = place_references(board(*parts))
+    first, second = reference_of(placed.text, "R1"), reference_of(placed.text, "R2")
+    a, b = first.outline.box, second.outline.box
+    same_line = a.y0 < b.y1 and b.y0 < a.y1
+    assert not same_line or max(b.x0 - a.x1, a.x0 - b.x1) >= 1.0 - 1e-6
+
+
+def test_a_connector_label_goes_on_the_board_side_of_it() -> None:
+    terminal = silk_part("J1", 4, 20, pad("1", 0, -2, "A"), pad("2", 0, 2, "B"), w=2, h=4)
+    text = reference_of(place_references(board(terminal)).text, "J1")
+    assert text.outline.box.x0 >= 6.0
+
+
+def test_a_label_wedged_between_two_parts_is_not_taken() -> None:
+    terminal = silk_part("J1", 25, 37.5, pad("1", -2, 0, "A"), pad("2", 2, 0, "B"), w=4, h=2)
+    neighbour = silk_part("R1", 25, 32.9, pad("1", 0, 0, "C"), w=2, h=1)
+    placed = place_references(board(terminal, neighbour))
+    text = reference_of(placed.text, "J1")
+    centre = text.outline.box.centre
+    to_j1 = max(35.5 - centre.y, centre.y - 39.5, 21 - centre.x, centre.x - 29, 0.0)
+    to_r1 = max(31.9 - centre.y, centre.y - 33.9, 23 - centre.x, centre.x - 27, 0.0)
+    assert to_r1 >= to_j1 + 0.5 - 1e-6
+
+
+def test_a_label_never_travels_past_the_bound_to_find_room() -> None:
+    # A 1.5 mm wide silk band rings the part (another footprint's drawing, its courtyard far off in a
+    # corner): free room starts 1.65 mm out, past the 1 mm bound, so there is no spot.
+    lines = " ".join(
+        f'(fp_line (start {x0} {y0}) (end {x1} {y1}) (stroke (width 1.5)) (layer "F.SilkS"))'
+        for x0, y0, x1, y1 in (
+            (-3.5, -2.75, 3.5, -2.75),
+            (-3.5, 2.75, 3.5, 2.75),
+            (-2.75, -3.5, -2.75, 3.5),
+            (2.75, -3.5, 2.75, 3.5),
+        )
+    )
+    band = (
+        '\t(footprint "Lib:L" (layer "F.Cu") (at 25 20) (property "Reference" "L1" (at 0 0) (layer "F.Fab"))'
+        f' (attr smd) {lines} (fp_rect (start -23 -18) (end -22 -17) (layer "F.CrtYd")))'
+    )
+    placed = place_references(board(silk_part("R1", 25, 20), band))
+    assert [f.items for f in placed.findings] == [("R1",)]
+    assert placed.moved == ()
+
+
+def test_a_label_placed_earlier_keeps_off_one_that_found_no_spot_and_stays() -> None:
+    # R1 is walled in, so its label stays where it was (centred at y 4.4). C1 comes first in reference
+    # order; right below it is the spot that label still holds.
+    walls = (
+        wall("W1", 21.5, 5.5, 28.5, 7),
+        wall("W2", 21.5, 11, 28.5, 12.5),
+        wall("W3", 21.5, 7, 23, 11),
+        wall("W4", 27, 7, 28.5, 11),
+    )
+    stuck = silk_part("R1", 25, 9).replace(
+        '(property "Reference" "R1" (at 0 0 0)', '(property "Reference" "R1" (at 0 -4.6 0)'
+    )
+    first = silk_part("C1", 25, 1.6, pad("1", 0, 0, "A"), w=2, h=0.8)
+    placed = place_references(board(first, stuck, *walls))
+    assert [f.items for f in placed.findings] == [("R1",)]
+    c1, r1 = reference_of(placed.text, "C1").outline.box, reference_of(placed.text, "R1").outline.box
+    assert c1.y1 <= r1.y0 - 1 / 3 + 1e-6 or c1.x1 <= r1.x0 - 1.0 + 1e-6 or c1.x0 >= r1.x1 + 1.0 - 1e-6

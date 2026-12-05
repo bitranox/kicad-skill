@@ -61,10 +61,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   capacitors also find their facing spot. `place_references` puts every reference designator beside its part.
 - `kicad_skill.domain.pcb.silk.place_references(text, *, limits=None)` (rule 30): each shown silkscreen reference
   moved to the first free spot beside its part's courtyard, upright or turned a quarter only: off pad copper and
-  vias, off every courtyard, clear of other silkscreen and of the board edge. Kept at its size; shrunk in 0.1 mm
-  steps to the fab minimum (1.0 mm) only when nothing fits, and a `reference-no-spot` finding names a reference
-  that found no spot even then. Checked with KiCad's DRC (`silk_over_copper`, `silk_overlap`,
-  `silk_edge_clearance`) on placed copies of a real board.
+  vias, off every courtyard, clear of other silkscreen and of the board edge. A spot must also read as this part's
+  label: at most 1 mm from its courtyard, its centre within the span of the part's pad centres, at least 0.5 mm
+  nearer this part than any other, and a text height clear of every other reference where the two would read as
+  one word; a connector tries the board side first. Kept at its size; shrunk in 0.1 mm steps to the fab minimum
+  (1.0 mm) only when nothing fits, and a `reference-no-spot` finding names a reference that found no spot even
+  then (it keeps its place and never travels further out). Checked with KiCad's DRC (`silk_over_copper`,
+  `silk_overlap`, `silk_edge_clearance`) on placed copies of a real board.
 - `kicad_skill.domain.pcb.floorplan.plan_blocks(board, roles, *, fixed=(), order=None, regions=None)`: a
   `PlacementSpec` that keeps each schematic block together: one strip per block, side by side along the edge
   its fixed edge connectors line, in the order those connectors sit (a block without one goes where its signal
