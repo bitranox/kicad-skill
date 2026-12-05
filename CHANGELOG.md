@@ -6,6 +6,18 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `kicad_skill.domain.pcb.geometry.read_board(text)`: a board read as geometry from its text alone (KiCad's
+  Python board module not needed): the outline and cut-outs chained from every `Edge.Cuts` drawing, each
+  footprint (reference, value, side, origin, angle, locked, attributes, sheet data), its pads (board centre,
+  absolute angle, size, drill, net in KiCad 10 and KiCad 9 form, pin function and type, copper outline), its
+  courtyard (drawn, hull of several pieces, or the box of its drawings and pads) and reference text box, the
+  zones and keep-outs of the board and its footprints, and the vias. Checked against `kicad-cli pcb export
+  pos` and `export ipcd356`, bottom-side parts as KiCad flips them included. `domain.pcb.polygon` holds the
+  plane geometry it needs (point in polygon, crossings, distances, hull, flattened arcs). The footprint move
+  reads footprints through the same `domain.pcb.frame` helpers; its output is unchanged.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

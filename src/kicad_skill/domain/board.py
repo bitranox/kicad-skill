@@ -16,7 +16,15 @@ from kicad_skill.domain.sexpr import parse
 if TYPE_CHECKING:
     from kicad_skill.domain.sexpr import Node
 
-__all__ = ["COPPER_TYPES", "BoardFileError", "board_netlist", "copper_layers", "fab_layers", "footprint_references"]
+__all__ = [
+    "COPPER_TYPES",
+    "BoardFileError",
+    "board_netlist",
+    "copper_layers",
+    "fab_layers",
+    "footprint_references",
+    "pad_net",
+]
 
 #: Layer types KiCad gives copper layers; ``user`` layers are never copper.
 COPPER_TYPES = frozenset({"signal", "power", "mixed", "jumper"})
@@ -125,7 +133,15 @@ def footprint_references(text: str) -> dict[str, str]:
     return refs
 
 
-def _pad_net(pad: list[Node]) -> str:
+def pad_net(pad: list[Node]) -> str:
+    """The net a pad of the analysis view names, in KiCad 10's ``(net "N")`` or KiCad 9's ``(net 3 "N")`` form.
+
+    Returns ``""`` for a pad on no net.
+
+    Example:
+        >>> pad_net(parse('(pad "1" smd (net "VIN"))').tree), pad_net(parse('(pad "1" smd (net 3 "A{slash}B"))').tree)
+        ('VIN', 'A/B')
+    """
     for node in pad:
         match node:
             case ["net", str(name)]:  # KiCad 10: (net "GND")
@@ -152,7 +168,7 @@ def _board_part(footprint: list[Node], nets: dict[str, set[PinRef]]) -> Part:
     pins: dict[str, str] = {}
     for pad in _children(footprint, "pad"):
         number = pad[1] if len(pad) > 1 and isinstance(pad[1], str) else ""
-        net = _pad_net(pad)
+        net = pad_net(pad)
         if number and net:
             pins[number] = net
             nets.setdefault(net, set()).add((ref, number))

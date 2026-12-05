@@ -24,11 +24,11 @@ about its pad 1. Coordinates are mm, y pointing down, a positive angle counter-c
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from kicad_skill.domain.pcb import frame
 from kicad_skill.domain.sexpr import SexprError, Span, spans
 
 if TYPE_CHECKING:
@@ -42,8 +42,6 @@ _Point = tuple[float, float]
 UNSUPPORTED = frozenset({"dimension", "fp_text_box", "image", "table", "barcode"})
 #: Children whose ``(at ...)`` angle is absolute and turns with the footprint.
 _TURNING = frozenset({"pad", "property", "fp_text"})
-_SHAPES = frozenset({"fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve"})
-_COURTYARDS = frozenset({"F.CrtYd", "B.CrtYd"})
 
 
 class PlacementError(ValueError):
@@ -104,54 +102,10 @@ def _number(value: float) -> str:
 
 
 _FULL_TURN = 360.0
-_HALF_TURN = 180.0
-
-
-def _wrap360(angle: float) -> float:
-    """``angle`` in [0, 360), KiCad's range for pads and texts."""
-    return round(angle % _FULL_TURN, 6) % _FULL_TURN
-
-
-def _wrap180(angle: float) -> float:
-    """``angle`` in (-180, 180], KiCad's range for a footprint."""
-    wrapped = _wrap360(angle)
-    return wrapped - _FULL_TURN if wrapped > _HALF_TURN else wrapped
-
-
-def _turn(point: _Point, angle: float, pivot: _Point = (0.0, 0.0)) -> _Point:
-    """``point`` turned by ``angle`` degrees about ``pivot`` the way KiCad turns it (y down, CCW on screen)."""
-    rad = math.radians(angle)
-    dx, dy = point[0] - pivot[0], point[1] - pivot[1]
-    return (pivot[0] + dx * math.cos(rad) + dy * math.sin(rad), pivot[1] - dx * math.sin(rad) + dy * math.cos(rad))
-
-
-def _child(span: Span, head: str) -> Span | None:
-    return next((item for item in span.items if item.head == head), None)
-
-
-def _floats(span: Span | None) -> list[float]:
-    if span is None:
-        return []
-    try:
-        return [float(item.text) for item in span.items[1:] if not item.is_list and not item.quoted]
-    except ValueError:
-        raise PlacementError(f"({span.head} ...) holds something that is not a number") from None
-
-
-def _reference(footprint: Span) -> str:
-    for item in footprint.items:
-        match [i.text for i in item.items[1:3] if not i.is_list]:
-            case ["Reference", ref] if item.head == "property":
-                return ref
-            case ["reference", ref] if item.head == "fp_text":  # KiCad 7 and older
-                return ref
-            case _:
-                pass
-    return ""
 
 
 def _find(root: Span, reference: str) -> Span:
-    found = [item for item in root.items if item.head == "footprint" and _reference(item) == reference]
+    found = [item for item in root.items if item.head == "footprint" and frame.reference(item) == reference]
     if not found:
         raise PlacementError(f"the board has no footprint {reference}")
     if len(found) > 1:
@@ -160,68 +114,25 @@ def _find(root: Span, reference: str) -> Span:
 
 
 def _check_movable(footprint: Span, reference: str) -> None:
-    locked = any(not i.is_list and not i.quoted and i.text == "locked" for i in footprint.items)
-    flag = _child(footprint, "locked")
-    if locked or (flag is not None and [i.text for i in flag.items[1:]] == ["yes"]):
+    if frame.is_locked(footprint):
         raise PlacementError(f"{reference} is locked; unlock it in KiCad first")
     unknown = sorted({item.head for item in footprint.items} & UNSUPPORTED)
     if unknown:
         raise PlacementError(f"{reference} holds {', '.join(unknown)}, which this edit cannot place; move it in KiCad")
 
 
-def _xy(span: Span | None) -> _Point | None:
-    match _floats(span):
-        case [x, y, *_]:
-            return (x, y)
-        case _:
-            return None
-
-
-def _shape_points(shape: Span) -> Iterator[_Point]:
-    """The points that bound a drawing; an arc counts by its ends and middle, a circle by its four extremes."""
-    for head in ("start", "end", "mid", "center"):
-        if (point := _xy(_child(shape, head))) is not None:
-            yield point
-    points = _child(shape, "pts")
-    for xy in points.items[1:] if points is not None else ():
-        if xy.head == "xy" and (point := _xy(xy)) is not None:
-            yield point
-    center, end = _xy(_child(shape, "center")), _xy(_child(shape, "end"))
-    if shape.head == "fp_circle" and center is not None and end is not None:
-        radius = math.dist(center, end)
-        for dx, dy in ((radius, 0.0), (-radius, 0.0), (0.0, radius), (0.0, -radius)):
-            yield (center[0] + dx, center[1] + dy)
-
-
-def _layer(shape: Span) -> str:
-    layer = _child(shape, "layer")
-    return layer.items[1].text if layer is not None and len(layer.items) > 1 else ""
-
-
-def _outline_points(footprint: Span) -> list[_Point]:
-    """The courtyard's points in the footprint's frame; without a courtyard, every drawing's and pad's."""
-    shapes = [item for item in footprint.items if item.head in _SHAPES]
-    courtyard = [p for s in shapes if _layer(s) in _COURTYARDS for p in _shape_points(s)]
-    if courtyard:
-        return courtyard
-    pads = [point for item in footprint.items if item.head == "pad" and (point := _xy(_child(item, "at")))]
-    return [p for s in shapes for p in _shape_points(s)] + pads
-
-
 def _pivot(footprint: Span, placed: Placement, about: Pivot) -> _Point:
-    points = _outline_points(footprint)
-    if about is Pivot.ORIGIN or not points:
+    local = frame.local_centre(footprint)
+    if about is Pivot.ORIGIN or local is None:
         return (placed.x, placed.y)
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
-    local = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
-    turned = _turn(local, placed.angle)
+    turned = frame.turn(local, placed.angle)
     return (round(placed.x + turned[0], 6), round(placed.y + turned[1], 6))
 
 
 def _placement(footprint: Span, reference: str) -> tuple[Placement, Span]:
     """The footprint's placement and the ``(at ...)`` list it is written in."""
-    at = _child(footprint, "at")
-    match _floats(at):
+    at = frame.child(footprint, "at")
+    match frame.floats(at):
         case [x, y] if at is not None:
             return Placement(x=x, y=y, angle=0.0), at
         case [x, y, angle, *_] if at is not None:
@@ -239,12 +150,12 @@ _Edit = tuple[int, int, str]
 
 def _child_angle(at: Span, turn: float) -> _Edit | None:
     """The new ``(at x y angle)`` of a pad, property or text: its angle turned, its position kept."""
-    match _floats(at):
+    match frame.floats(at):
         case [x, y]:
-            angle = _wrap360(turn)
+            angle = frame.wrap360(turn)
             return (at.start, at.end, _at_text(at, [x, y, angle] if angle else [x, y]))
         case [x, y, old, *_]:
-            return (at.start, at.end, _at_text(at, [x, y, _wrap360(old + turn)]))
+            return (at.start, at.end, _at_text(at, [x, y, frame.wrap360(old + turn)]))
         case _:
             return None
 
@@ -258,7 +169,7 @@ class _Motion:
     shift: _Point
 
     def apply(self, point: _Point) -> _Point:
-        turned = _turn(point, self.angle, self.pivot)
+        turned = frame.turn(point, self.angle, self.pivot)
         return (turned[0] + self.shift[0], turned[1] + self.shift[1])
 
 
@@ -266,9 +177,9 @@ def _zone_edits(footprint: Span, motion: _Motion) -> Iterator[_Edit]:
     """Zones inside a footprint hold board coordinates: every corner moves with the part."""
     for zone in (item for item in footprint.items if item.head == "zone"):
         for outline in (item for item in zone.items if item.head in ("polygon", "filled_polygon")):
-            points = _child(outline, "pts")
+            points = frame.child(outline, "pts")
             for xy in points.items[1:] if points is not None else ():
-                if xy.head == "xy" and (point := _xy(xy)) is not None:
+                if xy.head == "xy" and (point := frame.xy(xy)) is not None:
                     yield (xy.start, xy.end, _at_text(xy, list(motion.apply(point))))
 
 
@@ -276,7 +187,7 @@ def _child_edits(footprint: Span, turn: float) -> Iterator[_Edit]:
     if turn % _FULL_TURN == 0:
         return
     for item in footprint.items:
-        at = _child(item, "at") if item.head in _TURNING else None
+        at = frame.child(item, "at") if item.head in _TURNING else None
         if at is not None and (edit := _child_angle(at, turn)) is not None:
             yield edit
 
@@ -288,10 +199,10 @@ def _apply(text: str, edits: list[_Edit]) -> str:
 
 
 def _new_placement(placed: Placement, *, pivot: _Point, to: _Point | None, rotate: float) -> tuple[Placement, _Motion]:
-    turned = _turn((placed.x, placed.y), rotate, pivot)
+    turned = frame.turn((placed.x, placed.y), rotate, pivot)
     origin = to if to is not None else turned
     motion = _Motion(angle=rotate, pivot=pivot, shift=(origin[0] - turned[0], origin[1] - turned[1]))
-    after = Placement(x=round(origin[0], 6), y=round(origin[1], 6), angle=_wrap180(placed.angle + rotate))
+    after = Placement(x=round(origin[0], 6), y=round(origin[1], 6), angle=frame.wrap180(placed.angle + rotate))
     return after, motion
 
 
@@ -316,16 +227,24 @@ def move_footprint(
         >>> move_footprint(board, "R1", rotate=90, about=Pivot.ORIGIN).text
         '(kicad_pcb (footprint "R" (at 1 2 90) (property "Reference" "R1") (pad "1" smd (at 0 0 90))))'
     """
-    FootprintMove(reference=reference, to=to, rotate=rotate, about=about)  # refuses a request that moves nothing
+    request = FootprintMove(reference=reference, to=to, rotate=rotate, about=about)  # refuses one that moves nothing
     try:
         root = spans(text)
     except SexprError as error:
         raise PlacementError(f"the board file does not parse whole: {error}") from None
-    footprint = _find(root, reference)
-    _check_movable(footprint, reference)
-    before, at = _placement(footprint, reference)
-    pivot = _pivot(footprint, before, about)
-    after, motion = _new_placement(before, pivot=pivot, to=to, rotate=rotate)
+    try:
+        return _move(text, _find(root, reference), request)
+    except frame.FrameError as error:
+        raise PlacementError(str(error)) from None
+
+
+def _move(text: str, footprint: Span, request: FootprintMove) -> MovedFootprint:
+    _check_movable(footprint, request.reference)
+    before, at = _placement(footprint, request.reference)
+    pivot = _pivot(footprint, before, request.about)
+    after, motion = _new_placement(before, pivot=pivot, to=request.to, rotate=request.rotate)
     edits = [(at.start, at.end, _at_text(at, [after.x, after.y, after.angle] if after.angle else [after.x, after.y]))]
-    edits += [*_child_edits(footprint, rotate), *_zone_edits(footprint, motion)]
-    return MovedFootprint(text=_apply(text, edits), reference=reference, before=before, after=after, pivot=pivot)
+    edits += [*_child_edits(footprint, request.rotate), *_zone_edits(footprint, motion)]
+    return MovedFootprint(
+        text=_apply(text, edits), reference=request.reference, before=before, after=after, pivot=pivot
+    )

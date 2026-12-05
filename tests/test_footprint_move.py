@@ -97,6 +97,7 @@ def test_without_a_courtyard_the_outline_of_shapes_and_pads_is_the_centre() -> N
         (BOARD.replace('"R2"', '"R1"'), "R1", "2 footprints are R1"),
         (BOARD.replace('(uuid "fp-1")', '(uuid "fp-1")\n\t\t(locked yes)'), "R1", "R1 is locked"),
         (BOARD.replace("\t\t(pad", '\t\t(fp_text_box "t" (start 0 0) (end 1 1))\n\t\t(pad', 1), "R1", "fp_text_box"),
+        (BOARD.replace("(at 10 20)", "(at 10 x)", 1), "R1", "not a number"),
     ],
 )
 def test_what_cannot_be_moved_safely_is_refused(board: str, reference: str, message: str) -> None:

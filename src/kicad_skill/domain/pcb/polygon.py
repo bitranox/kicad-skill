@@ -1,0 +1,340 @@
+"""Plane geometry for board checks: points, boxes, polygons, crossings, distances, hulls and flattened arcs.
+
+Plain Python, no third-party dependency: a board holds a few hundred shapes of a few dozen corners,
+so the pairwise loops here stay fast. Coordinates are mm with y pointing down (KiCad's board frame);
+nothing here depends on the direction of y except the sense in which an arc runs, which it takes
+from the arc's own middle point.
+
+A point on a polygon's edge counts as inside it, and two shapes that only touch intersect: a part
+whose courtyard touches another's is as close as it may get, not apart.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+__all__ = [
+    "EPSILON",
+    "MAX_SAGITTA",
+    "Box",
+    "Crossing",
+    "Point",
+    "Polygon",
+    "convex_hull",
+    "flatten_arc",
+    "flatten_circle",
+    "point_segment_distance",
+    "polygon_distance",
+    "polygons_intersect",
+    "regular_polygon",
+    "segment_crossing",
+]
+
+#: Lengths below this (mm, a thousandth of a nanometre) count as zero, so float rounding never decides.
+EPSILON = 1e-9
+#: The largest gap (mm) a flattened arc may leave between a chord and the true arc.
+MAX_SAGITTA = 0.05
+
+_MIN_POLYGON = 3
+_SIDE = 2  # points that make one side of a hull
+
+
+@dataclass(frozen=True, slots=True)
+class Point:
+    """A point on the board, mm."""
+
+    x: float
+    y: float
+
+
+@dataclass(frozen=True, slots=True)
+class Box:
+    """An axis-aligned box, mm: ``x0 <= x1`` and ``y0 <= y1``."""
+
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    @classmethod
+    def around(cls, points: Iterable[Point]) -> Box:
+        """The smallest box holding every point.
+
+        Raises:
+            ValueError: no points were given.
+        """
+        listed = list(points)
+        if not listed:
+            raise ValueError("a box needs at least one point")
+        xs, ys = [p.x for p in listed], [p.y for p in listed]
+        return cls(min(xs), min(ys), max(xs), max(ys))
+
+    @property
+    def width(self) -> float:
+        """Its extent along x."""
+        return self.x1 - self.x0
+
+    @property
+    def height(self) -> float:
+        """Its extent along y."""
+        return self.y1 - self.y0
+
+    @property
+    def centre(self) -> Point:
+        """Its middle."""
+        return Point((self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2)
+
+    def contains(self, point: Point, *, margin: float = 0.0) -> bool:
+        """The point lies in the box or on its edge, the box grown by ``margin`` on every side."""
+        return self.x0 - margin <= point.x <= self.x1 + margin and self.y0 - margin <= point.y <= self.y1 + margin
+
+    def overlaps(self, other: Box) -> bool:
+        """The two boxes share at least one point (touching counts)."""
+        return self.x0 <= other.x1 and other.x0 <= self.x1 and self.y0 <= other.y1 and other.y0 <= self.y1
+
+    def polygon(self) -> Polygon:
+        """The box as a polygon, corners in order."""
+        return Polygon(
+            (Point(self.x0, self.y0), Point(self.x1, self.y0), Point(self.x1, self.y1), Point(self.x0, self.y1))
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Polygon:
+    """A closed polygon, its corners in order (either direction); the last joins back to the first.
+
+    Raises:
+        ValueError: fewer than three corners.
+    """
+
+    points: tuple[Point, ...]
+
+    def __post_init__(self) -> None:
+        if len(self.points) < _MIN_POLYGON:
+            raise ValueError(f"a polygon needs at least 3 points, got {len(self.points)}")
+
+    @property
+    def area(self) -> float:
+        """The enclosed area, mm squared (shoelace formula, sign dropped).
+
+        Example:
+            >>> Polygon((Point(0, 0), Point(2, 0), Point(2, 3))).area
+            3.0
+        """
+        twice = sum(a.x * b.y - b.x * a.y for a, b in self.edges())
+        return abs(twice) / 2
+
+    @property
+    def box(self) -> Box:
+        """The smallest axis-aligned box holding it."""
+        return Box.around(self.points)
+
+    def edges(self) -> Iterator[tuple[Point, Point]]:
+        """Every edge as (start, end), the closing edge included."""
+        count = len(self.points)
+        for index in range(count):
+            yield self.points[index], self.points[(index + 1) % count]
+
+    def contains(self, point: Point) -> bool:
+        """The point lies inside the polygon or on its edge (even-odd rule, so it works when concave)."""
+        if not self.box.contains(point, margin=EPSILON):
+            return False
+        if any(point_segment_distance(point, a, b) <= EPSILON for a, b in self.edges()):
+            return True
+        inside = False
+        for a, b in self.edges():
+            if (a.y > point.y) != (b.y > point.y):
+                x_at = a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y)
+                if point.x < x_at:
+                    inside = not inside
+        return inside
+
+
+class Crossing(str, Enum):
+    """How two segments meet: not at all, at an end or along a stretch (touch), or through each other."""
+
+    NONE = "none"
+    TOUCH = "touch"
+    PROPER = "proper"
+
+
+def _cross(origin: Point, a: Point, b: Point) -> float:
+    """Twice the signed area of the triangle origin-a-b: which side of origin->a the point b lies on."""
+    return (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x)
+
+
+def _sign(value: float) -> int:
+    if value > EPSILON:
+        return 1
+    return -1 if value < -EPSILON else 0
+
+
+def _on_segment(point: Point, a: Point, b: Point) -> bool:
+    return point_segment_distance(point, a, b) <= EPSILON
+
+
+def segment_crossing(a: Point, b: Point, c: Point, d: Point) -> Crossing:
+    """How segment a-b meets segment c-d.
+
+    ``PROPER`` when each passes through the other's inside; ``TOUCH`` when they only share an end, an
+    end lies on the other, or they overlap along a line; ``NONE`` when they do not meet.
+
+    Example:
+        >>> segment_crossing(Point(0, 0), Point(2, 2), Point(0, 2), Point(2, 0)).value
+        'proper'
+    """
+    sides = (_sign(_cross(a, b, c)), _sign(_cross(a, b, d)), _sign(_cross(c, d, a)), _sign(_cross(c, d, b)))
+    if sides[0] * sides[1] < 0 and sides[2] * sides[3] < 0:
+        return Crossing.PROPER
+    ends = ((c, a, b), (d, a, b), (a, c, d), (b, c, d))
+    return Crossing.TOUCH if any(_on_segment(p, s, e) for p, s, e in ends) else Crossing.NONE
+
+
+def point_segment_distance(point: Point, a: Point, b: Point) -> float:
+    """The shortest distance from ``point`` to segment a-b.
+
+    Example:
+        >>> point_segment_distance(Point(1, 2), Point(0, 0), Point(3, 0))
+        2.0
+    """
+    dx, dy = b.x - a.x, b.y - a.y
+    length2 = dx * dx + dy * dy
+    if length2 <= EPSILON * EPSILON:
+        return math.hypot(point.x - a.x, point.y - a.y)
+    t = max(0.0, min(1.0, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2))
+    return math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy))
+
+
+def _segment_distance(a: Point, b: Point, c: Point, d: Point) -> float:
+    if segment_crossing(a, b, c, d) is not Crossing.NONE:
+        return 0.0
+    return min(
+        point_segment_distance(a, c, d),
+        point_segment_distance(b, c, d),
+        point_segment_distance(c, a, b),
+        point_segment_distance(d, a, b),
+    )
+
+
+def polygons_intersect(first: Polygon, second: Polygon) -> bool:
+    """The two polygons share at least one point: their edges meet, or one lies inside the other.
+
+    Example:
+        >>> a = Box(0, 0, 2, 2).polygon()
+        >>> polygons_intersect(a, Box(2, 0, 4, 2).polygon()), polygons_intersect(a, Box(3, 0, 4, 2).polygon())
+        (True, False)
+    """
+    if not first.box.overlaps(second.box):
+        return False
+    if any(segment_crossing(a, b, c, d) is not Crossing.NONE for a, b in first.edges() for c, d in second.edges()):
+        return True
+    return first.contains(second.points[0]) or second.contains(first.points[0])
+
+
+def polygon_distance(first: Polygon, second: Polygon) -> float:
+    """The gap between two polygons, mm; 0 when they intersect or touch.
+
+    Example:
+        >>> polygon_distance(Box(0, 0, 1, 1).polygon(), Box(4, 5, 6, 6).polygon())
+        5.0
+    """
+    if polygons_intersect(first, second):
+        return 0.0
+    return min(_segment_distance(a, b, c, d) for a, b in first.edges() for c, d in second.edges())
+
+
+def convex_hull(points: Iterable[Point]) -> Polygon:
+    """The convex hull of the points, counter-clockwise in a y-up view (Andrew's monotone chain).
+
+    Fewer than three points off one line give their (flat) box instead, so the result is always a polygon.
+
+    Raises:
+        ValueError: no points were given.
+    """
+    unique = sorted({(p.x, p.y) for p in points})
+    if not unique:
+        raise ValueError("a hull needs at least one point")
+    ordered = [Point(x, y) for x, y in unique]
+    hull = _half_hull(ordered)[:-1] + _half_hull(list(reversed(ordered)))[:-1]
+    return Polygon(tuple(hull)) if len(hull) >= _MIN_POLYGON else Box.around(ordered).polygon()
+
+
+def _half_hull(points: list[Point]) -> list[Point]:
+    chain: list[Point] = []
+    for point in points:
+        # Exactly 0, not EPSILON: with a tolerance, nearly collinear points whose order along x differs
+        # from their order along the line drop a real corner, and a point ends up outside the hull.
+        while len(chain) >= _SIDE and _cross(chain[-2], chain[-1], point) <= 0:
+            chain.pop()
+        chain.append(point)
+    return chain
+
+
+def regular_polygon(centre: Point, radius: float, sides: int) -> Polygon:
+    """A regular polygon with ``sides`` corners on the circle of ``radius`` about ``centre``, the first on +x."""
+    step = 2 * math.pi / sides
+    return Polygon(
+        tuple(
+            Point(centre.x + radius * math.cos(step * i), centre.y + radius * math.sin(step * i)) for i in range(sides)
+        )
+    )
+
+
+def _steps(radius: float, sweep: float, sagitta: float) -> int:
+    """How many chords keep the gap to an arc of ``radius`` and ``sweep`` (radians) at or below ``sagitta``."""
+    if radius <= sagitta:
+        return max(1, math.ceil(sweep / (math.pi / 2)))
+    largest = 2 * math.acos(1 - sagitta / radius)
+    return max(1, math.ceil(sweep / largest - EPSILON))
+
+
+def flatten_circle(centre: Point, radius: float, *, sagitta: float = MAX_SAGITTA) -> Polygon:
+    """A circle as a polygon whose chords stay within ``sagitta`` of it (at least 8 corners)."""
+    return regular_polygon(centre, radius, max(8, _steps(radius, 2 * math.pi, sagitta)))
+
+
+def _circumcentre(a: Point, b: Point, c: Point) -> Point | None:
+    d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y))
+    if abs(d) <= EPSILON:
+        return None
+    a2, b2, c2 = a.x**2 + a.y**2, b.x**2 + b.y**2, c.x**2 + c.y**2
+    return Point(
+        (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d,
+        (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d,
+    )
+
+
+def flatten_arc(start: Point, mid: Point, end: Point, *, sagitta: float = MAX_SAGITTA) -> tuple[Point, ...]:
+    """The arc from ``start`` through ``mid`` to ``end`` as a polyline within ``sagitta`` of it.
+
+    The first and last points are ``start`` and ``end`` exactly, so arcs chain with lines that share
+    their ends. Three points on one line give the straight chord.
+
+    Example:
+        >>> arc = flatten_arc(Point(1.0, 0.0), Point(0.0, -1.0), Point(-1.0, 0.0), sagitta=1)
+        >>> [(round(p.x, 3), round(p.y, 3)) for p in arc]
+        [(1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)]
+    """
+    centre = _circumcentre(start, mid, end)
+    if centre is None:
+        return (start, end)
+    radius = math.hypot(start.x - centre.x, start.y - centre.y)
+    a_start = math.atan2(start.y - centre.y, start.x - centre.x)
+    to_end = (math.atan2(end.y - centre.y, end.x - centre.x) - a_start) % (2 * math.pi)
+    to_mid = (math.atan2(mid.y - centre.y, mid.x - centre.x) - a_start) % (2 * math.pi)
+    sweep, sense = (to_end, 1.0) if to_mid <= to_end else (2 * math.pi - to_end, -1.0)
+    count = _steps(radius, sweep, sagitta)
+    inner = [
+        Point(
+            centre.x + radius * math.cos(a_start + sense * sweep * i / count),
+            centre.y + radius * math.sin(a_start + sense * sweep * i / count),
+        )
+        for i in range(1, count)
+    ]
+    return (start, *inner, end)
