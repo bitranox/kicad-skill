@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, THERMAL_DISTANCE, natural, polarised_kind
-from kicad_skill.domain.pcb.placer import Placer, Tether
+from kicad_skill.domain.pcb.placer import PlacementSpec, Placer, Tether
 from kicad_skill.domain.placement import PlacementError
 
 if TYPE_CHECKING:
@@ -34,7 +34,20 @@ if TYPE_CHECKING:
 
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["CoolResult", "keep_electrolytics_cool"]
+__all__ = ["CoolResult", "Window", "keep_electrolytics_cool"]
+
+
+@dataclass(frozen=True)
+class Window:
+    """An electrolytic's thermal window.
+
+    Attributes:
+        least: the least courtyard gap to every heat source, mm (an estimate, see the module text).
+        most: the farthest a bulk capacitor's supply pad may sit from the pin it serves, mm.
+    """
+
+    least: float = THERMAL_DISTANCE
+    most: float = BULK_DECOUPLING_WARNING
 
 
 @dataclass(frozen=True)
@@ -57,8 +70,8 @@ def keep_electrolytics_cool(
     roles: Roles,
     *,
     fixed: Collection[str] = (),
-    least: float = THERMAL_DISTANCE,
-    most: float = BULK_DECOUPLING_WARNING,
+    window: Window | None = None,
+    ignoring: Collection[str] = (),
 ) -> CoolResult:
     """Move each electrolytic outside its window into it: too near a heat source, or too far from its pin.
 
@@ -66,19 +79,22 @@ def keep_electrolytics_cool(
         text: the board text.
         roles: the board's roles; ``heat_sources`` and the bulk ``decoupling`` entries are read.
         fixed: parts never moved.
-        least: the least courtyard gap to every heat source, mm.
-        most: the farthest a bulk capacitor's supply pad may sit from the pin it serves, mm.
+        window: the window; by default 10 mm from heat (an estimate) and 25 mm to the pin.
+        ignoring: parts that do not block a spot (a caller that has a placer place them again afterwards).
 
     Returns:
-        The board and what moved or could not.
+        The board and what moved or could not. The capacitors are placed one by one, so an early one can take
+        the only spot a later one has; when some are left without a spot, the pass runs once more with those
+        first, and the run that leaves fewer without one counts.
     """
+    chosen = window or Window()
     board = read_board(text)
     present = {fp.reference for fp in board.footprints}
     hot = tuple(sorted(roles.heat_sources & present, key=natural))
     if not hot:
         return CoolResult(text, (), ())
     tethers = {
-        d.capacitor: Tether(d.supply_pad, f"{d.serves.reference}.{d.serves.pad}", most)
+        d.capacitor: Tether(d.supply_pad, f"{d.serves.reference}.{d.serves.pad}", chosen.most)
         for d in roles.decoupling
         if d.bulk
     }
@@ -86,19 +102,48 @@ def keep_electrolytics_cool(
         (
             fp.reference
             for fp in board.footprints
-            if polarised_kind(fp) == "polarised capacitor" and fp.reference not in roles.heat_sources
+            if polarised_kind(fp) == "polarised capacitor"
+            and fp.reference not in roles.heat_sources
+            and fp.reference not in fixed
         ),
         key=natural,
     )
-    placer = Placer(text)
-    moved: list[str] = []
-    stuck: list[str] = []
-    for ref in electrolytics:
-        if ref in fixed:
-            continue
-        try:
-            if placer.keep_cool(ref, hot=hot, least=least, tether=tethers.get(ref)):
+    run = _Run(text, hot, tethers, chosen.least, frozenset(ignoring))
+    first = run.place(electrolytics)
+    if not first.stuck or not first.moved:
+        return first
+    again = run.place([*first.stuck, *(ref for ref in electrolytics if ref not in first.stuck)])
+    return again if len(again.stuck) < len(first.stuck) else first
+
+
+@dataclass(frozen=True)
+class _Run:
+    """One placement of the electrolytics, in a given order, on a fresh copy of the board."""
+
+    text: str
+    hot: tuple[str, ...]
+    tethers: dict[str, Tether]
+    least: float
+    ignoring: frozenset[str]
+
+    def place(self, order: list[str]) -> CoolResult:
+        # labels are placed after the whole placement (KRT's beautify step), so no room is kept for them here
+        placer = Placer(self.text, spec=PlacementSpec(label_room=False))
+        moved: list[str] = []
+        stuck: list[str] = []
+        for ref in order:
+            outcome = self._keep(placer, ref)
+            if outcome is None:
+                stuck.append(ref)
+            elif outcome:
                 moved.append(ref)
+        return CoolResult(placer.text(), tuple(sorted(moved, key=natural)), tuple(sorted(stuck, key=natural)))
+
+    def _keep(self, placer: Placer, ref: str) -> bool | None:
+        """Whether ``ref`` moved into its window, or ``None`` when no spot in it is free."""
+        try:
+            return placer.keep_cool(
+                ref, hot=self.hot, least=self.least, tether=self.tethers.get(ref), ignoring=self.ignoring
+            )
         except PlacementError:
-            stuck.append(ref)
-    return CoolResult(placer.text(), tuple(moved), tuple(stuck))
+            return None

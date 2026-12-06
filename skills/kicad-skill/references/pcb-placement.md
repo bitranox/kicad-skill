@@ -9,9 +9,15 @@ routed board, and by a person reading the rendered board.
 
 ## Who checks a rule
 
-Each rule ends with who handles it in kicad-skill today:
+Each rule, or each part of a rule, ends with who handles it in kicad-skill today:
 
 - **DRC**: `kicad-skill drc` (KiCad's own DRC) reports it, given the footprints' courtyards and the board's rules.
+- **place-auto**: `kicad-skill board place-auto` (MCP `board_place_auto`) places each seed by it and lists, per
+  seed, the parts it could not bring into line. On a board placed any other way it is a drawer rule.
+- **route all**: `kicad-skill route all` lays the copper out that way. Nothing checks a board routed any other way.
+- **pour-check**: `kicad-skill board pour-check BOARD` (MCP `board_pour_check`) answers whether each ground net is
+  one piece of copper without its tracks: KiCad refills a copy with the ground tracks taken off and its DRC names
+  the pour pieces only tracks joined. A pad outside every pour of its net is listed, never counted as a split.
 - **drawer**: nothing in kicad-skill checks it. A clean DRC says nothing about a drawer rule; measure it from the
   pad positions (a script or a test in the board project) or check it by eye on the rendered board.
 
@@ -48,7 +54,8 @@ where parts go.
 ### Grounding
 
 6. Prefer one unbroken ground plane and separate analog from digital by where the parts sit, not by cuts in the plane.
-   A design that already has two grounds follows rules 8 and 9. **drawer**
+   A design that already has two grounds follows rules 8 and 9, and each ground's pour is unbroken in itself: no
+   piece of it joined to the rest only by a track. **pour-check**
 7. A mixed-signal part (an ADC, an MCU with ADC) straddles the boundary: analog pins toward the analog zone, digital
    pins toward the digital zone. When the pinout mixes them (an ADC pin between PWM pins), turn the part so the analog
    pin faces the analog zone and route the digital pin away from it. **drawer**
@@ -67,12 +74,19 @@ where parts go.
 12. Turn the capacitor so its supply pad faces the pin and its ground pad points away, with the ground via right
     beyond the ground pad. When the ground pin sits across the package (pin 8 and pin 4 of an 8-pin part), serve the
     supply pin directly and reach ground through the via and the plane. **drawer**
-13. The smallest capacitor sits nearest the pin, the bulk capacitor (10 uF and more) further out, within about 25 mm
-    of that pin. Each supply pin gets its own small capacitor; one bulk capacitor may serve several pins. **drawer**
+13. The smallest capacitor sits nearest the pin, the bulk capacitor (10 uF and more) further out, its supply pad
+    within 25 mm of that pin, measured as in rule 11 ("no more than one inch away from the power pin"). Each supply
+    pin gets its own small capacitor; one bulk capacitor may serve several pins. **place-auto** for a bulk
+    electrolytic, **drawer** for other bulk capacitors
 14. A regulator's small input and output capacitors sit at its pins on its own side of the board, their ground returns
-    short to the regulator's ground pin through wide copper, with no via between pin and capacitor. Its bulk
-    capacitors follow rule 13; an electrolytic one sits outside the regulator's tab copper, as far from it as rule
-    13's 25 mm allows (rule 18). **drawer**
+    short to the regulator's ground pin through wide copper, with no via between pin and capacitor. **drawer** Its
+    bulk capacitors follow rule 13; an electrolytic one follows rule 18 too, so it sits in the window the two leave:
+    its courtyard at least 10 mm from the regulator's, its supply pad within 25 mm of the pin. Away from heat is not
+    as far as possible: of the spots in the window, take the free one nearest where the placer put it (KRT holds a
+    bulk capacitor within reach of its pin). When the board has no free spot in the window, `board place-auto`
+    places the other movable parts again around the capacitor, and lists it as `outside_window` if even that fails.
+    **place-auto** The bulk capacitor's supply side is a power path (rule 16), routed first and wide; its ground pad
+    joins the ground pour like every other ground pad. **route all**
 15. An ADC's analog supply and reference pins (AVCC, AREF) each get their own 100 nF; the capacitor on a reference pin
     sits within about 2.5 mm of it, on the same layer, with no via between. A reference IC that feeds an ordinary ADC
     input gets the capacitor its datasheet asks for at its own output pin (a TL431 oscillates with some values).
@@ -84,7 +98,8 @@ where parts go.
     fuse, TVS, reverse protection, bulk capacitor, regulator; where the TVS goes against the fuse and the reverse
     diode is a design choice and the sources differ, so never reorder the netlist by placement. Within that order the
     TVS sits as near the connector as it can, with the shortest path to ground and no stub, and the parts after it in
-    that order sit further from it than it sits from the connector. Power paths are short, direct and wide. **drawer**
+    that order sit further from it than it sits from the connector. **drawer** Power paths are short, direct and wide:
+    `route all` routes the supply nets first, 0.6 mm wide unless `--supply-width` says otherwise. **route all**
 
 ### Thermal
 
@@ -95,8 +110,14 @@ where parts go.
     table. Vias across the rest of the board add little to cooling. **drawer**
 18. Keep other heat sources out of the regulator's copper, and keep precision analog parts (reference, ADC input
     filter, op-amps) and electrolytic capacitors away from all hot parts: a gradient adds error to a measurement, and
-    an electrolytic's life halves for every 10 C warmer. No source gives a distance: keep them outside the hot part's
-    copper and as far from it as the zones allow. **drawer**
+    an electrolytic's life halves for every 10 C warmer. Keep at least 10 mm between their courtyard and every hot
+    part's courtyard, measured in plan view whichever side each is on, so an electrolytic never sits under a hot part
+    on the other side. That figure is an estimate: the capacitor makers say only "away from" heat sources and "not on
+    the other side under" them. **place-auto** for electrolytics, **drawer** for the analog parts. Keep the hot part's
+    cooling copper off an electrolytic even when the capacitor's ground pad is on the tab's net: heat reaches it
+    through the copper, so the cooling copper stops the board's clearance short of the capacitor's courtyard on both
+    layers, and the capacitor's ground pad joins the ground pour through thermal relief spokes. **route all** Away
+    from heat is not as far as possible: a bulk capacitor still keeps rule 13.
 
 ### Analog front end
 
@@ -158,8 +179,9 @@ where parts go.
 8. Check: `kicad-skill drc` clean of courtyard overlaps; measure every drawer rule above that the design has a number
    for (decoupling distances, edge distance, hot-part distances) from the pad positions, and prove each check goes red
    on a part moved out of place.
-9. Route (`kicad-skill route all`): supply nets first and wide while the board is empty, then the signals, ground
-   last through its pour; only the ground pads the filled pour leaves unconnected get tracks. Heat parts get their
-   cooling copper laid out anew where they stand after untangling (rule 17), never carried over from before a turn.
+9. Route (`kicad-skill route all`): supply nets first and wide while the board is empty, a bulk capacitor's supply
+   net among them, then the signals, ground last through its pour; only the ground pads the filled pour leaves
+   unconnected get tracks. Heat parts get their cooling copper laid out anew where they stand after untangling (rule
+   17), never carried over from before a turn, and stopping short of every electrolytic (rule 18).
    Then judge the routed board and the rendered board (`kicad-skill board move` and re-route only the nets a fix
    touches, see SKILL.md).

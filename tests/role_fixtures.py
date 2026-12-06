@@ -55,3 +55,21 @@ def ic(ref: str, x: float, y: float, *, typed: bool = True, supply: str = "+5V")
 def via(x: float, y: float, net: str) -> str:
     """A through via on ``net``."""
     return f'\t(via (at {x} {y}) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "{net}"))'
+
+
+def wall(ref: str, x0: float, y0: float, x1: float, y1: float) -> str:
+    """A part whose courtyard covers the box from ``(x0, y0)`` to ``(x1, y1)``, with one pad on a net of its own."""
+    cx, cy, w, h = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    return (
+        f'\t(footprint "Lib:Wall" (layer "F.Cu") (at {cx} {cy}) (property "Reference" "{ref}" (at 0 0) (layer "F.Fab"))'
+        f' (attr smd) (fp_rect (start {-w} {-h}) (end {w} {h}) (layer "F.CrtYd")) {pad("1", 0, 0, ref)})'
+    )
+
+
+#: Four walls covering every spot of the 50 x 40 mm board 10 mm or more from a 4 x 2 mm part at (25, 20).
+WALLS = (
+    wall("W1", 0, 0, 50, 9.5),
+    wall("W2", 0, 30.5, 50, 40),
+    wall("W3", 0, 9.5, 12.5, 30.5),
+    wall("W4", 37.5, 9.5, 50, 30.5),
+)

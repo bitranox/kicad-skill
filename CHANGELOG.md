@@ -54,6 +54,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   is listed per seed as `outside_window`, a moved one as `moved_to_window`. KRT holds a capacitor near its pin
   but refuses a minimum distance by design, so it had left C1 and C3 1 to 2 mm from the pwm boards' regulator.
   `Placer.keep_cool` (with a `Tether` to the pin) and `domain.pcb.thermal_window.keep_electrolytics_cool` do it.
+- `board place-auto` makes room for that window: KRT packs a seed so tightly (on the pwm SMD board the courtyards
+  cover three quarters of it) that no free spot is left, so the window pass ignores the movable parts, and KRT
+  places the seed again with its heat parts, every electrolytic and the fixed parts locked
+  (`place_auto.locked_around`); when that placement fails or leaves parts illegal, the seed keeps KRT's first
+  placement and the capacitors are listed `outside_window`. The window pass places the capacitors one by one and
+  tries once more with any left without a spot first. `Placer(text, spec=...)` takes its placement settings,
+  `Placer.keep_cool(..., ignoring=...)` and `keep_electrolytics_cool(..., window=Window(least, most), ignoring=...)`
+  are new.
 
 ### Changed
 

@@ -26,7 +26,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -46,7 +46,7 @@ from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, net_tie_anchor, plan_
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.ground_split import GroundOutline, ground_outline
 from kicad_skill.domain.pcb.groups import placement_groups
-from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING
+from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, natural, polarised_kind
 from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
@@ -56,6 +56,7 @@ from kicad_skill.domain.routing.rules import RouteRules
 from kicad_skill.domain.schematic.netlist import parse_netlist
 
 if TYPE_CHECKING:
+    from kicad_skill.adapters.krt.provision import KrtInstallation
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput
     from kicad_skill.domain.pcb.geometry import BoardGeometry
@@ -70,6 +71,7 @@ __all__ = [
     "PlaceSeedData",
     "PlacerStepData",
     "cool_seed",
+    "locked_around",
     "net_tie_ties",
     "place_board_auto",
     "place_request",
@@ -151,8 +153,10 @@ class PlaceSeedData(BaseModel, frozen=True):
         seconds: wall time of its routing.
         illegal: the parts the placer left illegal in the seed; such a seed is not routed.
         moved_to_window: electrolytics moved before routing into their window: far enough from every heat
-            source (rule 18) and, for a bulk one, near enough to its pin (rule 13).
-        outside_window: electrolytics outside that window with no free spot inside it; they stayed.
+            source (rule 18) and, for a bulk one, near enough to its pin (rule 13); KRT then placed the rest
+            of the seed again around them.
+        outside_window: electrolytics outside that window: no spot inside it, or KRT could not place the rest
+            around them; they stayed where KRT first put them.
     """
 
     seed: int
@@ -340,15 +344,55 @@ class _SeedRouter:
         return result, routed if drc is not None and written else None
 
 
+def locked_around(board: BoardGeometry, roles: Roles, *, fixed: tuple[str, ...]) -> tuple[str, ...]:
+    """What the second placement of a seed locks: the fixed parts, the heat parts and every electrolytic."""
+    present = {fp.reference for fp in board.footprints}
+    electrolytics = {fp.reference for fp in board.footprints if polarised_kind(fp) == "polarised capacitor"}
+    return tuple(sorted({*fixed, *(roles.heat_sources & present), *electrolytics}, key=natural))
+
+
 def cool_seed(text: str, request: PlaceRequest, fixed: tuple[str, ...]) -> CoolResult:
     """The seed's board with its electrolytics moved into their thermal window, before it is routed.
 
     KRT holds a bulk capacitor within reach of its pin but has no minimum distance (it refuses one by design),
-    so it leaves the capacitor beside a hot regulator. The roles are read from the seed itself: which pin a
-    capacitor serves follows where the placer put it.
+    so it leaves the capacitor beside a hot regulator, packed in by the parts around. The movable parts
+    (everything :func:`locked_around` does not lock) do not block a spot here: a moved capacitor may land on
+    them, and KRT then places them again around it (:class:`_Replacer`). The roles are read from the seed
+    itself: which pin a capacitor serves follows where the placer put it.
     """
-    _, roles = _roles(text, request)
-    return keep_electrolytics_cool(text, roles, fixed=fixed)
+    board, roles = _roles(text, request)
+    movable = {fp.reference for fp in board.footprints} - set(locked_around(board, roles, fixed=fixed))
+    return keep_electrolytics_cool(text, roles, fixed=fixed, ignoring=movable)
+
+
+@dataclass(frozen=True)
+class _Replacer:
+    """KRT's second placement of one seed, around its heat parts and the electrolytics moved into their window."""
+
+    installation: KrtInstallation
+    pcb: Path
+    groups: dict[str, object]
+    request: PlaceRequest
+    fixed: tuple[str, ...]
+
+    def around(self, seed: int, cooled: CoolResult, original: str) -> CoolResult:
+        """The seed placed again with ``locked_around`` held where ``cooled`` has them.
+
+        When that placement fails or leaves parts illegal, the seed as KRT first placed it, with the moved
+        capacitors reported outside their window.
+        """
+        board, roles = _roles(cooled.text, self.request)
+        options = placer_options(
+            replace(self.request, seeds=str(seed), jobs=1),
+            locked_around(board, roles, fixed=self.fixed),
+            board=board,
+            roles=roles,
+        )
+        with placed_seeds(self.installation, self.pcb, self.groups, options, text=cooled.text) as run:
+            placed = next(iter(run.seeds), None)
+            if placed is not None and not placed.illegal:
+                return CoolResult(placed.board.read_text(encoding="utf-8"), cooled.moved, cooled.stuck)
+        return CoolResult(original, (), (*cooled.moved, *cooled.stuck))
 
 
 def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
@@ -415,13 +459,18 @@ def place_board_auto(
     best: tuple[tuple[int, int, float], int, bytes] | None = None
     installation = provision(settings).installation
     typed = with_pin_types(text, roles.supply_pins)
-    with placed_seeds(installation, pcb, groups_document(groups, pcb.name), options, text=typed) as run:
+    document = groups_document(groups, pcb.name)
+    again = _Replacer(installation, pcb, document, request, fixed)
+    with placed_seeds(installation, pcb, document, options, text=typed) as run:
         steps = [PlacerStepData(tool=s.tool, returncode=s.returncode, log=s.log) for s in run.steps]
         for seed in run.seeds:
             if (skipped := unrouted_seed(seed)) is not None:
                 judged.append(skipped)
                 continue
-            placed = cool_seed(seed.board.read_text(encoding="utf-8"), request, fixed)
+            original = seed.board.read_text(encoding="utf-8")
+            placed = cool_seed(original, request, fixed)
+            if placed.moved:
+                placed = again.around(seed.seed, placed, original)
             result, routed = router.route(seed.seed, placed)
             judged.append(result)
             if routed is not None and (best is None or _rank(result) < best[0]):

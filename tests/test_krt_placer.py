@@ -7,12 +7,13 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
-from role_fixtures import board, cap, ic, pad, part
+from role_fixtures import WALLS, board, cap, ic, pad, part
 
 from kicad_skill.adapters.krt.placer import NearPin, PlacedSeed, PlacerOptions, hold_near, limit_decaps, step_finished
 from kicad_skill.adapters.operations.place_auto import (
     PlaceRequest,
     cool_seed,
+    locked_around,
     net_tie_ties,
     placer_options,
     unrouted_seed,
@@ -196,3 +197,25 @@ def test_each_seed_has_its_electrolytics_moved_out_of_a_hot_parts_way_before_rou
     assert cooled.moved == ("C1",)
     assert cooled.text != text
     assert cool_seed(text, hot, fixed=("C1",)).text == text
+
+
+def test_a_seed_pass_ignores_the_movable_parts_so_a_packed_seed_still_gets_its_window() -> None:
+    elec = "Capacitor_SMD:CP_Elec_6.3x7.7"
+    text = board(ic("U1", 25, 20), cap("C1", 31, 20, "47u", fp_id=elec, flip=True), *WALLS)
+    hot = PlaceRequest(order=OrderRequest(given=GivenRoles(heat_sources=frozenset({"U1"}))))
+    assert cool_seed(text, hot, fixed=()).moved == ("C1",)  # the walls move in the second placement
+    assert cool_seed(text, hot, fixed=("W1", "W2", "W3", "W4")).stuck == ("C1",)  # fixed walls block it
+
+
+def test_the_second_placement_locks_the_heat_parts_every_electrolytic_and_the_fixed_parts() -> None:
+    elec = "Capacitor_SMD:CP_Elec_6.3x7.7"
+    text = board(
+        ic("U1", 25, 20),
+        cap("C1", 30, 20, "47u", fp_id=elec, flip=True),
+        cap("C3", 45, 35, "47u", fp_id=elec, flip=True),
+        cap("C2", 25, 24, "100n", flip=True),
+        part("J1", 3, 3),
+    )
+    geo = read_board(text)
+    roles = derive_roles(geo, given=GivenRoles(heat_sources=frozenset({"U1"})))
+    assert locked_around(geo, roles, fixed=("J1",)) == ("C1", "C3", "J1", "U1")

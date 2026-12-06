@@ -10,13 +10,13 @@ from __future__ import annotations
 import math
 
 import pytest
-from role_fixtures import board, cap, ic, pad, part
+from role_fixtures import WALLS, board, cap, ic, pad, part, wall
 
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.placer import Placer, Tether
 from kicad_skill.domain.pcb.polygon import Box
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
-from kicad_skill.domain.pcb.thermal_window import keep_electrolytics_cool
+from kicad_skill.domain.pcb.thermal_window import Window, keep_electrolytics_cool
 from kicad_skill.domain.placement import PlacementError
 
 ELECTROLYTIC = "Capacitor_SMD:CP_Elec_6.3x7.7"
@@ -121,7 +121,7 @@ def test_a_bulk_electrolytic_stays_within_reach_of_the_pin_it_serves() -> None:
     text, given = _board_with_roles(ic("U1", 25, 20), cap("C1", 30, 20, "47u", fp_id=ELECTROLYTIC, flip=True))
     roles = derive_roles(read_board(text), given=given)
     (served,) = [d for d in roles.decoupling if d.capacitor == "C1"]
-    result = keep_electrolytics_cool(text, roles, most=14.0)
+    result = keep_electrolytics_cool(text, roles, window=Window(most=14.0))
     pin = _pad(result.text, served.serves.reference, served.serves.pad)
     assert _gap(_pad(result.text, "C1", served.supply_pad), pin) <= 14.0 + 1e-6
 
@@ -129,5 +129,60 @@ def test_a_bulk_electrolytic_stays_within_reach_of_the_pin_it_serves() -> None:
 def test_an_electrolytic_with_no_spot_in_its_window_is_reported_stuck() -> None:
     text, given = _board_with_roles(ic("U1", 25, 20), cap("C1", 30, 20, "47u", fp_id=ELECTROLYTIC, flip=True))
     roles = derive_roles(read_board(text), given=given)
-    result = keep_electrolytics_cool(text, roles, least=10.0, most=3.0)
+    result = keep_electrolytics_cool(text, roles, window=Window(least=10.0, most=3.0))
     assert (result.text, result.moved, result.stuck) == (text, (), ("C1",))
+
+
+WALL_REFS = frozenset({"W1", "W2", "W3", "W4"})
+
+
+def _walled_in() -> str:
+    hot = part("U1", 25, 20, pad("1", -1.5, 0, "VIN"), pad("2", 1.5, 0, "GND"))
+    elec = part("C1", 31, 20, pad("1", -1, 0, "VIN"), pad("2", 1, 0, "GND"), fp_id=ELECTROLYTIC)
+    return board(hot, elec, *WALLS)
+
+
+def test_parts_named_as_ignorable_do_not_block_the_window() -> None:
+    with pytest.raises(PlacementError):
+        Placer(_walled_in()).keep_cool("C1", hot=("U1",), least=10.0)
+    placer = Placer(_walled_in())
+    assert placer.keep_cool("C1", hot=("U1",), least=10.0, ignoring=WALL_REFS) is True
+    assert _gap(_courtyard(placer.text(), "C1"), _courtyard(placer.text(), "U1")) >= 10.0 - 1e-6
+    # ignoring holds only for that search: a later one sees the walls again, and every spot 11 mm out lies under one
+    with pytest.raises(PlacementError):
+        placer.keep_cool("C1", hot=("U1",), least=11.0)
+    assert placer.keep_cool("C1", hot=("U1",), least=11.0, ignoring=WALL_REFS) is True
+
+
+def test_the_board_pass_can_ignore_the_movable_parts() -> None:
+    text, given = _board_with_roles(ic("U1", 25, 20), cap("C1", 31, 20, "47u", fp_id=ELECTROLYTIC, flip=True), *WALLS)
+    roles = derive_roles(read_board(text), given=given)
+    assert keep_electrolytics_cool(text, roles).stuck == ("C1",)
+    result = keep_electrolytics_cool(text, roles, ignoring=WALL_REFS)
+    assert (result.moved, result.stuck) == (("C1",), ())
+
+
+def _two_slots() -> str:
+    """U1 walled in but for one slot left and one right of it; only the left slot is in C3's reach of U1.8."""
+    walls = (
+        wall("W1", 0, 0, 50, 17.5),
+        wall("W2", 0, 22.5, 50, 40),
+        wall("W3", 0, 17.5, 6, 22.5),
+        wall("W4", 13, 17.5, 22.5, 22.5),
+        wall("W5", 27.5, 17.5, 37, 22.5),
+        wall("W6", 44, 17.5, 50, 22.5),
+    )
+    other = part("C1", 19, 20, pad("1", -1, 0, "X"), pad("2", 1, 0, "GND"), fp_id=ELECTROLYTIC)
+    bulk = cap("C3", 31, 20, "47u", fp_id=ELECTROLYTIC, flip=True)
+    return board(ic("U1", 25, 20), other, bulk, *walls)
+
+
+def test_a_capacitor_left_without_a_spot_gets_the_first_choice_on_a_second_try() -> None:
+    # C1 comes first and takes the left slot, the nearer one, which is the only slot within C3's reach; tried
+    # again with C3 first, C3 takes it and C1 goes right
+    text = _two_slots()
+    roles = derive_roles(read_board(text), given=GivenRoles(heat_sources=frozenset({"U1"})))
+    result = keep_electrolytics_cool(text, roles, window=Window(least=10.0, most=13.0))
+    assert (result.moved, result.stuck) == (("C1", "C3"), ())
+    after = read_board(result.text)
+    assert after.footprint("C3").courtyard_box.x1 < 25 < after.footprint("C1").courtyard_box.x0

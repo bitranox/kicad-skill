@@ -304,7 +304,7 @@ class Placer:
         '(kicad_pcb (footprint "R" (layer "F.Cu") (at 10 20 90) (property "Reference" "R1")'
     """
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, *, spec: PlacementSpec | None = None) -> None:
         self._text = text
         self._board: BoardGeometry = read_board(text)
         locals_ = {
@@ -314,7 +314,7 @@ class Placer:
         self._pose: dict[str, tuple[Point, float]] = {ref: (p.pivot, p.view.angle) for ref, p in self._parts.items()}
         self._placed: list[str] = []
         self._pending: set[str] = set()
-        self._spec = PlacementSpec()
+        self._spec = spec or PlacementSpec()
         self.notes: list[str] = []
         self._inks = {ref: label_ink(part.view) for ref, part in self._parts.items()}
         self._labels: dict[str, tuple[tuple[Point, float], Label]] = {}
@@ -817,12 +817,21 @@ class Placer:
 
     # --- thermal window ----------------------------------------------------------------------
 
-    def keep_cool(self, ref: str, *, hot: Sequence[str], least: float, tether: Tether | None = None) -> bool:
+    def keep_cool(
+        self,
+        ref: str,
+        *,
+        hot: Sequence[str],
+        least: float,
+        tether: Tether | None = None,
+        ignoring: Collection[str] = (),
+    ) -> bool:
         """Move ``ref`` to the free pose nearest where it stands that keeps it in its thermal window.
 
         The window: its courtyard at least ``least`` mm from every part in ``hot`` (rule 18), and with a
         ``tether`` its pad within reach of the pin it serves (rule 13). The part keeps its side and, where a
-        spot allows, its angle.
+        spot allows, its angle. Parts in ``ignoring`` do not block a spot during this search (a caller that
+        has a placer place them again afterwards); the next search sees them again.
 
         Returns:
             ``True`` when it moved, ``False`` when it already stood in the window.
@@ -849,19 +858,24 @@ class Placer:
         if outline is None:
             raise PlacementError(f"the board has no outline to find {ref} a spot in")
         origin = _xy(here[0])
-        poses = self._poses(
-            ref,
-            outline.box,
-            gap=PART_GAP,
-            key=lambda p, _r: (dist(_xy(p), origin),),
-            tiers=((cool, held),),
-        )
-        pose = next(poses, None)
+        saved = self._pending
+        self._pending = saved | set(ignoring)
+        try:
+            pose = self._window_pose(ref, outline.box, origin, (cool, held))
+        finally:
+            self._pending = saved
         if pose is None:
             reach = f" and within {tether.most:g} mm of {tether.pin}" if tether is not None else ""
             raise PlacementError(f"no free spot keeps {ref} {least:g} mm from {', '.join(hot)}{reach}")
         self.place(ref, *pose)
         return True
+
+    def _window_pose(
+        self, ref: str, region: Box, origin: tuple[float, float], tests: Sequence[Callable[[Point, float], bool]]
+    ) -> tuple[Point, float] | None:
+        """The free pose nearest ``origin`` that passes every test, or ``None``."""
+        poses = self._poses(ref, region, gap=PART_GAP, key=lambda p, _r: (dist(_xy(p), origin),), tiers=(tests,))
+        return next(poses, None)
 
     # --- decoupling --------------------------------------------------------------------------
 

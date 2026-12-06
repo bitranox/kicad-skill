@@ -35,7 +35,8 @@ CLI command and MCP tool names: `erc`, `drc`, `netlist same` / `netlist_same`, `
 `netlist_export`, `schematic check` / `schematic_check`, `bom`, `fab export` / `fab_export`, `jlc`,
 `jobset run` / `jobset_run`, `drc --refill-zones --save-board` / `drc_refill`, `route setup` /
 `route_setup`, `route all|nets|component` / `route`, `route undo` / `route_undo`, `board move` /
-`footprint_move`, `board rename-net` / `net_rename`. The MCP `route` tool takes `request: {scope: all|nets|components, names,
+`footprint_move`, `board rename-net` / `net_rename`, `board place-auto` / `board_place_auto`,
+`board pour-check` / `board_pour_check`. The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
 rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and
 `power_nets` (patterns); `footprint_move` takes `move: {reference, x, y, rotate, about}`; `net_rename`
