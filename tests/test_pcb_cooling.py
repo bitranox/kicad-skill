@@ -64,6 +64,18 @@ def test_a_pad_of_the_tabs_net_does_not_stop_the_box() -> None:
     assert beside.box == alone.box
 
 
+def test_the_box_stops_short_of_an_electrolytic_even_one_on_the_tabs_net() -> None:
+    # rule 18: heat reaches an electrolytic through the copper, so none of the cooling copper runs under or to it
+    body = '(fp_rect (start -3.4 -3.4) (end 3.4 3.4) (layer "F.CrtYd"))'
+    pads = f"{pad('1', 0, -2.5, 'VIN')} {pad('2', 0, 2.5, 'GND')} {body}"
+    elec = part("C1", 25, 6, pads, fp_id="Capacitor_SMD:CP_Elec_6.3x7.7")
+    (cooling,) = cooling_layout(read_board(board(regulator(25, 20), elec)), ["U1"])
+    assert cooling.box.y0 >= 6 + 3.4 + CoolingRules().clearance - 1e-6
+    ceramic = part("C1", 25, 6, pads, fp_id="Capacitor_SMD:C_1206_3216Metric")
+    (under,) = cooling_layout(read_board(board(regulator(25, 20), ceramic)), ["U1"])
+    assert under.box.y0 < 6 + 3.4  # a ceramic part's body may sit over the copper; only its foreign pads stop it
+
+
 def test_thermal_vias_sit_in_and_around_the_tab_and_clear_of_the_pins() -> None:
     (cooling,) = cooling_layout(read_board(board(regulator(25, 20))), ["U1"])
     rules = CoolingRules()

@@ -9,7 +9,8 @@ turn:
 * **Area**: a box that starts at the tab pad and grows in 0.5 mm steps forwards (the tab side) and to
   both sides, never back over the pins, until it holds the target area or every step would come
   within the clearance of a pad of another net or of the part's own other pads, or of the board edge.
-  It may reach under another part's body: copper there touches nothing. The target is half of rule
+  It may reach under another part's body: copper there touches nothing. An electrolytic capacitor's body
+  stops it like a pad of another net, though, its pads on the tab's net included (rule 18). The target is half of rule
   17's largest tabled area per layer: the copper of the tab's net on the other layer, joined by the
   vias, counts too.
 * **Copper**: one zone of the tab's net per copper layer over that box, joining its pads solidly (no
@@ -36,6 +37,7 @@ from itertools import pairwise
 from math import ceil, floor, log
 from typing import TYPE_CHECKING
 
+from kicad_skill.domain.pcb.lint_support import polarised_kind
 from kicad_skill.domain.pcb.polygon import Box, Point
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, Connection, PourRules, ZoneShape, keepout_item, zone_item
 from kicad_skill.domain.sexpr import spans
@@ -237,7 +239,14 @@ def cooling_layout(board: BoardGeometry, heat: Iterable[str], rules: CoolingRule
             for pad in other.pads
             if pad.is_copper and (pad.net != tab.net or not pad.net)
         )
-        room = _Room(others, own, outline, chosen)
+        # rule 18: an electrolytic's whole body stops the copper, its pads on the tab's net too, since heat
+        # reaches it through the copper; it joins the ground pour beyond, through the pour's relief spokes
+        cool = tuple(
+            other.courtyard_box
+            for other in board.footprints
+            if other.reference != ref and polarised_kind(other) == "polarised capacitor"
+        )
+        room = _Room(others + cool, own, outline, chosen)
         box = _grow_box(_pad_box(tab), _direction(fp, tab), room)
         holes = sum(1 for pad in fp.pads if pad.net == tab.net and pad.drill is not None)
         vias = () if holes > 1 else _vias(box, _pad_box(tab), room)

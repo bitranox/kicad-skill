@@ -48,8 +48,19 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   unconnected link left is pour pieces only tracks joined, and the answer is no. A pad outside every pour of its
   net (a part reached by a track on purpose) is taken off the net for the check and listed as `outside_pour`.
   `domain.routing.copper.without_copper` takes nets' tracks, vias by UUID and pads' nets off a board's text.
+- Electrolytic capacitors get a thermal window (rules 13 and 18): `board place-auto` moves each one outside it
+  before a seed is routed, to the free spot nearest where it stood that keeps its courtyard 10 mm from every heat
+  part and, for a bulk capacitor, its supply pad within 25 mm of the pin it serves; one with no such spot stays and
+  is listed per seed as `outside_window`, a moved one as `moved_to_window`. KRT holds a capacitor near its pin
+  but refuses a minimum distance by design, so it had left C1 and C3 1 to 2 mm from the pwm boards' regulator.
+  `Placer.keep_cool` (with a `Tether` to the pin) and `domain.pcb.thermal_window.keep_electrolytics_cool` do it.
 
 ### Changed
+
+- A heat part's cooling copper stops short of an electrolytic capacitor's body, its pads on the tab's net
+  included (rule 18): it had grown under one, and heat reaches an electrolytic through the copper (Nichicon).
+- The bulk capacitor distance warning (`decoupling-distance`) and the hold `board place-auto` gives KRT for a bulk
+  capacitor are 25 mm, the sourced figure ("no more than one inch away from the power pin", Porley), not 12 mm.
 
 - `route all` routes in order (plan 5d): the supply nets first and wide (`--supply-width`, default 0.6 mm, where no
   `--power-net` names them), then the signals; ground is not routed with them. The one ground net with no zone on

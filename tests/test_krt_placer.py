@@ -10,11 +10,17 @@ import pytest
 from role_fixtures import board, cap, ic, pad, part
 
 from kicad_skill.adapters.krt.placer import NearPin, PlacedSeed, PlacerOptions, hold_near, limit_decaps, step_finished
-from kicad_skill.adapters.operations.place_auto import PlaceRequest, net_tie_ties, placer_options, unrouted_seed
+from kicad_skill.adapters.operations.place_auto import (
+    PlaceRequest,
+    cool_seed,
+    net_tie_ties,
+    placer_options,
+    unrouted_seed,
+)
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, DECOUPLING_WARNING
-from kicad_skill.domain.pcb.roles import derive_roles
+from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
 from kicad_skill.domain.routing.order import OrderRequest
 
 if TYPE_CHECKING:
@@ -174,3 +180,19 @@ def test_a_seed_with_illegal_parts_is_recorded_unrouted_and_a_legal_one_goes_on_
     assert record is not None
     assert (record.seed, record.illegal, record.unconnected, record.drc_errors) == (10, ["U1"], None, None)
     assert unrouted_seed(PlacedSeed(3, board, {"illegal": []})) is None
+
+
+def test_a_seed_record_left_unrouted_names_no_part_moved_into_its_window(tmp_path: Path) -> None:
+    record = unrouted_seed(PlacedSeed(10, tmp_path / "s10.kicad_pcb", {"illegal": ["U1"]}))
+    assert record is not None
+    assert (record.moved_to_window, record.outside_window) == ([], [])
+
+
+def test_each_seed_has_its_electrolytics_moved_out_of_a_hot_parts_way_before_routing() -> None:
+    elec = "Capacitor_SMD:CP_Elec_6.3x7.7"
+    text = board(ic("U1", 25, 20), cap("C1", 30, 20, "47u", fp_id=elec, flip=True))
+    hot = PlaceRequest(order=OrderRequest(given=GivenRoles(heat_sources=frozenset({"U1"}))))
+    cooled = cool_seed(text, hot, fixed=())
+    assert cooled.moved == ("C1",)
+    assert cooled.text != text
+    assert cool_seed(text, hot, fixed=("C1",)).text == text

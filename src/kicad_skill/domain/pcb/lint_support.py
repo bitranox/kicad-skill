@@ -52,9 +52,11 @@ DECOUPLING_WARNING = 5.0
 DECOUPLING_ERROR = 8.0
 #: A supply pin with no small capacitor this near has no decoupling, mm (rule 11).
 DECOUPLING_MISSING = 10.0
-#: A bulk capacitor's supply pad farther than this from its pin is a warning, mm (rule 13).
-BULK_DECOUPLING_WARNING = 12.0
-#: Closest a precision analog part or an electrolytic may come to a hot part, mm; an estimate (rule 18).
+#: A bulk capacitor's supply pad farther than this from its pin is a warning, mm (rule 13): "no more than one
+#: inch away from the power pin" (Porley, Electronic Design); ADI MT-101 allows 2 in. from the chip.
+BULK_DECOUPLING_WARNING = 25.0
+#: Closest a precision analog part or an electrolytic may come to a hot part, courtyard to courtyard, mm (rule 18).
+#: An estimate: the capacitor makers (Nichicon, Chemi-Con, Cornell Dubilier) say only "away from" heat sources.
 THERMAL_DISTANCE = 10.0
 #: A via whose centre lies this near a hot part's tab pad counts as one of its thermal vias, mm (rule 17).
 THERMAL_VIA_REACH = 1.0

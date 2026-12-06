@@ -102,10 +102,11 @@ def test_decoupling_distance_leaves_a_capacitor_past_10_mm_to_decoupling_missing
     assert len(rules(findings, "decoupling-missing")) == 1
 
 
-def test_a_bulk_capacitor_warns_only_past_12_mm() -> None:
-    assert rules(lint(ic("U1", 20, 20), cap("C1", 5.5, 20, "10u", flip=True)), "decoupling-distance") == []
-    (warn,) = rules(lint(ic("U1", 20, 20), cap("C1", 3.5, 20, "10u", flip=True)), "decoupling-distance")
-    assert warn.severity == "warning" and "bulk" in warn.message
+def test_a_bulk_capacitor_warns_only_past_25_mm() -> None:
+    # supply pad to pin, edge to edge: 23 mm, then 26 mm (rule 13: within about one inch of the pin)
+    assert rules(lint(ic("U1", 40, 20), cap("C1", 13.5, 20, "10u", flip=True)), "decoupling-distance") == []
+    (warn,) = rules(lint(ic("U1", 40, 20), cap("C1", 10.5, 20, "10u", flip=True)), "decoupling-distance")
+    assert warn.severity == "warning" and "bulk" in warn.message and "26.00 mm" in warn.message
 
 
 # --- decoupling-missing ----------------------------------------------------------------------

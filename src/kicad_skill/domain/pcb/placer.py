@@ -83,6 +83,7 @@ __all__ = [
     "Region",
     "RegionFullError",
     "Spot",
+    "Tether",
     "chain_rank",
 ]
 
@@ -164,6 +165,15 @@ class Away:
     ref: str
     source: str
     distance: float
+
+
+@dataclass(frozen=True)
+class Tether:
+    """Keep the moved part's pad ``pad`` within ``most`` mm of ``pin`` (``U1.3``), pad edge to pad edge (rule 13)."""
+
+    pad: str
+    pin: str
+    most: float
 
 
 @dataclass(frozen=True)
@@ -540,7 +550,7 @@ class Placer:
         The part keeps its angle; only when no spot fits that way is it tried a quarter turn round
         (a 12 mm axial resistor in a 10 mm wide strip).
         """
-        return next(self._poses(ref, region, gap=gap, key=key, prefer=prefer), None)
+        return next(self._poses(ref, region, gap=gap, key=key, tiers=(*prefer, ())), None)
 
     def _poses(
         self,
@@ -549,15 +559,19 @@ class Placer:
         *,
         gap: float,
         key: Callable[[Point, float], tuple[float, ...]],
-        prefer: Sequence[Sequence[Callable[[Point, float], bool]]] = (),
+        tiers: Sequence[Sequence[Callable[[Point, float], bool]]],
     ) -> Iterator[tuple[Point, float]]:
-        """Every free pose in :meth:`_first_fit`'s order, each once."""
+        """Every free pose in :meth:`_first_fit`'s order that passes a tier, each once.
+
+        An empty tier passes every pose: callers end ``tiers`` with one to fall back on any free pose, and
+        leave it out when the tests are hard limits.
+        """
         field = self._field(ref, gap)
         current = self._pose[ref][1]
         seen: set[tuple[Point, float]] = set()
         for rotation in (current, frame.wrap360(current + 90.0)):
             spots = sorted(self._spots(ref, region, rotation), key=lambda p, r=rotation: key(p, r))
-            for wanted in (*prefer, ()):
+            for wanted in tiers:
                 for spot in spots:
                     pose = (spot, rotation)
                     if pose in seen or not all(test(spot, rotation) for test in wanted):
@@ -725,7 +739,7 @@ class Placer:
     def _fill_one(self, ref: str, region: Box, gap: float) -> bool:
         key = self._key(ref, region)
         cells = [d for d in self._spec.decouple if _pin(d.pin)[0] == ref and self._awaits(d.cap)]
-        poses = self._poses(ref, region, gap=gap, key=key, prefer=self._preferences(ref))
+        poses = self._poses(ref, region, gap=gap, key=key, tiers=(*self._preferences(ref), ()))
         first = next(poses, None)
         if first is None:
             return False
@@ -800,6 +814,54 @@ class Placer:
                     )
                 )
         return [ranked[:n] for n in range(len(ranked), 0, -1)]
+
+    # --- thermal window ----------------------------------------------------------------------
+
+    def keep_cool(self, ref: str, *, hot: Sequence[str], least: float, tether: Tether | None = None) -> bool:
+        """Move ``ref`` to the free pose nearest where it stands that keeps it in its thermal window.
+
+        The window: its courtyard at least ``least`` mm from every part in ``hot`` (rule 18), and with a
+        ``tether`` its pad within reach of the pin it serves (rule 13). The part keeps its side and, where a
+        spot allows, its angle.
+
+        Returns:
+            ``True`` when it moved, ``False`` when it already stood in the window.
+
+        Raises:
+            PlacementError: no free pose on the board lies in the window, or the board has no outline; the
+                part stays where it is.
+        """
+        hot_boxes = [box for source in hot for box in self.boxes(source)]
+
+        def cool(spot: Point, rotation: float) -> bool:
+            return all(_box_gap(a, b) >= least - _EPSILON for a in self.boxes(ref, (spot, rotation)) for b in hot_boxes)
+
+        def held(spot: Point, rotation: float) -> bool:
+            if tether is None:
+                return True
+            pin = self.pad_box(*_pin(tether.pin))
+            return _box_gap(self.pad_box(ref, tether.pad, (spot, rotation)), pin) <= tether.most + _EPSILON
+
+        here = self._pose[ref]
+        if cool(*here) and held(*here):
+            return False
+        outline = self._board.outline
+        if outline is None:
+            raise PlacementError(f"the board has no outline to find {ref} a spot in")
+        origin = _xy(here[0])
+        poses = self._poses(
+            ref,
+            outline.box,
+            gap=PART_GAP,
+            key=lambda p, _r: (dist(_xy(p), origin),),
+            tiers=((cool, held),),
+        )
+        pose = next(poses, None)
+        if pose is None:
+            reach = f" and within {tether.most:g} mm of {tether.pin}" if tether is not None else ""
+            raise PlacementError(f"no free spot keeps {ref} {least:g} mm from {', '.join(hot)}{reach}")
+        self.place(ref, *pose)
+        return True
 
     # --- decoupling --------------------------------------------------------------------------
 

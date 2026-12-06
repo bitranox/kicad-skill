@@ -49,6 +49,7 @@ from kicad_skill.domain.pcb.groups import placement_groups
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING
 from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.roles import derive_roles
+from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, zone_item
 from kicad_skill.domain.routing.judge import copper_cost, seed_key, traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
@@ -68,6 +69,7 @@ __all__ = [
     "PlaceRequest",
     "PlaceSeedData",
     "PlacerStepData",
+    "cool_seed",
     "net_tie_ties",
     "place_board_auto",
     "place_request",
@@ -148,6 +150,9 @@ class PlaceSeedData(BaseModel, frozen=True):
         pour_split: a traced pour still cuts another ground's pour in two (no single part left out joins it).
         seconds: wall time of its routing.
         illegal: the parts the placer left illegal in the seed; such a seed is not routed.
+        moved_to_window: electrolytics moved before routing into their window: far enough from every heat
+            source (rule 18) and, for a bulk one, near enough to its pin (rule 13).
+        outside_window: electrolytics outside that window with no free spot inside it; they stayed.
     """
 
     seed: int
@@ -160,6 +165,8 @@ class PlaceSeedData(BaseModel, frozen=True):
     outside_pour: list[str]
     pour_split: bool
     illegal: list[str]
+    moved_to_window: list[str]
+    outside_window: list[str]
 
 
 class PlaceData(BaseModel, frozen=True):
@@ -302,12 +309,12 @@ class _SeedRouter:
     traced: tuple[str, ...]
     grounds: frozenset[str]
 
-    def route(self, seed: int, text: str) -> tuple[PlaceSeedData, bytes | None]:
+    def route(self, seed: int, placed: CoolResult) -> tuple[PlaceSeedData, bytes | None]:
         """Route one seed's board on a copy and judge it; the routed bytes when the router wrote a result."""
         started = time.monotonic()
         order = self.request.order
         with tempfile.TemporaryDirectory(prefix="kicad_skill_seed_") as tmp:
-            poured, outline = _with_ground_outlines(text, self.traced, self.grounds)
+            poured, outline = _with_ground_outlines(placed.text, self.traced, self.grounds)
             staged = _stage_seed(self.pcb, Path(tmp), poured)
             outcome = route_board_ordered(staged, order=order, settings=self.settings, force=True, keep_partial=True)
             routed = staged.read_bytes()
@@ -326,9 +333,22 @@ class _SeedRouter:
             cost=round(cost.cost, 1),
             seconds=round(time.monotonic() - started, 1),
             illegal=[],
+            moved_to_window=list(placed.moved),
+            outside_window=list(placed.stuck),
         )
         written = isinstance(data, RouteData) and data.write is not None
         return result, routed if drc is not None and written else None
+
+
+def cool_seed(text: str, request: PlaceRequest, fixed: tuple[str, ...]) -> CoolResult:
+    """The seed's board with its electrolytics moved into their thermal window, before it is routed.
+
+    KRT holds a bulk capacitor within reach of its pin but has no minimum distance (it refuses one by design),
+    so it leaves the capacitor beside a hot regulator. The roles are read from the seed itself: which pin a
+    capacitor serves follows where the placer put it.
+    """
+    _, roles = _roles(text, request)
+    return keep_electrolytics_cool(text, roles, fixed=fixed)
 
 
 def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
@@ -349,6 +369,8 @@ def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
         outside_pour=[],
         pour_split=False,
         illegal=list(seed.illegal),
+        moved_to_window=[],
+        outside_window=[],
     )
 
 
@@ -399,7 +421,8 @@ def place_board_auto(
             if (skipped := unrouted_seed(seed)) is not None:
                 judged.append(skipped)
                 continue
-            result, routed = router.route(seed.seed, seed.board.read_text(encoding="utf-8"))
+            placed = cool_seed(seed.board.read_text(encoding="utf-8"), request, fixed)
+            result, routed = router.route(seed.seed, placed)
             judged.append(result)
             if routed is not None and (best is None or _rank(result) < best[0]):
                 best = (_rank(result), seed.seed, routed)

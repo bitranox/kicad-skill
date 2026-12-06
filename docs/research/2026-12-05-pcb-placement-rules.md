@@ -18,44 +18,51 @@ A number measured by another project on real boards is marked "measured" with it
 - No authoritative source was found for a TO-220 laid flat on copper; use the part's own RthJA-versus-copper table.
 - The placement skills were read from their repositories on 2026-12-05; their numbers are theirs, not re-measured
   here.
+- Two search summaries misread their sources and are not used: the Chemi-Con table of 2, 3 and 5 mm by can
+  diameter is the clearance over the pressure vent, not a distance from heat; the Cornell Dubilier "spaced 25 mm or
+  more" is a life-test condition, not a layout rule.
 
 ## Sources
 
-| Key     | Source                                                                                                                                                                                                                        |
-|---------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| TI-G    | TI, Analog Applications Journal SLYT512, Grounding in mixed-signal systems demystified: https://www.ti.com/lit/pdf/slyt512                                                                                                    |
-| POR     | M. A. Porley (ADI), Basic guidelines for mixed-signal PCB layout, Electronic Design: https://www.electronicdesign.com/technologies/analog/article/21263439/analog-devices-basic-guidelines-for-mixed-signal-pcb-layout-design |
-| BRY     | J. Bryant (ADI), Grounding ADCs and DACs (lecture): https://www.hit.bme.hu/~papay/edu/Acrobat/GndADCs.pdf                                                                                                                     |
-| MT101   | ADI MT-101, Decoupling techniques (mirror): https://pdf4pro.com/view/mt-101-decoupling-techniques-analog-devices-396d74.html                                                                                                  |
-| AN2519  | Microchip AN2519, AVR microcontroller hardware design considerations: https://ww1.microchip.com/downloads/en/Appnotes/AN2519-AVR-Microcontroller-Hardware-Design-Considerations-00002519B.pdf                                 |
-| ALT-ADC | Altium, How to properly ground ADCs: https://resources.altium.com/p/how-properly-ground-adcs                                                                                                                                  |
-| TI-REF  | TI Precision Hub, SAR ADC PCB layout: the reference path: https://e2e.ti.com/blogs_/archives/b/precisionhub/posts/sar-adc-pcb-layout-the-reference-path                                                                       |
-| TI-LDO  | TI LP38852 datasheet, layout section (also LP2980, TPS715A, TPS7A90; snippet): https://www.ti.com/document-viewer/LP38852/datasheet/layout                                                                                    |
-| TI-252  | TI LM117 datasheet, heatsinking the TO-252 package: https://www.ti.com/document-viewer/LM117/datasheet/heatsinking-the-to-252-ndp-package-snvs7743279                                                                         |
-| TI-TV   | TI SLVAE85, thermal vias: https://www.ti.com/document-viewer/lit/html/SLVAE85A/GUID-F9A2E4B1-1404-4BB6-82DF-EE4D891A582F                                                                                                      |
-| TI-B81  | TI TPS7B81 datasheet, layout guidelines (snippet)                                                                                                                                                                             |
-| TI-TVS  | TI SLVA680, ESD and surge protection layout: https://www.ti.com/lit/an/slva680/slva680.pdf                                                                                                                                    |
-| TI-RD   | TI reference design TIDUED7A (input protection order)                                                                                                                                                                         |
-| WE      | Wurth Elektronik SN008a, electrolytic capacitor lifetime: https://www.we-online.com/components/media/o173043v410%20SN008a%20EN.pdf                                                                                            |
-| KEM     | KEMET and ROHM electrolytic lifetime notes (10 degree rule)                                                                                                                                                                   |
-| MCHP-T  | Microchip current-sense layout note (sense amplifier away from the MCU; snippet)                                                                                                                                              |
-| MAX6079 | ADI MAX6079 datasheet, reference placement and board stress                                                                                                                                                                   |
-| ALT-DFA | Altium, DFA guidelines: https://resources.altium.com/p/dfa-guidelines-efficient-pcb-design                                                                                                                                    |
-| SC-DFA  | Sierra Circuits, DFA handbook: https://www.protoexpress.com/pcb-design-guides/dfa-handbook/                                                                                                                                   |
-| SC-DFT  | Sierra Circuits, Design for testing guidelines: https://www.protoexpress.com/blog/design-for-testing-guidelines-pcb-manufacturing/                                                                                            |
-| PCBW    | PCBWay assembly and DFM guidelines                                                                                                                                                                                            |
-| JLC-SP  | JLCPCB, Minimum spacing for SMD components: https://jlcpcb.com/help/article/minimum-spacing-for-smd-components                                                                                                                |
-| JLC     | JLCPCB assembly guidelines (fiducials, edge rails)                                                                                                                                                                            |
-| SIE     | Siemens, DFA component orientation                                                                                                                                                                                            |
-| IPC7351 | IPC-7351 land pattern standard (courtyard excess; per secondary summaries)                                                                                                                                                    |
-| MF      | Macrofab, Mounting holes and what to watch out for: https://www.macrofab.com/blog/attaching-your-project-to-things-mounting-holes-and-what-to-watch-out-for/                                                                  |
-| ALT-SLK | Altium, Your guide to PCB silkscreen: https://resources.altium.com/p/your-guide-pcb-silkscreen                                                                                                                                |
-| KRT     | KiCadRoutingTools, skill plan-pcb-placement (MIT; numbers measured on 437 hand-made boards): https://github.com/drandyhaas/KiCadRoutingTools                                                                                  |
-| KH      | kicad-happy, pcb-emc-rules and pcb-layout-analysis (MIT): https://github.com/aklofas/kicad-happy                                                                                                                              |
-| KT      | 2AMLogic kicad-tools, placement scoring (MIT): https://github.com/2AMLogic/kicad-tools                                                                                                                                        |
-| KCS     | kicad-claude-skills (Unlicense): https://github.com/forstnernoqq/kicad-claude-skills                                                                                                                                          |
-| HDT     | hardware-design-toolkit, pcb-engineer (MIT): https://github.com/ctresb/hardware-design-toolkit                                                                                                                                |
-| KS      | kistack, layout-placement (ideas only; logo clause and unclear upstream terms): https://github.com/BackplaneWorks/kistack                                                                                                     |
+| Key     | Source                                                                                                                                                                                                                                                                                        |
+|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| TI-G    | TI, Analog Applications Journal SLYT512, Grounding in mixed-signal systems demystified: https://www.ti.com/lit/pdf/slyt512                                                                                                                                                                    |
+| POR     | M. A. Porley (ADI), Basic guidelines for mixed-signal PCB layout, Electronic Design: https://www.electronicdesign.com/technologies/analog/article/21263439/analog-devices-basic-guidelines-for-mixed-signal-pcb-layout-design                                                                 |
+| BRY     | J. Bryant (ADI), Grounding ADCs and DACs (lecture): https://www.hit.bme.hu/~papay/edu/Acrobat/GndADCs.pdf                                                                                                                                                                                     |
+| MT101   | ADI MT-101, Decoupling techniques (mirror): https://pdf4pro.com/view/mt-101-decoupling-techniques-analog-devices-396d74.html                                                                                                                                                                  |
+| AN2519  | Microchip AN2519, AVR microcontroller hardware design considerations: https://ww1.microchip.com/downloads/en/Appnotes/AN2519-AVR-Microcontroller-Hardware-Design-Considerations-00002519B.pdf                                                                                                 |
+| ALT-ADC | Altium, How to properly ground ADCs: https://resources.altium.com/p/how-properly-ground-adcs                                                                                                                                                                                                  |
+| TI-REF  | TI Precision Hub, SAR ADC PCB layout: the reference path: https://e2e.ti.com/blogs_/archives/b/precisionhub/posts/sar-adc-pcb-layout-the-reference-path                                                                                                                                       |
+| TI-LDO  | TI LP38852 datasheet, layout section (also LP2980, TPS715A, TPS7A90; snippet): https://www.ti.com/document-viewer/LP38852/datasheet/layout                                                                                                                                                    |
+| TI-252  | TI LM117 datasheet, heatsinking the TO-252 package: https://www.ti.com/document-viewer/LM117/datasheet/heatsinking-the-to-252-ndp-package-snvs7743279                                                                                                                                         |
+| TI-TV   | TI SLVAE85, thermal vias: https://www.ti.com/document-viewer/lit/html/SLVAE85A/GUID-F9A2E4B1-1404-4BB6-82DF-EE4D891A582F                                                                                                                                                                      |
+| TI-B81  | TI TPS7B81 datasheet, layout guidelines (snippet)                                                                                                                                                                                                                                             |
+| TI-TVS  | TI SLVA680, ESD and surge protection layout: https://www.ti.com/lit/an/slva680/slva680.pdf                                                                                                                                                                                                    |
+| TI-RD   | TI reference design TIDUED7A (input protection order)                                                                                                                                                                                                                                         |
+| WE      | Wurth Elektronik SN008a, electrolytic capacitor lifetime: https://www.we-online.com/components/media/o173043v410%20SN008a%20EN.pdf                                                                                                                                                            |
+| KEM     | KEMET and ROHM electrolytic lifetime notes (10 degree rule)                                                                                                                                                                                                                                   |
+| NIC     | Nichicon, Application guidelines for aluminum electrolytic capacitors: https://www.nmr.mgh.harvard.edu/~reese/electrolytics/tec2.pdf                                                                                                                                                          |
+| CHEMI   | Nippon Chemi-Con, Precautions for aluminum electrolytic capacitors (12, Mounting): https://www.chemi-con.co.jp/products/relatedfiles/capacitor/catalog/al-precaution-e.pdf ; Technical Notes (life against temperature): https://chemi-con.com/wp-content/uploads/2021/04/Technical-Notes.pdf |
+| CDE     | Cornell Dubilier, Aluminum electrolytic capacitor application guide (mirror): https://o.pinside.com/4/11/ae/411ae94b701bf5f8f2bdbc76e46b8b111d0fd6ff.pdf                                                                                                                                      |
+| TI-78   | TI LM340 (78xx) datasheet 8.2.1.1 and 10.1: https://www.ti.com/lit/ds/symlink/lm340.pdf ; TI LM317: https://www.ti.com/lit/ds/symlink/lm317.pdf ; ST L78: https://www.st.com/resource/en/datasheet/l78.pdf                                                                                    |
+| MCHP-T  | Microchip current-sense layout note (sense amplifier away from the MCU; snippet)                                                                                                                                                                                                              |
+| MAX6079 | ADI MAX6079 datasheet, reference placement and board stress                                                                                                                                                                                                                                   |
+| ALT-DFA | Altium, DFA guidelines: https://resources.altium.com/p/dfa-guidelines-efficient-pcb-design                                                                                                                                                                                                    |
+| SC-DFA  | Sierra Circuits, DFA handbook: https://www.protoexpress.com/pcb-design-guides/dfa-handbook/                                                                                                                                                                                                   |
+| SC-DFT  | Sierra Circuits, Design for testing guidelines: https://www.protoexpress.com/blog/design-for-testing-guidelines-pcb-manufacturing/                                                                                                                                                            |
+| PCBW    | PCBWay assembly and DFM guidelines                                                                                                                                                                                                                                                            |
+| JLC-SP  | JLCPCB, Minimum spacing for SMD components: https://jlcpcb.com/help/article/minimum-spacing-for-smd-components                                                                                                                                                                                |
+| JLC     | JLCPCB assembly guidelines (fiducials, edge rails)                                                                                                                                                                                                                                            |
+| SIE     | Siemens, DFA component orientation                                                                                                                                                                                                                                                            |
+| IPC7351 | IPC-7351 land pattern standard (courtyard excess; per secondary summaries)                                                                                                                                                                                                                    |
+| MF      | Macrofab, Mounting holes and what to watch out for: https://www.macrofab.com/blog/attaching-your-project-to-things-mounting-holes-and-what-to-watch-out-for/                                                                                                                                  |
+| ALT-SLK | Altium, Your guide to PCB silkscreen: https://resources.altium.com/p/your-guide-pcb-silkscreen                                                                                                                                                                                                |
+| KRT     | KiCadRoutingTools, skill plan-pcb-placement (MIT; numbers measured on 437 hand-made boards): https://github.com/drandyhaas/KiCadRoutingTools                                                                                                                                                  |
+| KH      | kicad-happy, pcb-emc-rules and pcb-layout-analysis (MIT): https://github.com/aklofas/kicad-happy                                                                                                                                                                                              |
+| KT      | 2AMLogic kicad-tools, placement scoring (MIT): https://github.com/2AMLogic/kicad-tools                                                                                                                                                                                                        |
+| KCS     | kicad-claude-skills (Unlicense): https://github.com/forstnernoqq/kicad-claude-skills                                                                                                                                                                                                          |
+| HDT     | hardware-design-toolkit, pcb-engineer (MIT): https://github.com/ctresb/hardware-design-toolkit                                                                                                                                                                                                |
+| KS      | kistack, layout-placement (ideas only; logo clause and unclear upstream terms): https://github.com/BackplaneWorks/kistack                                                                                                                                                                     |
 
 ## 1. Partitioning and signal flow
 
@@ -97,7 +104,11 @@ A number measured by another project on real boards is marked "measured" with it
 - SHOULD: Each decap at its own supply pin, not just beside the chip; pad gap measured at about 1.4 mm on 4-layer and
   1.9 mm on 2-layer boards. (KRT, measured)
 - MUST: The smallest cap nearest the pin; bulk (10-100 uF) further out, within 25 mm (POR) or 50 mm (MT101). (MT101, POR,
-  KRT)
+  KRT) POR measures from the power pin ("no more than one inch away from the power pin"), MT101 from the chip ("no
+  more than 2 in. away from the chip"); both describe a load IC's charge reservoir, not a regulator's own capacitors.
+- SHOULD: A regulator's own capacitors: a PNP LDO's input and output capacitor within 1 cm of its pins, for the output
+  capacitor's ESR stability (TI-LDO, LP2985 7.1.2); a 78xx needs its input capacitor only when it sits far (6 in.)
+  from the supply filter and no output capacitor for stability, bypass capacitors "as close as possible" (TI-78).
 - SHOULD: The cap's supply pad faces the pin and its ground pad points away (89 % of human boards), with the ground via
   just beyond the ground pad. (KRT, measured; KS)
 - SHOULD: Each cap reaches ground through its own via or a short trace at its pad. (MT101, POR)
@@ -109,7 +120,8 @@ A number measured by another project on real boards is marked "measured" with it
 
 ## 4. Power entry and high-current paths
 
-- MUST: Power paths short, direct and wide. (POR, TI-LDO)
+- MUST: Power paths short, direct and wide. (POR, TI-LDO) No source gives a width in mm for a bulk capacitor's
+  connections: "wide" and "short" to cut inductance and IR drop. (TI-78, POR, MT101)
 - SHOULD: Order from the input connector: fuse and TVS first, then reverse protection, bulk cap, ferrite if any,
   regulator. (KRT, TI-RD; see disagreements for the TVS position)
 - MUST: The TVS sits nearest the connector, with no stub and the shortest path to ground; the protected part is much
@@ -124,7 +136,15 @@ A number measured by another project on real boards is marked "measured" with it
 - MUST: Keep the area around a regulator free of other heat sources. (TI-B81)
 - SHOULD: Keep precision analog parts (reference, op-amps, ADC) away from heat sources: gradients add thermoelectric
   error. (MCHP-T)
-- SHOULD: Keep electrolytic capacitors away from hot parts: life doubles for every 10 C cooler. (WE, KEM)
+- SHOULD: Keep electrolytic capacitors away from hot parts and never on the board's other side under one; put them at
+  the coolest place on the board. Life doubles for every 10 C cooler. (NIC, CHEMI, CDE, WE, KEM) No source gives a
+  distance in mm: the 10 mm the lint and the placer use is an estimate.
+- SHOULD: Heat reaches an electrolytic through the copper: "exposed to the high temperature transmitted through circuit
+  pattern" (NIC). A hot part's cooling copper therefore stops short of an electrolytic, and the capacitor joins the
+  ground pour through its relief spokes, not through the cooling copper.
+- Not adopted: copper traces 1 mm (preferably 2 mm) from the side of the can and no pattern under it on double-sided
+  boards (CHEMI). The reason given is electrolyte leaking from a failed can, not heat, and a pour under parts is the
+  normal case on a two-layer board.
 
 ## 6. Analog front end
 
@@ -182,7 +202,9 @@ A number measured by another project on real boards is marked "measured" with it
    For one MCU with ADC on two layers: rules in section 2.
 2. Ferrite beads in supply lines: optional and useful (MT101, AN2519) against the worst choice when grounds are split
    (ALT-ADC).
-3. Bulk cap distance: 25 mm (POR) against 50 mm (MT101).
+3. Bulk cap distance: 25 mm from the pin (POR) against 50 mm from the chip (MT101); a PNP LDO's own capacitors within
+   1 cm (TI-LDO). Wide copper to a bulk capacitor cuts inductance (TI-78, POR) but carries a hot part's heat to an
+   electrolytic (NIC): the electrolytic keeps its distance from the hot part, its supply side routed wide.
 4. TVS position: after the reverse diode (TI-RD) against ahead of the fuse (practice notes, KRT puts fuse and TVS
    first together).
 5. Edge clearance: 0.64 mm to 5 mm depending on the source and on whether edge rails are added.
