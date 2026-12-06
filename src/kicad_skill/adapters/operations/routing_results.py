@@ -153,6 +153,7 @@ class OrderData(BaseModel, frozen=True):
         pours: the ground nets poured by this request (a pour the board already held is refilled, not listed).
         solid_pads: pads (``U3.1``) joined to their zones solidly because their relief spokes starved.
         ground_open_after_fill: per ground net, the unconnected items KiCad's DRC listed once the pours were filled.
+        stitch_vias: per ground net, the vias that joined filled pieces nothing else joined (nets with none left out).
         ground_tracks: track segments of ground nets on the result.
         cooling: each heat part's cooling copper.
     """
@@ -161,6 +162,7 @@ class OrderData(BaseModel, frozen=True):
     pours: list[str]
     solid_pads: list[str]
     ground_open_after_fill: dict[str, int]
+    stitch_vias: dict[str, int]
     ground_tracks: int
     cooling: list[CoolingData]
 

@@ -62,6 +62,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   tries once more with any left without a spot first. `Placer(text, spec=...)` takes its placement settings,
   `Placer.keep_cool(..., ignoring=...)` and `keep_electrolytics_cool(..., window=Window(least, most), ignoring=...)`
   are new.
+- `route all` stitches its ground pours: after the fill, a filled piece of a ground net that nothing joins to the
+  rest and that lies over copper of its net on the other layer gets one via there, at the spot deepest inside both
+  pieces clear of pads, vias and via keep-outs, and the zones are filled again before the ground pass; a piece
+  joins through one joined before it, and pieces that reach only each other get none. `data.order.stitch_vias`
+  counts them per net. A ground pad cut off by a ring of signal track now needs no ground track when the other
+  layer's pour lies under it. `domain.pcb.stitch` (`stitch_points`, `stitch_items`, `StitchRules`);
+  `zones.net_fills` and `zones.pieces_abut` are public.
 
 ### Changed
 

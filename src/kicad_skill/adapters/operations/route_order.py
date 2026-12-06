@@ -10,13 +10,15 @@ the write guard, exactly as :func:`~kicad_skill.adapters.operations.routing.rout
 3. **Pours**: the board's ground zones are kept; the one ground net without a zone gets the rest of
    the board on both copper layers (the board minus every other ground's zone, a split gap away).
    Each heat part gets its solid cooling zones. KiCad fills them (``--refill-zones --save-board``).
-4. **Ground pass** for each ground net KiCad's DRC still lists unconnected items of after the fill:
+4. **Stitch vias**: a filled piece of a ground net that nothing joins to the rest, lying over copper of its net on
+   the other layer, gets a via there (:mod:`~kicad_skill.domain.pcb.stitch`), and the zones are filled again.
+5. **Ground pass** for each ground net KiCad's DRC still lists unconnected items of after that:
    that net alone, every other ground's zone fenced off, the fence taken away afterwards. The router
    reaches only what the pour left unconnected: copper already joined by the fill counts as joined.
-5. **Starved reliefs**: a pad KiCad's DRC finds fed by fewer relief spokes than the zone asks for
+6. **Starved reliefs**: a pad KiCad's DRC finds fed by fewer relief spokes than the zone asks for
    (``starved_thermal``: tracks took the room of the others) joins its zones solidly instead, and the
    zones are filled once more. A solid joint never starves.
-6. The DRC that decides the write.
+7. The DRC that decides the write.
 """
 
 from __future__ import annotations
@@ -45,6 +47,7 @@ from kicad_skill.domain.pcb.cooling import (
 )
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.roles import derive_roles, given_roles_from_toml
+from kicad_skill.domain.pcb.stitch import StitchRules, stitch_items, stitch_points
 from kicad_skill.domain.pcb.zones import (
     COPPER_LAYERS,
     PourRules,
@@ -277,12 +280,15 @@ def route_board_ordered(
         run.edit(_prepare(text, coolings))
         passes, ok = _passes(run, nets, rules, order.supply_width)
         open_after: dict[str, int] = {}
+        stitched: dict[str, int] = {}
         solid: list[tuple[str, str]] = []
         if ok:
             pours = _pour_items(geo, rest, zoned, order.pour)
             run.edit(insert_items(run.text, [*pours, *cooling_zones(coolings, order.pour)]))
             open_after = _open_grounds(refill_and_check(run.copy), nets.ground)
-            ok = _ground_passes(run, sorted(open_after), zoned=zoned, order=order, passes=passes)
+            stitched = _stitch(run, sorted(open_after), rules)
+            still_open = _open_grounds(refill_and_check(run.copy), nets.ground) if stitched else open_after
+            ok = _ground_passes(run, sorted(still_open), zoned=zoned, order=order, passes=passes)
             solid = _starved_pads(refill_and_check(run.copy), read_board(run.text))
             if solid:
                 edited = run.text
@@ -298,11 +304,25 @@ def route_board_ordered(
         pours=[rest] if rest is not None else [],
         solid_pads=[f"{reference}.{number}" for reference, number in solid],
         ground_open_after_fill=open_after,
+        stitch_vias=stitched,
         ground_tracks=_ground_tracks(final, nets.ground),
         cooling=cooling_data(final, coolings),
     )
     routing = RouteRun(request=request, built=built, routed=routed, before=net_copper(text))
     return finish_route(pcb, routing, force=force, keep_partial=keep_partial, order=report)
+
+
+def _stitch(run: _Run, open_nets: Sequence[str], rules: RouteRules) -> dict[str, int]:
+    """Stitch vias for each open ground net into the copy; how many each net got, nets with none left out."""
+    size = StitchRules()
+    via = StitchRules(via_size=rules.via_size or size.via_size, via_drill=rules.via_drill or size.via_drill)
+    counts: dict[str, int] = {}
+    for net in open_nets:
+        points = stitch_points(run.text, net, via)
+        if points:
+            run.edit(insert_items(run.text, stitch_items(points, net, via)))
+            counts[net] = len(points)
+    return counts
 
 
 def _passes(run: _Run, nets: NetGroups, rules: RouteRules, supply_width: float) -> tuple[list[PassData], bool]:

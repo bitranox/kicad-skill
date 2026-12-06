@@ -53,6 +53,8 @@ __all__ = [
     "insert_items",
     "joined_fill_areas",
     "keepout_item",
+    "net_fills",
+    "pieces_abut",
     "pour_shapes",
     "remove_named",
     "zone_item",
@@ -333,7 +335,7 @@ def _zone_net(item: Span) -> str:
     return _child_text(item, "net_name") or _child_text(item, "net")
 
 
-def _net_fills(text: str, net: str) -> list[tuple[int, str, Polygon]]:
+def net_fills(text: str, net: str) -> list[tuple[int, str, Polygon]]:
     """Each fill piece of ``net``'s board-level zones: its zone's index among the zones, its layer, the piece."""
     out: list[tuple[int, str, Polygon]] = []
     zones = (item for item in spans(text).items if item.head == "zone")
@@ -370,7 +372,7 @@ def _corner_on_edge(corners: Polygon, edges: Polygon) -> bool:
     return False
 
 
-def _abut(first: Polygon, second: Polygon) -> bool:
+def pieces_abut(first: Polygon, second: Polygon) -> bool:
     """The two pieces share boundary or overlap.
 
     Where two pieces share a stretch of boundary, each end of that stretch is a corner of one of them lying on
@@ -411,13 +413,13 @@ def joined_fill_areas(text: str, net: str, at: Point) -> dict[str, float]:
         >>> joined_fill_areas(board, "GND", Point(1, 1))
         {'F.Cu': 12.0}
     """
-    pieces = _net_fills(text, net)
+    pieces = net_fills(text, net)
     joined = {index for index, (_zone, _layer, piece) in enumerate(pieces) if piece.contains(at)}
     queue = sorted(joined)
     while queue:
         zone, layer, piece = pieces[queue.pop()]
         for index, (other_zone, other_layer, other) in enumerate(pieces):
-            if index in joined or other_zone == zone or other_layer != layer or not _abut(piece, other):
+            if index in joined or other_zone == zone or other_layer != layer or not pieces_abut(piece, other):
                 continue
             joined.add(index)
             queue.append(index)

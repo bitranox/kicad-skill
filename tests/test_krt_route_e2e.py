@@ -173,7 +173,15 @@ POUR_NETS: dict[tuple[str, str], str] = {
 RING = ((10.5, 32.0), (16.4625, 32.0), (16.4625, 38.0), (10.5, 38.0))
 
 
-def _pour_board(path: Path, *, ring: bool) -> Path:
+#: Over the ring, on B.Cu: no pour, so the island the ring cuts out of the front pour has no copper under it.
+NO_BACK_POUR = (
+    '\t(zone (layers "B.Cu") (name "no pour under the ring") (keepout (tracks allowed) (vias allowed) (pads allowed)'
+    " (copperpour not_allowed) (footprints allowed))"
+    " (polygon (pts (xy 9.5 31) (xy 17.5 31) (xy 17.5 39) (xy 9.5 39))))\n"
+)
+
+
+def _pour_board(path: Path, *, ring: bool, back_pour: bool = True) -> Path:
     parts = [
         Placed("R1", 15, 15, SMD_R),
         Placed("R2", 40, 15, SMD_R),
@@ -196,6 +204,8 @@ def _pour_board(path: Path, *, ring: bool) -> Path:
             for a, b in zip(RING, (*RING[1:], RING[0]), strict=True)
         ]
         text = insert_items(text, tracks)
+    if not back_pour:
+        text = insert_items(text, [NO_BACK_POUR])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
@@ -219,27 +229,51 @@ def test_ground_the_pour_reaches_everywhere_is_routed_with_no_track(krt: KrtSett
     assert [p.name for p in data.order.passes] == ["signal"]
     assert data.order.pours == ["GND"]
     assert data.order.ground_open_after_fill == {}
+    assert data.order.stitch_vias == {}
     assert data.order.ground_tracks == 0
     assert data.drc is not None
     assert (data.drc.unconnected, data.drc.errors) == (0, 0)
     assert data.write is not None
 
 
+def test_an_island_over_the_back_pour_is_joined_by_one_via_and_no_track(krt: KrtSettings, tmp_path: Path) -> None:
+    board = _pour_board(tmp_path / "stitch" / "stitch.kicad_pcb", ring=True)
+    data = _ordered(board, krt)
+    assert data.order is not None
+    assert [p.name for p in data.order.passes] == ["signal"]
+    assert data.order.ground_open_after_fill == {"GND": 1}
+    # two vias: the back pour touches no pad or via of GND on this all-SMD board, so one joins it to the front
+    # pour and one joins the island to it
+    assert data.order.stitch_vias == {"GND": 2}
+    assert data.order.ground_tracks == 0
+    assert data.drc is not None
+    assert (data.drc.unconnected, data.drc.errors) == (0, 0)
+    geo = read_board(board.read_text(encoding="utf-8"))
+    stitches = [v.position for v in geo.vias if v.net == "GND"]
+    assert len(stitches) == 2
+    assert sum(Box(10.5, 32.0, 16.4625, 38.0).contains(p) for p in stitches) == 1
+
+
 def test_a_ground_pad_the_pour_cannot_reach_is_the_only_ground_routed(krt: KrtSettings, tmp_path: Path) -> None:
-    board = _pour_board(tmp_path / "island" / "island.kicad_pcb", ring=True)
+    board = _pour_board(tmp_path / "island" / "island.kicad_pcb", ring=True, back_pour=False)
     data = _ordered(board, krt)
     assert data.order is not None
     assert [p.name for p in data.order.passes] == ["signal", "ground GND"]
     assert data.order.ground_open_after_fill == {"GND": 1}
+    assert data.order.stitch_vias == {"GND": 1}  # the floating back pour, joined to the front one
     assert data.drc is not None
     assert (data.drc.unconnected, data.drc.errors) == (0, 0)
     geo = read_board(board.read_text(encoding="utf-8"))
-    points = [p for t in geo.tracks if t.net == "GND" for p in (t.start, t.end)]
-    points += [v.position for v in geo.vias if v.net == "GND"]
     inside = Box(10.5, 32.0, 16.4625, 38.0)
+    # the ground pass leaves the ring on B.Cu and comes back up just past it; the one stitch via lies elsewhere
+    reach = Box(9.5, 31.0, 17.5, 39.0)
+    vias = [v.position for v in geo.vias if v.net == "GND"]
+    points = [p for t in geo.tracks if t.net == "GND" for p in (t.start, t.end)]
+    points += [v for v in vias if reach.contains(v)]
     pads = [pad.outline.box for fp in geo.footprints for pad in fp.pads if pad.net == "GND"]
     assert any(inside.contains(p) for p in points), "the island-cut pad was not routed"
-    assert all(inside.contains(p) or any(box.contains(p) for box in pads) for p in points), points
+    assert all(reach.contains(p) or any(box.contains(p) for box in pads) for p in points), points
+    assert len(vias) - sum(reach.contains(v) for v in vias) == data.order.stitch_vias["GND"]
 
 
 _PAIRS = (
