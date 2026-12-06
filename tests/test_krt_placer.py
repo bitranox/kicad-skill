@@ -7,10 +7,11 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
-from role_fixtures import board, cap, ic
+from role_fixtures import board, cap, ic, pad, part
 
-from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, hold_near, limit_decaps
-from kicad_skill.adapters.operations.place_auto import PlaceRequest, placer_options
+from kicad_skill.adapters.krt.placer import NearPin, PlacedSeed, PlacerOptions, hold_near, limit_decaps, step_finished
+from kicad_skill.adapters.operations.place_auto import PlaceRequest, net_tie_ties, placer_options, unrouted_seed
+from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, DECOUPLING_WARNING
 from kicad_skill.domain.pcb.roles import derive_roles
@@ -71,7 +72,9 @@ def test_the_placer_exempts_exactly_the_bulk_caps_so_each_pin_needs_a_small_one(
     geo = read_board(
         board(ic("U1", 20, 20), cap("C1", 15, 20, "100n"), cap("C2", 25, 20, "47u"), cap("C3", 10, 20, "10u"))
     )
-    options = placer_options(PlaceRequest(order=OrderRequest(), seeds="0-3", jobs=2), ("H1",), derive_roles(geo))
+    options = placer_options(
+        PlaceRequest(order=OrderRequest(), seeds="0-3", jobs=2), ("H1",), board=geo, roles=derive_roles(geo)
+    )
     assert (options.decap_exempt, options.fixed, options.seeds, options.jobs) == (("C2", "C3"), ("H1",), "0-3", 2)
     assert options.near == (
         NearPin("C2", "1", "U1", "8", BULK_DECOUPLING_WARNING),
@@ -106,3 +109,68 @@ def test_an_intent_whose_proximity_is_no_list_is_refused(tmp_path: Path, text: s
     intent.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=r"intent\.json"):
         hold_near(intent, [NearPin("C3", "1", "U1", "3", 12.0)])
+
+
+_TIE = "NetTie:NetTie-2_SMD_Pad0.5mm"
+
+
+def _tie(ref: str = "NT1", *, sheet: str = "", fp_id: str = _TIE) -> str:
+    """A net tie with its GNDA pad first, so the pad held at the pin is not merely the first one."""
+    return part(ref, 30, 30, pad("1", -0.5, 0, "GNDA"), pad("2", 0.5, 0, "GND"), fp_id=fp_id, sheet=sheet)
+
+
+def _mcu(sheet: str = "") -> str:
+    return part("U1", 20, 20, pad("8", -1.5, 0, "+5V"), pad("4", 1.5, 0, "GND"), sheet=sheet)
+
+
+def test_a_net_tie_is_held_with_its_pad_on_the_pins_net_at_the_ic_ground_pin() -> None:
+    geo = read_board(board(_mcu(), _tie()))
+    assert net_tie_ties(geo, derive_roles(geo)) == (NearPin("NT1", "2", "U1", "4", NET_TIE_HOLD),)
+
+
+def test_a_fixed_net_tie_a_tie_in_another_block_and_a_two_ground_part_that_is_no_tie_get_no_claim() -> None:
+    geo = read_board(board(_mcu(), _tie()))
+    assert net_tie_ties(geo, derive_roles(geo), fixed=("NT1",)) == ()
+    apart = read_board(board(_mcu(sheet="mcu"), _tie(sheet="power")))
+    assert net_tie_ties(apart, derive_roles(apart)) == ()
+    plain = read_board(board(_mcu(), _tie(fp_id="Lib:R")))
+    assert net_tie_ties(plain, derive_roles(plain)) == ()
+
+
+def test_the_placer_holds_net_ties_after_the_bulk_caps() -> None:
+    geo = read_board(board(_mcu(), cap("C2", 25, 20, "47u"), _tie()))
+    options = placer_options(PlaceRequest(order=OrderRequest()), (), board=geo, roles=derive_roles(geo))
+    assert [(claim.ref, claim.max_mm) for claim in options.near] == [
+        ("C2", BULK_DECOUPLING_WARNING),
+        ("NT1", NET_TIE_HOLD),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tool", "returncode", "finished"),
+    [
+        ("place_simple.py", 0, True),
+        ("place_simple.py", 4, True),
+        ("place_simple.py", 2, False),
+        ("check_groups.py", 4, False),
+        ("check_floorplan.py", 0, True),
+    ],
+)
+def test_only_the_placers_exit_4_lets_the_chain_go_on(tool: str, returncode: int, *, finished: bool) -> None:
+    assert step_finished(tool, returncode) is finished
+
+
+def test_a_seed_names_the_parts_its_report_lists_as_illegal_and_none_without_a_list(tmp_path: Path) -> None:
+    board = tmp_path / "s10.kicad_pcb"
+    assert PlacedSeed(10, board, {"illegal": ["U1", "RV1"]}).illegal == ("U1", "RV1")
+    assert PlacedSeed(10, board, {"illegal": []}).illegal == ()
+    assert PlacedSeed(10, board, {}).illegal == ()
+    assert PlacedSeed(10, board, {"illegal": "U1"}).illegal == ()
+
+
+def test_a_seed_with_illegal_parts_is_recorded_unrouted_and_a_legal_one_goes_on_to_routing(tmp_path: Path) -> None:
+    board = tmp_path / "s10.kicad_pcb"
+    record = unrouted_seed(PlacedSeed(10, board, {"illegal": ["U1"]}))
+    assert record is not None
+    assert (record.seed, record.illegal, record.unconnected, record.drc_errors) == (10, ["U1"], None, None)
+    assert unrouted_seed(PlacedSeed(3, board, {"illegal": []})) is None

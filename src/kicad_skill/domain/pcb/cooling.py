@@ -97,7 +97,7 @@ class CoolingRules:
 
 @dataclass(frozen=True)
 class Cooling:
-    """One heat part's cooling copper: its tab pad and net, the box, the thermal vias."""
+    """One heat part's cooling copper: its tab pad, the pad's centre and net, the box, the thermal vias."""
 
     reference: str
     footprint: str
@@ -105,6 +105,7 @@ class Cooling:
     net: str
     box: Box
     vias: tuple[Point, ...]
+    tab_centre: Point
 
     @property
     def area(self) -> float:
@@ -240,7 +241,7 @@ def cooling_layout(board: BoardGeometry, heat: Iterable[str], rules: CoolingRule
         box = _grow_box(_pad_box(tab), _direction(fp, tab), room)
         holes = sum(1 for pad in fp.pads if pad.net == tab.net and pad.drill is not None)
         vias = () if holes > 1 else _vias(box, _pad_box(tab), room)
-        out.append(Cooling(ref, fp.fp_id, tab.number, tab.net, box, vias))
+        out.append(Cooling(ref, fp.fp_id, tab.number, tab.net, box, vias, tab.centre))
     return tuple(out)
 
 

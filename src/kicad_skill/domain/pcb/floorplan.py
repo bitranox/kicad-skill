@@ -67,10 +67,13 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["NET_TIE_GAP", "BlockPlan", "FloorplanError", "plan_blocks"]
+__all__ = ["NET_TIE_GAP", "NET_TIE_HOLD", "BlockPlan", "FloorplanError", "net_tie_anchor", "plan_blocks"]
 
 #: A net tie's pad to the IC pin it serves, edge to edge, mm: as close as the courtyards allow.
 NET_TIE_GAP = 0.5
+#: The farthest a placer that anneals may let a net tie's pad drift from that pin, edge to edge, mm: rule 8 says
+#: "right at" the pin, read as the distance rule 11 aims a decoupling capacitor at.
+NET_TIE_HOLD = 2.0
 
 _SETTLE_ROUNDS = 50
 _SPREAD = 2  # connectors that show a direction
@@ -205,8 +208,22 @@ def _quiet(roles: Roles) -> frozenset[str]:
     return roles.grounds | {pin.net for pin in roles.supply_pins}
 
 
-def _net_tie_pin(fp: FootprintView, board: BoardGeometry, roles: Roles) -> str | None:
-    """The IC pin of the net tie's own block on one of its nets, lowest name first."""
+def net_tie_anchor(fp: FootprintView, board: BoardGeometry, roles: Roles) -> tuple[str, str] | None:
+    """The IC pin a net tie goes to (rule 8), as (reference, pad number); ``None`` for no net tie or no such pin.
+
+    It is the IC pin of the net tie's own schematic block on one of its nets, lowest reference and pad first: the
+    mixed-signal part's ground pin, where the two grounds meet.
+
+    Args:
+        fp: the part; only a footprint whose library id names a ``NetTie`` is one.
+        board: the board it is on.
+        roles: the board's roles, for the blocks.
+
+    Returns:
+        The pin, or ``None``.
+    """
+    if "NetTie" not in fp.fp_id:
+        return None
     block = roles.blocks.get(fp.reference, "")
     nets = _nets(fp)
     pins = sorted(
@@ -217,7 +234,7 @@ def _net_tie_pin(fp: FootprintView, board: BoardGeometry, roles: Roles) -> str |
         other = board.footprint(ref)
         pad = next(p for p in other.pads if p.number == number)
         if is_ic(ref) and pad.net in nets and roles.blocks.get(ref, "") == block:
-            return f"{ref}.{number}"
+            return ref, number
     return None
 
 
@@ -229,8 +246,8 @@ def _cells(board: BoardGeometry, roles: Roles, movable: frozenset[str]) -> dict[
         if not dec.bulk and dec.capacitor in movable
     }
     for fp in board.footprints:
-        if fp.reference in movable and "NetTie" in fp.fp_id and (pin := _net_tie_pin(fp, board, roles)):
-            cells[fp.reference] = (pin, NET_TIE_GAP)
+        if fp.reference in movable and (anchor := net_tie_anchor(fp, board, roles)):
+            cells[fp.reference] = (f"{anchor[0]}.{anchor[1]}", NET_TIE_GAP)
     return cells
 
 

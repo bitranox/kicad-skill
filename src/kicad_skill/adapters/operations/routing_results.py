@@ -129,8 +129,10 @@ class CoolingData(BaseModel, frozen=True):
         tab_pad: the tab pad.
         box: the cooling box, ``[x0, y0, x1, y1]`` in mm.
         vias: the thermal vias added (none when the footprint brings its own).
-        area_mm2: the filled copper of its zones, both layers together.
-        rth_c_per_w: rule 17's estimate from that area; ``None`` when the package has no table.
+        area_mm2: the filled copper of its cooling zones, both layers together.
+        joined_mm2: all the filled copper of the tab's net joined to the tab (its cooling zones and any pour
+            that abuts them), both layers together.
+        rth_c_per_w: rule 17's estimate from the joined copper; ``None`` when the package has no table.
     """
 
     reference: str
@@ -139,6 +141,7 @@ class CoolingData(BaseModel, frozen=True):
     box: list[float]
     vias: int
     area_mm2: float
+    joined_mm2: float
     rth_c_per_w: float | None
 
 

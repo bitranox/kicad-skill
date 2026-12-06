@@ -29,10 +29,11 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import Enum
-from math import hypot
+from itertools import product
+from math import floor, hypot
 from typing import TYPE_CHECKING
 
-from kicad_skill.domain.pcb.polygon import Point, Polygon
+from kicad_skill.domain.pcb.polygon import Point, Polygon, point_segment_distance
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
@@ -50,6 +51,7 @@ __all__ = [
     "filled_areas",
     "grow",
     "insert_items",
+    "joined_fill_areas",
     "keepout_item",
     "pour_shapes",
     "remove_named",
@@ -301,16 +303,129 @@ def remove_named(text: str, prefixes: Collection[str]) -> str:
     return text
 
 
+def _filled_pieces(fill: Span) -> list[Polygon]:
+    pts = next((i for i in fill.items if i.is_list and i.head == "pts"), None)
+    if pts is None:
+        return []
+    corners = [Point(float(xy.items[1].text), float(xy.items[2].text)) for xy in pts.items if xy.head == "xy"]
+    return [Polygon(tuple(corners))] if len(corners) >= _MIN_CORNERS else []
+
+
 def _filled(item: Span) -> list[Polygon]:
-    polygons: list[Polygon] = []
-    for fill in (i for i in item.items if i.is_list and i.head == "filled_polygon"):
-        pts = next((i for i in fill.items if i.is_list and i.head == "pts"), None)
-        if pts is None:
+    fills = (i for i in item.items if i.is_list and i.head == "filled_polygon")
+    return [piece for fill in fills for piece in _filled_pieces(fill)]
+
+
+#: Abutting fills share their boundary up to KiCad's rounding, mm.
+_TOUCH = 0.01
+#: The cell of the grid that finds a corner's nearby edges, mm.
+_CELL = 1.0
+_AROUND = tuple(product((-1, 0, 1), repeat=2))
+
+
+def _child_text(item: Span, head: str) -> str:
+    child = next((i for i in item.items if i.is_list and i.head == head), None)
+    return child.items[1].text.strip('"') if child is not None and len(child.items) > 1 else ""
+
+
+def _zone_net(item: Span) -> str:
+    """A zone's net: KiCad 9 writes a number and ``net_name``, KiCad 10 the name alone."""
+    return _child_text(item, "net_name") or _child_text(item, "net")
+
+
+def _net_fills(text: str, net: str) -> list[tuple[int, str, Polygon]]:
+    """Each fill piece of ``net``'s board-level zones: its zone's index among the zones, its layer, the piece."""
+    out: list[tuple[int, str, Polygon]] = []
+    zones = (item for item in spans(text).items if item.head == "zone")
+    for index, item in enumerate(zones):
+        if _zone_net(item) != net:
             continue
-        corners = [Point(float(xy.items[1].text), float(xy.items[2].text)) for xy in pts.items if xy.head == "xy"]
-        if len(corners) >= _MIN_CORNERS:
-            polygons.append(Polygon(tuple(corners)))
-    return polygons
+        for fill in (i for i in item.items if i.is_list and i.head == "filled_polygon"):
+            layer = _child_text(fill, "layer")
+            out.extend((index, layer, piece) for piece in _filled_pieces(fill))
+    return out
+
+
+def _cell(point: Point) -> tuple[int, int]:
+    return floor(point.x / _CELL), floor(point.y / _CELL)
+
+
+def _edge_grid(polygon: Polygon) -> dict[tuple[int, int], list[tuple[Point, Point]]]:
+    grid: dict[tuple[int, int], list[tuple[Point, Point]]] = {}
+    for a, b in polygon.edges():
+        (x0, y0), (x1, y1) = _cell(Point(min(a.x, b.x), min(a.y, b.y))), _cell(Point(max(a.x, b.x), max(a.y, b.y)))
+        for key in product(range(x0, x1 + 1), range(y0, y1 + 1)):
+            grid.setdefault(key, []).append((a, b))
+    return grid
+
+
+def _corner_on_edge(corners: Polygon, edges: Polygon) -> bool:
+    """A corner of ``corners`` lies on an edge of ``edges``, within :data:`_TOUCH`."""
+    grid = _edge_grid(edges)
+    for point in corners.points:
+        x, y = _cell(point)
+        near = (edge for dx, dy in _AROUND for edge in grid.get((x + dx, y + dy), ()))
+        if any(point_segment_distance(point, a, b) <= _TOUCH for a, b in near):
+            return True
+    return False
+
+
+def _abut(first: Polygon, second: Polygon) -> bool:
+    """The two pieces share boundary or overlap.
+
+    Where two pieces share a stretch of boundary, each end of that stretch is a corner of one of them lying on
+    the other's edge, so testing the corners of each against the other's edges finds it, through a grid of the
+    edges in linear time rather than every edge pair (a pour's piece has thousands). One piece lying inside the
+    other is caught by a corner test; two pieces crossing like a plus sign with no corner inside the other are
+    not, which two fills of one net never do (the lower zone stops at the higher one).
+    """
+    a, b = first.box, second.box
+    # the boxes are compared with the same tolerance as the corners: pieces a rounding step apart abut
+    if a.x0 - _TOUCH > b.x1 or b.x0 - _TOUCH > a.x1 or a.y0 - _TOUCH > b.y1 or b.y0 - _TOUCH > a.y1:
+        return False
+    if _corner_on_edge(first, second) or _corner_on_edge(second, first):
+        return True
+    return first.contains(second.points[0]) or second.contains(first.points[0])
+
+
+def joined_fill_areas(text: str, net: str, at: Point) -> dict[str, float]:
+    """mm2 per layer of ``net``'s filled copper joined to the point ``at``, such as a heat part's tab pad centre.
+
+    A piece of fill is joined when it holds ``at``, or abuts a joined piece of another zone of the net on its
+    layer: KiCad fills a lower-priority zone up to a same-net zone above it, so the two are one piece of copper.
+    The pieces of one zone's fill are islands of their own and are never compared with each other.
+
+    Args:
+        text: the board's ``.kicad_pcb`` text, its zones filled.
+        net: the copper's net.
+        at: where the copper must reach.
+
+    Returns:
+        The joined fill per layer; a layer with none is left out.
+
+    Example:
+        >>> def zone(name, x0, x1):
+        ...     fill = f'(filled_polygon (layer "F.Cu") (pts (xy {x0} 0) (xy {x1} 0) (xy {x1} 2) (xy {x0} 2)))'
+        ...     return f'(zone (net "GND") (name "{name}") {fill})'
+        >>> board = "(kicad_pcb " + zone("cooling U1", 0, 2) + " " + zone("pour GND", 2, 6) + ")"
+        >>> joined_fill_areas(board, "GND", Point(1, 1))
+        {'F.Cu': 12.0}
+    """
+    pieces = _net_fills(text, net)
+    joined = {index for index, (_zone, _layer, piece) in enumerate(pieces) if piece.contains(at)}
+    queue = sorted(joined)
+    while queue:
+        zone, layer, piece = pieces[queue.pop()]
+        for index, (other_zone, other_layer, other) in enumerate(pieces):
+            if index in joined or other_zone == zone or other_layer != layer or not _abut(piece, other):
+                continue
+            joined.add(index)
+            queue.append(index)
+    areas: dict[str, float] = {}
+    for index in sorted(joined):
+        _zone, layer, piece = pieces[index]
+        areas[layer] = areas.get(layer, 0.0) + piece.area
+    return areas
 
 
 def filled_areas(text: str, prefix: str) -> dict[str, float]:

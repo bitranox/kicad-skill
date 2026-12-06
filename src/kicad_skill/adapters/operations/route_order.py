@@ -51,6 +51,7 @@ from kicad_skill.domain.pcb.zones import (
     ZoneError,
     filled_areas,
     insert_items,
+    joined_fill_areas,
     keepout_item,
     pour_shapes,
     remove_named,
@@ -80,7 +81,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.routing.order import NetGroups
     from kicad_skill.domain.routing.rules import RouteRules
 
-__all__ = ["order_request", "route_board_ordered"]
+__all__ = ["cooling_data", "order_request", "route_board_ordered"]
 
 _FENCE = "fence"
 _AT = 0.005  # mm: a DRC item's position names the pad whose centre lies this close
@@ -182,11 +183,24 @@ def _ground_passes(
     return True
 
 
-def _cooling_data(text: str, coolings: Sequence[Cooling]) -> list[CoolingData]:
+def cooling_data(text: str, coolings: Sequence[Cooling]) -> list[CoolingData]:
+    """Each heat part's cooling copper on the filled board: its own zones, and all the copper joined to its tab.
+
+    The estimate reads the joined copper: a pour of the tab's net that abuts the cooling zones is part of the
+    heatsink, and leaving it out reports a part as worse cooled than it is.
+
+    Args:
+        text: the routed board, its zones filled.
+        coolings: the heat parts' cooling layouts.
+
+    Returns:
+        One record per heat part, in the order given.
+    """
     out: list[CoolingData] = []
     for cooling in coolings:
         area = round(sum(filled_areas(text, f"cooling {cooling.reference}").values()), 1)
-        rth = thermal_resistance(cooling.footprint, area)
+        joined = round(sum(joined_fill_areas(text, cooling.net, cooling.tab_centre).values()), 1)
+        rth = thermal_resistance(cooling.footprint, joined)
         box = cooling.box
         out.append(
             CoolingData(
@@ -196,6 +210,7 @@ def _cooling_data(text: str, coolings: Sequence[Cooling]) -> list[CoolingData]:
                 box=[round(v, 3) for v in (box.x0, box.y0, box.x1, box.y1)],
                 vias=len(cooling.vias),
                 area_mm2=area,
+                joined_mm2=joined,
                 rth_c_per_w=None if rth is None else round(rth, 1),
             )
         )
@@ -284,7 +299,7 @@ def route_board_ordered(
         solid_pads=[f"{reference}.{number}" for reference, number in solid],
         ground_open_after_fill=open_after,
         ground_tracks=_ground_tracks(final, nets.ground),
-        cooling=_cooling_data(final, coolings),
+        cooling=cooling_data(final, coolings),
     )
     routing = RouteRun(request=request, built=built, routed=routed, before=net_copper(text))
     return finish_route(pcb, routing, force=force, keep_partial=keep_partial, order=report)

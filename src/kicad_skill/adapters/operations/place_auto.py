@@ -8,7 +8,8 @@
    supply pin's type the roles found (:func:`with_pin_types`), as KiCad's update from the schematic would
    write it: KRT holds a cap to a supply pin only when it knows the pin by type, and the bulk caps are
    exempt, so each supply pin needs a non-bulk cap within rule 11's distance; each bulk cap is held within
-   rule 13's distance of the pin it serves instead. The written board keeps those pin types.
+   rule 13's distance of the pin it serves instead, and each net tie within 2 mm of the IC ground pin where the
+   two grounds meet (rule 8). The written board keeps those pin types.
 3. Each seed is routed for real by the ordered ``route all`` on a copy, after every ground but the one that
    pours the rest gets a pour outline traced from its parts (:func:`traced_grounds`, :func:`ground_outline`).
 4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then track
@@ -34,14 +35,14 @@ from pydantic import BaseModel
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.labels import place_labels
-from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_document, placed_seeds
+from kicad_skill.adapters.krt.placer import NearPin, PlacedSeed, PlacerOptions, groups_document, placed_seeds
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing_results import RouteData
-from kicad_skill.domain.pcb.floorplan import plan_blocks
+from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, net_tie_anchor, plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.ground_split import GroundOutline, ground_outline
 from kicad_skill.domain.pcb.groups import placement_groups
@@ -67,9 +68,11 @@ __all__ = [
     "PlaceRequest",
     "PlaceSeedData",
     "PlacerStepData",
+    "net_tie_ties",
     "place_board_auto",
     "place_request",
     "placer_options",
+    "unrouted_seed",
 ]
 
 _COMMAND = "board place-auto"
@@ -135,8 +138,8 @@ class PlaceSeedData(BaseModel, frozen=True):
 
     Attributes:
         seed: the seed number.
-        unconnected: unconnected items after a refill; ``None`` when routing failed.
-        drc_errors: DRC errors; ``None`` when routing failed.
+        unconnected: unconnected items after a refill; ``None`` when routing failed or the seed was not routed.
+        drc_errors: DRC errors; ``None`` when routing failed or the seed was not routed.
         track_mm: total track length, mm.
         signal_vias: vias neither on a ground nor on a net with a zone of its own.
         cost: track length plus 10 mm per signal via.
@@ -144,6 +147,7 @@ class PlaceSeedData(BaseModel, frozen=True):
             piece; their ground pads are reached by routed tracks.
         pour_split: a traced pour still cuts another ground's pour in two (no single part left out joins it).
         seconds: wall time of its routing.
+        illegal: the parts the placer left illegal in the seed; such a seed is not routed.
     """
 
     seed: int
@@ -155,6 +159,7 @@ class PlaceSeedData(BaseModel, frozen=True):
     seconds: float
     outside_pour: list[str]
     pour_split: bool
+    illegal: list[str]
 
 
 class PlaceData(BaseModel, frozen=True):
@@ -210,19 +215,52 @@ def _fixed(geo: BoardGeometry, roles: Roles, asked: tuple[str, ...]) -> tuple[st
     return tuple(sorted(fixed))
 
 
-def placer_options(request: PlaceRequest, fixed: tuple[str, ...], roles: Roles) -> PlacerOptions:
-    """How the placer runs: the fixed parts, the request's seeds and jobs, and the board's bulk caps.
+def placer_options(
+    request: PlaceRequest, fixed: tuple[str, ...], *, board: BoardGeometry, roles: Roles
+) -> PlacerOptions:
+    """How the placer runs: the fixed parts, the request's seeds and jobs, the bulk caps and the net ties.
 
     The bulk caps are exempt from the decap limit, so each supply pin needs a non-bulk cap within it (rule
-    11), and each is held within rule 13's distance of the pin it serves.
+    11), and each is held within rule 13's distance of the pin it serves. Each movable net tie is held at the
+    IC pin rule 8 names (:func:`net_tie_ties`).
     """
     bulk = sorted((d for d in roles.decoupling if d.bulk), key=lambda d: d.capacitor)
     near = tuple(
         NearPin(d.capacitor, d.supply_pad, d.serves.reference, d.serves.pad, BULK_DECOUPLING_WARNING) for d in bulk
     )
     return PlacerOptions(
-        fixed=fixed, jobs=request.jobs, seeds=request.seeds, decap_exempt=tuple(d.capacitor for d in bulk), near=near
+        fixed=fixed,
+        jobs=request.jobs,
+        seeds=request.seeds,
+        decap_exempt=tuple(d.capacitor for d in bulk),
+        near=near + net_tie_ties(board, roles, fixed=fixed),
     )
+
+
+def net_tie_ties(board: BoardGeometry, roles: Roles, *, fixed: tuple[str, ...] = ()) -> tuple[NearPin, ...]:
+    """Each movable net tie held within :data:`NET_TIE_HOLD` of the IC pin it goes to (rule 8).
+
+    The measured pad is the net tie's pad on that pin's net, so the tie sits with that side at the pin. A net
+    tie with no such pin, or a fixed one, gets no claim.
+
+    Args:
+        board: the board.
+        roles: its roles, for the blocks.
+        fixed: parts that stay where they are.
+
+    Returns:
+        One claim per held net tie, by reference.
+    """
+    ties: list[NearPin] = []
+    for fp in board.footprints:
+        anchor = net_tie_anchor(fp, board, roles)
+        if anchor is None or fp.reference in fixed:
+            continue
+        ic, number = anchor
+        net = next(pad.net for pad in board.footprint(ic).pads if pad.number == number)
+        pad = next(pad.number for pad in fp.pads if pad.net == net)
+        ties.append(NearPin(fp.reference, pad, ic, number, NET_TIE_HOLD))
+    return tuple(sorted(ties, key=lambda tie: tie.ref))
 
 
 def _with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[str]) -> tuple[str, GroundOutline]:
@@ -287,9 +325,31 @@ class _SeedRouter:
             pour_split=outline.split,
             cost=round(cost.cost, 1),
             seconds=round(time.monotonic() - started, 1),
+            illegal=[],
         )
         written = isinstance(data, RouteData) and data.write is not None
         return result, routed if drc is not None and written else None
+
+
+def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
+    """The record of a seed left unrouted because the placer left parts of it illegal; ``None`` for a legal seed.
+
+    Routing such a seed spends minutes on a board that cannot be built; the record keeps it in the report.
+    """
+    if not seed.illegal:
+        return None
+    return PlaceSeedData(
+        seed=seed.seed,
+        unconnected=None,
+        drc_errors=None,
+        track_mm=0.0,
+        signal_vias=0,
+        cost=0.0,
+        seconds=0.0,
+        outside_pour=[],
+        pour_split=False,
+        illegal=list(seed.illegal),
+    )
 
 
 def _rank(seed: PlaceSeedData) -> tuple[int, int, float]:
@@ -327,7 +387,7 @@ def place_board_auto(
     fixed = _fixed(geo, roles, request.fixed)
     groups = placement_groups(geo, roles, order=plan_blocks(geo, roles, fixed=fixed).order)
     grounds = traced_grounds(geo, roles)
-    options = placer_options(request, fixed, roles)
+    options = placer_options(request, fixed, board=geo, roles=roles)
     router = _SeedRouter(pcb, request, settings, grounds, frozenset(roles.grounds))
     judged: list[PlaceSeedData] = []
     best: tuple[tuple[int, int, float], int, bytes] | None = None
@@ -336,6 +396,9 @@ def place_board_auto(
     with placed_seeds(installation, pcb, groups_document(groups, pcb.name), options, text=typed) as run:
         steps = [PlacerStepData(tool=s.tool, returncode=s.returncode, log=s.log) for s in run.steps]
         for seed in run.seeds:
+            if (skipped := unrouted_seed(seed)) is not None:
+                judged.append(skipped)
+                continue
             result, routed = router.route(seed.seed, seed.board.read_text(encoding="utf-8"))
             judged.append(result)
             if routed is not None and (best is None or _rank(result) < best[0]):

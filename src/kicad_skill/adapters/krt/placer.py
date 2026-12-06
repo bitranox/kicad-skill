@@ -59,6 +59,7 @@ __all__ = [
     "hold_near",
     "limit_decaps",
     "placed_seeds",
+    "step_finished",
 ]
 
 #: Seconds one placer step may take; ``place_simple`` anneals every seed and is the slowest.
@@ -70,6 +71,20 @@ _FLOORPLAN = ("py_tools", "check_floorplan.py")
 _GROUPS = ("py_tools", "check_groups.py")
 _PLACE = ("py_placer", "place_simple.py")
 _SEED_FILE = re.compile(r"s(\d+)\.kicad_pcb")
+#: ``place_simple`` exits 4 when it placed every seed but left parts illegal in at least one (its own exit-code
+#: list: "4 placed with parts left illegal"); the seeds are written and each seed's report names its illegal
+#: parts, so the other seeds stand. Every other step finishes only with 0.
+_PLACED_WITH_ILLEGAL = 4
+
+
+def step_finished(tool: str, returncode: int) -> bool:
+    """The chain's step ``tool`` (its script name) finished, so the chain goes on.
+
+    Example:
+        >>> step_finished("place_simple.py", 4), step_finished("check_groups.py", 4)
+        (True, False)
+    """
+    return returncode == 0 or (tool == _PLACE[-1] and returncode == _PLACED_WITH_ILLEGAL)
 
 
 @dataclass(frozen=True)
@@ -139,6 +154,17 @@ class PlacedSeed:
     seed: int
     board: Path
     report: dict[str, object]
+
+    @property
+    def illegal(self) -> tuple[str, ...]:
+        """The parts ``place_simple`` left illegal in this seed (on another part, off the board); empty when none.
+
+        Example:
+            >>> PlacedSeed(10, Path("s10.kicad_pcb"), {"illegal": ["U1"]}).illegal
+            ('U1',)
+        """
+        named = self.report.get("illegal")
+        return tuple(str(ref) for ref in cast("list[object]", named)) if isinstance(named, list) else ()
 
 
 @dataclass(frozen=True)
@@ -344,7 +370,7 @@ def placed_seeds(
         steps: list[PlacerStep] = []
         for tool, args in chain:
             steps.append(_step(installation, tool, args, timeout=options.timeout))
-            if steps[-1].returncode != 0:
+            if not step_finished(steps[-1].tool, steps[-1].returncode):
                 yield PlacerRun(tuple(steps), (), round(time.monotonic() - started, 2), _report(intent))
                 return
             if tool == _FLOORPLAN and options.decap_pin_mm is not None:

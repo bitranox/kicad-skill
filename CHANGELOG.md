@@ -19,7 +19,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   outline, grown by the split gap, cut out as a hole, clipped to a convex board); pads join it by relief spokes or
   solidly. A fence is a keep-out with no tracks and, unless allowed, no vias. Every item is named
   `kicad_skill:<kind> <what>` and gets a UUID from its content, so `remove_named` takes away exactly what a pass
-  wrote and `filled_areas` reads back the fill KiCad put in. Checked by refilling with kicad-cli.
+  wrote and `filled_areas` reads back the fill KiCad put in; `joined_fill_areas` measures a net's fill joined to a
+  point, across the zones of the net that abut. Checked by refilling with kicad-cli.
 - `kicad_skill.domain.pcb.cooling`: cooling copper for each heat part, laid out where it stands now: a box from its
   tab pad grown towards the tab side and to both sides (never back over the pins) until it holds half of rule 17's
   largest tabled area or reaches another net's pad or the edge; one solid zone of the tab's net per copper layer over
@@ -31,11 +32,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board place-auto` (MCP `board_place_auto`) places a board with KiCadRoutingTools' placer: the schematic blocks
   become its groups (analog and digital blocks kept apart), every seed is routed by the ordered `route all` and
   judged by unconnected items, DRC errors, then track length plus 10 mm per signal via, and the best is written.
-  Each ground but the one that pours the rest gets a pour outline traced from its parts, and a part whose
-  inclusion would cut the other ground's pour in two is left outside it, reached by a routed track.
-- The placer holds each supply pin's 100n within 5 mm (rule 11) and each bulk capacitor within 12 mm of the pin
-  it serves (rule 13). The supply pins' types from the netlist are written onto the board's pads, as KiCad's
-  update from the schematic writes them, because the placer only holds caps to pins it knows by type.
+  A seed in which the placer left parts illegal (on another part, off the board) is listed with those parts and
+  not routed; the other seeds stand. Each ground but the one that pours the rest gets a pour outline traced from
+  its parts, and a part whose inclusion would cut the other ground's pour in two is left outside it, reached by a
+  routed track.
+- The placer holds each supply pin's 100n within 5 mm (rule 11), each bulk capacitor within 12 mm of the pin
+  it serves (rule 13) and each net tie within 2 mm of the IC ground pin where the two grounds meet (rule 8). The
+  supply pins' types from the netlist are written onto the board's pads, as KiCad's update from the schematic
+  writes them, because the placer only holds caps to pins it knows by type.
 - The written board's reference labels are placed beside their parts, clear of pads, holes and the edge (copper
   untouched); the run reports labels it could not place.
 
@@ -46,8 +50,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   the board pours over the rest of it on both layers, each heat part (`--roles roles.toml`) gets its cooling copper,
   KiCad fills them, and only the ground pads the fill left unconnected are routed, each ground net in its own pass
   with the other grounds' zones fenced off; then a last refill and the DRC that decides the write. `data.order`
-  reports the passes, the pours, the ground items open after the fill, the ground tracks and each heat part's copper
-  area and estimate. `--one-pass` keeps the single run.
+  reports the passes, the pours, the ground items open after the fill, the ground tracks and, for each heat part,
+  its cooling zones' area, all the copper of its tab's net joined to the tab (a pour abutting the cooling zones is
+  part of the heatsink) and rule 17's estimate from that joined copper. `--one-pass` keeps the single run.
 
 ### Fixed
 
