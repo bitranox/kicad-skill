@@ -1,0 +1,78 @@
+"""Part moves as an LLM or a person proposes them, applied exactly to a board, and the moved parts that no longer fit.
+
+A proposal names parts and what to do with each: turn it about its courtyard centre, shift it, or both (the turn
+first). A part's decoupling caps move with it unless the move says otherwise, as one rigid group: the user's rule
+that caps stay at their pins holds for every move, not only the turns of the ground repair. The fit (courtyard on the
+board, clear of every other part on its side) is judged once, after all moves, because one move may clear the spot
+another needs. The text says what was moved and what does not fit; deciding whether to keep it is the caller's.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.lint_support import part_fits
+from kicad_skill.domain.placement import PlacementError, shift_group, turn_group
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from kicad_skill.domain.pcb.roles import Roles
+
+__all__ = ["AppliedMoves", "PartMove", "apply_moves", "decoupling_of"]
+
+
+@dataclass(frozen=True)
+class PartMove:
+    """One part to move: ``rotate`` degrees about its courtyard centre (counter-clockwise on screen), then ``shift``.
+
+    Raises:
+        PlacementError: the move neither turns nor shifts the part.
+    """
+
+    reference: str
+    shift: tuple[float, float] = (0.0, 0.0)
+    rotate: float = 0.0
+    caps_along: bool = True
+
+    def __post_init__(self) -> None:
+        if self.rotate % 360 == 0 and self.shift == (0, 0):
+            raise PlacementError(f"the move of {self.reference} turns and shifts nothing; nothing to move")
+
+
+@dataclass(frozen=True)
+class AppliedMoves:
+    """The board after the moves, every part moved (caps included, first move first), and those that do not fit."""
+
+    text: str
+    moved: tuple[str, ...]
+    misfits: tuple[str, ...]
+
+
+def apply_moves(text: str, moves: Sequence[PartMove], *, caps: Mapping[str, tuple[str, ...]]) -> AppliedMoves:
+    """Apply ``moves`` in order, each part with its decoupling caps from ``caps`` unless the move leaves them.
+
+    Raises:
+        PlacementError: a part is missing, ambiguous or locked, or a move moves nothing; no move is applied then.
+    """
+    moved: dict[str, None] = {}
+    for move in moves:
+        group = (move.reference, *(caps.get(move.reference, ()) if move.caps_along else ()))
+        if move.rotate % 360:
+            text = turn_group(text, move.reference, move.rotate, along=group[1:]).text
+        if move.shift != (0, 0):
+            text = shift_group(text, group, move.shift)
+        moved.update(dict.fromkeys(group))
+    geo = read_board(text)
+    return AppliedMoves(text=text, moved=tuple(moved), misfits=tuple(ref for ref in moved if not part_fits(geo, ref)))
+
+
+def decoupling_of(roles: Roles) -> dict[str, tuple[str, ...]]:
+    """Each part's decoupling and bulk caps, by the part's reference; a cap never lists itself."""
+    caps: dict[str, set[str]] = {}
+    for cap in roles.decoupling:
+        if cap.capacitor != cap.serves.reference:
+            caps.setdefault(cap.serves.reference, set()).add(cap.capacitor)
+    return {part: tuple(sorted(found)) for part, found in caps.items()}

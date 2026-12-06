@@ -102,6 +102,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   one with the same connections. Each seed reports `ground_turned` (`J5 180`), `ground_reserved` (`J5.6`) and
   `ground_necked`.
 - A part turned to free a cut-off ground pad takes its decoupling and bulk caps along: the group turns as one piece about the part's centre, every part of it must still fit, and all their connections are routed again (`domain.placement.turn_group`, `PartReroute.along`). A cap held where it is blocks the turn, recorded as a try that did not fit; the record names the group (`U1+C1+C2 180`).
+- `board apply-moves BOARD --moves FILE [--roles FILE] [--keep better|always]` (MCP `board_apply_moves`): applies a
+  proposed list of part moves to a routed board and judges it. Each move turns a part about its courtyard centre and
+  then shifts it, its decoupling and bulk caps along unless `caps_along` is false (`domain.pcb.moves.apply_moves`,
+  `domain.placement.shift_group`); the fit of every moved part is judged after all moves, and a misfit is refused
+  before any routing. The moved parts are routed again on a copy with the ground outlines traced anew, and the result
+  is written only when it beats the board as it was on unconnected items, DRC errors, narrowed ground nets and
+  copper cost (`--keep always` writes it regardless). It is the instrument for repairs an LLM or a person proposes
+  where place-auto's fixed repairs leave a problem open.
 - `board place-auto --repair-search first-clean|all` (MCP: `repair_search`): `first-clean` (the default) stops at
   the first clean repair; `all` tries every turn and the placement with room and keeps the best, to compare the
   methods. Either way each seed lists every repair it tried in `ground_repairs` (`RepairTry`: method `turn`, `room`

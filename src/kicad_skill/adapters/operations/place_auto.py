@@ -65,6 +65,7 @@ from kicad_skill.domain.pcb.ground_reach import ReachArea, reach_areas
 from kicad_skill.domain.pcb.ground_split import GroundOutline, Joining, ground_outline
 from kicad_skill.domain.pcb.groups import placement_groups
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, natural, part_fits, polarised_kind
+from kicad_skill.domain.pcb.moves import decoupling_of
 from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.roles import derive_roles
@@ -98,13 +99,13 @@ __all__ = [
     "SeedRoutes",
     "Turn",
     "cool_seed",
-    "decoupling_of",
     "ground_room",
     "locked_around",
     "net_tie_ties",
     "place_board_auto",
     "place_request",
     "placer_options",
+    "stage_board",
     "turned_board",
     "unrouted_seed",
     "with_ground_outlines",
@@ -382,8 +383,8 @@ def with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[
     return (insert_items(text, items) if items else text), summary
 
 
-def _stage_seed(pcb: Path, folder: Path, text: str) -> Path:
-    """The seed's board under the board's own name, beside copies of its project files."""
+def stage_board(pcb: Path, folder: Path, text: str) -> Path:
+    """``text`` as ``pcb`` under the board's own name in ``folder``, beside copies of its project files."""
     for suffix in PROJECT_SUFFIXES:
         source = pcb.with_suffix(suffix)
         if suffix != pcb.suffix and source.is_file():
@@ -412,7 +413,7 @@ class _SeedRouter:
         order = replace(self.request.order, ground_neck=neck)
         with tempfile.TemporaryDirectory(prefix="kicad_skill_seed_") as tmp:
             poured, outline = with_ground_outlines(placed.text, self.traced, self.grounds)
-            staged = _stage_seed(self.pcb, Path(tmp), poured)
+            staged = stage_board(self.pcb, Path(tmp), poured)
             outcome = route_board_ordered(staged, order=order, settings=self.settings, force=True, keep_partial=True)
             routed = staged.read_bytes()
         return self._judged(_Routed(seed, placed, outline, outcome, routed, started))
@@ -431,7 +432,7 @@ class _SeedRouter:
         again = PartReroute(turn.reference, self.request.order, force=True, keep_partial=True, along=turn.along)
         with tempfile.TemporaryDirectory(prefix="kicad_skill_turn_") as tmp:
             poured, outline = with_ground_outlines(moved, self.traced, self.grounds)
-            staged = _stage_seed(self.pcb, Path(tmp), poured)
+            staged = stage_board(self.pcb, Path(tmp), poured)
             outcome = reroute_part(staged, again, settings=self.settings)
             text = staged.read_bytes()
         result, written = self._judged(_Routed(seed, placed, outline, outcome, text, started))
@@ -616,15 +617,6 @@ class Turn:
     def target(self) -> str:
         """How the repair record names it: the parts joined by ``+``, then the angle."""
         return f"{'+'.join(self.parts)} {self.angle}"
-
-
-def decoupling_of(roles: Roles) -> dict[str, tuple[str, ...]]:
-    """Each part's decoupling and bulk caps, by the part's reference; a cap never lists itself."""
-    caps: dict[str, set[str]] = {}
-    for cap in roles.decoupling:
-        if cap.capacitor != cap.serves.reference:
-            caps.setdefault(cap.serves.reference, set()).add(cap.capacitor)
-    return {part: tuple(sorted(found)) for part, found in caps.items()}
 
 
 def turned_board(routed: str, turn: Turn) -> str | None:

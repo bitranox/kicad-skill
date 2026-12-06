@@ -185,3 +185,19 @@ where parts go.
    17), never carried over from before a turn, and stopping short of every electrolytic (rule 18).
    Then judge the routed board and the rendered board (`kicad-skill board move` and re-route only the nets a fix
    touches, see SKILL.md).
+10. Repair what is still open by proposing moves and letting the tool judge them: write the moves as a JSON list
+    (`[{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4]}]`; `rotate` turns the part
+    counter-clockwise about its courtyard centre, then `shift` moves it in mm, y pointing down) and run
+    `kicad-skill board apply-moves BOARD --moves FILE [--roles roles.toml]` (MCP `board_apply_moves` with `board`
+    and `moves: {moves: [...], roles, keep}`). The moves apply in list order, and the fit is judged once, after the
+    last, so an earlier move may clear the spot a later one needs. A part's decoupling and bulk caps (as the roles
+    name them) go with it as one rigid group, turned about the part's courtyard centre, unless the move sets
+    `"caps_along": false`; they count as moved parts in everything below. A move naming a missing or locked part, a locked cap of its group included, refuses the whole
+    proposal as bad input, and nothing is applied. A proposal leaving any moved part off the board or on another part is refused before
+    routing (`data.misfits`). Otherwise every moved part is routed again on a copy, the ground pours drawn anew,
+    and the result is compared with the board as it was on unconnected items, then DRC errors, then narrowed
+    grounds, then copper cost (`data.before`, `data.after`). Only a strictly better result is written, back to
+    BOARD through the write guard: the answer is `yes` and `data.kept` true exactly when it was written; a tie is
+    not written (`--keep always`, MCP `keep: "always"`, writes any result). Better is not clean: read `data.after` for what is still open. Check each proposal against the rules
+    above before sending it, the parts the enclosure fixes included: the tool judges connectivity and the score,
+    not the drawer rules.

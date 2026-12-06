@@ -21,11 +21,11 @@ from kicad_skill.adapters.operations.place_auto import (
     RepairMethod,
     RepairSearch,
     Turn,
-    decoupling_of,
     ground_room,
     turned_board,
 )
 from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.moves import decoupling_of
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult
 from kicad_skill.domain.routing.order import OrderRequest

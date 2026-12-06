@@ -1,0 +1,210 @@
+"""Apply a proposed list of part moves to a routed board and judge it: the board is kept only when it got better.
+
+This is the instrument an LLM (or a person) works through when the fixed repairs leave a problem open: the proposal
+says which parts to turn or shift; this applies it exactly (:func:`apply_moves`, decoupling caps along), refuses it
+when a moved part no longer fits, routes every moved part again on a copy (:func:`reroute_part`: their routing
+deleted, the ground outlines traced anew for the new positions, the pours redrawn and repaired), and compares the
+result with the board as it was by the same key place-auto ranks repairs by: unconnected items, DRC errors, ground
+nets narrowed, cost. Only a better result is written (``keep=always`` writes it regardless, for a look at it).
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, ValidationError
+
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.place_auto import stage_board, with_ground_outlines
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
+from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part
+from kicad_skill.adapters.operations.routing import routed_drc
+from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput
+from kicad_skill.adapters.operations.routing_results import RouteData
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.moves import PartMove, apply_moves, decoupling_of
+from kicad_skill.domain.pcb.roles import derive_roles
+from kicad_skill.domain.pcb.zones import remove_named
+from kicad_skill.domain.placement import PlacementError
+from kicad_skill.domain.routing.judge import copper_cost, traced_grounds
+from kicad_skill.domain.routing.rules import RouteRules
+
+if TYPE_CHECKING:
+    from kicad_skill.adapters.krt.settings import KrtSettings
+    from kicad_skill.domain.routing.order import OrderRequest
+
+__all__ = ["MoveScore", "MovesData", "MovesRequest", "apply_board_moves", "moves_file", "moves_request"]
+
+_COMMAND = "board apply-moves"
+
+
+class MoveScore(BaseModel, frozen=True):
+    """How a board stands: what place-auto ranks repairs by.
+
+    Attributes:
+        unconnected: unconnected items in KiCad's DRC.
+        drc_errors: DRC errors.
+        ground_necked: ground nets whose ground pass narrowed a track (none known for the board as given).
+        cost: track length in mm plus 10 mm per signal via.
+    """
+
+    unconnected: int
+    drc_errors: int
+    ground_necked: list[str]
+    cost: float
+
+    def key(self) -> tuple[int, int, int, float]:
+        """Lower is better: unconnected, then errors, then narrowed grounds, then cost."""
+        return (self.unconnected, self.drc_errors, len(self.ground_necked), round(self.cost, 3))
+
+
+class MovesData(BaseModel, frozen=True):
+    """What the moves did.
+
+    Attributes:
+        board: the board judged.
+        moved: every part moved, caps included, in the order the moves named them.
+        misfits: moved parts that no longer fit (nothing was routed then).
+        before: the board as it was.
+        after: the board after the moves and the new routing; ``None`` when nothing was routed.
+        kept: whether the result was written.
+        write: the write, when one happened.
+        seconds: wall time.
+    """
+
+    board: str
+    moved: list[str]
+    misfits: list[str]
+    before: MoveScore
+    after: MoveScore | None
+    kept: bool
+    write: WriteData | None
+    seconds: float
+
+
+@dataclass(frozen=True)
+class MovesRequest:
+    """The moves to try, the routing order they are routed with, and which result is written."""
+
+    moves: tuple[PartMove, ...]
+    order: OrderRequest
+    keep: Keep = Keep.BETTER
+
+
+#: The largest moves file read, in bytes: room for the 256 moves a request may hold, many times over.
+_MAX_MOVES_FILE = 1 << 20
+
+
+def moves_file(path: str | Path, *, roles: str | None, keep: Keep) -> MovesInput:
+    """The moves a JSON file lists (``[{"reference": "R1", "rotate": 180, "shift": [0, -4]}, ...]``).
+
+    Raises:
+        InputError: the file is missing, too large, not JSON, or a move is malformed (one ``field: reason`` per
+            problem).
+    """
+    source = existing_file(path, suffixes=(".json",), role="moves file")
+    if source.stat().st_size > _MAX_MOVES_FILE:
+        raise InputError(f"{source} is larger than {_MAX_MOVES_FILE} bytes; a moves file lists at most 256 moves")
+    try:
+        listed = json.loads(read_text(source))
+    except json.JSONDecodeError as error:
+        raise InputError(f"{source} is not JSON: {error}") from None
+    try:
+        return MovesInput.model_validate({"moves": listed, "roles": roles, "keep": keep})
+    except ValidationError as error:
+        problems = "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in error.errors())
+        raise InputError(f"{source}: {problems}") from None
+
+
+def moves_request(args: MovesInput) -> MovesRequest:
+    """The request from the CLI's or the MCP tool's arguments, the roles file read when one is named.
+
+    Raises:
+        InputError: the roles file is not an existing ``.toml`` file, or a move moves nothing.
+    """
+    try:
+        moves = tuple(
+            PartMove(move.reference, shift=move.shift, rotate=move.rotate, caps_along=move.caps_along)
+            for move in args.moves
+        )
+    except PlacementError as error:
+        raise InputError(str(error)) from error
+    return MovesRequest(moves=moves, order=order_request(RouteRules(), roles_file=args.roles), keep=args.keep)
+
+
+def _score(pcb: Path, content: bytes, grounds: frozenset[str], *, necked: list[str]) -> MoveScore:
+    drc = routed_drc(pcb, content)
+    cost = copper_cost(read_board(content.decode("utf-8")), grounds)
+    return MoveScore(unconnected=drc.unconnected, drc_errors=drc.errors, ground_necked=necked, cost=round(cost.cost, 1))
+
+
+def apply_board_moves(
+    board: str | Path, request: MovesRequest, *, settings: KrtSettings, force: bool = False
+) -> Outcome:
+    """Apply ``request.moves`` to the routed ``board``, route the moved parts again, and write the result if better.
+
+    The answer is ``yes`` when the result was written, ``no`` when a moved part does not fit, the result was not
+    better (nothing written), or the write was refused.
+
+    Raises:
+        InputError: ``board`` is missing, or a move names a part the board lacks or cannot move.
+        KrtSourceError, ToolMissingError, KrtBuildError: the router could not be built.
+        ToolError: the router could not start or ran past its timeout.
+        KicadCliError, ReportError: a refill or the DRC could not run or be read.
+    """
+    started = time.monotonic()
+    pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
+    decision = check_write(pcb, force=force)
+    if not decision.allowed:
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
+    text = read_text(pcb)
+    geo = read_board(text)
+    roles = derive_roles(geo, given=request.order.given)
+    grounds = frozenset(roles.grounds)
+    try:
+        applied = apply_moves(text, request.moves, caps=decoupling_of(roles))
+    except PlacementError as error:
+        raise InputError(str(error)) from error
+    before = _score(pcb, text.encode("utf-8"), grounds, necked=[])
+    data = MovesData(
+        board=str(pcb),
+        moved=list(applied.moved),
+        misfits=list(applied.misfits),
+        before=before,
+        after=None,
+        kept=False,
+        write=None,
+        seconds=0.0,
+    )
+    if applied.misfits:
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+    poured, _ = with_ground_outlines(remove_named(applied.text, ["place"]), traced_grounds(geo, roles), grounds)
+    first, *rest = applied.moved
+    again = PartReroute(first, request.order, force=True, keep_partial=True, along=tuple(rest))
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_moves_") as tmp:
+        staged = stage_board(pcb, Path(tmp), poured)
+        outcome = reroute_part(staged, again, settings=settings)
+        routed = staged.read_bytes()
+    report = outcome.data.order if isinstance(outcome.data, RouteData) else None
+    after = _score(pcb, routed, grounds, necked=list(report.ground_necked) if report is not None else [])
+    keep = request.keep is Keep.ALWAYS or after.key() < before.key()
+    data = data.model_copy(update={"after": after})
+    if not keep:
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+    try:
+        done = guarded_write(pcb, routed, force=force)
+    except WriteRefusedError as refused:
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
+    update = {"kept": True, "write": write_data(done.decision, done.summary), "seconds": _since(started)}
+    return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
+
+
+def _since(started: float) -> float:
+    return round(time.monotonic() - started, 1)

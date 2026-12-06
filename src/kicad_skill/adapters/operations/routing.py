@@ -61,6 +61,7 @@ __all__ = [
     "finish_route",
     "route_board",
     "route_setup",
+    "routed_drc",
     "settings_from_config",
 ]
 
@@ -204,7 +205,7 @@ def _failed_run(routed: RoutedBoard) -> str:
     return f"not written: route.py run {len(routed.runs)} ({' '.join(failed.args)}) exited {failed.returncode}"
 
 
-def _routed_drc(pcb: Path, content: bytes) -> DrcSummary:
+def routed_drc(pcb: Path, content: bytes) -> DrcSummary:
     """KiCad's DRC of ``content`` as ``pcb`` would hold it: beside a copy of the board's own project and rules."""
     with tempfile.TemporaryDirectory(prefix="kicad_skill_routed_") as tmp:
         folder = Path(tmp)
@@ -299,7 +300,7 @@ def finish_route(
     if routed is None:
         result = _Result(after=routing.before, not_written=_failed_run(routing.routed), order=order)
         return Outcome(command=routing.command, answer=Answer.NO, data=_route_data(pcb, routing, result))
-    summary = _routed_drc(pcb, routed)
+    summary = routed_drc(pcb, routed)
     result = _Result(
         after=net_copper(routed.decode("utf-8")),
         drc=summary,

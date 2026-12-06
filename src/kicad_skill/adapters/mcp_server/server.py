@@ -37,13 +37,19 @@ from kicad_skill.adapters.operations import (
     run_erc,
     run_jobset,
 )
+from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
-from kicad_skill.adapters.operations.routing_inputs import FootprintMoveInput, PlaceAutoInput, RouteRequestInput
+from kicad_skill.adapters.operations.routing_inputs import (
+    FootprintMoveInput,
+    MovesInput,
+    PlaceAutoInput,
+    RouteRequestInput,
+)
 from kicad_skill.domain.check.report import Severity
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
 
@@ -71,11 +77,14 @@ WRITE_TOOLS = (
     "footprint_move",
     "net_rename",
     "board_place_auto",
+    "board_apply_moves",
 )
 
 INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
 routing with KiCadRoutingTools (route_setup builds it once; route, route_undo), footprint_move and net_rename;
-board_place_auto places a whole board with KRT's placer, routes every seed and writes the best.
+board_place_auto places a whole board with KRT's placer, routes every seed and writes the best;
+board_apply_moves applies proposed part moves to a routed board, routes the moved parts again and keeps the
+result only when it is better.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
 Every tool returns {ok, command, answer, data, skipped}; answer is "yes" (clean, same, written) or "no"
@@ -94,6 +103,7 @@ FailOn = Literal["error", "warning"]
 RouteArgs = RouteRequestInput
 MoveArgs = FootprintMoveInput
 PlaceArgs = PlaceAutoInput
+MovesArgs = MovesInput
 
 
 def _envelope(action: Callable[[], Outcome]) -> dict[str, Any]:
@@ -278,6 +288,21 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
         return _envelope(
             lambda: place_board_auto(
                 board, request=place_request(place), settings=settings_from_config(krt_section), force=force
+            )
+        )
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def board_apply_moves(*, board: str, moves: MovesArgs, force: bool = False) -> dict[str, Any]:
+        """Apply proposed part moves to a routed board and judge them. Each of moves.moves turns a part about its
+        courtyard centre (rotate, degrees counter-clockwise) and then shifts it ([x, y] mm, y down), its decoupling
+        caps along unless caps_along is false; the fit is judged after all moves, and a move leaving a part that
+        does not fit is refused before routing (data.misfits). The moved parts are routed again on a copy, the
+        ground pours drawn anew, and data.before / data.after compare unconnected items, DRC errors, narrowed ground
+        nets and cost; only a better result is written (moves.keep "always" writes it regardless). The answer is yes
+        when the result was written."""
+        return _envelope(
+            lambda: apply_board_moves(
+                board, moves_request(moves), settings=settings_from_config(krt_section), force=force
             )
         )
 

@@ -28,13 +28,16 @@ from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_document, placed_seeds
 from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup
+from kicad_skill.adapters.operations.routing_inputs import Keep
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
+from kicad_skill.domain.pcb.moves import PartMove
 from kicad_skill.domain.pcb.polygon import Box, Point
 from kicad_skill.domain.pcb.roles import GivenRoles
 from kicad_skill.domain.pcb.zones import insert_items
@@ -311,6 +314,69 @@ def test_the_parts_moved_along_with_a_part_are_routed_again_with_it(krt: KrtSett
     assert (data.drc.unconnected, data.drc.errors) == (0, 0)
     changed = {change.net for change in data.changed_nets}
     assert {"A", "B"} <= changed <= {"A", "B", "GND"}
+
+
+def _moves(board: Path, krt: KrtSettings, *moves: PartMove, keep: Keep = Keep.BETTER) -> tuple[str, MovesData]:
+    outcome = apply_board_moves(board, MovesRequest(moves=moves, order=OrderRequest(), keep=keep), settings=krt)
+    assert isinstance(outcome.data, MovesData), outcome.data
+    return outcome.answer.value, outcome.data
+
+
+def test_moves_that_repair_a_board_are_routed_and_written(krt: KrtSettings, tmp_path: Path) -> None:
+    """R1 turned after routing leaves its tracks off its pads; turning it back and routing it again joins them."""
+    board = _pour_board(tmp_path / "repair" / "repair.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    board.write_text(move_footprint(board.read_text(encoding="utf-8"), "R1", rotate=180).text, encoding="utf-8")
+    answer, data = _moves(board, krt, PartMove("R1", rotate=180))
+    assert data.before.unconnected > 0
+    assert data.after is not None
+    assert (data.after.unconnected, data.after.drc_errors) == (0, 0)
+    assert (answer, data.kept, data.moved) == ("yes", True, ["R1"])
+    assert data.write is not None
+
+
+def test_every_part_a_proposal_moves_is_routed_again(krt: KrtSettings, tmp_path: Path) -> None:
+    """R1 turned back alone would meet its old tracks; R3 shifted 4 mm meets none, so it must be routed too.
+
+    Turning a part back to its routed angle puts its pads on its old tracks again, so only a part moved to a new
+    spot shows whether the moves after the first are routed.
+    """
+    board = _pour_board(tmp_path / "two" / "two.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    board.write_text(move_footprint(board.read_text(encoding="utf-8"), "R1", rotate=180).text, encoding="utf-8")
+    answer, data = _moves(board, krt, PartMove("R1", rotate=180), PartMove("R3", shift=(0, -4)))
+    assert data.after is not None
+    assert (answer, data.moved, data.after.unconnected, data.after.drc_errors) == ("yes", ["R1", "R3"], 0, 0)
+
+
+def test_moves_that_make_the_board_worse_are_not_written(krt: KrtSettings, tmp_path: Path) -> None:
+    """R3 shifted 10 mm away from R4, the other end of its net B, only lengthens the copper."""
+    board = _pour_board(tmp_path / "worse" / "worse.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    routed = board.read_bytes()
+    answer, data = _moves(board, krt, PartMove("R3", shift=(-10, 0)))
+    assert data.after is not None
+    assert data.after.key() >= data.before.key()
+    assert (answer, data.kept, data.write) == ("no", False, None)
+    assert board.read_bytes() == routed
+
+
+def test_keep_always_writes_a_result_that_is_not_better(krt: KrtSettings, tmp_path: Path) -> None:
+    board = _pour_board(tmp_path / "always" / "always.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    routed = board.read_bytes()
+    answer, data = _moves(board, krt, PartMove("R3", shift=(-10, 0)), keep=Keep.ALWAYS)
+    assert (answer, data.kept) == ("yes", True)
+    assert board.read_bytes() != routed
+
+
+def test_moves_that_leave_a_part_not_fitting_are_refused_unrouted(krt: KrtSettings, tmp_path: Path) -> None:
+    board = _pour_board(tmp_path / "misfit" / "misfit.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    routed = board.read_bytes()
+    answer, data = _moves(board, krt, PartMove("R1", shift=(25, 0)))
+    assert (answer, data.misfits, data.after, data.kept) == ("no", ["R1"], None, False)
+    assert board.read_bytes() == routed
 
 
 #: Round R3's GND pad 1 on both layers: rule areas forbidding tracks, vias and pour, open only at a slot on the

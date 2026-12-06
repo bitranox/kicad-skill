@@ -1,0 +1,65 @@
+"""A moves file as the CLI reads it: a JSON list of moves, refused whole with a reason a caller can act on."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+
+from kicad_skill.adapters.operations.board_moves import moves_file, moves_request
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.routing_inputs import Keep
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _file(tmp_path: Path, content: str) -> Path:
+    path = tmp_path / "moves.json"
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def test_a_moves_file_becomes_the_moves_it_lists_in_order(tmp_path: Path) -> None:
+    listed = [{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4], "caps_along": False}]
+    args = moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.ALWAYS)
+    request = moves_request(args)
+    assert [(m.reference, m.shift, m.rotate, m.caps_along) for m in request.moves] == [
+        ("U1", (0.0, 0.0), 180.0, True),
+        ("R3", (0.0, -4.0), 0.0, False),
+    ]
+    assert request.keep is Keep.ALWAYS
+
+
+def test_a_file_that_is_not_json_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(InputError, match="is not JSON"):
+        moves_file(_file(tmp_path, "[{reference: R1}]"), roles=None, keep=Keep.BETTER)
+
+
+@pytest.mark.parametrize(
+    ("listed", "problem"),
+    [
+        ([{"reference": "R1", "turn": 90}], r"moves\.0\.turn"),
+        ([{"reference": "R1", "shift": [1]}], r"moves\.0\.shift"),
+        ([{"reference": "R1", "rotate": 720}], r"moves\.0\.rotate"),
+        ([], r"moves:"),
+        ({"reference": "R1", "rotate": 90}, r"moves:"),
+    ],
+)
+def test_a_malformed_move_is_refused_naming_its_field(tmp_path: Path, listed: object, problem: str) -> None:
+    with pytest.raises(InputError, match=problem):
+        moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.BETTER)
+
+
+def test_a_move_that_moves_nothing_is_refused_as_input(tmp_path: Path) -> None:
+    args = moves_file(_file(tmp_path, json.dumps([{"reference": "R1"}])), roles=None, keep=Keep.BETTER)
+    with pytest.raises(InputError, match="nothing to move"):
+        moves_request(args)
+
+
+def test_a_moves_file_must_be_json_by_name(tmp_path: Path) -> None:
+    path = tmp_path / "moves.txt"
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(InputError):
+        moves_file(path, roles=None, keep=Keep.BETTER)

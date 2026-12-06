@@ -63,6 +63,9 @@ def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
         ToolCall("route_undo", {"board": str(board), "scope": "nets", "names": ["B"]}),
         ToolCall("net_rename", {"board": str(board), "old": "A", "new": "~{A}"}),
         ToolCall("board_place_auto", {"board": str(board), "place": {"roles": str(roles), "seeds": "0", "jobs": 1}}),
+        ToolCall(
+            "board_apply_moves", {"board": str(board), "moves": {"moves": [{"reference": "R1", "shift": [500, 0]}]}}
+        ),
         ToolCall("route", {"board": str(ring), "request": request}),
         ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
     ]
@@ -91,6 +94,21 @@ def _assert_placer_stopped(placed: dict[str, Any]) -> None:
     """The stand-in KRT build has the router only, so the first placer step fails and nothing is written."""
     assert (placed["answer"], placed["data"]["seeds"], placed["data"]["write"]) == ("no", [], None)
     assert placed["data"]["steps"][-1]["returncode"] != 0
+
+
+def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
+    """The routing, move, rename, place and apply-moves calls each did what their arguments ask."""
+    assert by_call["route_setup"].envelope["data"]["root"].startswith(str(cache))
+    assert by_call["footprint_move"].envelope["data"]["after"]["angle"] == 90
+    rerouted = by_call["route"].envelope["data"]
+    assert [(c["net"], c["widths_after"]) for c in rerouted["changed_nets"]] == [("A", [0.5])]
+    assert [c["net"] for c in by_call["route_undo"].envelope["data"]["changed_nets"]] == ["B"]
+    _assert_placer_stopped(by_call["board_place_auto"].envelope)
+    renamed = by_call["net_rename"].envelope
+    assert (renamed["answer"], renamed["data"]["new"]) == ("yes", "~{A}")
+    assert renamed["data"]["count"] >= 1
+    moved = by_call["board_apply_moves"].envelope
+    assert (moved["answer"], moved["data"]["misfits"], moved["data"]["after"]) == ("no", ["R1"], None)
 
 
 def _sheet_violations(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -139,15 +157,7 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     assert refill["verdict"] == "allow_with_backup"
     assert (small.parent / "p.kicad_pcb.bak").is_file()
 
-    assert by_call["route_setup"].envelope["data"]["root"].startswith(str(cache))
-    assert by_call["footprint_move"].envelope["data"]["after"]["angle"] == 90
-    rerouted = by_call["route"].envelope["data"]
-    assert [(c["net"], c["widths_after"]) for c in rerouted["changed_nets"]] == [("A", [0.5])]
-    assert [c["net"] for c in by_call["route_undo"].envelope["data"]["changed_nets"]] == ["B"]
-    _assert_placer_stopped(by_call["board_place_auto"].envelope)
-    renamed = by_call["net_rename"].envelope
-    assert (renamed["answer"], renamed["data"]["new"]) == ("yes", "~{A}")
-    assert renamed["data"]["count"] >= 1
+    _assert_route_calls(by_call, cache)
 
     held, kept = (reply.envelope for reply in replies[-2:])
     assert (held["answer"], held["data"]["write"], kept["answer"]) == ("no", None, "no")

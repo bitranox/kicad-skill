@@ -41,6 +41,7 @@ __all__ = [
     "Placement",
     "PlacementError",
     "move_footprint",
+    "shift_group",
     "turn_group",
 ]
 
@@ -287,3 +288,25 @@ def turn_group(text: str, reference: str, rotate: float, *, along: Sequence[str]
     for member in along:
         group = _moved(group, FootprintMove(reference=member, rotate=rotate), centre=moved.pivot).text
     return replace(moved, text=group)
+
+
+def shift_group(text: str, references: Sequence[str], by: _Point) -> str:
+    """Shift each part of ``references`` by ``by`` mm, its turn kept: the group moves as one piece.
+
+    Raises:
+        PlacementError: ``by`` is no shift, or one of the parts cannot be moved; nothing is shifted then.
+
+    Example:
+        >>> board = '(kicad_pcb (footprint "R" (at 1 2) (property "Reference" "R1") (pad "1" smd (at 0 0))))'
+        >>> shift_group(board, ["R1"], (0.5, -2))
+        '(kicad_pcb (footprint "R" (at 1.5 0) (property "Reference" "R1") (pad "1" smd (at 0 0))))'
+    """
+    if by == (0, 0):
+        raise PlacementError("a shift of (0, 0) mm moves nothing")
+    for reference in references:
+        try:
+            placed, _ = _placement(_find(spans(text), reference), reference)
+        except SexprError as error:
+            raise PlacementError(f"the board file does not parse whole: {error}") from None
+        text = _moved(text, FootprintMove(reference=reference, to=(placed.x + by[0], placed.y + by[1]))).text
+    return text

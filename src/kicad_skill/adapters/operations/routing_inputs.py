@@ -27,6 +27,9 @@ from kicad_skill.domain.routing.rules import (
 
 __all__ = [
     "FootprintMoveInput",
+    "Keep",
+    "MovesInput",
+    "PartMoveInput",
     "PlaceAutoInput",
     "RepairSearch",
     "RouteRequestInput",
@@ -178,3 +181,46 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
     seeds: str | None = Field(default=None, max_length=_NAME, pattern=rf"^{SEED_LIST}$")
     jobs: int = Field(default=4, ge=1, le=_MAX_JOBS)
     repair_search: RepairSearch = RepairSearch.FIRST_CLEAN
+
+
+class Keep(str, Enum):
+    """Which result of a set of moves is written: only one better than the board as it was, or any (to look at)."""
+
+    BETTER = "better"
+    ALWAYS = "always"
+
+
+#: The largest shift a move may ask for, in mm, either way: beyond any board this skill is meant for.
+_MAX_SHIFT = 1000.0
+
+
+class PartMoveInput(BaseModel, frozen=True, extra="forbid"):
+    """One part to move, as the CLI's moves file and the MCP tool take it.
+
+    Attributes:
+        reference: the part.
+        shift: mm to shift it by, ``[x, y]`` (y points down on the board).
+        rotate: degrees to turn it about its courtyard centre, counter-clockwise on screen; the turn comes first.
+        caps_along: move its decoupling caps with it, as one group.
+    """
+
+    reference: Annotated[str, StringConstraints(min_length=1, max_length=_NAME)]
+    shift: tuple[
+        Annotated[float, Field(ge=-_MAX_SHIFT, le=_MAX_SHIFT)], Annotated[float, Field(ge=-_MAX_SHIFT, le=_MAX_SHIFT)]
+    ] = (0.0, 0.0)
+    rotate: float = Field(default=0.0, ge=-360.0, le=360.0)
+    caps_along: bool = True
+
+
+class MovesInput(BaseModel, frozen=True, extra="forbid"):
+    """A set of part moves to apply to a routed board and judge.
+
+    Attributes:
+        moves: the moves, applied in order; the fit is judged after all of them.
+        roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        keep: write only a better result, or any.
+    """
+
+    moves: tuple[PartMoveInput, ...] = Field(min_length=1, max_length=256)
+    roles: str | None = Field(default=None, max_length=4096)
+    keep: Keep = Keep.BETTER

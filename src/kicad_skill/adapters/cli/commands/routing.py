@@ -17,13 +17,14 @@ from typing import TYPE_CHECKING, Any
 
 import rich_click as click
 
+from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_file, moves_request
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
-from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch, footprint_move
+from kicad_skill.adapters.operations.routing_inputs import Keep, PlaceAutoInput, RepairSearch, footprint_move
 from kicad_skill.domain.placement import Pivot
 from kicad_skill.domain.routing.order import SUPPLY_WIDTH
 from kicad_skill.domain.routing.rules import (
@@ -531,3 +532,53 @@ def cli_board_place_auto(
         return place_board_auto(board, request=place_request(args), settings=settings_from_config(section), force=force)
 
     run_operation("board place-auto", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_board.command("apply-moves", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option(
+    "--moves",
+    "moves_path",
+    required=True,
+    metavar="FILE",
+    help='A JSON list of moves: [{"reference": "R1", "rotate": 180, "shift": [0, -4], "caps_along": true}, ...].',
+)
+@option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@option(
+    "--keep",
+    type=click.Choice(sorted(str(keep.value) for keep in Keep)),
+    default=Keep.BETTER.value,
+    show_default=True,
+    help="Write only a result better than the board as it was, or any result.",
+)
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_apply_moves(
+    *, board: str, moves_path: str, roles_file: str | None, keep: str, force: bool, json_out: bool, json_bare: bool
+) -> None:
+    """Apply a list of part moves to the routed BOARD, route the moved parts again, and keep the result if better.
+
+    Each move turns a part about its courtyard centre and then shifts it, its decoupling caps along unless the move
+    says otherwise. A move leaving a part that no longer fits is refused before any routing. The moved parts are
+    routed again on a copy, the ground pours drawn anew, and the result is judged against the board as it was by
+    unconnected items, DRC errors, narrowed ground nets and cost; only a better one is written (--keep always
+    writes it regardless). The answer is yes when the result was written.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "apply-moves", "notes.txt", "--moves", "moves.json", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    section = _config_section()
+
+    def action() -> Outcome:
+        request = moves_request(moves_file(moves_path, roles=roles_file, keep=Keep(keep)))
+        return apply_board_moves(board, request, settings=settings_from_config(section), force=force)
+
+    run_operation("board apply-moves", output_mode(json_out=json_out, json_bare=json_bare), action)
