@@ -1,7 +1,7 @@
 """KiCadRoutingTools for real: built from its pinned commit once per session, then routing real boards.
 
-The build goes into a session temp cache, so it proves the whole provisioning path (fetch, uv
-environment, cargo build, manifest) every run. The board scenario is the user's: route a board,
+The build goes into a cache that is fresh for each test run, so it proves the whole provisioning
+path (fetch, uv environment, cargo build, manifest) every run. The board scenario is the user's: route a board,
 turn a part, delete its nets' copper, route them again at a wider track, and check that only those
 nets changed. Skipped, saying so, only when cargo is missing; a missing git or uv fails.
 """
@@ -62,11 +62,17 @@ pytestmark = [
 
 @pytest.fixture(scope="session")
 def krt(tmp_path_factory: pytest.TempPathFactory) -> KrtSettings:
-    """The default pinned commit, built into a fresh session cache."""
-    settings = KrtSettings(cache_dir=str(tmp_path_factory.mktemp("krt-cache")))
+    """The default pinned commit, built into a cache that is fresh for each test run.
+
+    Every xdist worker runs this fixture; they share one cache in the run's base folder (a worker's
+    own base folder sits inside it), so provisioning's build lock lets one worker build and the
+    others reuse that build, instead of each cloning and compiling the same commit.
+    """
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    settings = KrtSettings(cache_dir=str(shared / "krt-cache"))
     outcome = route_setup(settings=settings)
     assert isinstance(outcome.data, KrtBuildData)
-    assert outcome.data.reused is False
     return settings
 
 

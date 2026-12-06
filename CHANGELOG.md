@@ -6,6 +6,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- Two processes that find no KiCadRoutingTools build for the same commit (two sessions routing for the first time,
+  or the workers of one test run) no longer both clone and compile it: a file lock beside the build lets one build
+  and the others wait and reuse that build. Before, the second publish set the first build aside and deleted it
+  while the first process could still be routing from it. `filelock` is now a runtime dependency.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added

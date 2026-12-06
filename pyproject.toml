@@ -26,6 +26,10 @@ dependencies = [
     "platformdirs>=4.12.4",
     # roles.toml (domain/pcb/roles.py) is read with tomllib, stdlib from 3.11 on.
     "tomli>=2.5.0; python_version < \"3.11\"",
+    # One router build per cache key across processes (adapters/krt/provision.py). 4.2 needs
+    # Python 3.11 and fixes the CVEs listed at the dev pin; 4.1.0 is the newest for 3.10.
+    "filelock>=4.3.2; python_version >= \"3.11\"",
+    "filelock>=4.1.0; python_version < \"3.11\"",
 ]
 license = { text = "MIT" }
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]

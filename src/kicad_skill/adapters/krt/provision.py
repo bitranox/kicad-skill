@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from filelock import FileLock, Timeout
 from pydantic import ValidationError
 
 from kicad_skill.adapters.kicad_cli.runner import CliResult, EnvChange, find_tool, run_git, run_tool
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.routing.krt import KrtSource
 
 __all__ = [
+    "BUILD_LOCK_TIMEOUT",
     "BUILD_TIMEOUT",
     "FETCH_TIMEOUT",
     "INSTALL_TIMEOUT",
@@ -58,6 +60,7 @@ __all__ = [
     "ProvisionResult",
     "Tools",
     "apply_patches",
+    "build_lock",
     "fetch_source",
     "find_build_tools",
     "find_installation",
@@ -71,6 +74,9 @@ FETCH_TIMEOUT = 600.0
 INSTALL_TIMEOUT = 900.0
 #: Seconds the Rust build may take; measured 37 s on a warm crate cache, minutes on a cold one.
 BUILD_TIMEOUT = 1800.0
+#: Seconds a provision waits for another process's build of the same key. Every step of that build has
+#: its own timeout, so a holder still building past their sum (plus the version checks) is stuck.
+BUILD_LOCK_TIMEOUT = FETCH_TIMEOUT + INSTALL_TIMEOUT + BUILD_TIMEOUT + 300.0
 
 _PATCH_SUFFIXES = (".patch", ".diff")
 _OUTPUT_TAIL = 40
@@ -338,6 +344,22 @@ def _build(staging: Path, request: _Request, tools: Tools, env: Mapping[str, str
     return manifest
 
 
+def build_lock(final: Path) -> FileLock:
+    """The lock a process holds while it checks, builds and publishes the build at ``final``.
+
+    Beside the build folder, never inside it, since publishing renames that folder. The operating
+    system releases it when its holder dies, so a lock file left behind blocks nobody.
+
+    Args:
+        final: the build's folder, ``<cache>/<install key>``; its parent is created.
+
+    Returns:
+        A lock, not yet held, that waits at most :data:`BUILD_LOCK_TIMEOUT` seconds.
+    """
+    final.parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(final.with_name(f".{final.name}.lock"), timeout=BUILD_LOCK_TIMEOUT)
+
+
 def _publish(staging: Path, final: Path) -> None:
     """Move the finished ``staging`` build to ``final``, setting aside and deleting an old build there."""
     if final.exists():
@@ -350,10 +372,14 @@ def _publish(staging: Path, final: Path) -> None:
 def provision(settings: KrtSettings, *, env: Mapping[str, str] = os.environ) -> ProvisionResult:
     """The router build the settings pin: the cached one when it matches, else a fresh build.
 
+    A fresh build happens under :func:`build_lock`, so of several processes that find no build
+    (two sessions, the workers of one test run) one builds and the others wait and reuse it.
+
     Raises:
         KrtSourceError: a setting is invalid (commit not a full sha, patch folder missing).
         ToolMissingError: git, uv, cargo or rustc is not installed (checked before anything is built).
-        KrtBuildError: a build step failed; nothing is left behind.
+        KrtBuildError: a build step failed (nothing is left behind), or another process held the
+            build lock past :data:`BUILD_LOCK_TIMEOUT`.
         ToolError: a step could not start or ran past its timeout.
     """
     started = time.monotonic()
@@ -364,6 +390,26 @@ def provision(settings: KrtSettings, *, env: Mapping[str, str] = os.environ) -> 
     if found is not None:
         return ProvisionResult(installation=found, reused=True, seconds=round(time.monotonic() - started, 2))
     tools = find_build_tools(env)
+    lock = build_lock(final)
+    try:
+        with lock:
+            # another process may have published this build while this one waited for the lock
+            found, why = find_installation(final, commit=request.source.commit, patches=applied)
+            if found is not None:
+                return ProvisionResult(installation=found, reused=True, seconds=round(time.monotonic() - started, 2))
+            manifest = _build_and_publish(final, request, tools, env)
+    except Timeout as exc:
+        raise KrtBuildError(
+            f"another process has held the build lock {lock.lock_file} for {BUILD_LOCK_TIMEOUT:.0f} s;"
+            " it is stuck: stop it, then run route setup again"
+        ) from exc
+    seconds = round(time.monotonic() - started, 2)
+    return ProvisionResult(
+        installation=_installation(final, manifest), reused=False, seconds=seconds, rebuilt_because=why
+    )
+
+
+def _build_and_publish(final: Path, request: _Request, tools: Tools, env: Mapping[str, str]) -> KrtManifest:
     staging = final.with_name(f".{final.name}.building-{uuid.uuid4().hex[:8]}")
     staging.mkdir(parents=True)
     try:
@@ -372,7 +418,4 @@ def provision(settings: KrtSettings, *, env: Mapping[str, str] = os.environ) -> 
     finally:
         with contextlib.suppress(OSError):
             shutil.rmtree(staging)
-    seconds = round(time.monotonic() - started, 2)
-    return ProvisionResult(
-        installation=_installation(final, manifest), reused=False, seconds=seconds, rebuilt_because=why
-    )
+    return manifest

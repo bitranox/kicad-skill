@@ -6,7 +6,11 @@ The full build (uv environment, cargo) runs in ``test_krt_route_e2e.py`` under t
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -16,6 +20,7 @@ from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_git, ru
 from kicad_skill.adapters.krt.provision import (
     KrtBuildError,
     apply_patches,
+    build_lock,
     fetch_source,
     find_build_tools,
     find_installation,
@@ -166,6 +171,61 @@ def test_a_cached_build_is_reused_without_running_any_tool(tmp_path: Path) -> No
     result = provision(settings, env={"PATH": ""})  # no git, uv or cargo to run
     assert result.reused
     assert result.installation.root == tmp_path / DEFAULT_COMMIT
+
+
+def _idle_tools(folder: Path) -> Path:
+    """git, uv, cargo and rustc that do nothing: a build with them fails at once, a reuse never runs them."""
+    folder.mkdir()
+    for name in ("git", "uv", "cargo", "rustc"):
+        (folder / name).write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        (folder / name).chmod(0o755)
+    return folder
+
+
+def _wait_for(path: Path, *, seconds: float) -> None:
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        assert time.monotonic() < deadline, f"{path.name} never appeared"
+        time.sleep(0.05)
+
+
+@pytest.mark.os_posix
+def test_a_second_process_waits_for_the_running_build_and_reuses_it(tmp_path: Path) -> None:
+    # Another process (two sessions, two xdist workers) finds no build and starts one; this one must
+    # not build too, nor move the first build aside while it is used: it waits and takes that build.
+    cache, started = tmp_path / "cache", tmp_path / "started"
+    tools = _idle_tools(tmp_path / "bin")
+    final = cache / install_key(DEFAULT_COMMIT, ())
+    with build_lock(final):
+        # Its own process: the lock must hold between processes. The script is a literal argv
+        # element and its paths come through the environment: ruff's S603 flags a spliced argv.
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                """
+import os
+from pathlib import Path
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.krt.settings import KrtSettings
+Path(os.environ["PROBE_STARTED"]).touch()
+settings = KrtSettings(cache_dir=os.environ["PROBE_CACHE"])
+print(provision(settings, env={"PATH": os.environ["PROBE_TOOLS"]}).reused)
+""",
+            ],
+            env={**os.environ, "PROBE_CACHE": str(cache), "PROBE_TOOLS": str(tools), "PROBE_STARTED": str(started)},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            errors="replace",
+        )
+        _wait_for(started, seconds=60)
+        time.sleep(1.0)  # an unlocked provision fails within milliseconds here: its git exits 1
+        assert child.poll() is None, child.communicate()[1]
+        _fake_build(final)
+    out, err = child.communicate(timeout=60)
+    assert child.returncode == 0, err
+    assert out.strip() == "True"
 
 
 def test_missing_build_tools_are_named_before_anything_is_built(tmp_path: Path) -> None:

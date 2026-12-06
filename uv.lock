@@ -1612,6 +1612,8 @@ version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
+    { name = "filelock", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "filelock", version = "4.3.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "lib-cli-exit-tools" },
     { name = "lib-layered-config" },
     { name = "lib-log-rich" },
@@ -1662,6 +1664,8 @@ requires-dist = [
     { name = "certifi", marker = "extra == 'dev'", specifier = ">=2026.11.20" },
     { name = "click", specifier = ">=8.5.1" },
     { name = "click", marker = "extra == 'dev'", specifier = ">=8.5.1" },
+    { name = "filelock", marker = "python_full_version < '3.11'", specifier = ">=4.1.0" },
+    { name = "filelock", marker = "python_full_version >= '3.11'", specifier = ">=4.3.2" },
     { name = "filelock", marker = "python_full_version >= '3.11' and extra == 'dev'", specifier = ">=4.3.2" },
     { name = "hatchling", marker = "extra == 'dev'", specifier = ">=1.33.0" },
     { name = "httpx2", marker = "extra == 'dev'", specifier = ">=2.14.0" },
