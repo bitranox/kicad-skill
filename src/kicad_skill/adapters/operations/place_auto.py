@@ -13,6 +13,13 @@
 3. Each seed is routed for real by the ordered ``route all`` on a copy, after every ground but the one that
    pours the rest gets a pour outline traced from its parts (:func:`traced_grounds`, :func:`ground_outline`),
    its pieces joined by strips of ground copper where the other grounds' pour stays whole (rule 6).
+   A seed that routes with a ground pad cut off from its ground (:func:`cut_off_pads`: walled in by its
+   neighbours and its own pins) is repaired in this order, stopping at the first clean result: the pad's part
+   turned by 180, 90 and 270 degrees where its courtyard still fits, its connections deleted and routed again
+   and the ground pours drawn and filled anew (:func:`reroute_part`); then the seed placed again with the part
+   held and room kept free beside the pad (:func:`reach_areas`), routed with the ground pass allowed to narrow
+   where the supply width still cannot pass (:attr:`OrderRequest.ground_neck`). The best result stands, one
+   with full-width ground tracks before one with the same score that narrowed.
 4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then track
    length plus 10 mm per signal via. Only the best routed board is kept in memory.
 5. The best board's reference labels are placed by KRT's ``beautify_labels`` (:func:`place_labels`), which
@@ -28,30 +35,42 @@ import shutil
 import tempfile
 import time
 from dataclasses import dataclass, replace
+from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel
 
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.labels import place_labels
-from kicad_skill.adapters.krt.placer import NearPin, PlacedSeed, PlacerOptions, groups_document, placed_seeds
+from kicad_skill.adapters.krt.placer import (
+    NearPin,
+    PlacedSeed,
+    PlacerOptions,
+    ReservedArea,
+    groups_document,
+    placed_seeds,
+)
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
-from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
+from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part, route_board_ordered
+from kicad_skill.adapters.operations.routing_inputs import RepairSearch
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, net_tie_anchor, plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.ground_reach import ReachArea, reach_areas
 from kicad_skill.domain.pcb.ground_split import GroundOutline, Joining, ground_outline
 from kicad_skill.domain.pcb.groups import placement_groups
-from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, natural, polarised_kind
+from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, natural, part_fits, polarised_kind
+from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
-from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, zone_item
+from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, remove_named, zone_item
+from kicad_skill.domain.placement import PlacementError, move_footprint
 from kicad_skill.domain.routing.judge import copper_cost, seed_key, traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
 from kicad_skill.domain.schematic.netlist import parse_netlist
@@ -66,12 +85,19 @@ if TYPE_CHECKING:
     from kicad_skill.domain.write_guard import Decision
 
 __all__ = [
+    "TURNS",
     "LabelData",
     "PlaceData",
     "PlaceRequest",
     "PlaceSeedData",
     "PlacerStepData",
+    "RepairMethod",
+    "RepairSearch",
+    "RepairTry",
+    "SeedPlaces",
+    "SeedRoutes",
     "cool_seed",
+    "ground_room",
     "locked_around",
     "net_tie_ties",
     "place_board_auto",
@@ -94,6 +120,7 @@ class PlaceRequest:
         fixed: references that stay where they are.
         seeds: ``place_simple``'s ``--seeds`` list (``"0-3"``); ``None`` for its default twelve.
         jobs: seeds placed in parallel.
+        repair_search: stop at the first clean ground repair, or try them all and keep the best.
     """
 
     order: OrderRequest
@@ -101,6 +128,7 @@ class PlaceRequest:
     fixed: tuple[str, ...] = ()
     seeds: str | None = None
     jobs: int = 4
+    repair_search: RepairSearch = RepairSearch.FIRST_CLEAN
 
 
 def place_request(args: PlaceAutoInput) -> PlaceRequest:
@@ -110,7 +138,14 @@ def place_request(args: PlaceAutoInput) -> PlaceRequest:
         InputError: the roles file is not an existing ``.toml`` file.
     """
     order = order_request(RouteRules(), roles_file=args.roles)
-    return PlaceRequest(order=order, netlist=args.netlist, fixed=args.fixed, seeds=args.seeds, jobs=args.jobs)
+    return PlaceRequest(
+        order=order,
+        netlist=args.netlist,
+        fixed=args.fixed,
+        seeds=args.seeds,
+        jobs=args.jobs,
+        repair_search=args.repair_search,
+    )
 
 
 class PlacerStepData(BaseModel, frozen=True):
@@ -139,6 +174,40 @@ class LabelData(BaseModel, frozen=True):
     log: str
 
 
+class RepairMethod(str, Enum):
+    """A repair of a cut-off ground pad: the part turned, the seed placed again with room, or only the neck."""
+
+    TURN = "turn"
+    ROOM = "room"
+    NECK = "neck"
+
+
+class RepairTry(BaseModel, frozen=True):
+    """One repair tried on a seed, and how it came out.
+
+    Attributes:
+        method: what was done.
+        target: the part and angle (``J5 180``), the pads given room (``J5.6``), or ``""`` for the neck alone.
+        fits: ``False`` for a turn whose courtyard did not fit (or a locked part); nothing was routed then.
+        unconnected: unconnected items after it; ``None`` when nothing was routed.
+        drc_errors: DRC errors after it; ``None`` when nothing was routed.
+        ground_necked: ground nets narrowed in it.
+        cost: track length plus 10 mm per signal via; ``None`` when nothing was routed.
+        seconds: wall time of its routing.
+        kept: the repair whose routing stands.
+    """
+
+    method: RepairMethod
+    target: str
+    fits: bool
+    unconnected: int | None = None
+    drc_errors: int | None = None
+    ground_necked: list[str] = []
+    cost: float | None = None
+    seconds: float = 0.0
+    kept: bool = False
+
+
 class PlaceSeedData(BaseModel, frozen=True):
     """One seed, routed and judged.
 
@@ -161,6 +230,12 @@ class PlaceSeedData(BaseModel, frozen=True):
             of the seed again around them.
         outside_window: electrolytics outside that window: no spot inside it, or KRT could not place the rest
             around them; they stayed where KRT first put them.
+        ground_turned: the part turned so its cut-off ground pad joins its ground, with the angle (``J5 180``);
+            empty when no turn stands.
+        ground_reserved: ground pads (``J5.6``) the first routing left cut off, beside which this result was
+            placed again with room kept free; empty when that placement does not stand.
+        ground_necked: ground nets whose ground pass narrowed the track where the supply width could not pass.
+        ground_repairs: every repair tried on a cut-off ground pad, in order, the one that stands marked ``kept``.
     """
 
     seed: int
@@ -176,6 +251,10 @@ class PlaceSeedData(BaseModel, frozen=True):
     illegal: list[str]
     moved_to_window: list[str]
     outside_window: list[str]
+    ground_turned: str
+    ground_reserved: list[str]
+    ground_necked: list[str]
+    ground_repairs: list[RepairTry]
 
 
 class PlaceData(BaseModel, frozen=True):
@@ -321,36 +400,82 @@ class _SeedRouter:
     traced: tuple[str, ...]
     grounds: frozenset[str]
 
-    def route(self, seed: int, placed: CoolResult) -> tuple[PlaceSeedData, bytes | None]:
-        """Route one seed's board on a copy and judge it; the routed bytes when the router wrote a result."""
+    def route(self, seed: int, placed: CoolResult, *, neck: bool = False) -> tuple[PlaceSeedData, bytes | None]:
+        """Route one seed's board on a copy and judge it; the routed bytes when the router wrote a result.
+
+        With ``neck`` the ground pass may narrow where the supply width cannot pass (:attr:`OrderRequest.ground_neck`).
+        """
         started = time.monotonic()
-        order = self.request.order
+        order = replace(self.request.order, ground_neck=neck)
         with tempfile.TemporaryDirectory(prefix="kicad_skill_seed_") as tmp:
             poured, outline = with_ground_outlines(placed.text, self.traced, self.grounds)
             staged = _stage_seed(self.pcb, Path(tmp), poured)
             outcome = route_board_ordered(staged, order=order, settings=self.settings, force=True, keep_partial=True)
             routed = staged.read_bytes()
-        data = outcome.data
+        return self._judged(_Routed(seed, placed, outline, outcome, routed, started))
+
+    def turned(
+        self, seed: int, routed: str, placed: CoolResult, turn: tuple[str, int]
+    ) -> tuple[PlaceSeedData, bytes | None] | None:
+        """The routed seed with one part turned about its centre, its connections and the ground pours made again.
+
+        ``None`` when the part is locked or its turned courtyard does not fit (:func:`part_fits`).
+        """
+        reference, angle = turn
+        started = time.monotonic()
+        try:
+            moved = move_footprint(remove_named(routed, ["place"]), reference, rotate=angle).text
+        except PlacementError:
+            return None
+        if not part_fits(read_board(moved), reference):
+            return None
+        again = PartReroute(reference, self.request.order, force=True, keep_partial=True)
+        with tempfile.TemporaryDirectory(prefix="kicad_skill_turn_") as tmp:
+            poured, outline = with_ground_outlines(moved, self.traced, self.grounds)
+            staged = _stage_seed(self.pcb, Path(tmp), poured)
+            outcome = reroute_part(staged, again, settings=self.settings)
+            text = staged.read_bytes()
+        result, written = self._judged(_Routed(seed, placed, outline, outcome, text, started))
+        return result.model_copy(update={"ground_turned": f"{reference} {angle}"}), written
+
+    def _judged(self, run: _Routed) -> tuple[PlaceSeedData, bytes | None]:
+        data = run.outcome.data
         drc = data.drc if isinstance(data, RouteData) else None
-        geo = read_board(routed.decode("utf-8"))
-        cost = copper_cost(geo, derive_roles(geo, given=order.given).grounds)
+        geo = read_board(run.routed.decode("utf-8"))
+        cost = copper_cost(geo, derive_roles(geo, given=self.request.order.given).grounds)
         result = PlaceSeedData(
-            seed=seed,
+            seed=run.seed,
             unconnected=drc.unconnected if drc is not None else None,
             drc_errors=drc.errors if drc is not None else None,
             track_mm=round(cost.track_mm, 1),
             signal_vias=cost.signal_vias,
-            outside_pour=list(outline.left_out),
-            pour_strips=outline.joined,
-            pour_split=outline.split,
+            outside_pour=list(run.outline.left_out),
+            pour_strips=run.outline.joined,
+            pour_split=run.outline.split,
             cost=round(cost.cost, 1),
-            seconds=round(time.monotonic() - started, 1),
+            seconds=round(time.monotonic() - run.started, 1),
             illegal=[],
-            moved_to_window=list(placed.moved),
-            outside_window=list(placed.stuck),
+            moved_to_window=list(run.placed.moved),
+            outside_window=list(run.placed.stuck),
+            ground_turned="",
+            ground_reserved=[],
+            ground_necked=list(data.order.ground_necked) if isinstance(data, RouteData) and data.order else [],
+            ground_repairs=[],
         )
         written = isinstance(data, RouteData) and data.write is not None
-        return result, routed if drc is not None and written else None
+        return result, run.routed if drc is not None and written else None
+
+
+@dataclass(frozen=True)
+class _Routed:
+    """One routing of a seed, ready to judge: the placement it started from, the outline, the outcome and bytes."""
+
+    seed: int
+    placed: CoolResult
+    outline: GroundOutline
+    outcome: Outcome
+    routed: bytes
+    started: float
 
 
 def locked_around(board: BoardGeometry, roles: Roles, *, fixed: tuple[str, ...]) -> tuple[str, ...]:
@@ -403,6 +528,171 @@ class _Replacer:
                 return CoolResult(placed.board.read_text(encoding="utf-8"), cooled.moved, cooled.stuck)
         return CoolResult(original, (), (*cooled.moved, *cooled.stuck))
 
+    def reserving(self, seed: int, placed: CoolResult, areas: list[ReachArea]) -> CoolResult | None:
+        """The seed placed again with ``locked_around`` and each area's owner held, and the areas kept free.
+
+        ``None`` when that placement fails or leaves parts illegal.
+        """
+        board, roles = _roles(placed.text, self.request)
+        held = {*locked_around(board, roles, fixed=self.fixed), *(area.owner for area in areas)}
+        options = replace(
+            placer_options(
+                replace(self.request, seeds=str(seed), jobs=1),
+                tuple(sorted(held, key=natural)),
+                board=board,
+                roles=roles,
+            ),
+            reserved=tuple(
+                ReservedArea(a.name, (a.box.x0, a.box.y0, a.box.x1, a.box.y1), allow=(a.owner,)) for a in areas
+            ),
+        )
+        with placed_seeds(self.installation, self.pcb, self.groups, options, text=placed.text) as run:
+            again = next(iter(run.seeds), None)
+            if again is not None and not again.illegal:
+                return CoolResult(again.board.read_text(encoding="utf-8"), placed.moved, placed.stuck)
+        return None
+
+
+class SeedRoutes(Protocol):
+    """What :func:`ground_room` routes with: the seed router (a stand-in in tests)."""
+
+    @property
+    def grounds(self) -> frozenset[str]:
+        """Every ground net of the board."""
+        ...
+
+    def route(self, seed: int, placed: CoolResult, *, neck: bool = False) -> tuple[PlaceSeedData, bytes | None]:
+        """Route a seed and judge it; the routed bytes when a result was written."""
+        ...
+
+    def turned(
+        self, seed: int, routed: str, placed: CoolResult, turn: tuple[str, int]
+    ) -> tuple[PlaceSeedData, bytes | None] | None:
+        """The routed seed with one part turned and its connections made again; ``None`` when the turn does not fit."""
+        ...
+
+
+class SeedPlaces(Protocol):
+    """What :func:`ground_room` places again with: the KRT re-placement (a stand-in in tests)."""
+
+    @property
+    def request(self) -> PlaceRequest:
+        """The run's request."""
+        ...
+
+    @property
+    def fixed(self) -> tuple[str, ...]:
+        """The parts that stay where they are."""
+        ...
+
+    def reserving(self, seed: int, placed: CoolResult, areas: list[ReachArea]) -> CoolResult | None:
+        """The seed placed again with the areas kept free; ``None`` when that fails."""
+        ...
+
+
+#: The turns tried on a part whose ground pad is cut off, in order: a half turn first, as it keeps the footprint's
+#: outline where it was.
+TURNS = (180, 90, 270)
+
+
+def _clean(seed: PlaceSeedData) -> bool:
+    return seed.unconnected == 0 and seed.drc_errors == 0 and not seed.ground_necked
+
+
+def _repair_key(seed: PlaceSeedData) -> tuple[int, int, int, float]:
+    """Unconnected items, DRC errors, ground nets narrowed, cost: a full-width ground beats a narrowed one."""
+    unconnected, errors, cost = _rank(seed)
+    return (unconnected, errors, len(seed.ground_necked), cost)
+
+
+def _better(
+    held: tuple[PlaceSeedData, bytes | None], tried: tuple[PlaceSeedData, bytes | None]
+) -> tuple[PlaceSeedData, bytes | None]:
+    """The better routing by :func:`_repair_key`; ``held`` on a tie, and over one the router wrote nothing for."""
+    if tried[1] is None:
+        return held
+    if held[1] is None:
+        return tried
+    return tried if _repair_key(tried[0]) < _repair_key(held[0]) else held
+
+
+Routing = tuple[PlaceSeedData, bytes | None]
+
+
+def _record(method: RepairMethod, target: str, result: Routing | None) -> RepairTry:
+    """One repair as tried; a turn that did not fit has no result."""
+    if result is None:
+        return RepairTry(method=method, target=target, fits=False)
+    seed = result[0]
+    return RepairTry(
+        method=method,
+        target=target,
+        fits=True,
+        unconnected=seed.unconnected,
+        drc_errors=seed.drc_errors,
+        ground_necked=list(seed.ground_necked),
+        cost=seed.cost,
+        seconds=seed.seconds,
+    )
+
+
+@dataclass
+class _Repairs:
+    """The repairs of one seed so far: the best routing, and each try with its routing (``None``: did not fit)."""
+
+    best: Routing
+    tries: list[tuple[RepairTry, Routing | None]]
+
+    def add(self, method: RepairMethod, target: str, result: Routing | None) -> None:
+        self.tries.append((_record(method, target, result), result))
+        if result is not None:
+            self.best = _better(self.best, result)
+
+    def kept(self) -> Routing:
+        """The best routing, its record listing every repair tried and which one stands."""
+        records = [record.model_copy(update={"kept": result is self.best}) for record, result in self.tries]
+        return self.best[0].model_copy(update={"ground_repairs": records}), self.best[1]
+
+
+def ground_room(router: SeedRoutes, again: SeedPlaces, seed: int, placed: CoolResult) -> Routing:
+    """Route a seed; when a ground pad comes out cut off, turn its part, then place again with room, and keep the best.
+
+    Each part owning a cut-off pad and not held by the second placement (:func:`locked_around`) is turned by each
+    of :data:`TURNS` that fits, on the routed board, with its connections and the pours made again. With
+    :attr:`RepairSearch.FIRST_CLEAN` the first clean turn stands at once; with :attr:`RepairSearch.ALL` every
+    repair is tried and the best kept. Then the seed is placed again with room beside the pads and routed with the
+    ground pass allowed to narrow; when that placement fails, the seed as it was is routed again with it. The
+    result lists every repair tried in ``ground_repairs``.
+    """
+    first = router.route(seed, placed)
+    if first[1] is None or not first[0].unconnected:
+        return first
+    text = first[1].decode("utf-8")
+    pads = [pad for net in sorted(router.grounds) for pad in cut_off_pads(text, net)]
+    if not pads:
+        return first
+    board, roles = _roles(placed.text, again.request)
+    held = set(locked_around(board, roles, fixed=again.fixed))
+    owners = [reference for reference in dict.fromkeys(reference for reference, _ in pads) if reference not in held]
+    repairs = _Repairs(first, [])
+    every = again.request.repair_search is RepairSearch.ALL
+    for reference, angle in ((reference, angle) for reference in owners for angle in TURNS):
+        tried = router.turned(seed, text, placed, (reference, angle))
+        repairs.add(RepairMethod.TURN, f"{reference} {angle}", tried)
+        if not every and tried is not None and tried[1] is not None and _clean(tried[0]):
+            return repairs.kept()
+    areas = reach_areas(read_board(text), pads)
+    roomy = again.reserving(seed, placed, areas) if areas else None
+    second, routed_again = router.route(seed, roomy or placed, neck=True)
+    if roomy is None:
+        repairs.add(RepairMethod.NECK, "", (second, routed_again))
+        return repairs.kept()
+    joined = [f"{reference}.{number}" for reference, number in pads]
+    repairs.add(
+        RepairMethod.ROOM, ", ".join(joined), (second.model_copy(update={"ground_reserved": joined}), routed_again)
+    )
+    return repairs.kept()
+
 
 def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
     """The record of a seed left unrouted because the placer left parts of it illegal; ``None`` for a legal seed.
@@ -425,6 +715,10 @@ def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
         illegal=list(seed.illegal),
         moved_to_window=[],
         outside_window=[],
+        ground_turned="",
+        ground_reserved=[],
+        ground_necked=[],
+        ground_repairs=[],
     )
 
 
@@ -481,7 +775,7 @@ def place_board_auto(
             placed = cool_seed(original, request, fixed)
             if placed.moved:
                 placed = again.around(seed.seed, placed, original)
-            result, routed = router.route(seed.seed, placed)
+            result, routed = ground_room(router, again, seed.seed, placed)
             judged.append(result)
             if routed is not None and (best is None or _rank(result) < best[0]):
                 best = (_rank(result), seed.seed, routed)

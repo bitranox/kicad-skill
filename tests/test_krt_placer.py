@@ -9,7 +9,16 @@ from typing import TYPE_CHECKING
 import pytest
 from role_fixtures import WALLS, board, cap, ic, pad, part
 
-from kicad_skill.adapters.krt.placer import NearPin, PlacedSeed, PlacerOptions, hold_near, limit_decaps, step_finished
+from kicad_skill.adapters.krt.placer import (
+    NearPin,
+    PlacedSeed,
+    PlacerOptions,
+    ReservedArea,
+    hold_near,
+    limit_decaps,
+    reserve_areas,
+    step_finished,
+)
 from kicad_skill.adapters.operations.place_auto import (
     PlaceRequest,
     cool_seed,
@@ -118,6 +127,31 @@ def test_an_intent_whose_proximity_is_no_list_is_refused(tmp_path: Path, text: s
     intent.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=r"intent\.json"):
         hold_near(intent, [NearPin("C3", "1", "U1", "3", 12.0)])
+
+
+def test_a_reserved_area_becomes_a_keep_out_only_its_allowed_parts_may_stand_in(tmp_path: Path) -> None:
+    intent = tmp_path / "intent.json"
+    own = {"name": "mounting", "circle": [3, 3, 2]}
+    intent.write_text(json.dumps({"version": 8, "keepouts": [own]}), encoding="utf-8")
+    reserve_areas(intent, [ReservedArea("ground reach J5.6", (70.0, 9.0, 73.0, 12.5), allow=("J5",))])
+    assert json.loads(intent.read_text(encoding="utf-8")) == {
+        "version": 8,
+        "keepouts": [own, {"name": "ground reach J5.6", "rect": [70.0, 9.0, 73.0, 12.5], "allow": ["J5"]}],
+    }
+
+
+@pytest.mark.parametrize("text", ["[]", '{"keepouts": {}}'])
+def test_an_intent_whose_keepouts_is_no_list_is_refused(tmp_path: Path, text: str) -> None:
+    intent = tmp_path / "intent.json"
+    intent.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"intent\.json"):
+        reserve_areas(intent, [ReservedArea("r", (0.0, 0.0, 1.0, 1.0))])
+
+
+@pytest.mark.parametrize("box", [(1.0, 0.0, 1.0, 1.0), (0.0, 2.0, 1.0, 1.0)])
+def test_a_reserved_area_with_no_room_is_refused(box: tuple[float, float, float, float]) -> None:
+    with pytest.raises(ValueError, match="reserved area"):
+        ReservedArea("r", box)
 
 
 _TIE = "NetTie:NetTie-2_SMD_Pad0.5mm"

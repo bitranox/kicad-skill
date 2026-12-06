@@ -20,11 +20,12 @@ Example:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from itertools import product
-from math import ceil, floor, hypot, inf, sqrt
+from math import hypot, inf, sqrt
 from typing import TYPE_CHECKING
 
+from kicad_skill.domain.pcb.fill_pieces import CELL, FillPiece, Groups
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, point_segment_distance
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, PourRules, net_fills, pieces_abut
@@ -36,8 +37,6 @@ if TYPE_CHECKING:
 
 __all__ = ["StitchRules", "stitch_items", "stitch_points"]
 
-#: The cell of the grids that find a point's nearby edges, mm.
-_CELL = 1.0
 #: The most grid points one overlap is searched at; a larger overlap is searched on a coarser grid.
 _MOST_POINTS = 40_000
 #: How deep into both pieces a spot is ranked; deeper than this counts the same, mm.
@@ -67,71 +66,6 @@ class StitchRules:
         for name in ("via_size", "via_drill", "clearance", "step"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive, got {getattr(self, name)}")
-
-
-def _cell(point: Point) -> tuple[int, int]:
-    return floor(point.x / _CELL), floor(point.y / _CELL)
-
-
-@dataclass
-class _Piece:
-    """One filled piece of the net with the grids that answer inside and nearest-edge questions fast."""
-
-    zone: int
-    layer: str
-    polygon: Polygon
-    box: Box = field(init=False)
-    cells: dict[tuple[int, int], list[tuple[Point, Point]]] = field(
-        init=False, default_factory=dict[tuple[int, int], list[tuple[Point, Point]]]
-    )
-    rows: dict[int, list[tuple[Point, Point]]] = field(init=False, default_factory=dict[int, list[tuple[Point, Point]]])
-
-    def __post_init__(self) -> None:
-        self.box = self.polygon.box
-        for a, b in self.polygon.edges():
-            (x0, y0), (x1, y1) = _cell(Point(min(a.x, b.x), min(a.y, b.y))), _cell(Point(max(a.x, b.x), max(a.y, b.y)))
-            for key in product(range(x0, x1 + 1), range(y0, y1 + 1)):
-                self.cells.setdefault(key, []).append((a, b))
-            for row in range(y0, y1 + 1):
-                self.rows.setdefault(row, []).append((a, b))
-
-    def inside(self, point: Point) -> bool:
-        """Even-odd ray cast to the right, over the edges of the point's row only."""
-        crossings = 0
-        for a, b in self.rows.get(_cell(point)[1], ()):
-            if (a.y > point.y) != (b.y > point.y):
-                x = a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y)
-                if x > point.x:
-                    crossings += 1
-        return crossings % 2 == 1
-
-    def edge_distance(self, point: Point, reach: float) -> float:
-        """The distance to the nearest edge when it is within ``reach``, else ``inf``."""
-        x, y = _cell(point)
-        span = ceil(reach / _CELL)
-        near = (
-            edge
-            for dx, dy in product(range(-span, span + 1), repeat=2)
-            for edge in self.cells.get((x + dx, y + dy), ())
-        )
-        found = min((point_segment_distance(point, a, b) for a, b in near), default=inf)
-        return found if found <= reach else inf
-
-
-class _Groups:
-    """Which pieces are joined: a union-find over their indices."""
-
-    def __init__(self, count: int) -> None:
-        self.parent = list(range(count))
-
-    def find(self, index: int) -> int:
-        while self.parent[index] != index:
-            self.parent[index] = self.parent[self.parent[index]]
-            index = self.parent[index]
-        return index
-
-    def join(self, first: int, second: int) -> None:
-        self.parent[self.find(first)] = self.find(second)
 
 
 @dataclass(frozen=True)
@@ -181,7 +115,7 @@ def _joints(board: BoardGeometry, net: str) -> list[tuple[Point, float]]:
     return joints
 
 
-def _join_existing(pieces: Sequence[_Piece], groups: _Groups, joints: Iterable[tuple[Point, float]]) -> None:
+def _join_existing(pieces: Sequence[FillPiece], groups: Groups, joints: Iterable[tuple[Point, float]]) -> None:
     for i, j in product(range(len(pieces)), repeat=2):
         first, second = pieces[i], pieces[j]
         if (
@@ -193,7 +127,7 @@ def _join_existing(pieces: Sequence[_Piece], groups: _Groups, joints: Iterable[t
             groups.join(i, j)
     # a joint reaches a piece that holds it, or one whose edge lies within a relief gap of its copper (KiCad joins
     # a thermal-relief pad through spokes across that gap, so its centre sits in a hole of the fill)
-    gap = PourRules().thermal_gap + _CELL / 10
+    gap = PourRules().thermal_gap + CELL / 10
     for at, radius in joints:
         reached = [
             i for i, piece in enumerate(pieces) if piece.inside(at) or piece.edge_distance(at, radius + gap) < inf
@@ -202,7 +136,7 @@ def _join_existing(pieces: Sequence[_Piece], groups: _Groups, joints: Iterable[t
             groups.join(reached[0], i)
 
 
-def _spot(first: _Piece, second: _Piece, obstacles: _Obstacles, rules: StitchRules) -> Point | None:
+def _spot(first: FillPiece, second: FillPiece, obstacles: _Obstacles, rules: StitchRules) -> Point | None:
     """The spot of the two pieces' overlap deepest inside both, keeping clear of the obstacles, or ``None``."""
     a, b = first.box, second.box
     x0, y0, x1, y1 = max(a.x0, b.x0), max(a.y0, b.y0), min(a.x1, b.x1), min(a.y1, b.y1)
@@ -233,11 +167,13 @@ def stitch_points(text: str, net: str, rules: StitchRules | None = None) -> tupl
         The via centres in the order they were found; empty when every piece is joined or none can be.
     """
     chosen = rules or StitchRules()
-    pieces = [_Piece(zone, layer, polygon) for zone, layer, polygon in net_fills(text, net) if layer in COPPER_LAYERS]
+    pieces = [
+        FillPiece(zone, layer, polygon) for zone, layer, polygon in net_fills(text, net) if layer in COPPER_LAYERS
+    ]
     if not pieces:
         return ()
     board = read_board(text)
-    groups = _Groups(len(pieces))
+    groups = Groups(len(pieces))
     _join_existing(pieces, groups, _joints(board, net))
     obstacles = _obstacles(board)
     area: dict[int, float] = {}
@@ -254,7 +190,7 @@ def stitch_points(text: str, net: str, rules: StitchRules | None = None) -> tupl
 
 
 def _next_stitch(
-    pieces: Sequence[_Piece], groups: _Groups, main: int, obstacles: _Obstacles, rules: StitchRules
+    pieces: Sequence[FillPiece], groups: Groups, main: int, obstacles: _Obstacles, rules: StitchRules
 ) -> tuple[int, Point] | None:
     """The first piece outside the main group that a via can join to it, with the via's spot."""
     root = groups.find(main)

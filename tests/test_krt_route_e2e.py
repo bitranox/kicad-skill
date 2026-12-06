@@ -30,15 +30,15 @@ from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
 from kicad_skill.adapters.operations.placement import move_board_footprint
-from kicad_skill.adapters.operations.route_order import route_board_ordered
+from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
-from kicad_skill.domain.pcb.polygon import Box
+from kicad_skill.domain.pcb.polygon import Box, Point
 from kicad_skill.domain.pcb.roles import GivenRoles
 from kicad_skill.domain.pcb.zones import insert_items
-from kicad_skill.domain.placement import FootprintMove
+from kicad_skill.domain.placement import FootprintMove, move_footprint
 from kicad_skill.domain.routing.order import OrderRequest
 from kicad_skill.domain.routing.rules import PowerNet, RouteAction, RouteRequest, RouteRules, RouteScope, ScopeKind
 from kicad_skill.domain.sexpr import spans
@@ -274,6 +274,92 @@ def test_a_ground_pad_the_pour_cannot_reach_is_the_only_ground_routed(krt: KrtSe
     assert any(inside.contains(p) for p in points), "the island-cut pad was not routed"
     assert all(reach.contains(p) or any(box.contains(p) for box in pads) for p in points), points
     assert len(vias) - sum(reach.contains(v) for v in vias) == data.order.stitch_vias["GND"]
+
+
+def test_a_turned_part_is_routed_again_with_the_pour_drawn_anew_and_the_rest_left_alone(
+    krt: KrtSettings, tmp_path: Path
+) -> None:
+    board = _pour_board(tmp_path / "turn" / "turn.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    routed = board.read_text(encoding="utf-8")
+    board.write_text(move_footprint(routed, "R1", rotate=180).text, encoding="utf-8")
+    outcome = reroute_part(board, PartReroute("R1", OrderRequest()), settings=krt)
+    data = outcome.data
+    assert isinstance(data, RouteData), data
+    assert all(run.returncode == 0 for run in data.runs), [run.log for run in data.runs]
+    assert data.drc is not None
+    assert (data.drc.unconnected, data.drc.errors) == (0, 0)
+    assert data.order is not None
+    assert data.order.pours == ["GND"]
+    assert {change.net for change in data.changed_nets} <= {"A", "GND"}
+    final = board.read_text(encoding="utf-8")
+    assert final.count('"kicad_skill:pour GND"') == 2  # one per copper layer, the old ones gone
+    before, after = read_board(routed), read_board(final)
+    assert [t for t in after.tracks if t.net == "B"] == [t for t in before.tracks if t.net == "B"]
+
+
+#: Round R3's GND pad 1 on both layers: rule areas forbidding tracks, vias and pour, open only at a slot on the
+#: left 0.5 mm wide that the pour may not enter, so the pad lies in an island a 0.6 mm track cannot leave.
+_SLOT = (34.75, 35.25)
+_WALLS = (
+    (11.5, 33.0, 15.4, 33.9),
+    (11.5, 36.1, 15.4, 37.0),
+    (14.6, 33.9, 15.4, 36.1),
+    (11.5, 33.9, 12.4, _SLOT[0]),
+    (11.5, _SLOT[1], 12.4, 36.1),
+)
+
+
+def _rule_area(name: str, box: tuple[float, float, float, float], *, tracks: bool) -> str:
+    x0, y0, x1, y1 = box
+    allowed = "allowed" if tracks else "not_allowed"
+    return (
+        f'\t(zone (layers "F.Cu" "B.Cu") (name "{name}") (keepout (tracks {allowed}) (vias {allowed}) (pads allowed)'
+        " (copperpour not_allowed) (footprints allowed))"
+        f" (polygon (pts (xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1}))))\n"
+    )
+
+
+def _walled_board(path: Path) -> Path:
+    board = _pour_board(path, ring=False)
+    walls = [_rule_area(f"wall {i}", box, tracks=False) for i, box in enumerate(_WALLS)]
+    slot = _rule_area("slot", (11.5, _SLOT[0], 12.4, _SLOT[1]), tracks=True)
+    board.write_text(insert_items(board.read_text(encoding="utf-8"), [*walls, slot]), encoding="utf-8")
+    return board
+
+
+def test_a_ground_pad_only_a_neck_reaches_stays_open_at_the_exact_width(krt: KrtSettings, tmp_path: Path) -> None:
+    board = _walled_board(tmp_path / "walled" / "walled.kicad_pcb")
+    outcome = route_board_ordered(board, order=OrderRequest(), settings=krt, keep_partial=True)
+    assert isinstance(outcome.data, RouteData)
+    assert outcome.data.order is not None
+    assert [p.name for p in outcome.data.order.passes] == ["signal", "ground GND"]
+    assert outcome.data.order.ground_necked == []
+    assert outcome.data.drc is not None
+    assert outcome.data.drc.unconnected == 1
+
+
+def test_a_ground_pad_only_a_neck_reaches_is_routed_narrow_where_the_neck_is_allowed(
+    krt: KrtSettings, tmp_path: Path
+) -> None:
+    board = _walled_board(tmp_path / "necked" / "necked.kicad_pcb")
+    outcome = route_board_ordered(board, order=OrderRequest(ground_neck=True), settings=krt)
+    assert isinstance(outcome.data, RouteData)
+    data = outcome.data
+    assert data.order is not None
+    assert [p.name for p in data.order.passes] == ["signal", "ground GND", "ground GND neck"]
+    assert data.order.ground_necked == ["GND"]
+    assert data.drc is not None
+    assert (data.drc.unconnected, data.drc.errors) == (0, 0)
+    tracks = [t for t in read_board(board.read_text(encoding="utf-8")).tracks if t.net == "GND"]
+    slot = Box(11.5, _SLOT[0], 12.4, _SLOT[1])
+    along = [
+        Point(t.start.x + (t.end.x - t.start.x) * k / 20, t.start.y + (t.end.y - t.start.y) * k / 20)
+        for t in tracks
+        for k in range(21)
+    ]
+    assert any(slot.contains(p) for p in along), "no ground track through the slot"
+    assert max(t.width for t in tracks) == pytest.approx(0.6), "the neck is only where the wide track cannot pass"
 
 
 _PAIRS = (

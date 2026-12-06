@@ -53,6 +53,8 @@ from kicad_skill.domain.pcb.lint_support import (
     HOLE_KEEPOUT,
     PAD_EDGE_DISTANCE,
     BoardLintLimits,
+    courtyards_overlap,
+    on_board,
 )
 from kicad_skill.domain.pcb.lint_support import at as _at
 from kicad_skill.domain.pcb.lint_support import is_connector as _is_connector
@@ -66,7 +68,6 @@ from kicad_skill.domain.pcb.polygon import (
     Polygon,
     boundary_distance,
     point_polygon_distance,
-    polygon_inside,
     polygons_overlap,
 )
 from kicad_skill.domain.pcb.ratsnest import ratsnest
@@ -126,16 +127,9 @@ def _text_side(text: TextView) -> Side:
 # --- the board's edge ------------------------------------------------------------------------
 
 
-def _on_board(polygon: Polygon, board: BoardGeometry) -> bool:
-    """Wholly inside the outline and sharing no area with a cut-out (never, without an outline)."""
-    if board.outline is None or not polygon_inside(polygon, board.outline):
-        return False
-    return not any(polygons_overlap(polygon, cutout) for cutout in board.cutouts)
-
-
 def _edge_gap(polygon: Polygon, board: BoardGeometry) -> float:
     """How far the polygon keeps from the nearest board edge, mm; 0 when it is not wholly on the board."""
-    if board.outline is None or not _on_board(polygon, board):
+    if board.outline is None or not on_board(polygon, board):
         return 0.0
     return min(boundary_distance(polygon, edge) for edge in (board.outline, *board.cutouts))
 
@@ -152,7 +146,7 @@ def _courtyard_outside(board: BoardGeometry, overhang: frozenset[str]) -> Iterat
         )
         return
     for fp in board.footprints:
-        if fp.reference in overhang or all(_on_board(piece, board) for piece in fp.courtyards):
+        if fp.reference in overhang or all(on_board(piece, board) for piece in fp.courtyards):
             continue
         yield Finding(
             "courtyard-outside-board",
@@ -164,15 +158,9 @@ def _courtyard_outside(board: BoardGeometry, overhang: frozenset[str]) -> Iterat
         )
 
 
-def _courtyards_overlap(first: FootprintView, second: FootprintView) -> bool:
-    if first.side is not second.side or not first.courtyard_box.overlaps(second.courtyard_box):
-        return False
-    return any(polygons_overlap(a, b) for a in first.courtyards for b in second.courtyards)
-
-
 def _courtyard_overlap(board: BoardGeometry) -> Iterator[Finding]:
     for first, second in combinations(board.footprints, 2):
-        if not _courtyards_overlap(first, second):
+        if not courtyards_overlap(first, second):
             continue
         a, b = first.courtyard_box.centre, second.courtyard_box.centre
         middle = Point((a.x + b.x) / 2, (a.y + b.y) / 2)
@@ -356,7 +344,7 @@ def _reference_outside(board: BoardGeometry) -> Iterator[Finding]:
     if board.outline is None:
         return
     for fp in board.footprints:
-        if (text := _shown_reference(fp)) is None or _on_board(text.outline, board):
+        if (text := _shown_reference(fp)) is None or on_board(text.outline, board):
             continue
         yield Finding(
             "reference-outside-board",

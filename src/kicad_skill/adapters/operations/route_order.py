@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import tempfile
 import time
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,7 @@ from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
 from kicad_skill.adapters.operations.routing import RouteRun, finish_route
 from kicad_skill.adapters.operations.routing_results import CoolingData, OrderData, PassData
+from kicad_skill.domain.pcb.attached_tracks import without_attached_tracks
 from kicad_skill.domain.pcb.cooling import (
     cooling_layout,
     cooling_zones,
@@ -63,13 +65,14 @@ from kicad_skill.domain.pcb.zones import (
 from kicad_skill.domain.routing.copper import net_copper
 from kicad_skill.domain.routing.order import (
     SUPPLY_WIDTH,
+    NetGroups,
     OrderRequest,
     ground_run,
     item_nets,
     net_groups,
     order_runs,
 )
-from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
+from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind, krt_name
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -81,10 +84,9 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.cooling import Cooling
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.polygon import Polygon
-    from kicad_skill.domain.routing.order import NetGroups
     from kicad_skill.domain.routing.rules import RouteRules
 
-__all__ = ["cooling_data", "order_request", "route_board_ordered"]
+__all__ = ["PartReroute", "cooling_data", "order_request", "reroute_part", "route_board_ordered"]
 
 _FENCE = "fence"
 _AT = 0.005  # mm: a DRC item's position names the pad whose centre lies this close
@@ -162,28 +164,37 @@ class _Run:
         return read_text(self.copy)
 
 
-def _ground_passes(
-    run: _Run,
-    open_nets: Sequence[str],
-    *,
-    zoned: Mapping[str, tuple[Polygon, ...]],
-    order: OrderRequest,
-    passes: list[PassData],
-) -> bool:
-    for net in open_nets:
-        fences = [
-            keepout_item(outline, COPPER_LAYERS, name=f"{_FENCE} {other} {i}")
-            for other, outlines in zoned.items()
-            if other != net
-            for i, outline in enumerate(outlines)
-        ]
-        run.edit(insert_items(run.text, fences) if fences else run.text)
-        passes.append(PassData(name=f"ground {net}", nets=[net]))
-        ok = run.route(ground_run(net, order.rules, supply_width=order.supply_width))
-        run.edit(remove_named(run.text, [_FENCE]))
-        if not ok:
-            return False
-    return True
+@dataclass(frozen=True)
+class _GroundPasses:
+    """The ground passes of one board: each open ground net routed alone, every other ground's pour fenced off.
+
+    Attributes:
+        zoned: each ground net's own zone outlines, the fences of the other grounds' passes.
+        order: the request (rules, supply width).
+        neck: let the track narrow where the supply width cannot pass (:func:`ground_run`).
+    """
+
+    zoned: Mapping[str, tuple[Polygon, ...]]
+    order: OrderRequest
+    neck: bool = False
+
+    def route(self, run: _Run, open_nets: Sequence[str], passes: list[PassData]) -> bool:
+        """Route each net of ``open_nets`` in a pass of its own, named in ``passes``; ``False`` at the first failure."""
+        for net in open_nets:
+            fences = [
+                keepout_item(outline, COPPER_LAYERS, name=f"{_FENCE} {other} {i}")
+                for other, outlines in self.zoned.items()
+                if other != net
+                for i, outline in enumerate(outlines)
+            ]
+            run.edit(insert_items(run.text, fences) if fences else run.text)
+            passes.append(PassData(name=f"ground {net} neck" if self.neck else f"ground {net}", nets=[net]))
+            order = self.order
+            ok = run.route(ground_run(net, order.rules, supply_width=order.supply_width, neck=self.neck))
+            run.edit(remove_named(run.text, [_FENCE]))
+            if not ok:
+                return False
+        return True
 
 
 def cooling_data(text: str, coolings: Sequence[Cooling]) -> list[CoolingData]:
@@ -279,37 +290,152 @@ def route_board_ordered(
         run = _Run(built.installation, stage_copy(pcb, Path(tmp)))
         run.edit(_prepare(text, coolings))
         passes, ok = _passes(run, nets, rules, order.supply_width)
-        open_after: dict[str, int] = {}
-        stitched: dict[str, int] = {}
-        solid: list[tuple[str, str]] = []
+        repaired = _Repaired()
         if ok:
             pours = _pour_items(geo, rest, zoned, order.pour)
             run.edit(insert_items(run.text, [*pours, *cooling_zones(coolings, order.pour)]))
-            open_after = _open_grounds(refill_and_check(run.copy), nets.ground)
-            stitched = _stitch(run, sorted(open_after), rules)
-            still_open = _open_grounds(refill_and_check(run.copy), nets.ground) if stitched else open_after
-            ok = _ground_passes(run, sorted(still_open), zoned=zoned, order=order, passes=passes)
-            solid = _starved_pads(refill_and_check(run.copy), read_board(run.text))
-            if solid:
-                edited = run.text
-                for reference, number in solid:
-                    edited = solid_pad(edited, reference, number)
-                run.edit(edited)
-                refill_and_check(run.copy)
+            repaired = _repair_grounds(run, nets.ground, _GroundPasses(zoned, order), passes)
+            ok = repaired.ok
         content = run.copy.read_bytes() if ok else None
         final = run.text
     routed = RoutedBoard(runs=tuple(run.runs), board=content, seconds=round(time.monotonic() - started, 2))
-    report = OrderData(
-        passes=passes,
-        pours=[rest] if rest is not None else [],
-        solid_pads=[f"{reference}.{number}" for reference, number in solid],
-        ground_open_after_fill=open_after,
-        stitch_vias=stitched,
-        ground_tracks=_ground_tracks(final, nets.ground),
-        cooling=cooling_data(final, coolings),
-    )
+    report = repaired.data(passes, final, pours=[rest] if rest is not None else [], grounds=nets.ground)
+    report = report.model_copy(update={"cooling": cooling_data(final, coolings)})
     routing = RouteRun(request=request, built=built, routed=routed, before=net_copper(text))
     return finish_route(pcb, routing, force=force, keep_partial=keep_partial, order=report)
+
+
+@dataclass(frozen=True)
+class _Repaired:
+    """What the ground repair did: whether every run succeeded, and what it found and added on the way."""
+
+    ok: bool = True
+    open_after: dict[str, int] = field(default_factory=dict[str, int])
+    stitched: dict[str, int] = field(default_factory=dict[str, int])
+    necked: tuple[str, ...] = ()
+    solid: tuple[tuple[str, str], ...] = ()
+
+    def data(self, passes: list[PassData], final: str, *, pours: list[str], grounds: Sequence[str]) -> OrderData:
+        """The order report, its cooling left empty for the caller to fill."""
+        return OrderData(
+            passes=passes,
+            pours=pours,
+            solid_pads=[f"{reference}.{number}" for reference, number in self.solid],
+            ground_open_after_fill=self.open_after,
+            stitch_vias=self.stitched,
+            ground_necked=list(self.necked),
+            ground_tracks=_ground_tracks(final, grounds),
+            cooling=[],
+        )
+
+
+def _repair_grounds(
+    run: _Run, grounds: Sequence[str], ground_passes: _GroundPasses, passes: list[PassData]
+) -> _Repaired:
+    """Join every ground pad the filled pours leave open: stitch vias, ground passes, the neck if asked, solid pads.
+
+    The pours must already be on the copy; they are filled here.
+    """
+    order = ground_passes.order
+    open_after = _open_grounds(refill_and_check(run.copy), grounds)
+    stitched = _stitch(run, sorted(open_after), order.rules)
+    still_open = _open_grounds(refill_and_check(run.copy), grounds) if stitched else open_after
+    ok = ground_passes.route(run, sorted(still_open), passes)
+    necked: list[str] = []
+    if ok and order.ground_neck and still_open:
+        necked = sorted(_open_grounds(refill_and_check(run.copy), grounds))
+        ok = replace(ground_passes, neck=True).route(run, necked, passes)
+    solid = _starved_pads(refill_and_check(run.copy), read_board(run.text))
+    if solid:
+        edited = run.text
+        for reference, number in solid:
+            edited = solid_pad(edited, reference, number)
+        run.edit(edited)
+        refill_and_check(run.copy)
+    return _Repaired(ok, open_after, stitched, tuple(necked), tuple(solid))
+
+
+@dataclass(frozen=True)
+class PartReroute:
+    """Which part's connections to route again, under which order, and how the result may be written.
+
+    Attributes:
+        reference: the part.
+        order: the rules, the supply width, the pours' settings, the roles only the caller knows, the neck.
+        force: overwrite a board with uncommitted changes (a ``.bak`` keeps them).
+        keep_partial: write a result that left nets unconnected or DRC errors.
+    """
+
+    reference: str
+    order: OrderRequest
+    force: bool = False
+    keep_partial: bool = False
+
+
+def reroute_part(board: str | Path, part: PartReroute, *, settings: KrtSettings) -> Outcome:
+    """Route the connections of ``reference`` again on a board ``route all`` routed, after the part was turned or moved.
+
+    Its routing is deleted first: its supply and signal nets are undone whole and routed again (the supply ones
+    at their width, before the signals), and of its ground nets only the track chains that start at its pads
+    go (:func:`without_attached_tracks`: ground vias stay, stitch and cooling vias among them). The rest pour
+    is drawn again around the ground outlines the board holds now (the caller traces those for the part's new
+    position, zones named ``place <net>``), and the grounds are repaired as in ``route all``: refill, stitch
+    vias, ground passes, the neck if ``order`` asks for it, solid pads where spokes starve.
+
+    Raises:
+        InputError: ``board`` is not an existing ``.kicad_pcb``, it has no part ``reference``, or two ground
+            nets have no zone.
+        KrtSourceError, ToolMissingError, KrtBuildError: the router could not be built.
+        ToolError: the router could not start or ran past its timeout.
+        KicadCliError, ReportError: a refill or the DRC could not run or be read.
+    """
+    pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
+    reference, order = part.reference, part.order
+    request = RouteRequest(
+        action=RouteAction.REROUTE, scope=RouteScope(kind=ScopeKind.COMPONENTS, names=(reference,)), rules=order.rules
+    )
+    decision = check_write(pcb, force=part.force)
+    if not decision.allowed:
+        return Outcome(command="route", answer=Answer.NO, data=RefusedData(write=write_data(decision)))
+    text = read_text(pcb)
+    geo = read_board(text)
+    roles = derive_roles(geo, given=order.given)
+    nets = net_groups(geo, roles)
+    footprint = next((fp for fp in geo.footprints if fp.reference == reference), None)
+    if footprint is None:
+        raise InputError(f"the board has no part {reference}")
+    own = {pad.net for pad in footprint.pads if pad.net}
+    redo = NetGroups(
+        supply=tuple(n for n in nets.supply if n in own), signal=tuple(n for n in nets.signal if n in own), ground=()
+    )
+    shaped = remove_named(without_attached_tracks(text, reference, nets.ground), ["pour"])
+    zoned = _zoned(read_board(remove_named(shaped, ["cooling"])), nets.ground)
+    try:
+        rest = _rest_pour(geo, nets.ground, zoned)
+    except ZoneError as error:
+        raise InputError(str(error)) from error
+    built = provision(settings)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_reroute_") as tmp:
+        run = _Run(built.installation, stage_copy(pcb, Path(tmp)))
+        run.edit(shaped)
+        undone = (*redo.supply, *redo.signal)
+        ok = not undone or run.route(("--nets", *(krt_name(n) for n in undone), "--undo"))
+        passes: list[PassData] = []
+        if ok:
+            passes, ok = _passes(run, redo, order.rules, order.supply_width)
+        repaired = _Repaired()
+        if ok:
+            run.edit(insert_items(run.text, _pour_items(read_board(run.text), rest, zoned, order.pour)))
+            repaired = _repair_grounds(run, nets.ground, _GroundPasses(zoned, order), passes)
+            ok = repaired.ok
+        content = run.copy.read_bytes() if ok else None
+        final = run.text
+    routed = RoutedBoard(runs=tuple(run.runs), board=content, seconds=round(time.monotonic() - started, 2))
+    report = repaired.data(passes, final, pours=[rest] if rest is not None else [], grounds=nets.ground)
+    report = report.model_copy(update={"cooling": cooling_data(final, cooling_layout(geo, roles.heat_sources))})
+    routing = RouteRun(request=request, built=built, routed=routed, before=net_copper(text))
+    return finish_route(pcb, routing, force=part.force, keep_partial=part.keep_partial, order=report)
 
 
 def _stitch(run: _Run, open_nets: Sequence[str], rules: RouteRules) -> dict[str, int]:

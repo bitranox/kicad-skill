@@ -23,7 +23,7 @@ from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
-from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, footprint_move
+from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch, footprint_move
 from kicad_skill.domain.placement import Pivot
 from kicad_skill.domain.routing.order import SUPPLY_WIDTH
 from kicad_skill.domain.routing.rules import (
@@ -476,6 +476,13 @@ def cli_board_pour_check(*, board: str, nets: tuple[str, ...], json_out: bool, j
     "--seeds", default=None, metavar="LIST", help="Seeds to place, e.g. 0-3 or 0,2,5; default: the placer's twelve."
 )
 @option("--jobs", type=int, default=4, show_default=True, help="Seeds placed in parallel.")
+@option(
+    "--repair-search",
+    type=click.Choice(sorted(str(search.value) for search in RepairSearch)),
+    default=RepairSearch.FIRST_CLEAN.value,
+    show_default=True,
+    help="A cut-off ground pad: stop at the first clean repair, or try them all and keep the best.",
+)
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
 def cli_board_place_auto(
@@ -486,6 +493,7 @@ def cli_board_place_auto(
     fixed: tuple[str, ...],
     seeds: str | None,
     jobs: int,
+    repair_search: str,
     force: bool,
     json_out: bool,
     json_bare: bool,
@@ -512,7 +520,14 @@ def cli_board_place_auto(
     section = _config_section()
 
     def action() -> Outcome:
-        args = PlaceAutoInput(netlist=netlist, roles=roles_file, fixed=fixed, seeds=seeds, jobs=jobs)
+        args = PlaceAutoInput(
+            netlist=netlist,
+            roles=roles_file,
+            fixed=fixed,
+            seeds=seeds,
+            jobs=jobs,
+            repair_search=RepairSearch(repair_search),
+        )
         return place_board_auto(board, request=place_request(args), settings=settings_from_config(section), force=force)
 
     run_operation("board place-auto", output_mode(json_out=json_out, json_bare=json_bare), action)

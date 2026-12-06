@@ -71,11 +71,41 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `zones.net_fills` and `zones.pieces_abut` are public.
 - `board place-auto` pours a traced ground in one piece: `ground_outline(..., join=Joining(most, width))`
   joins the outline's pieces with strips of ground copper 2 mm wide (`CORRIDOR`), from the piece holding an
-  edge connector's ground pad (else the largest) to the nearest other piece along the shortest way with fewest
-  turns that keeps clear of other nets' pads, each strip kept only when the other grounds' pour stays whole. A
+  edge connector's ground pad (else the largest) to the nearest other piece along the shortest way that keeps
+  clear of other nets' pads, each strip kept only when the other grounds' pour stays whole. A
   piece no strip joins is not poured (rule 6: no pour piece joined only by a track); its parts are reached by
   tracks and listed in `GroundOutline.apart` and the seed's `outside_pour`. `PlaceSeedData.pour_strips` counts
   the strips; `place_auto.with_ground_outlines` is public. Joining is off unless asked for.
+- `route all` can narrow a ground track where the supply width cannot pass: with `OrderRequest.ground_neck`, a
+  ground net its ground pass left open is routed once more with KiCadRoutingTools' `--escalation board` (the
+  track narrows only where it must, down to the board's own minimums; the supply and signal passes stay exact).
+  The pass is listed as `ground <net> neck` and `data.order.ground_necked` names the nets. Off by default, so
+  every size stays exact unless asked; `ground_run(..., neck=True)` gives the pass's arguments.
+- `PlacerOptions.reserved`: rectangles (`ReservedArea`) no part may stand in but the ones each allows, written
+  into KRT's intent as `keepouts` (`reserve_areas`).
+- `route_order.reroute_part(board, PartReroute(reference, order))` routes the connections of one part again on a
+  board `route all` routed, after the part was turned or moved: its supply and signal nets are undone and routed
+  again, its ground track chains deleted (`attached_tracks.without_attached_tracks`: up to a via or another part's
+  pad; ground vias stay), the rest pour drawn anew around the ground outlines the board holds, and the grounds
+  repaired as `route all` does (refill, stitch vias, ground passes, the neck if asked, solid pads).
+- `net_islands.cut_off_pads(text, net)`: the pads of a net that its copper (fill pieces, tracks, vias, pads)
+  does not join to the net's main copper. KiCad's DRC reports such a zone-to-zone link at (0, 0) and so cannot
+  name them.
+- `ground_reach.reach_areas(board, pads)`: the room beyond a part's courtyard beside each of those pads, on the
+  sides the pad sits near (a corner pin two, an end pin one).
+- `lint_support.part_fits(board, reference)`: a courtyard wholly on the board and clear of every other part on its
+  side; `on_board` and `courtyards_overlap` moved there from the lint so the placer judges turns by the same rule.
+- `board place-auto` repairs a seed whose routing leaves a ground pad cut off: the pad's part is turned by 180,
+  then 90, then 270 degrees where it still fits (`place_auto.TURNS`), its connections and the pours made again,
+  and the first clean result stands; otherwise the seed is placed again with that part held and room kept beside
+  the pad, and routed with the ground neck allowed. The best result stands, a full-width ground before a narrowed
+  one with the same connections. Each seed reports `ground_turned` (`J5 180`), `ground_reserved` (`J5.6`) and
+  `ground_necked`.
+- `board place-auto --repair-search first-clean|all` (MCP: `repair_search`): `first-clean` (the default) stops at
+  the first clean repair; `all` tries every turn and the placement with room and keeps the best, to compare the
+  methods. Either way each seed lists every repair it tried in `ground_repairs` (`RepairTry`: method `turn`, `room`
+  or `neck`, target, whether it fit, unconnected items, DRC errors, narrowed nets, cost, seconds, and which one is
+  kept), so which method wins where can be read across boards.
 
 ### Changed
 

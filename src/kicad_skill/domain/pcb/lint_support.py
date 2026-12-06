@@ -12,11 +12,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb.geometry import FootprintView, PadView, Side
+from kicad_skill.domain.pcb.polygon import polygon_inside, polygons_overlap
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from kicad_skill.domain.pcb.polygon import Point
+    from kicad_skill.domain.pcb.geometry import BoardGeometry
+    from kicad_skill.domain.pcb.polygon import Point, Polygon
 
 __all__ = [
     "BULK_DECOUPLING_WARNING",
@@ -31,11 +33,14 @@ __all__ = [
     "THERMAL_VIA_REACH",
     "BoardLintLimits",
     "at",
+    "courtyards_overlap",
     "is_connector",
     "is_hole",
     "names",
     "natural",
+    "on_board",
     "pad_sides",
+    "part_fits",
     "polarised_kind",
     "pos",
 ]
@@ -142,3 +147,30 @@ def polarised_kind(fp: FootprintView) -> str | None:
     if _CAPACITOR.fullmatch(fp.reference) and _POLARISED_CAP.search(fp.fp_id):
         return "polarised capacitor"
     return None
+
+
+def on_board(polygon: Polygon, board: BoardGeometry) -> bool:
+    """Wholly inside the outline and sharing no area with a cut-out (never, without an outline)."""
+    if board.outline is None or not polygon_inside(polygon, board.outline):
+        return False
+    return not any(polygons_overlap(polygon, cutout) for cutout in board.cutouts)
+
+
+def courtyards_overlap(first: FootprintView, second: FootprintView) -> bool:
+    """Whether two parts on the same side share courtyard area (rule 26)."""
+    if first.side is not second.side or not first.courtyard_box.overlaps(second.courtyard_box):
+        return False
+    return any(polygons_overlap(a, b) for a in first.courtyards for b in second.courtyards)
+
+
+def part_fits(board: BoardGeometry, reference: str) -> bool:
+    """Whether ``reference``'s courtyard lies wholly on the board and clear of every other part on its side.
+
+    ``False`` for a part the board lacks or one with no courtyard to judge.
+    """
+    footprint = next((fp for fp in board.footprints if fp.reference == reference), None)
+    if footprint is None or not footprint.courtyards:
+        return False
+    if not all(on_board(piece, board) for piece in footprint.courtyards):
+        return False
+    return not any(courtyards_overlap(footprint, other) for other in board.footprints if other is not footprint)

@@ -79,5 +79,13 @@ def test_a_ground_pass_routes_that_net_alone_at_the_supply_width() -> None:
     assert run[run.index("--power-nets") + 1 : run.index("--power-nets") + 4] == ("GNDD", "--power-nets-widths", "0.7")
 
 
+def test_a_ground_pass_keeps_the_sizes_exact_unless_a_neck_is_allowed() -> None:
+    exact = ground_run("GNDD", RouteRules(), supply_width=0.7)
+    necked = ground_run("GNDD", RouteRules(), supply_width=0.7, neck=True)
+    assert exact[exact.index("--escalation") + 1] == "off"
+    assert necked[necked.index("--escalation") + 1] == "board"
+    assert necked[: necked.index("--escalation")] == exact[: exact.index("--escalation")]
+
+
 def test_item_nets_reads_the_bracketed_net_whatever_the_language() -> None:
     assert item_nets(["Pad 4 [GNDD] of U2 on F.Cu", "Zone [GNDA] auf B.Cu", "Track on F.Cu"]) == {"GNDD", "GNDA"}

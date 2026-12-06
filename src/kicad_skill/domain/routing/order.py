@@ -9,7 +9,9 @@ The nets fall into three groups:
   where no pattern matches.
 * **ground**: the roles' grounds and every net named as ground. Never routed with the rest: after
   the signals, their pours are drawn and filled, and only the ground pads the pour left unconnected
-  are routed, each ground net in a pass of its own with every other ground's pour fenced off.
+  are routed, each ground net in a pass of its own with every other ground's pour fenced off. Where
+  :attr:`OrderRequest.ground_neck` allows it, a ground net that pass leaves open is routed once more,
+  narrowed only where the wide track cannot pass, down to the board's own minimums.
 * **signal**: every other net with two pads or more.
 
 :func:`order_runs` gives the ``route.py`` argument lists of the first two passes; :func:`ground_run`
@@ -31,7 +33,7 @@ from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb.roles import GivenRoles, is_ground_net
 from kicad_skill.domain.pcb.zones import PourRules
-from kicad_skill.domain.routing.rules import PowerNet, RouteRules, krt_name, krt_rule_args
+from kicad_skill.domain.routing.rules import Escalation, PowerNet, RouteRules, krt_name, krt_rule_args
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -56,12 +58,16 @@ class OrderRequest:
         supply_width: the width of supply and ground tracks no power-net pattern names, mm.
         pour: the pours' settings.
         given: the roles only the caller knows (heat parts, the power entry chain).
+        ground_neck: route a ground net the ground pass left open once more, letting the track narrow
+            where the supply width cannot pass (KiCadRoutingTools' ``--escalation board``: down to the
+            board's own minimums); off, every size stays exact and such a pad stays unconnected.
     """
 
     rules: RouteRules = field(default_factory=RouteRules)
     supply_width: float = SUPPLY_WIDTH
     pour: PourRules = field(default_factory=PourRules)
     given: GivenRoles | None = None
+    ground_neck: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,9 +121,15 @@ def order_runs(
     return tuple(runs)
 
 
-def ground_run(net: str, rules: RouteRules, *, supply_width: float = SUPPLY_WIDTH) -> tuple[str, ...]:
-    """The pass that routes the pads of ground ``net`` its pour left unconnected, at the supply width."""
-    return _run((net,), _widths((net,), rules, supply_width))
+def ground_run(
+    net: str, rules: RouteRules, *, supply_width: float = SUPPLY_WIDTH, neck: bool = False
+) -> tuple[str, ...]:
+    """The pass that routes the pads of ground ``net`` its pour left unconnected, at the supply width.
+
+    With ``neck`` the track may narrow, where the width cannot pass, down to the board's own minimums.
+    """
+    chosen = replace(rules, escalation=Escalation.BOARD) if neck else rules
+    return _run((net,), _widths((net,), chosen, supply_width))
 
 
 def item_nets(descriptions: Iterable[str]) -> frozenset[str]:

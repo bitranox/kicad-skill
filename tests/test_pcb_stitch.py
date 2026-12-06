@@ -4,27 +4,11 @@ the other layer, where that copper lies under it (rule 6: each ground's pour is 
 from __future__ import annotations
 
 import pytest
-from role_fixtures import board, pad, part, via
+from role_fixtures import Rect, board, filled, pad, part, pts, via
 
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.polygon import Box, Point, point_segment_distance
 from kicad_skill.domain.pcb.stitch import StitchRules, stitch_items, stitch_points
-
-Rect = tuple[float, float, float, float]
-
-
-def _pts(box: Rect) -> str:
-    x0, y0, x1, y1 = box
-    return f"(pts (xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1}))"
-
-
-def filled(layer: str, *pieces: Rect, net: str = "GND", name: str = "pour GND") -> str:
-    """A zone of ``net`` on ``layer`` over the whole board, as KiCad saves it filled: one piece per box."""
-    fills = " ".join(f'(filled_polygon (layer "{layer}") {_pts(piece)})' for piece in pieces)
-    return (
-        f'\t(zone (net "{net}") (net_name "{net}") (layer "{layer}") (name "kicad_skill:{name}")'
-        f" (polygon {_pts((0, 0, 50, 40))}) {fills})"
-    )
 
 
 def _edge_gap(point: Point, box: Rect) -> float:
@@ -78,7 +62,7 @@ def test_two_zones_of_one_net_that_abut_on_a_layer_are_one_piece() -> None:
 def test_the_via_keeps_clear_of_a_via_keep_out_and_of_pads() -> None:
     keepout = (
         '\t(zone (layers "F.Cu" "B.Cu") (name "no vias") (keepout (tracks allowed) (vias not_allowed) (pads allowed)'
-        f" (copperpour allowed) (footprints allowed)) (polygon {_pts((25, 0, 40, 14))}))"
+        f" (copperpour allowed) (footprints allowed)) (polygon {pts((25, 0, 40, 14))}))"
     )
     blocker = part("R9", 32.5, 17, pad("1", 0, 0, "GND", w=15, h=1.6))
     (point,) = stitch_points(board(FRONT, BACK, JOINED, keepout, blocker), "GND")

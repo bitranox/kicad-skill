@@ -8,6 +8,7 @@ smaller than its via, a move that moves something) apply to both.
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints
@@ -24,10 +25,28 @@ from kicad_skill.domain.routing.rules import (
     ScopeKind,
 )
 
-__all__ = ["FootprintMoveInput", "PlaceAutoInput", "RouteRequestInput", "RouteRulesInput", "footprint_move"]
+__all__ = [
+    "FootprintMoveInput",
+    "PlaceAutoInput",
+    "RepairSearch",
+    "RouteRequestInput",
+    "RouteRulesInput",
+    "footprint_move",
+]
 
 #: Room for any reference designator or net pattern a board holds; a longer value is refused.
 _NAME = 256
+
+
+class RepairSearch(str, Enum):
+    """How place-auto repairs a seed that routes with a ground pad cut off.
+
+    ``first-clean`` stops at the first repair that leaves nothing open, unchecked and unnarrowed; ``all`` tries every
+    repair (each turn of each part, then the placement with room) and keeps the best, to compare the methods.
+    """
+
+    FIRST_CLEAN = "first-clean"
+    ALL = "all"
 
 
 class RouteRulesInput(BaseModel, frozen=True, extra="forbid"):
@@ -148,6 +167,7 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
         fixed: references that stay where they are; parts in no block stay anyway.
         seeds: the seeds to place (``0-3``, ``0,2,5``); ``None`` for the placer's default twelve.
         jobs: seeds placed in parallel.
+        repair_search: stop at the first clean ground repair, or try them all and keep the best.
     """
 
     netlist: str | None = Field(default=None, max_length=4096)
@@ -157,3 +177,4 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
     )
     seeds: str | None = Field(default=None, max_length=_NAME, pattern=rf"^{SEED_LIST}$")
     jobs: int = Field(default=4, ge=1, le=_MAX_JOBS)
+    repair_search: RepairSearch = RepairSearch.FIRST_CLEAN

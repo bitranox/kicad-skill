@@ -13,6 +13,32 @@ def board(*items: str) -> str:
     return "(kicad_pcb (version 20260206)\n" + "\n".join((OUTLINE, *items)) + "\n)\n"
 
 
+Rect = tuple[float, float, float, float]
+
+
+def pts(box: Rect) -> str:
+    """The ``(pts ...)`` of a box's four corners."""
+    x0, y0, x1, y1 = box
+    return f"(pts (xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1}))"
+
+
+def filled(layer: str, *pieces: Rect, net: str = "GND", name: str = "pour GND") -> str:
+    """A zone of ``net`` on ``layer`` over the whole board, as KiCad saves it filled: one piece per box."""
+    fills = " ".join(f'(filled_polygon (layer "{layer}") {pts(piece)})' for piece in pieces)
+    return (
+        f'\t(zone (net "{net}") (net_name "{net}") (layer "{layer}") (name "kicad_skill:{name}")'
+        f" (polygon {pts((0, 0, 50, 40))}) {fills})"
+    )
+
+
+def track(net: str, start: tuple[float, float], end: tuple[float, float], *, layer: str = "F.Cu") -> str:
+    """A 0.25 mm track of ``net`` from ``start`` to ``end``."""
+    return (
+        f"\t(segment (start {start[0]} {start[1]}) (end {end[0]} {end[1]}) (width 0.25)"
+        f' (layer "{layer}") (net "{net}"))'
+    )
+
+
 def pad(number: str, x: float, y: float, net: str, pintype: str = "", *, w: float = 1.0, h: float = 1.0) -> str:
     """One SMD pad on F.Cu, its pin type written only when given."""
     typed = f' (pintype "{pintype}")' if pintype else ""

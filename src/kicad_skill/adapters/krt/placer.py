@@ -13,7 +13,8 @@ The chain is the one KRT's own placement skill runs, in the same pinned build th
    cap sits far off; the caller's bulk caps go into ``decaps.exempt``, which takes them out of every pin's
    candidates, so the limit asks what rule 11 asks: a non-bulk cap within reach of each supply pin. The
    exemption also frees the bulk caps from KRT's own decap pull, so the caller's :class:`NearPin` claims
-   (a bulk cap within rule 13's distance of the pin it serves) go in as ``proximity`` claims;
+   (a bulk cap within rule 13's distance of the pin it serves) go in as ``proximity`` claims, and its
+   :class:`ReservedArea` rectangles as ``keepouts`` no part but the ones each allows may stand in;
 4. ``py_tools/check_groups.py``: the groups file is checked against the board before anything is placed (exit 4
    refuses it: a movable part in no group, a part in two groups, a reference the board lacks);
 5. ``py_placer/place_simple.py --groups --intent``: each seed placed by annealing, one board per seed; with
@@ -55,10 +56,12 @@ __all__ = [
     "PlacerOptions",
     "PlacerRun",
     "PlacerStep",
+    "ReservedArea",
     "groups_document",
     "hold_near",
     "limit_decaps",
     "placed_seeds",
+    "reserve_areas",
     "step_finished",
 ]
 
@@ -107,6 +110,29 @@ class NearPin:
 
 
 @dataclass(frozen=True)
+class ReservedArea:
+    """A rectangle of the board no part may stand in but the ones ``allow`` names (a KRT intent keep-out).
+
+    Attributes:
+        name: the keep-out's name in the intent and in KRT's verdicts.
+        box: ``(x0, y0, x1, y1)`` in board mm, ``x0 < x1`` and ``y0 < y1``.
+        allow: references that may stand in it.
+
+    Raises:
+        ValueError: a box with no room in it.
+    """
+
+    name: str
+    box: tuple[float, float, float, float]
+    allow: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        x0, y0, x1, y1 = self.box
+        if not (x0 < x1 and y0 < y1):
+            raise ValueError(f"reserved area {self.name!r} has no room: {self.box}")
+
+
+@dataclass(frozen=True)
 class PlacerOptions:
     """How one placer run goes.
 
@@ -121,6 +147,7 @@ class PlacerOptions:
         decap_exempt: caps the limit does not count for any pin (the bulk caps), so a pin needs one of the
             others within the limit.
         near: parts held near a pin (the bulk caps, rule 13).
+        reserved: areas kept free of every part but the ones each allows.
     """
 
     fixed: tuple[str, ...]
@@ -130,6 +157,7 @@ class PlacerOptions:
     decap_pin_mm: float | None = DECOUPLING_WARNING
     decap_exempt: tuple[str, ...] = ()
     near: tuple[NearPin, ...] = ()
+    reserved: tuple[ReservedArea, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -278,6 +306,27 @@ def hold_near(intent: Path, claims: Sequence[NearPin]) -> None:
     intent.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
 
 
+def reserve_areas(intent: Path, areas: Sequence[ReservedArea]) -> None:
+    """Add one ``keepouts`` entry per :class:`ReservedArea` to KRT's intent file, after any it holds.
+
+    Args:
+        intent: the ``--emit-intent`` file.
+        areas: the areas to keep free.
+
+    Raises:
+        ValueError: the file does not hold a JSON object, or its ``keepouts`` is not a list.
+    """
+    data = json.loads(intent.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{intent.name} does not hold a JSON object")
+    held = cast("dict[str, object]", data).setdefault("keepouts", [])
+    if not isinstance(held, list):
+        raise ValueError(f"{intent.name}: keepouts is not a list")
+    rows = cast("list[object]", held)
+    rows.extend({"name": a.name, "rect": list(a.box), "allow": list(a.allow)} for a in areas)
+    intent.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+
+
 def _step(installation: KrtInstallation, tool: tuple[str, ...], args: Sequence[str], *, timeout: float) -> PlacerStep:
     src = installation.root / "src"
     done = run_tool(
@@ -377,4 +426,6 @@ def placed_seeds(
                 limit_decaps(intent, options.decap_pin_mm, exempt=options.decap_exempt)
             if tool == _FLOORPLAN and options.near:
                 hold_near(intent, options.near)
+            if tool == _FLOORPLAN and options.reserved:
+                reserve_areas(intent, options.reserved)
         yield PlacerRun(tuple(steps), _seeds(out), round(time.monotonic() - started, 2), _report(intent))

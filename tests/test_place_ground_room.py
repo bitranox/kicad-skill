@@ -1,0 +1,211 @@
+"""The repair of a seed whose routing leaves a ground pad cut off: turns first, then room, then a narrow track.
+
+By default the first clean turn stands; with :attr:`RepairSearch.ALL` every repair is tried and the best kept, and
+either way each seed records every repair it tried, so the methods can be compared across boards.
+
+The router and the re-placement are stand-ins that hand back scripted results and record what they were asked;
+finding the cut-off pad (:func:`cut_off_pads`), the room beside it and the parts held stay the real code.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from role_fixtures import board, filled, pad, part, via
+
+from kicad_skill.adapters.operations.place_auto import (
+    TURNS,
+    PlaceRequest,
+    PlaceSeedData,
+    RepairMethod,
+    RepairSearch,
+    ground_room,
+)
+from kicad_skill.domain.pcb.thermal_window import CoolResult
+from kicad_skill.domain.routing.order import OrderRequest
+
+if TYPE_CHECKING:
+    from kicad_skill.domain.pcb.ground_reach import ReachArea
+
+#: J1's GND pad at a corner of its courtyard, on a front pour piece nothing joins to the rest.
+J1 = part("J1", 32, 10, pad("1", -1.5, -0.5, "GND"), pad("2", 1.5, 0.5, "SIG"))
+ROUTED = board(
+    filled("F.Cu", (0, 0, 20, 20), (25, 0, 40, 20)), filled("B.Cu", (0, 0, 20, 20)), via(5, 10, "GND"), J1
+).encode()
+PLACED = CoolResult(board(J1), (), ())
+ROOMY = CoolResult(board(J1) + " ", (), ())
+
+Result = tuple[PlaceSeedData, bytes | None]
+
+
+def _seed(unconnected: int, errors: int = 0, *, cost: float = 100.0, necked: tuple[str, ...] = ()) -> PlaceSeedData:
+    return PlaceSeedData(
+        seed=1,
+        unconnected=unconnected,
+        drc_errors=errors,
+        track_mm=cost,
+        signal_vias=0,
+        cost=cost,
+        seconds=0.0,
+        outside_pour=[],
+        pour_strips=0,
+        pour_split=False,
+        illegal=[],
+        moved_to_window=[],
+        outside_window=[],
+        ground_turned="",
+        ground_reserved=[],
+        ground_necked=list(necked),
+        ground_repairs=[],
+    )
+
+
+@dataclass
+class _Router:
+    first: Result
+    turns: dict[tuple[str, int], Result | None] = field(default_factory=dict[tuple[str, int], Result | None])
+    necked: Result = (_seed(1), b"necked")
+    grounds: frozenset[str] = frozenset({"GND"})
+    turned_asked: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
+    routed_asked: list[tuple[CoolResult, bool]] = field(default_factory=list[tuple[CoolResult, bool]])
+
+    def route(self, seed: int, placed: CoolResult, *, neck: bool = False) -> Result:
+        self.routed_asked.append((placed, neck))
+        return self.necked if neck else self.first
+
+    def turned(self, seed: int, routed: str, placed: CoolResult, turn: tuple[str, int]) -> Result | None:
+        self.turned_asked.append(turn)
+        found = self.turns.get(turn)
+        if found is None:
+            return None
+        return found[0].model_copy(update={"ground_turned": f"{turn[0]} {turn[1]}"}), found[1]
+
+
+@dataclass
+class _Places:
+    roomy: CoolResult | None = ROOMY
+    fixed: tuple[str, ...] = ()
+    request: PlaceRequest = field(default_factory=lambda: PlaceRequest(order=OrderRequest()))
+    asked: list[list[str]] = field(default_factory=list[list[str]])
+
+    def reserving(self, seed: int, placed: CoolResult, areas: list[ReachArea]) -> CoolResult | None:
+        self.asked.append([area.name for area in areas])
+        return self.roomy
+
+
+def test_a_seed_that_routes_whole_is_kept_as_it_is() -> None:
+    router = _Router(first=(_seed(0), ROUTED))
+    result, _ = ground_room(router, _Places(), 1, PLACED)
+    assert result.unconnected == 0
+    assert router.turned_asked == []
+    assert len(router.routed_asked) == 1
+
+
+def test_the_half_turn_is_tried_first_and_a_clean_one_stands_at_once() -> None:
+    router = _Router(first=(_seed(1), ROUTED), turns={("J1", 180): (_seed(0), b"turned")})
+    places = _Places()
+    result, routed = ground_room(router, places, 1, PLACED)
+    assert (result.ground_turned, routed) == ("J1 180", b"turned")
+    assert router.turned_asked == [("J1", 180)]
+    assert places.asked == []
+    assert TURNS[0] == 180
+
+
+def test_a_turn_that_does_not_fit_is_passed_over_for_the_next_angle() -> None:
+    router = _Router(first=(_seed(1), ROUTED), turns={("J1", 90): (_seed(0), b"quarter")})
+    result, _ = ground_room(router, _Places(), 1, PLACED)
+    assert result.ground_turned == "J1 90"
+    assert router.turned_asked == [("J1", 180), ("J1", 90)]
+
+
+def test_with_no_clean_turn_the_seed_is_placed_again_with_room_and_routed_with_the_neck() -> None:
+    router = _Router(first=(_seed(2), ROUTED), turns={("J1", 270): (_seed(1), b"turned")}, necked=(_seed(0), b"room"))
+    places = _Places()
+    result, routed = ground_room(router, places, 1, PLACED)
+    assert router.turned_asked == [("J1", angle) for angle in TURNS]
+    assert places.asked == [["reach J1.1 left", "reach J1.1 up"]]
+    assert router.routed_asked[-1] == (ROOMY, True)
+    assert (routed, result.ground_reserved, result.ground_turned) == (b"room", ["J1.1"], "")
+
+
+def test_when_the_placement_with_room_fails_the_seed_as_it_was_is_routed_with_the_neck() -> None:
+    router = _Router(first=(_seed(1), ROUTED), necked=(_seed(0, necked=("GND",)), b"necked"))
+    result, _ = ground_room(router, _Places(roomy=None), 1, PLACED)
+    assert router.routed_asked[-1] == (PLACED, True)
+    assert (result.ground_reserved, result.ground_necked) == ([], ["GND"])
+
+
+def test_a_part_held_where_it_is_is_never_turned() -> None:
+    router = _Router(first=(_seed(1), ROUTED), turns={("J1", 180): (_seed(0), b"turned")})
+    ground_room(router, _Places(fixed=("J1",)), 1, PLACED)
+    assert router.turned_asked == []
+
+
+def test_a_full_width_ground_beats_a_narrowed_one_with_the_same_connections_though_it_is_longer() -> None:
+    turned = (_seed(0, 1, cost=300.0), b"turned")
+    router = _Router(first=(_seed(1), ROUTED), turns={("J1", 180): turned}, necked=(_seed(0, 1, necked=("GND",)), b"n"))
+    _, routed = ground_room(router, _Places(), 1, PLACED)
+    assert routed == b"turned"
+
+
+def test_a_worse_repair_leaves_the_first_routing_standing() -> None:
+    router = _Router(first=(_seed(1), ROUTED), necked=(_seed(3), b"worse"))
+    _, routed = ground_room(router, _Places(), 1, PLACED)
+    assert routed == ROUTED
+
+
+def _all() -> _Places:
+    return _Places(request=PlaceRequest(order=OrderRequest(), repair_search=RepairSearch.ALL))
+
+
+def _tried(result: PlaceSeedData) -> list[tuple[str, str, bool, int | None, bool]]:
+    return [(r.method.value, r.target, r.fits, r.unconnected, r.kept) for r in result.ground_repairs]
+
+
+def test_trying_all_goes_on_past_a_clean_turn_and_keeps_the_best() -> None:
+    router = _Router(
+        first=(_seed(1), ROUTED),
+        turns={("J1", 180): (_seed(0, cost=300.0), b"half"), ("J1", 90): (_seed(0, cost=150.0), b"quarter")},
+        necked=(_seed(0, cost=100.0, necked=("GND",)), b"room"),
+    )
+    places = _all()
+    result, routed = ground_room(router, places, 1, PLACED)
+    assert router.turned_asked == [("J1", angle) for angle in TURNS]
+    assert len(places.asked) == 1
+    assert (routed, result.ground_turned) == (b"quarter", "J1 90")
+
+
+def test_every_repair_tried_is_recorded_with_its_outcome_and_the_kept_one_marked() -> None:
+    router = _Router(
+        first=(_seed(1), ROUTED),
+        turns={("J1", 180): (_seed(0, cost=300.0), b"half"), ("J1", 90): (_seed(0, cost=150.0), b"quarter")},
+        necked=(_seed(0, cost=100.0, necked=("GND",)), b"room"),
+    )
+    result, _ = ground_room(router, _all(), 1, PLACED)
+    assert _tried(result) == [
+        ("turn", "J1 180", True, 0, False),
+        ("turn", "J1 90", True, 0, True),
+        ("turn", "J1 270", False, None, False),
+        ("room", "J1.1", True, 0, False),
+    ]
+    assert result.ground_repairs[3].ground_necked == ["GND"]
+
+
+def test_stopping_at_the_first_clean_turn_records_only_what_was_tried() -> None:
+    router = _Router(first=(_seed(1), ROUTED), turns={("J1", 180): (_seed(0), b"turned")})
+    result, _ = ground_room(router, _Places(), 1, PLACED)
+    assert _tried(result) == [("turn", "J1 180", True, 0, True)]
+
+
+def test_when_the_placement_with_room_fails_the_neck_on_the_seed_as_it_was_is_recorded_as_such() -> None:
+    router = _Router(first=(_seed(1), ROUTED), necked=(_seed(0, necked=("GND",)), b"necked"))
+    result, _ = ground_room(router, _Places(roomy=None), 1, PLACED)
+    assert [r.method for r in result.ground_repairs][-1] is RepairMethod.NECK
+    assert result.ground_repairs[-1].kept
+
+
+def test_a_repair_that_only_ties_the_first_routing_leaves_the_first_one_standing() -> None:
+    router = _Router(first=(_seed(1), ROUTED), necked=(_seed(1), b"tie"))
+    _, routed = ground_room(router, _Places(), 1, PLACED)
+    assert routed == ROUTED
