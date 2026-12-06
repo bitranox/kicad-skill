@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import rich_click as click
 
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_file, moves_request
+from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
@@ -459,6 +460,34 @@ def cli_board_pour_check(*, board: str, nets: tuple[str, ...], json_out: bool, j
     """
     run_operation(
         "board pour-check", output_mode(json_out=json_out, json_bare=json_bare), lambda: check_pours(board, nets=nets)
+    )
+
+
+@cli_board.command("problems", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@output_options
+def cli_board_problems(*, board: str, roles_file: str | None, json_out: bool, json_bare: bool) -> None:
+    """List every open problem of the routed BOARD, errors first; never writes.
+
+    KiCad refills and checks a copy. The list joins KiCad's DRC (violations and unconnected items), the placement
+    lint, the ground pads the fill leaves cut off and the parts outside their ground's pour; each problem names its
+    place and the parts and pads there. The answer is yes when nothing of severity error is open.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["board", "problems", "notes.txt", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board problems",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: list_board_problems(board, roles_file=roles_file),
     )
 
 

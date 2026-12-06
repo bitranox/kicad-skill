@@ -38,6 +38,7 @@ from kicad_skill.adapters.operations import (
     run_jobset,
 )
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request
+from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
@@ -61,7 +62,7 @@ if TYPE_CHECKING:
 __all__ = ["READ_TOOLS", "WRITE_TOOLS", "build_server", "serve"]
 
 #: Tools that only read: they never write a file the caller has.
-READ_TOOLS = ("version", "erc", "drc", "netlist_same", "schematic_check", "board_pour_check")
+READ_TOOLS = ("version", "erc", "drc", "netlist_same", "schematic_check", "board_pour_check", "board_problems")
 
 #: Tools that write files, every design-file write through the write guard.
 WRITE_TOOLS = (
@@ -148,6 +149,15 @@ def _register_read_tools(server: MCPServer[Any]) -> None:
         pour. Answer no when a net's pour pieces only tracks join (data.splits); pads outside every pour of their
         net are listed per net (outside_pour), never a split."""
         return _envelope(lambda: check_pours(board, nets=tuple(nets or ())))
+
+    @server.tool(annotations=_READ)
+    def board_problems(*, board: str, roles: str | None = None) -> dict[str, Any]:
+        """Every open problem of a routed .kicad_pcb, errors first; never writes. KiCad refills and checks a copy;
+        the list joins its DRC (violations, unconnected items), the placement lint, ground pads the fill leaves cut
+        off and parts outside their ground's pour. Each of data.problems has source, kind, severity, message, at
+        (mm) and items (parts and pads, U1 and U1.4). roles: a roles.toml. Answer yes when no error is open; read it
+        before proposing moves for board_apply_moves."""
+        return _envelope(lambda: list_board_problems(board, roles_file=roles))
 
 
 def _register_output_tools(server: MCPServer[Any]) -> None:

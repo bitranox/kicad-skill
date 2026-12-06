@@ -87,6 +87,7 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("jobset_run", {"project": str(real.with_suffix(".kicad_pro")), "jobset": str(_jobset(real.parent))}),
         ToolCall("drc_refill", {"board": str(small), "schematic_parity": False}),
         ToolCall("board_pour_check", {"board": str(real)}),
+        ToolCall("board_problems", {"board": str(real)}),
     ]
 
 
@@ -153,6 +154,8 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     assert (small.parent / "fab" / "p_gerbers.zip").is_file()
     assert (real.parent / "fab" / f"{REAL_BOARD_STEM}_CPL_JLC.csv").is_file()
     assert by_call["jobset_run"].envelope["answer"] == "yes"
+    problems = by_call["board_problems"].envelope["data"]
+    assert problems["errors"] == sum(p["severity"] == "error" for p in problems["problems"])
     refill = by_call["drc_refill"].envelope["data"]["refill"]
     assert refill["verdict"] == "allow_with_backup"
     assert (small.parent / "p.kicad_pcb.bak").is_file()

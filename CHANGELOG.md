@@ -102,6 +102,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   one with the same connections. Each seed reports `ground_turned` (`J5 180`), `ground_reserved` (`J5.6`) and
   `ground_necked`.
 - A part turned to free a cut-off ground pad takes its decoupling and bulk caps along: the group turns as one piece about the part's centre, every part of it must still fit, and all their connections are routed again (`domain.placement.turn_group`, `PartReroute.along`). A cap held where it is blocks the turn, recorded as a try that did not fit; the record names the group (`U1+C1+C2 180`).
+- `board problems BOARD [--roles FILE]` (MCP `board_problems`, read-only): every open problem of a routed board,
+  errors first. KiCad refills and checks a copy; the list joins its DRC (violations and unconnected items), the
+  placement lint, the ground pads the fill leaves cut off and the parts outside their ground's traced pour
+  (`domain.pcb.problems.board_problems`). Each problem names its place and the parts and pads there, found by
+  position (a pad's centre, else the courtyards holding it), never by KiCad's localised description. An unconnected
+  item at a cut-off ground pad is that pad's problem, and a violation KiCad reports twice is one problem, so the
+  list can be counted. The answer is yes when no error is open.
 - `board apply-moves BOARD --moves FILE [--roles FILE] [--keep better|always]` (MCP `board_apply_moves`): applies a
   proposed list of part moves to a routed board and judges it. Each move turns a part about its courtyard centre and
   then shifts it, its decoupling and bulk caps along unless `caps_along` is false (`domain.pcb.moves.apply_moves`,
