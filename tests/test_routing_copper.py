@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from kicad_skill.domain.board import BoardFileError
-from kicad_skill.domain.routing.copper import changed_nets, net_copper
+from kicad_skill.domain.routing.copper import changed_nets, net_copper, without_copper
 
 BOARD = """(kicad_pcb
 	(version 20260206)
@@ -55,3 +57,54 @@ def test_kicad_9_numbered_nets_are_named_from_the_net_table() -> None:
 def test_a_truncated_board_is_refused() -> None:
     with pytest.raises(BoardFileError, match="does not parse whole"):
         net_copper(BOARD[:-3])
+
+
+def test_without_copper_takes_the_named_nets_tracks_and_arcs_and_keeps_their_vias() -> None:
+    stripped = without_copper(BOARD, nets={"A", "B"})
+    assert (stripped.tracks, stripped.vias) == (2 + 1, 0)
+    copper = net_copper(stripped.text)
+    assert set(copper) == {"A", "C"}
+    assert (copper["A"].tracks, copper["A"].vias) == (0, 1)
+    assert copper["C"] == net_copper(BOARD)["C"]
+
+
+def test_without_copper_takes_a_via_only_by_its_uuid() -> None:
+    stripped = without_copper(BOARD, nets=set(), vias={"u4", "u5"})
+    assert (stripped.tracks, stripped.vias) == (0, 1)
+    assert (
+        net_copper(stripped.text)["A"]
+        == net_copper(
+            BOARD.replace('\t(via (at 10 5) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net "A") (uuid "u4"))\n', "")
+        )["A"]
+    )
+    assert "u5" in stripped.text  # a track's uuid names no via
+
+
+def test_without_copper_reads_kicad_9_numbered_nets() -> None:
+    old = BOARD.replace("(version 20260206)", '(version 20241229)\n\t(net 0 "")\n\t(net 1 "A")\n\t(net 2 "C")')
+    old = old.replace('(net "A")', "(net 1)").replace('(net "C")', '(net 2 "C")')
+    stripped = without_copper(old, nets={"A"})
+    assert stripped.tracks == 2
+    assert set(net_copper(stripped.text)) == {"A", "B", "C"}
+    assert net_copper(stripped.text)["A"].tracks == 0
+
+
+def test_without_copper_changes_nothing_else_and_refuses_what_is_no_board() -> None:
+    assert without_copper(BOARD, nets={"Z"}).text == BOARD
+    with pytest.raises(BoardFileError):
+        without_copper("(kicad_sch)", nets={"A"})
+
+
+def test_without_copper_takes_a_pad_off_its_net_by_the_pads_uuid() -> None:
+    board = BOARD.replace(
+        "\t(via ",
+        '\t(footprint "R" (layer "F.Cu") (at 0 0) (uuid "f1")\n'
+        '\t\t(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "A") (uuid "p1"))\n'
+        '\t\t(pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu") (net "A") (uuid "p2")))\n\t(via ',
+        1,
+    )
+    stripped = without_copper(board, nets=set(), pads={"p1", "u4"})
+    assert '(net "A") (uuid "p1")' not in stripped.text
+    assert re.search(r'\(layers "F.Cu"\)\s+\(uuid "p1"\)', stripped.text)
+    assert '(net "A") (uuid "p2")' in stripped.text
+    assert stripped.text.count('(net "A")') == board.count('(net "A")') - 1  # a via's uuid names no pad

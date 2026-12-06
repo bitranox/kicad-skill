@@ -83,6 +83,7 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("jlc", {"board": str(real)}),
         ToolCall("jobset_run", {"project": str(real.with_suffix(".kicad_pro")), "jobset": str(_jobset(real.parent))}),
         ToolCall("drc_refill", {"board": str(small), "schematic_parity": False}),
+        ToolCall("board_pour_check", {"board": str(real)}),
     ]
 
 

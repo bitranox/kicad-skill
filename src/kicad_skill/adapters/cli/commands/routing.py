@@ -20,6 +20,7 @@ import rich_click as click
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, footprint_move
@@ -425,6 +426,38 @@ def cli_board_rename_net(*, board: str, old: str, new: str, force: bool, json_ou
         "board rename-net",
         output_mode(json_out=json_out, json_bare=json_bare),
         lambda: rename_board_net(board, old=old, new=new, force=force),
+    )
+
+
+@cli_board.command("pour-check", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option(
+    "--net",
+    "nets",
+    multiple=True,
+    metavar="NET",
+    help="A net to check (repeatable); by default every ground net with a pour on the board.",
+)
+@output_options
+def cli_board_pour_check(*, board: str, nets: tuple[str, ...], json_out: bool, json_bare: bool) -> None:
+    """Check that each ground net of BOARD is one piece of copper without its tracks (rule 6); never writes.
+
+    KiCad judges on a copy: the ground nets' tracks come off, KiCad refills the zones and runs its DRC, and the
+    vias that then dangle come off too. What is still unconnected is pour pieces only tracks joined: the answer
+    is no. A pad outside every pour of its net is reached by a track on purpose: listed, never a split.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["board", "pour-check", "notes.txt", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board pour-check", output_mode(json_out=json_out, json_bare=json_bare), lambda: check_pours(board, nets=nets)
     )
 
 

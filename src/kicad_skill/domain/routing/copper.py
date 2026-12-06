@@ -20,17 +20,29 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.board import BoardFileError
-from kicad_skill.domain.sexpr import parse
+from kicad_skill.domain.sexpr import Span, parse, spans
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     from kicad_skill.domain.sexpr import Node
 
-__all__ = ["NetCopper", "changed_nets", "net_copper"]
+__all__ = [
+    "NetCopper",
+    "StrippedCopper",
+    "board_span",
+    "changed_nets",
+    "item_net",
+    "item_uuid",
+    "net_copper",
+    "net_numbers",
+    "without_copper",
+]
 
 _Point = tuple[float, float]
 
+#: Items in a KiCad 9 net table entry, ``(net <n> "<name>")``.
+_NUMBERED_NET = 3
 #: Below this, three arc points are taken as a straight line (mm squared, far below KiCad's 1 nm grid).
 _COLLINEAR = 1e-12
 
@@ -198,3 +210,108 @@ def changed_nets(before: Mapping[str, NetCopper], after: Mapping[str, NetCopper]
             if (before[n].shapes if n in before else empty) != (after[n].shapes if n in after else empty)
         )
     )
+
+
+@dataclass(frozen=True)
+class StrippedCopper:
+    """A board with some of its routed copper taken out.
+
+    Attributes:
+        text: the board without it.
+        tracks: tracks and arcs taken out.
+        vias: vias taken out.
+    """
+
+    text: str
+    tracks: int
+    vias: int
+
+
+def item_net(item: Span, numbered: Mapping[str, str]) -> str:
+    """The net of a board item (track, via, zone, pad) as written in its ``(net ...)``; ``""`` for none.
+
+    ``numbered`` is the board's :func:`net_numbers`, for KiCad 9 and older, which name a net by number.
+    """
+    net = next((child for child in item.items if child.is_list and child.head == "net"), None)
+    match net.items if net is not None else ():
+        case (_, value):  # KiCad 10: (net "GND"); KiCad 9 and older: (net 3), a number in the net table
+            return value.text if value.quoted else numbered.get(value.text, value.text)
+        case (_, _, name, *_):  # KiCad 9 and older, named too: (net 3 "GND")
+            return name.text
+        case _:
+            return ""
+
+
+def board_span(text: str) -> Span:
+    """The ``(kicad_pcb ...)`` list of the board ``text``, its items as spans.
+
+    Raises:
+        BoardFileError: the text is not a whole board.
+    """
+    _board_items(text)
+    root = spans(text)
+    return root if root.head == "kicad_pcb" else root.items[0]
+
+
+def net_numbers(board: Span) -> dict[str, str]:
+    """KiCad 9 and older number their nets in ``(net <n> "<name>")`` entries at the top of the board."""
+    return {
+        item.items[1].text: item.items[2].text
+        for item in board.items
+        if item.is_list and item.head == "net" and len(item.items) == _NUMBERED_NET
+    }
+
+
+def item_uuid(item: Span) -> str:
+    """The UUID of a board item, ``""`` when it has none."""
+    found = next((child for child in item.items if child.is_list and child.head == "uuid"), None)
+    return found.items[1].text if found is not None and len(found.items) > 1 else ""
+
+
+def _pad_net_cuts(board: Span, pads: Collection[str]) -> list[tuple[int, int]]:
+    """Where the ``(net ...)`` of each pad whose UUID is in ``pads`` sits in the text."""
+    cuts: list[tuple[int, int]] = []
+    for footprint in (item for item in board.items if item.is_list and item.head == "footprint"):
+        for pad in (c for c in footprint.items if c.is_list and c.head == "pad" and item_uuid(c) in pads):
+            cuts.extend((c.start, c.end) for c in pad.items if c.is_list and c.head == "net")
+    return cuts
+
+
+def without_copper(
+    text: str, *, nets: Collection[str], vias: Collection[str] = (), pads: Collection[str] = ()
+) -> StrippedCopper:
+    """The board ``text`` without the tracks and arcs of ``nets``, the vias whose UUID is in ``vias``, and the net
+    of each pad whose UUID is in ``pads``.
+
+    Everything else stays byte for byte: pads, zones and their fill, the other nets' copper and the
+    named nets' vias, unless named by UUID. Removing a net's tracks while its vias stay shows which of
+    its copper the pours, pads and vias alone hold together; a pad taken off its net drops out of that
+    question (a pad reached by a track on purpose).
+
+    Raises:
+        BoardFileError: the text is not a whole board.
+
+    Example:
+        >>> board = '(kicad_pcb (segment (start 0 0) (end 5 0) (width 0.25) (layer "F.Cu") (net "A")))'
+        >>> without_copper(board, nets={"A"})
+        StrippedCopper(text='(kicad_pcb )', tracks=1, vias=0)
+    """
+    board = board_span(text)
+    numbered = net_numbers(board)
+    cuts: list[tuple[int, int]] = []
+    tracks = taken_vias = 0
+    for item in board.items:
+        if item.is_list and item.head in ("segment", "arc") and item_net(item, numbered) in nets:
+            cuts.append((item.start, item.end))
+            tracks += 1
+        elif item.is_list and item.head == "via" and item_uuid(item) in vias:
+            cuts.append((item.start, item.end))
+            taken_vias += 1
+    cuts.extend(_pad_net_cuts(board, pads))
+    kept: list[str] = []
+    last = 0
+    for start, end in sorted(cuts):
+        kept.append(text[last:start])
+        last = end
+    kept.append(text[last:])
+    return StrippedCopper("".join(kept), tracks, taken_vias)

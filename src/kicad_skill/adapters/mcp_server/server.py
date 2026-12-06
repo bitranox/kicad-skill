@@ -40,6 +40,7 @@ from kicad_skill.adapters.operations import (
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import FootprintMoveInput, PlaceAutoInput, RouteRequestInput
@@ -54,7 +55,7 @@ if TYPE_CHECKING:
 __all__ = ["READ_TOOLS", "WRITE_TOOLS", "build_server", "serve"]
 
 #: Tools that only read: they never write a file the caller has.
-READ_TOOLS = ("version", "erc", "drc", "netlist_same", "schematic_check")
+READ_TOOLS = ("version", "erc", "drc", "netlist_same", "schematic_check", "board_pour_check")
 
 #: Tools that write files, every design-file write through the write guard.
 WRITE_TOOLS = (
@@ -129,6 +130,14 @@ def _register_read_tools(server: MCPServer[Any]) -> None:
     def schematic_check(*, schematic: str, netlist: str | None = None, fail_on: FailOn = "error") -> dict[str, Any]:
         """ERC, then the schematic's pins against a netlist (default <name>.net) and <name>.kicad_pcb beside it."""
         return _envelope(lambda: check_schematic(schematic, netlist=netlist, fail_on=Severity(fail_on)))
+
+    @server.tool(annotations=_READ)
+    def board_pour_check(*, board: str, nets: list[str] | None = None) -> dict[str, Any]:
+        """Whether each ground net of a .kicad_pcb is one piece of copper without its tracks (rule 6), judged by
+        KiCad's fill and DRC on a copy; never writes. nets: the nets to check, by default every ground net with a
+        pour. Answer no when a net's pour pieces only tracks join (data.splits); pads outside every pour of their
+        net are listed per net (outside_pour), never a split."""
+        return _envelope(lambda: check_pours(board, nets=tuple(nets or ())))
 
 
 def _register_output_tools(server: MCPServer[Any]) -> None:

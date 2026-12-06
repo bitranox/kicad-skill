@@ -42,6 +42,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   writes them, because the placer only holds caps to pins it knows by type.
 - The written board's reference labels are placed beside their parts, clear of pads, holes and the edge (copper
   untouched); the run reports labels it could not place.
+- `board pour-check BOARD [--net NET]...` (MCP `board_pour_check`, read-only) answers rule 6 for each ground net
+  with a pour: is its copper one piece without its tracks? KiCad judges on a saved copy: the ground tracks come
+  off, KiCad refills and runs its DRC, the vias that then dangle come off and the DRC runs again; every
+  unconnected link left is pour pieces only tracks joined, and the answer is no. A pad outside every pour of its
+  net (a part reached by a track on purpose) is taken off the net for the check and listed as `outside_pour`.
+  `domain.routing.copper.without_copper` takes nets' tracks, vias by UUID and pads' nets off a board's text.
 
 ### Changed
 
