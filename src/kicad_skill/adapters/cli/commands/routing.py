@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import rich_click as click
 
+from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_moves import (
     apply_board_moves,
     moves_file,
@@ -493,6 +494,40 @@ def cli_board_problems(*, board: str, roles_file: str | None, json_out: bool, js
         "board problems",
         output_mode(json_out=json_out, json_bare=json_bare),
         lambda: list_board_problems(board, roles_file=roles_file),
+    )
+
+
+@cli_board.command("area", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option("--x", "x", type=float, required=True, help="The place, mm.")
+@option("--y", "y", type=float, required=True, help="The place, mm (y down).")
+@option("--radius", type=float, default=8.0, show_default=True, help="Half the window's side, mm (at most 50).")
+@option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@output_options
+def cli_board_area(
+    *, board: str, x: float, y: float, radius: float, roles_file: str | None, json_out: bool, json_bare: bool
+) -> None:
+    """Report what surrounds (--x, --y) on BOARD: parts, nets, free floor and lint findings; never writes.
+
+    The window is the square of side 2 x --radius around the place. Each part whose courtyard reaches into it is
+    listed with its courtyard centre and box, angle, lock, block and roles; each net with its pads there and how
+    many track segments, vias and zones of it reach in. The answer is no when the window lies off the board.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "area", "notes.txt", "--x", "1", "--y", "2", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board area",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: report_board_area(board, (x, y), radius=radius, roles_file=roles_file),
     )
 
 

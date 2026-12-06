@@ -37,6 +37,7 @@ from kicad_skill.adapters.operations import (
     run_erc,
     run_jobset,
 )
+from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.net_rename import rename_board_net
@@ -71,6 +72,7 @@ READ_TOOLS = (
     "board_pour_check",
     "board_problems",
     "board_nearest_fit",
+    "board_area",
 )
 
 #: Tools that write files, every design-file write through the write guard.
@@ -174,6 +176,15 @@ def _register_read_tools(server: MCPServer[Any]) -> None:
         down); never writes. The part keeps its side and tries its own angle and a quarter turn. data.move is a move
         for board_apply_moves, which judges the part with its caps again; answer no when no spot is free."""
         return _envelope(lambda: nearest_board_fit(board, reference, (x, y)))
+
+    @server.tool(annotations=_READ)
+    def board_area(*, board: str, x: float, y: float, radius: float = 8.0, roles: str | None = None) -> dict[str, Any]:
+        """What surrounds (x, y) mm on a .kicad_pcb, in the square of side 2 x radius (at most 50); never writes.
+        data.parts: each part whose courtyard reaches in (courtyard centre and box, angle, locked, block, roles such
+        as heat source or decoupling for U1.8); data.nets: pads there and counts of tracks, vias and zones; free_mm2:
+        the board area no courtyard covers; findings: lint findings there. roles: a roles.toml. Read it before
+        proposing moves at a problem's place; answer no when the window lies off the board."""
+        return _envelope(lambda: report_board_area(board, (x, y), radius=radius, roles_file=roles))
 
 
 def _register_output_tools(server: MCPServer[Any]) -> None:

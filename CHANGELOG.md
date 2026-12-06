@@ -102,6 +102,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   one with the same connections. Each seed reports `ground_turned` (`J5 180`), `ground_reserved` (`J5.6`) and
   `ground_necked`.
 - A part turned to free a cut-off ground pad takes its decoupling and bulk caps along: the group turns as one piece about the part's centre, every part of it must still fit, and all their connections are routed again (`domain.placement.turn_group`, `PartReroute.along`). A cap held where it is blocks the turn, recorded as a try that did not fit; the record names the group (`U1+C1+C2 180`).
+- `board area BOARD --x X --y Y [--radius R] [--roles FILE]` (MCP `board_area`, read-only): what surrounds one
+  place, for whoever proposes a move there (`domain.pcb.area.board_area`). In the square of side 2R it lists each
+  part whose courtyard reaches in (courtyard centre and box, angle, locked, block, roles such as heat source,
+  power entry or decoupling for U1.8), each net with its pads there and how many track segments, vias and zones of
+  it reach in, the board area and the part of it no courtyard covers (0.25 mm cells), and the placement lint's
+  findings placed there. The answer is no when the window lies off the board; the radius is at most 50 mm.
 - `board nearest-fit BOARD REF --x X --y Y` (MCP `board_nearest_fit`, read-only): the move that puts a part's
   courtyard centre on the free spot nearest a point, at its own angle or a quarter turn, whichever lands nearer
   (`domain.pcb.moves.nearest_fit`, `Placer.nearest_free`). The answer's `data.move` has the shape a moves file

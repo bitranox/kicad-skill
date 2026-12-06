@@ -36,8 +36,8 @@ CLI command and MCP tool names: `erc`, `drc`, `netlist same` / `netlist_same`, `
 `jobset run` / `jobset_run`, `drc --refill-zones --save-board` / `drc_refill`, `route setup` /
 `route_setup`, `route all|nets|component` / `route`, `route undo` / `route_undo`, `board move` /
 `footprint_move`, `board rename-net` / `net_rename`, `board place-auto` / `board_place_auto`,
-`board problems` / `board_problems`, `board nearest-fit` / `board_nearest_fit`, `board apply-moves` /
-`board_apply_moves`, `board pour-check` / `board_pour_check`.
+`board problems` / `board_problems`, `board area` / `board_area`, `board nearest-fit` /
+`board_nearest_fit`, `board apply-moves` / `board_apply_moves`, `board pour-check` / `board_pour_check`.
 The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
 rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and

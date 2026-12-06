@@ -188,8 +188,12 @@ where parts go.
 10. Repair what is still open by proposing moves and letting the tool judge them. Start from
     `kicad-skill board problems BOARD [--roles roles.toml]` (MCP `board_problems`; it never writes): every open problem,
     errors first, from KiCad's DRC, the lint above, the ground pads the fill leaves cut off and the parts outside their
-    ground's pour, each with its place (`at`, mm) and the parts and pads there (`items`). Then write the moves as a JSON
-    list (`[{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4]}]`; `rotate` turns the part
+    ground's pour, each with its place (`at`, mm) and the parts and pads there (`items`). To see what surrounds one
+    problem, `kicad-skill board area BOARD --x X --y Y [--radius R] [--roles roles.toml]` (MCP `board_area`; R in mm,
+    default 8; it never writes) lists the parts whose courtyard reaches into the square of side 2R around it (courtyard
+    centre and box, angle, locked, block, roles), the nets there with their pads, track segments, vias and zones, the
+    board area no courtyard covers (`free_mm2`) and the lint findings in it. Then write the moves as a JSON list
+    (`[{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4]}]`; `rotate` turns the part
     counter-clockwise about its courtyard centre, then `shift` moves it in mm, y pointing down) and run
     `kicad-skill board apply-moves BOARD --moves FILE [--roles roles.toml]` (MCP `board_apply_moves` with `board` and
     `moves: {moves: [...], roles, keep}`). To find where one part fits,

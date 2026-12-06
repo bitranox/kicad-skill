@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from role_fixtures import board, part
 
+from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
 from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.routing_inputs import Keep
@@ -88,3 +89,24 @@ def test_the_nearest_fit_answer_goes_back_through_a_moves_file_unchanged(tmp_pat
 def test_the_nearest_fit_of_a_part_not_on_the_board_is_refused_as_input(tmp_path: Path) -> None:
     with pytest.raises(InputError, match="no footprint Q9"):
         nearest_board_fit(_board(tmp_path), "Q9", (5, 5))
+
+
+def test_the_area_report_reads_the_board_without_writing_it(tmp_path: Path) -> None:
+    pcb = _board(tmp_path)
+    before = pcb.read_bytes()
+    outcome = report_board_area(pcb, (20, 10), radius=4)
+    assert isinstance(outcome.data, AreaData)
+    assert (outcome.answer.value, [p.reference for p in outcome.data.parts]) == ("yes", ["U1"])
+    assert pcb.read_bytes() == before
+
+
+def test_an_area_off_the_board_answers_no(tmp_path: Path) -> None:
+    outcome = report_board_area(_board(tmp_path), (200, 200), radius=4)
+    assert isinstance(outcome.data, AreaData)
+    assert (outcome.answer.value, outcome.data.board_mm2) == ("no", 0.0)
+
+
+@pytest.mark.parametrize("radius", [0.0, -1.0, 50.5])
+def test_an_area_radius_out_of_range_is_refused(tmp_path: Path, radius: float) -> None:
+    with pytest.raises(InputError, match="radius"):
+        report_board_area(_board(tmp_path), (20, 10), radius=radius)
