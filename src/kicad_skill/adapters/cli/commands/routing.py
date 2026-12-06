@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import rich_click as click
 
 from kicad_skill.adapters.operations.board_area import report_board_area
+from kicad_skill.adapters.operations.board_draw import draw_board_routes, routes_file
 from kicad_skill.adapters.operations.board_moves import (
     apply_board_moves,
     moves_file,
@@ -681,3 +682,51 @@ def cli_board_apply_moves(
         return apply_board_moves(board, request, settings=settings_from_config(section), force=force)
 
     run_operation("board apply-moves", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_board.command("draw-routes", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option(
+    "--routes",
+    "routes_path",
+    required=True,
+    metavar="FILE",
+    help='A JSON list of routes: [{"net": "S", "width": 0.3, "legs": [{"layer": "F.Cu", "points": [[x, y], ...]}]}].',
+)
+@option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming the grounds.")
+@option(
+    "--keep",
+    type=click.Choice(sorted(str(keep.value) for keep in Keep)),
+    default=Keep.BETTER.value,
+    show_default=True,
+    help="Write only a result better than the board as it was, or any result.",
+)
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_draw_routes(
+    *, board: str, routes_path: str, roles_file: str | None, keep: str, force: bool, json_out: bool, json_bare: bool
+) -> None:
+    """Draw tracks by hand into the routed BOARD, and keep them if the board gets better.
+
+    Each route is one net: a width and legs, each leg a polyline on one copper layer, starting where the one before
+    ends, on another layer, with a via there. Every bend becomes an arc (radius 3 x the width unless given); a corner
+    too tight for half the width is refused. "replace": true takes the net's tracks off first (its vias stay).
+    KiCad refills and checks the result; only one better than the board as it was, by unconnected items, DRC errors
+    and cost, is written (--keep always writes it regardless). The answer is yes when the result was written.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "draw-routes", "notes.txt", "--routes", "routes.json", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board draw-routes",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: draw_board_routes(board, routes_file(routes_path, roles=roles_file, keep=Keep(keep)), force=force),
+    )

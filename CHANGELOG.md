@@ -102,6 +102,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   one with the same connections. Each seed reports `ground_turned` (`J5 180`), `ground_reserved` (`J5.6`) and
   `ground_necked`.
 - A part turned to free a cut-off ground pad takes its decoupling and bulk caps along: the group turns as one piece about the part's centre, every part of it must still fit, and all their connections are routed again (`domain.placement.turn_group`, `PartReroute.along`). A cap held where it is blocks the turn, recorded as a try that did not fit; the record names the group (`U1+C1+C2 180`).
+- `board draw-routes BOARD --routes FILE [--roles FILE] [--keep better|always]` (MCP `board_draw_routes`): tracks
+  drawn by hand, for where the router found no good way. Each route is one net, a width and legs (a polyline on
+  one copper layer; each leg starts where the one before ends, on another layer, with a via there). Every corner
+  becomes an arc tangent to both straights (`domain.pcb.drawn`): radius 3 x the width unless given, shrunk to half
+  of each straight so the track leaves a pad straight, and a corner too tight for half the width is refused, never
+  drawn angular. `"replace": true` takes the net's tracks off first (its vias stay). KiCad refills and checks the
+  result, judged on the `board apply-moves` key; only a strictly better board is written, refilled. The moves
+  file reader and the score are shared with `board apply-moves` (`json_file`, `validated`, `board_score`).
 - `board area BOARD --x X --y Y [--radius R] [--roles FILE]` (MCP `board_area`, read-only): what surrounds one
   place, for whoever proposes a move there (`domain.pcb.area.board_area`). In the square of side 2R it lists each
   part whose courtyard reaches in (courtyard centre and box, angle, locked, block, roles such as heat source,

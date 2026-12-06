@@ -66,9 +66,15 @@ def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
         ToolCall(
             "board_apply_moves", {"board": str(board), "moves": {"moves": [{"reference": "R1", "shift": [500, 0]}]}}
         ),
+        ToolCall("board_draw_routes", {"board": str(ring), "routes": {"routes": [_STUB]}}),
         ToolCall("route", {"board": str(ring), "request": request}),
         ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
     ]
+
+
+#: A stub on the ring board's net A that reaches nothing: KiCad judges it no better, so it is not written and the
+#: ring is routed afterwards as it was.
+_STUB = {"net": "A", "width": 0.25, "legs": [{"layer": "F.Cu", "points": [[1, 1], [2, 1]]}]}
 
 
 def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
@@ -112,6 +118,8 @@ def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
     assert renamed["data"]["count"] >= 1
     moved = by_call["board_apply_moves"].envelope
     assert (moved["answer"], moved["data"]["misfits"], moved["data"]["after"]) == ("no", ["R1"], None)
+    drawn = by_call["board_draw_routes"].envelope
+    assert (drawn["answer"], drawn["data"]["kept"], drawn["data"]["items"]) == ("no", False, 1)
 
 
 def _sheet_violations(report: dict[str, Any]) -> list[dict[str, Any]]:

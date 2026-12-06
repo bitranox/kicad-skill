@@ -38,6 +38,7 @@ from kicad_skill.adapters.operations import (
     run_jobset,
 )
 from kicad_skill.adapters.operations.board_area import report_board_area
+from kicad_skill.adapters.operations.board_draw import draw_board_routes
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.net_rename import rename_board_net
@@ -47,6 +48,7 @@ from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import (
+    DrawInput,
     FootprintMoveInput,
     MovesInput,
     PlaceAutoInput,
@@ -90,6 +92,7 @@ WRITE_TOOLS = (
     "net_rename",
     "board_place_auto",
     "board_apply_moves",
+    "board_draw_routes",
 )
 
 INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
@@ -116,6 +119,7 @@ RouteArgs = RouteRequestInput
 MoveArgs = FootprintMoveInput
 PlaceArgs = PlaceAutoInput
 MovesArgs = MovesInput
+DrawArgs = DrawInput
 
 
 def _envelope(action: Callable[[], Outcome]) -> dict[str, Any]:
@@ -328,6 +332,8 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
             )
         )
 
+
+def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
     @server.tool(annotations=_WRITE_DESIGN)
     def board_apply_moves(*, board: str, moves: MovesArgs, force: bool = False) -> dict[str, Any]:
         """Apply proposed part moves to a routed board and judge them. Each of moves.moves turns a part about its
@@ -343,6 +349,17 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
             )
         )
 
+    @server.tool(annotations=_WRITE_DESIGN)
+    def board_draw_routes(*, board: str, routes: DrawArgs, force: bool = False) -> dict[str, Any]:
+        """Draw tracks by hand into a routed board and judge them. Each of routes.routes is one net: net, width (mm),
+        legs (each {layer: F.Cu|B.Cu|InN.Cu, points: [[x, y], ...]} mm, y down; each leg starts where the one before
+        ends, on another layer, with a via there), radius (corner arcs, default 3 x width; every bend is an arc, a
+        corner too tight for half the width is refused) and replace (take the net's tracks off first; its vias
+        stay). KiCad refills and checks the result; data.before / data.after compare unconnected items, DRC errors
+        and cost, and only a better result is written (routes.keep "always" writes it regardless). The answer is
+        yes when the result was written."""
+        return _envelope(lambda: draw_board_routes(board, routes, force=force))
+
 
 def build_server(*, krt_section: object = None) -> MCPServer[Any]:
     """The MCP server with every KiCad tool registered; ``krt_section`` is the configuration's ``[krt]`` table."""
@@ -351,6 +368,7 @@ def build_server(*, krt_section: object = None) -> MCPServer[Any]:
     _register_output_tools(server)
     _register_design_tools(server)
     _register_routing_tools(server, krt_section)
+    _register_repair_tools(server, krt_section)
     return server
 
 

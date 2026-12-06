@@ -15,7 +15,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -46,10 +46,15 @@ __all__ = [
     "MovesData",
     "MovesRequest",
     "apply_board_moves",
+    "board_score",
+    "json_file",
     "moves_file",
     "moves_request",
     "nearest_board_fit",
+    "validated",
 ]
+
+_Model = TypeVar("_Model", bound=BaseModel)
 
 _COMMAND = "board apply-moves"
 
@@ -107,7 +112,7 @@ class MovesRequest:
     keep: Keep = Keep.BETTER
 
 
-#: The largest moves file read, in bytes: room for the 256 moves a request may hold, many times over.
+#: The largest moves or routes file read, in bytes: room for what a request may hold, many times over.
 _MAX_MOVES_FILE = 1 << 20
 
 
@@ -118,15 +123,33 @@ def moves_file(path: str | Path, *, roles: str | None, keep: Keep) -> MovesInput
         InputError: the file is missing, too large, not JSON, or a move is malformed (one ``field: reason`` per
             problem).
     """
-    source = existing_file(path, suffixes=(".json",), role="moves file")
+    source, listed = json_file(path, role="moves file")
+    return validated(MovesInput, {"moves": listed, "roles": roles, "keep": keep}, source=source)
+
+
+def json_file(path: str | Path, *, role: str) -> tuple[Path, object]:
+    """The JSON a ``.json`` file holds, and the file.
+
+    Raises:
+        InputError: the file is missing, larger than 1 MiB, or not JSON.
+    """
+    source = existing_file(path, suffixes=(".json",), role=role)
     if source.stat().st_size > _MAX_MOVES_FILE:
-        raise InputError(f"{source} is larger than {_MAX_MOVES_FILE} bytes; a moves file lists at most 256 moves")
+        raise InputError(f"{source} is larger than {_MAX_MOVES_FILE} bytes")
     try:
-        listed = json.loads(read_text(source))
+        return source, json.loads(read_text(source))
     except json.JSONDecodeError as error:
         raise InputError(f"{source} is not JSON: {error}") from None
+
+
+def validated(model: type[_Model], data: object, *, source: Path) -> _Model:
+    """``data`` as ``model``.
+
+    Raises:
+        InputError: ``data`` does not fit ``model``: one ``field: reason`` per problem, the file named.
+    """
     try:
-        return MovesInput.model_validate({"moves": listed, "roles": roles, "keep": keep})
+        return model.model_validate(data)
     except ValidationError as error:
         problems = "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in error.errors())
         raise InputError(f"{source}: {problems}") from None
@@ -148,7 +171,8 @@ def moves_request(args: MovesInput) -> MovesRequest:
     return MovesRequest(moves=moves, order=order_request(RouteRules(), roles_file=args.roles), keep=args.keep)
 
 
-def _score(pcb: Path, content: bytes, grounds: frozenset[str], *, necked: list[str]) -> MoveScore:
+def board_score(pcb: Path, content: bytes, grounds: frozenset[str], *, necked: list[str]) -> MoveScore:
+    """How ``content`` stands as ``pcb`` would hold it: KiCad's DRC beside its project, and its copper cost."""
     drc = routed_drc(pcb, content)
     cost = copper_cost(read_board(content.decode("utf-8")), grounds)
     return MoveScore(unconnected=drc.unconnected, drc_errors=drc.errors, ground_necked=necked, cost=round(cost.cost, 1))
@@ -181,7 +205,7 @@ def apply_board_moves(
         applied = apply_moves(text, request.moves, caps=decoupling_of(roles))
     except PlacementError as error:
         raise InputError(str(error)) from error
-    before = _score(pcb, text.encode("utf-8"), grounds, necked=[])
+    before = board_score(pcb, text.encode("utf-8"), grounds, necked=[])
     data = MovesData(
         board=str(pcb),
         moved=list(applied.moved),
@@ -202,7 +226,7 @@ def apply_board_moves(
         outcome = reroute_part(staged, again, settings=settings)
         routed = staged.read_bytes()
     report = outcome.data.order if isinstance(outcome.data, RouteData) else None
-    after = _score(pcb, routed, grounds, necked=list(report.ground_necked) if report is not None else [])
+    after = board_score(pcb, routed, grounds, necked=list(report.ground_necked) if report is not None else [])
     keep = request.keep is Keep.ALWAYS or after.key() < before.key()
     data = data.model_copy(update={"after": after})
     if not keep:

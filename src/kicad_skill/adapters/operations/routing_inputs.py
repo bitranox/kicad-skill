@@ -224,3 +224,53 @@ class MovesInput(BaseModel, frozen=True, extra="forbid"):
     moves: tuple[PartMoveInput, ...] = Field(min_length=1, max_length=256)
     roles: str | None = Field(default=None, max_length=4096)
     keep: Keep = Keep.BETTER
+
+
+#: A copper layer name as KiCad writes it: the outer layers and up to 30 inner ones.
+_COPPER_LAYER = r"^(F|B|In[1-9][0-9]?)\.Cu$"
+
+_Coordinate = Annotated[float, Field(ge=-_MAX_SHIFT, le=_MAX_SHIFT)]
+
+
+class DrawLegInput(BaseModel, frozen=True, extra="forbid"):
+    """A polyline on one copper layer, as a routes file and the MCP tool give it.
+
+    Attributes:
+        layer: the copper layer (``F.Cu``, ``B.Cu``, ``In1.Cu``).
+        points: the polyline's points ``[x, y]``, mm, y pointing down.
+    """
+
+    layer: Annotated[str, StringConstraints(pattern=_COPPER_LAYER)]
+    points: tuple[tuple[_Coordinate, _Coordinate], ...] = Field(min_length=2, max_length=512)
+
+
+class DrawRouteInput(BaseModel, frozen=True, extra="forbid"):
+    """One net's hand-drawn copper.
+
+    Attributes:
+        net: the net, as the board names it.
+        width: the track width, mm.
+        legs: the polylines; each starts where the one before ends, on another layer, with a via there.
+        radius: the arc radius at corners, mm; by default 3 x the width.
+        replace: take the net's existing tracks and arcs off first (its vias stay).
+    """
+
+    net: Annotated[str, StringConstraints(min_length=1, max_length=_NAME)]
+    width: float = Field(ge=0.05, le=10.0)
+    legs: tuple[DrawLegInput, ...] = Field(min_length=1, max_length=32)
+    radius: float | None = Field(default=None, gt=0.0, le=50.0)
+    replace: bool = False
+
+
+class DrawInput(BaseModel, frozen=True, extra="forbid"):
+    """Hand-drawn routes to write into a board and judge.
+
+    Attributes:
+        routes: the routes, one net each.
+        roles: a ``roles.toml`` naming the grounds the copper cost leaves out.
+        keep: write only a better result, or any.
+    """
+
+    routes: tuple[DrawRouteInput, ...] = Field(min_length=1, max_length=64)
+    roles: str | None = Field(default=None, max_length=4096)
+    keep: Keep = Keep.BETTER

@@ -1,0 +1,151 @@
+"""Write hand-drawn routes into a routed board and keep them only when the board gets better.
+
+An LLM (or a person) that sees a better way than the router draws the tracks itself: each route is one net's
+polylines, written with round bends and a via at each layer change (:mod:`kicad_skill.domain.pcb.drawn`). A route
+may first take its net's tracks off (``replace``). KiCad then refills the zones and checks the result beside the
+board's project, and it is compared with the board as it was on the key ``board apply-moves`` uses: unconnected
+items, then DRC errors, then copper cost. Only a strictly better result is written, the refilled board through the
+write guard; ``keep: always`` writes any result, to look at.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import time
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.board_moves import MoveScore, board_score, json_file, validated
+from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.place_auto import stage_board
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing import drc_summary
+from kicad_skill.adapters.operations.routing_inputs import DrawInput, DrawRouteInput, Keep
+from kicad_skill.domain.pcb.drawn import DrawError, DrawnRoute, Leg, route_items
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.roles import derive_roles
+from kicad_skill.domain.pcb.zones import insert_items
+from kicad_skill.domain.routing.copper import without_copper
+from kicad_skill.domain.routing.judge import copper_cost
+from kicad_skill.domain.routing.rules import RouteRules
+
+__all__ = ["DrawData", "draw_board_routes", "routes_file"]
+
+_COMMAND = "board draw-routes"
+
+
+class DrawData(BaseModel, frozen=True):
+    """What the drawn routes did.
+
+    Attributes:
+        board: the board judged.
+        nets: the nets drawn, in the order given.
+        replaced: the nets whose tracks were taken off first.
+        items: the tracks, arcs and vias written.
+        before: the board as it was.
+        after: the board with the routes, refilled.
+        kept: whether the result was written.
+        write: the write, when one happened.
+        seconds: wall time.
+    """
+
+    board: str
+    nets: list[str]
+    replaced: list[str]
+    items: int
+    before: MoveScore
+    after: MoveScore
+    kept: bool
+    write: WriteData | None
+    seconds: float
+
+
+def routes_file(path: str | Path, *, roles: str | None, keep: Keep) -> DrawInput:
+    """The routes a JSON file lists (``[{"net": "S", "width": 0.3, "legs": [{"layer": "F.Cu", "points": ...}]}]``).
+
+    Raises:
+        InputError: the file is missing, too large, not JSON, or a route is malformed (one ``field: reason`` per
+            problem).
+    """
+    source, listed = json_file(path, role="routes file")
+    return validated(DrawInput, {"routes": listed, "roles": roles, "keep": keep}, source=source)
+
+
+def draw_board_routes(board: str | Path, args: DrawInput, *, force: bool = False) -> Outcome:
+    """Write ``args.routes`` into ``board`` and keep the result if it is better.
+
+    The answer is ``yes`` when the result was written, ``no`` when it was not better (nothing written) or the write
+    was refused.
+
+    Raises:
+        InputError: ``board`` or the roles file is missing, a route names a net no pad of the board is on, or a route
+            cannot be drawn (legs that do not chain, a corner too tight for an arc).
+        KicadCliError, ReportError: the refill or the DRC could not run or be read.
+    """
+    started = time.monotonic()
+    pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
+    decision = check_write(pcb, force=force)
+    if not decision.allowed:
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
+    text = read_text(pcb)
+    geo = read_board(text)
+    known = {pad.net for fp in geo.footprints for pad in fp.pads if pad.net}
+    unknown = sorted({route.net for route in args.routes} - known)
+    if unknown:
+        raise InputError(f"no pad of the board is on net {', '.join(unknown)}")
+    grounds = frozenset(derive_roles(geo, given=order_request(RouteRules(), roles_file=args.roles).given).grounds)
+    items = _items(args.routes)
+    replaced = list(dict.fromkeys(route.net for route in args.routes if route.replace))
+    drawn = insert_items(without_copper(text, nets=replaced).text if replaced else text, items)
+    before = board_score(pcb, text.encode("utf-8"), grounds, necked=[])
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_draw_") as tmp:
+        staged = stage_board(pcb, Path(tmp), drawn)
+        summary = drc_summary(refill_and_check(staged))
+        refilled = staged.read_bytes()
+    cost = copper_cost(read_board(refilled.decode("utf-8")), grounds).cost
+    after = MoveScore(unconnected=summary.unconnected, drc_errors=summary.errors, ground_necked=[], cost=round(cost, 1))
+    data = DrawData(
+        board=str(pcb),
+        nets=list(dict.fromkeys(route.net for route in args.routes)),
+        replaced=replaced,
+        items=len(items),
+        before=before,
+        after=after,
+        kept=False,
+        write=None,
+        seconds=0.0,
+    )
+    if args.keep is not Keep.ALWAYS and not after.key() < before.key():
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+    try:
+        done = guarded_write(pcb, refilled, force=force)
+    except WriteRefusedError as refused:
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
+    update = {"kept": True, "write": write_data(done.decision, done.summary), "seconds": _since(started)}
+    return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
+
+
+def _items(routes: tuple[DrawRouteInput, ...]) -> list[str]:
+    """Every route's item lines, in order.
+
+    Raises:
+        InputError: a route cannot be drawn; the message names its net.
+    """
+    items: list[str] = []
+    for route in routes:
+        legs = tuple(Leg(leg.layer, tuple(leg.points)) for leg in route.legs)
+        drawn = DrawnRoute(net=route.net, width=route.width, legs=legs, radius=route.radius)
+        try:
+            items.extend(route_items(drawn))
+        except DrawError as error:
+            raise InputError(f"net {route.net}: {error}") from error
+    return items
+
+
+def _since(started: float) -> float:
+    return round(time.monotonic() - started, 1)

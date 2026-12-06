@@ -9,6 +9,7 @@ import pytest
 from role_fixtures import board, part
 
 from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
+from kicad_skill.adapters.operations.board_draw import routes_file
 from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.routing_inputs import Keep
@@ -110,3 +111,35 @@ def test_an_area_off_the_board_answers_no(tmp_path: Path) -> None:
 def test_an_area_radius_out_of_range_is_refused(tmp_path: Path, radius: float) -> None:
     with pytest.raises(InputError, match="radius"):
         report_board_area(_board(tmp_path), (20, 10), radius=radius)
+
+
+def test_a_routes_file_becomes_the_routes_it_lists(tmp_path: Path) -> None:
+    listed = [{"net": "S", "width": 0.3, "legs": [{"layer": "F.Cu", "points": [[0, 0], [5, 0]]}], "replace": True}]
+    path = tmp_path / "routes.json"
+    path.write_text(json.dumps(listed), encoding="utf-8")
+    (route,) = routes_file(path, roles=None, keep=Keep.BETTER).routes
+    assert (route.net, route.width, route.legs[0].points, route.replace, route.radius) == (
+        "S",
+        0.3,
+        ((0.0, 0.0), (5.0, 0.0)),
+        True,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("listed", "problem"),
+    [
+        (
+            [{"net": "S", "width": 0.3, "legs": [{"layer": "F.Silkscreen", "points": [[0, 0], [5, 0]]}]}],
+            "0.legs.0.layer",
+        ),
+        ([{"net": "S", "width": 0.3, "legs": [{"layer": "F.Cu", "points": [[0, 0]]}]}], "0.legs.0.points"),
+        ([{"net": "S", "width": 0.0, "legs": [{"layer": "F.Cu", "points": [[0, 0], [5, 0]]}]}], "0.width"),
+    ],
+)
+def test_a_malformed_route_is_refused_naming_its_field(tmp_path: Path, listed: object, problem: str) -> None:
+    path = tmp_path / "routes.json"
+    path.write_text(json.dumps(listed), encoding="utf-8")
+    with pytest.raises(InputError, match=f"routes.{problem}"):
+        routes_file(path, roles=None, keep=Keep.BETTER)
