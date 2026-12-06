@@ -116,11 +116,6 @@ def _pad_box(pad: PadView) -> Box:
     return Box.around(pad.outline.points)
 
 
-def _copper(pad: PadView) -> bool:
-    """The pad has copper (a paste-only pad, such as a tab's paste windows, has none)."""
-    return any(layer.endswith(".Cu") for layer in pad.layers)
-
-
 def _tab(fp: FootprintView) -> PadView | None:
     netted = [pad for pad in fp.pads if pad.net]
     if not netted:
@@ -233,13 +228,13 @@ def cooling_layout(board: BoardGeometry, heat: Iterable[str], rules: CoolingRule
         tab = _tab(fp)
         if tab is None:
             continue
-        own = tuple(_pad_box(pad) for pad in fp.pads if _copper(pad) and pad.net != tab.net)
+        own = tuple(_pad_box(pad) for pad in fp.pads if pad.is_copper and pad.net != tab.net)
         others = tuple(
             _pad_box(pad)
             for other in board.footprints
             if other.reference != ref
             for pad in other.pads
-            if _copper(pad) and (pad.net != tab.net or not pad.net)
+            if pad.is_copper and (pad.net != tab.net or not pad.net)
         )
         room = _Room(others, own, outline, chosen)
         box = _grow_box(_pad_box(tab), _direction(fp, tab), room)

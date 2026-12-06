@@ -17,13 +17,20 @@ A part with pads on this ground and another (a net tie) adds only its pads on th
 nearer another ground's pad than any pad of this one are cut out, so the edge runs between a tie's pads.
 
 The outline must not cut the other grounds' pour in two: an area that reaches from one board edge to the
-other walls off what lies beyond it. When it would, one part of the ground is left outside the outline (its
-ground pad is then reached by a routed track): the one whose leaving out joins the other pour again with the
-fewest pieces left, preferring a part that is not an edge connector, then the fewest pads on the ground. On
-pwm-pump-controller that is the pot on the top edge, while the input terminals on the bottom edge stay in.
+other walls off what lies beyond it. A gap between two pieces is no way through when other nets' pads fill
+it, since a pour cannot pass a pad closer than :data:`PASS` (measured on pwm-pump-controller, 2026-12-06: a
+pin header and two resistors filled the one channel the outline left, and the digital pour stayed in two
+pieces). So the check runs twice: on the outline alone (no pad of the other grounds enclosed or cut off),
+and with every other net's copper pad as a wall, where the other grounds' pads that a pour without this
+outline joins must stay joined (a ground pin its own part's close pins enclose is alone either way). When
+it fails, one part of the ground is left outside the outline (its ground pad is then reached by a routed
+track): the one whose leaving out passes both checks with the fewest pieces left, preferring a part that is
+not an edge connector, then the fewest pads on the ground. On pwm-pump-controller that is the pot on the
+top edge, while the input terminals on the bottom edge stay in.
 
-Cost: one byte per grid cell, the board's area over ``STEP**2`` (an 80 x 40 mm board is 51,200 cells), and
-each spreading pass is linear in the cells whatever the distance, since it works on running sums.
+Cost: one byte per grid cell, the board's area over ``STEP**2`` (an 80 x 40 mm board is 51,200 cells); each
+spreading pass is linear in the cells whatever the distance, since it works on running sums, and each check
+labels the free cells once, so a wall costs one labelling per part of the ground tried.
 """
 
 from __future__ import annotations
@@ -33,16 +40,15 @@ from itertools import accumulate
 from math import hypot
 from typing import TYPE_CHECKING
 
-from kicad_skill.domain.pcb.polygon import Point, Polygon
+from kicad_skill.domain.pcb.polygon import Box, Point, Polygon
 from kicad_skill.domain.pcb.roles import is_edge_connector
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView
-    from kicad_skill.domain.pcb.polygon import Box
 
-__all__ = ["CLOSE", "GROW", "STEP", "GroundOutline", "ground_outline"]
+__all__ = ["CLOSE", "GROW", "PASS", "STEP", "GroundOutline", "ground_outline"]
 
 #: Grid pitch the outline is traced on, mm.
 STEP = 0.25
@@ -50,6 +56,9 @@ STEP = 0.25
 CLOSE = 2.0
 #: How far the outline stands off the parts' courtyards, mm.
 GROW = 1.0
+#: How far another net's pad keeps a pour away when the outline is checked for a path, mm: the pour's
+#: clearance (0.2 to 0.3 mm) plus half a strip of copper, so it passes only between pads 1 mm apart or more.
+PASS = 0.5
 
 _Grid = list[bytearray]
 _Cell = tuple[int, int]
@@ -74,14 +83,23 @@ def _erode(grid: _Grid, reach: int) -> _Grid:
     return [bytearray(1 - c for c in row) for row in _dilate(inverted, reach)]
 
 
-def _fill(boxes: Iterable[Box], frame: Box) -> _Grid:
-    nx, ny = int(frame.width / STEP) + 1, int(frame.height / STEP) + 1
-    grid = [bytearray(nx) for _ in range(ny)]
+def _mark(grid: _Grid, frame: Box, boxes: Iterable[Box], value: int) -> None:
+    """Set every cell a box touches to ``value``."""
+    ny, nx = len(grid), len(grid[0])
     for box in boxes:
         i0, i1 = max(0, int((box.x0 - frame.x0) / STEP)), min(nx - 1, int((box.x1 - frame.x0) / STEP))
         for j in range(max(0, int((box.y0 - frame.y0) / STEP)), min(ny - 1, int((box.y1 - frame.y0) / STEP)) + 1):
-            grid[j][i0 : i1 + 1] = b"\x01" * max(0, i1 - i0 + 1)
+            grid[j][i0 : i1 + 1] = bytes([value]) * max(0, i1 - i0 + 1)
+
+
+def _fill(boxes: Iterable[Box], frame: Box) -> _Grid:
+    grid = [bytearray(int(frame.width / STEP) + 1) for _ in range(int(frame.height / STEP) + 1)]
+    _mark(grid, frame, boxes, 1)
     return grid
+
+
+def _grown(box: Box, by: float) -> Box:
+    return Box(box.x0 - by, box.y0 - by, box.x1 + by, box.y1 + by)
 
 
 def _edges(grid: _Grid) -> dict[_Cell, _Cell]:
@@ -182,6 +200,16 @@ class _Ground:
         _carve(grid, self.frame, foreign, own)
         return grid
 
+    def passage(self, grid: _Grid | None = None) -> _Grid:
+        """Where the other grounds' pour cannot go: ``grid`` (none: the board without this outline), plus
+        every copper pad of a net that is not one of those grounds grown by :data:`PASS`, minus those
+        grounds' own pads (their targets)."""
+        walls = [bytearray(row) for row in grid] if grid is not None else _fill((), self.frame)
+        pads = [pad for fp in self.board.footprints for pad in fp.pads if pad.is_copper]
+        _mark(walls, self.frame, [_grown(pad.outline.box, PASS) for pad in pads if pad.net not in self.others], 1)
+        _mark(walls, self.frame, [pad.outline.box for pad in pads if pad.net in self.others], 0)
+        return walls
+
 
 def _sources(ground: _Ground, skip: str) -> list[Box]:
     """What the outline is traced from: each part's courtyard, but only the pads on ``net`` of a part that
@@ -200,7 +228,8 @@ def _rest_whole(grid: _Grid, frame: Box, rest: Sequence[Point]) -> bool:
     cells, so a pad the outline encloses is a region of its own and counts as cut off, which it is: the
     trace fills that hole in). The closing makes every free path at least
     ``2 x (CLOSE - GROW)`` wide, between two pieces and between a piece and the board edge alike, so a
-    path found here is wide enough for a pour."""
+    path found here is wide enough for a pour as far as ground copper goes; the pads of other nets in it
+    are :func:`_joined`'s to judge."""
     ny, nx = len(grid), len(grid[0])
     cells = {(int((p.x - frame.x0) / STEP), int((p.y - frame.y0) / STEP)) for p in rest}
     cells = {(i, j) for i, j in cells if 0 <= i < nx and 0 <= j < ny}
@@ -216,6 +245,47 @@ def _rest_whole(grid: _Grid, frame: Box, rest: Sequence[Point]) -> bool:
                 seen.add(step)
                 todo.append(step)
     return cells <= seen
+
+
+def _labels(walls: _Grid) -> list[list[int]]:
+    """Each free cell's region number (from 1), each wall cell 0."""
+    ny, nx = len(walls), len(walls[0])
+    label = [[0] * nx for _ in range(ny)]
+    count = 0
+    for j0 in range(ny):
+        for i0 in range(nx):
+            if walls[j0][i0] or label[j0][i0]:
+                continue
+            count += 1
+            label[j0][i0], todo = count, [(i0, j0)]
+            while todo:
+                i, j = todo.pop()
+                for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                    if 0 <= a < nx and 0 <= b < ny and not walls[b][a] and not label[b][a]:
+                        label[b][a] = count
+                        todo.append((a, b))
+    return label
+
+
+def _joined(walls: _Grid, baseline: list[list[int]], frame: Box, rest: Sequence[Point]) -> bool:
+    """The other grounds' pads that their pour joins on the board without this outline (``baseline``, from
+    :meth:`_Ground.passage`) are still joined with it, other nets' pads counted as walls. A pad its own
+    part's neighbouring pins enclose (a fine-pitch ground pin) is alone either way: the pour reaches it
+    by a spoke or the ground pass by a short track, and this outline changes nothing about it."""
+    ny, nx = len(walls), len(walls[0])
+    cells = {(int((p.x - frame.x0) / STEP), int((p.y - frame.y0) / STEP)) for p in rest}
+    label = _labels(walls)
+    regions: dict[int, set[int]] = {}
+    for i, j in cells:
+        if 0 <= i < nx and 0 <= j < ny:
+            regions.setdefault(baseline[j][i], set()).add(label[j][i])
+    return all(len(found) == 1 for found in regions.values())  # passage() frees each pad's own cells
+
+
+def _open(ground: _Ground, grid: _Grid, rest: Sequence[Point], baseline: list[list[int]]) -> bool:
+    """The outline ``grid`` leaves the other grounds' pour whole: no pad enclosed or walled off by the
+    outline itself, and no channel through it that only other nets' pads fill."""
+    return _rest_whole(grid, ground.frame, rest) and _joined(ground.passage(grid), baseline, ground.frame, rest)
 
 
 def _trace(grid: _Grid, frame: Box) -> tuple[Polygon, ...]:
@@ -239,9 +309,10 @@ def _opened(ground: _Ground) -> GroundOutline | None:
     fewest pads on the ground, then the reference; ``None`` when no single part does it."""
     best: tuple[tuple[int, bool, int, str], GroundOutline] | None = None
     rest = ground.rest()
+    baseline = _labels(ground.passage())
     for fp in ground.members():
         grid = ground.grid(skip=fp.reference)
-        if grid is None or not _rest_whole(grid, ground.frame, rest):
+        if grid is None or not _open(ground, grid, rest, baseline):
             continue
         pieces = _trace(grid, ground.frame)
         pads = sum(1 for pad in fp.pads if pad.net == ground.net)
@@ -301,7 +372,7 @@ def ground_outline(board: BoardGeometry, net: str, *, others: Collection[str]) -
     grid = ground.grid()
     if grid is None:
         return GroundOutline(())
-    if _rest_whole(grid, ground.frame, ground.rest()):
+    if _open(ground, grid, ground.rest(), _labels(ground.passage())):
         return GroundOutline(_trace(grid, ground.frame))
     opened = _opened(ground)
     return opened if opened is not None else GroundOutline(_trace(grid, ground.frame), split=True)

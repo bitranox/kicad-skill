@@ -67,6 +67,11 @@ class PadView:
     pintype: str
     outline: Polygon
 
+    @property
+    def is_copper(self) -> bool:
+        """It has copper: a paste-only pad (a tab's paste windows) or a bare mask opening has none."""
+        return any(layer.endswith(".Cu") for layer in self.layers)
+
 
 def _atom(span: Span, index: int) -> str:
     return span.items[index].text if len(span.items) > index and not span.items[index].is_list else ""

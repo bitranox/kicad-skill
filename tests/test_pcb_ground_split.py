@@ -170,3 +170,67 @@ def test_of_two_parts_that_open_the_wall_the_one_with_fewer_ground_pads_is_left_
     wall[0] = part("R1", 40, 1, pad("1", -1, 0, "GNDA"), pad("2", 1, 0, "GNDA"))
     traced = _traced(*wall, *_digital())
     assert traced.left_out == ("R9",)
+
+
+def test_a_channel_filled_by_another_nets_pads_is_no_path_so_the_part_at_the_edge_is_left_out() -> None:
+    # Two clusters, top edge to y 17 and y 25 to the bottom edge: the 6 mm channel between their
+    # outlines is free of ground copper, but a pin header's pads fill it, and a pour cannot pass
+    # through another net's pads, so the clusters still wall the other ground off.
+    clusters = [_r(f"R{k + 1}", 40, y, "GNDA") for k, y in enumerate((1, 6, 11, 16, 26, 31, 34, 39))]
+    header = part("JP1", 40, 21, *(pad(str(k + 3), 0, 2.54 * k, f"SIG{k}", w=1.7, h=1.7) for k in range(-2, 3)))
+    traced = _traced(*clusters, header, *_digital())
+    assert traced.left_out == ("R1",)
+    assert traced.split is False
+
+
+def test_paste_only_pads_in_a_channel_leave_it_open() -> None:
+    # The same channel as above, but the header's pads are paste windows without copper (a tab's paste
+    # openings): nothing there stops a pour, so there is no wall and nothing is left out.
+    clusters = [_r(f"R{k + 1}", 40, y, "GNDA") for k, y in enumerate((1, 6, 11, 16, 26, 31, 34, 39))]
+    windows = (f'(pad "" smd rect (at 0 {2.54 * k}) (size 1.7 1.7) (layers "F.Paste") (net ""))' for k in range(-2, 3))
+    traced = _traced(*clusters, part("JP1", 40, 21, *windows), *_digital())
+    assert (traced.left_out, traced.split) == ((), False)
+
+
+def test_a_ground_pin_its_own_parts_pins_enclose_is_no_wall() -> None:
+    # A fine-pitch part whose ground pin sits 0.3 mm from its other pins: the pour reaches that pin by
+    # a spoke or the ground pass by a track, whatever this outline does, so it is not walled off by it.
+    pins = (
+        pad("1", 0, 0, "GNDD", w=0.4, h=0.4),
+        *(
+            pad(str(k + 2), x, y, f"S{k}", w=0.4, h=0.4)
+            for k, (x, y) in enumerate(((0.7, 0), (-0.7, 0), (0, 0.7), (0, -0.7)))
+        ),
+    )
+    traced = _traced(_r("R1", 40, 20, "GNDA"), part("U9", 60, 30, *pins), *_digital())
+    assert (traced.left_out, traced.split) == ((), False)
+
+
+def test_a_lone_ground_pin_inside_the_outline_is_walled_off_and_a_part_is_left_out() -> None:
+    # The same enclosed pin, now between two GNDA parts close enough to share one piece: the outline
+    # would pour GNDA around it, so one of them is left out and the pin stays outside.
+    pins = (
+        pad("1", 0, 0, "GNDD", w=0.4, h=0.4),
+        *(
+            pad(str(k + 2), x, y, f"S{k}", w=0.4, h=0.4)
+            for k, (x, y) in enumerate(((0.7, 0), (-0.7, 0), (0, 0.7), (0, -0.7)))
+        ),
+    )
+    traced = _traced(_r("R1", 60, 27, "GNDA"), _r("R2", 60, 32.5, "GNDA"), part("U9", 60, 30, *pins), *_digital())
+    assert traced.left_out == ("R1",)
+    assert not _inside(traced.pieces, Point(60, 30))
+
+
+def test_a_long_ground_pin_between_close_pins_still_counts_as_a_pad_the_wall_cuts_off() -> None:
+    # Its middle lies within PASS of its neighbours, but it reaches out past them, where the pour takes
+    # it: so the header-filled channel between it and D2 still walls it off and has to be opened.
+    pins = (
+        pad("1", 0, 0, "GNDD", w=0.25, h=2.0),
+        pad("2", -0.5, 0, "S1", w=0.25, h=0.8),
+        pad("3", 0.5, 0, "S2", w=0.25, h=0.8),
+    )
+    clusters = [_r(f"R{k + 1}", 40, y, "GNDA") for k, y in enumerate((1, 6, 11, 16, 26, 31, 34, 39))]
+    header = part("JP1", 40, 21, *(pad(str(k + 3), 0, 2.54 * k, f"SIG{k}", w=1.7, h=1.7) for k in range(-2, 3)))
+    traced = _traced(*clusters, header, part("U8", 10, 20, *pins), _r("D2", 70, 20, "GNDD"))
+    assert traced.left_out == ("R1",)
+    assert traced.split is False
