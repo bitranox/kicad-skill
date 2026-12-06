@@ -4,16 +4,20 @@
    caller's ``roles.toml``. The fixed parts are the caller's plus every part in no block (mounting holes,
    fiducials): the placer refuses a movable part that belongs to no group.
 2. The groups are the schematic blocks in signal order (:func:`placement_groups`), handed to KRT's
-   ``place_simple``, which places each of its seeds (:func:`placed_seeds`).
+   ``place_simple``, which places each of its seeds (:func:`placed_seeds`). The placer's copy carries each
+   supply pin's type the roles found (:func:`with_pin_types`), as KiCad's update from the schematic would
+   write it: KRT holds a cap to a supply pin only when it knows the pin by type, and the bulk caps are
+   exempt, so each supply pin needs a non-bulk cap within rule 11's distance; each bulk cap is held within
+   rule 13's distance of the pin it serves instead. The written board keeps those pin types.
 3. Each seed is routed for real by the ordered ``route all`` on a copy, after every ground but the one that
    pours the rest gets a pour outline traced from its parts (:func:`traced_grounds`, :func:`ground_outline`).
 4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then track
-   length plus 10 mm per signal via. Only the best routed board is kept in memory; it is written to the
-   board through the guard, refused like any write (a file open in KiCad, uncommitted changes without
-   ``force``).
-
-Measured on pwm-pump-controller (2026-12-05, 12 seeds each): the best SMD seed routed with 2 unconnected
-items, 13 signal vias and 419 mm of track, the current hand-tuned flow with 4, 31 and 732 mm.
+   length plus 10 mm per signal via. Only the best routed board is kept in memory.
+5. The best board's reference labels are placed by KRT's ``beautify_labels`` (:func:`place_labels`), which
+   moves Reference text only, so the seed's judgement still holds. The board is then written through the
+   guard, refused like any write (a file open in KiCad, uncommitted changes without ``force``); when the
+   label step does not finish, the board is written with the labels as the placer left them, and
+   :class:`LabelData` says so.
 """
 
 from __future__ import annotations
@@ -29,7 +33,8 @@ from pydantic import BaseModel
 
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.krt.placer import PlacerOptions, groups_document, placed_seeds
+from kicad_skill.adapters.krt.labels import place_labels
+from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_document, placed_seeds
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
@@ -40,6 +45,8 @@ from kicad_skill.domain.pcb.floorplan import plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.ground_split import GroundOutline, ground_outline
 from kicad_skill.domain.pcb.groups import placement_groups
+from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING
+from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, zone_item
 from kicad_skill.domain.routing.judge import copper_cost, seed_key, traced_grounds
@@ -54,7 +61,16 @@ if TYPE_CHECKING:
     from kicad_skill.domain.routing.order import OrderRequest
     from kicad_skill.domain.write_guard import Decision
 
-__all__ = ["PlaceData", "PlaceRequest", "PlaceSeedData", "PlacerStepData", "place_board_auto", "place_request"]
+__all__ = [
+    "LabelData",
+    "PlaceData",
+    "PlaceRequest",
+    "PlaceSeedData",
+    "PlacerStepData",
+    "place_board_auto",
+    "place_request",
+    "placer_options",
+]
 
 _COMMAND = "board place-auto"
 
@@ -96,6 +112,24 @@ class PlacerStepData(BaseModel, frozen=True):
     log: str
 
 
+class LabelData(BaseModel, frozen=True):
+    """The reference labels placed on the written board.
+
+    Attributes:
+        returncode: ``beautify_labels``' exit code: 0 every label placed, 4 some left where they were.
+        placed: labels placed.
+        total: labels looked at (a hidden one is counted and left alone).
+        unchanged: references whose label could not be placed legally and stayed where it was.
+        log: the tool's last output lines when it did not finish, else empty.
+    """
+
+    returncode: int
+    placed: int
+    total: int
+    unchanged: list[str]
+    log: str
+
+
 class PlaceSeedData(BaseModel, frozen=True):
     """One seed, routed and judged.
 
@@ -134,6 +168,7 @@ class PlaceData(BaseModel, frozen=True):
         steps: the placer chain's tool runs.
         seeds: every placed seed, routed and judged, best first.
         chosen: the seed written; ``None`` when none was placed.
+        labels: the label step on the written board; ``None`` when nothing was written.
         write: the board write; ``None`` when nothing was written.
         seconds: wall time of the whole run.
     """
@@ -145,6 +180,7 @@ class PlaceData(BaseModel, frozen=True):
     steps: list[PlacerStepData]
     seeds: list[PlaceSeedData]
     chosen: int | None
+    labels: LabelData | None
     write: WriteData | None
     seconds: float
 
@@ -172,6 +208,21 @@ def _fixed(geo: BoardGeometry, roles: Roles, asked: tuple[str, ...]) -> tuple[st
     if fixed == references:
         raise InputError("every part in a block is fixed: nothing to place")
     return tuple(sorted(fixed))
+
+
+def placer_options(request: PlaceRequest, fixed: tuple[str, ...], roles: Roles) -> PlacerOptions:
+    """How the placer runs: the fixed parts, the request's seeds and jobs, and the board's bulk caps.
+
+    The bulk caps are exempt from the decap limit, so each supply pin needs a non-bulk cap within it (rule
+    11), and each is held within rule 13's distance of the pin it serves.
+    """
+    bulk = sorted((d for d in roles.decoupling if d.bulk), key=lambda d: d.capacitor)
+    near = tuple(
+        NearPin(d.capacitor, d.supply_pad, d.serves.reference, d.serves.pad, BULK_DECOUPLING_WARNING) for d in bulk
+    )
+    return PlacerOptions(
+        fixed=fixed, jobs=request.jobs, seeds=request.seeds, decap_exempt=tuple(d.capacitor for d in bulk), near=near
+    )
 
 
 def _with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[str]) -> tuple[str, GroundOutline]:
@@ -276,11 +327,13 @@ def place_board_auto(
     fixed = _fixed(geo, roles, request.fixed)
     groups = placement_groups(geo, roles, order=plan_blocks(geo, roles, fixed=fixed).order)
     grounds = traced_grounds(geo, roles)
-    options = PlacerOptions(fixed=fixed, jobs=request.jobs, seeds=request.seeds)
+    options = placer_options(request, fixed, roles)
     router = _SeedRouter(pcb, request, settings, grounds, frozenset(roles.grounds))
     judged: list[PlaceSeedData] = []
     best: tuple[tuple[int, int, float], int, bytes] | None = None
-    with placed_seeds(provision(settings).installation, pcb, groups_document(groups, pcb.name), options) as run:
+    installation = provision(settings).installation
+    typed = with_pin_types(text, roles.supply_pins)
+    with placed_seeds(installation, pcb, groups_document(groups, pcb.name), options, text=typed) as run:
         steps = [PlacerStepData(tool=s.tool, returncode=s.returncode, log=s.log) for s in run.steps]
         for seed in run.seeds:
             result, routed = router.route(seed.seed, seed.board.read_text(encoding="utf-8"))
@@ -295,18 +348,33 @@ def place_board_auto(
         steps=steps,
         seeds=sorted(judged, key=_rank),
         chosen=None,
+        labels=None,
         write=None,
         seconds=0.0,
     )
     if best is None:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+    labelled = place_labels(installation, best[2].decode("utf-8"))
+    labels = LabelData(
+        returncode=labelled.returncode,
+        placed=labelled.placed,
+        total=labelled.total,
+        unchanged=list(labelled.unchanged),
+        log="" if labelled.text is not None else labelled.log,
+    )
+    board_bytes = labelled.text.encode("utf-8") if labelled.text is not None else best[2]
     try:
-        done = guarded_write(pcb, best[2], force=force)
+        done = guarded_write(pcb, board_bytes, force=force)
     except WriteRefusedError as refused:
         return _refused(refused.decision)
     clean = best[0][:2] == (0, 0)
     data = data.model_copy(
-        update={"chosen": best[1], "write": write_data(done.decision, done.summary), "seconds": _since(started)}
+        update={
+            "chosen": best[1],
+            "labels": labels,
+            "write": write_data(done.decision, done.summary),
+            "seconds": _since(started),
+        }
     )
     return Outcome(command=_COMMAND, answer=Answer.YES if clean else Answer.NO, data=data)
 

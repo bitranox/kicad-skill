@@ -28,6 +28,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   copper area with rule 17's TO-252 table.
 - `kicad_skill.domain.routing.order`: the nets by routing pass (supply: the power entry chain's nets and every bulk
   capacitor's net; ground; signal) and the router runs of each pass.
+- `board place-auto` (MCP `board_place_auto`) places a board with KiCadRoutingTools' placer: the schematic blocks
+  become its groups (analog and digital blocks kept apart), every seed is routed by the ordered `route all` and
+  judged by unconnected items, DRC errors, then track length plus 10 mm per signal via, and the best is written.
+  Each ground but the one that pours the rest gets a pour outline traced from its parts, and a part whose
+  inclusion would cut the other ground's pour in two is left outside it, reached by a routed track.
+- The placer holds each supply pin's 100n within 5 mm (rule 11) and each bulk capacitor within 12 mm of the pin
+  it serves (rule 13). The supply pins' types from the netlist are written onto the board's pads, as KiCad's
+  update from the schematic writes them, because the placer only holds caps to pins it knows by type.
+- The written board's reference labels are placed beside their parts, clear of pads, holes and the edge (copper
+  untouched); the run reports labels it could not place.
 
 ### Changed
 

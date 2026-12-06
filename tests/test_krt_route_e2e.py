@@ -9,7 +9,7 @@ nets changed. Skipped, saying so, only when cargo is missing; a missing git or u
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from board_fixtures import (
@@ -24,7 +24,8 @@ from board_fixtures import (
 )
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
-from kicad_skill.adapters.krt.placer import PlacerOptions, groups_document, placed_seeds
+from kicad_skill.adapters.krt.labels import place_labels
+from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_document, placed_seeds
 from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
@@ -269,6 +270,27 @@ def test_krt_places_every_seed_inside_the_board_and_keeps_the_locked_part(krt: K
     )
 
 
+def test_the_decap_limit_exemptions_and_claims_reach_the_intent_krt_places_by(krt: KrtSettings, tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "intent" / "ring.kicad_pcb")
+    groups = groups_document(_PAIRS, board.name)
+    options = PlacerOptions(
+        fixed=("R4",),
+        jobs=1,
+        seeds="0",
+        decap_pin_mm=4.5,
+        decap_exempt=("R2",),
+        near=(NearPin("R1", "1", "R3", "2", 9.0),),
+    )
+    with placed_seeds(provision(krt).installation, board, groups, options) as run:
+        assert run.ok, [(s.tool, s.returncode, s.log) for s in run.steps]
+        # the intent is KRT's JSON; a missing key reads as {} or None so the assertion, not a KeyError, fails
+        decaps = cast("dict[str, object]", run.intent.get("decaps", {}))
+        assert (decaps.get("max_pin_distance_mm"), decaps.get("exempt")) == (4.5, ["R2"])
+        assert run.intent.get("proximity") == [
+            {"ref": "R1", "near": "R3", "max_mm": 9.0, "basis": "pad_edge", "pads": {"R1": ["1"], "R3": ["2"]}}
+        ]
+
+
 def test_a_groups_file_naming_a_part_the_board_lacks_is_refused_before_placing(
     krt: KrtSettings, tmp_path: Path
 ) -> None:
@@ -299,6 +321,37 @@ def test_place_auto_routes_every_seed_and_writes_the_best(krt: KrtSettings, tmp_
         fp.reference: fp.position for fp in before.footprints
     }["R4"]
     assert after.tracks, "the written board is the routed seed"
+    assert data.labels is not None
+    assert (data.labels.returncode, data.labels.placed, data.labels.unchanged) == (0, 4, [])
+
+
+def _without_references(text: str) -> str:
+    """``text`` with every footprint's Reference property cut out, the rest as written."""
+    cuts = [
+        item
+        for footprint in spans(text).items
+        if footprint.head == "footprint"
+        for item in footprint.items
+        if item.head == "property" and item.items[1].text == "Reference"
+    ]
+    kept: list[str] = []
+    at = 0
+    for cut in sorted(cuts, key=lambda span: span.start):
+        kept.append(text[at : cut.start])
+        at = cut.end
+    return "".join(kept) + text[at:]
+
+
+def test_the_label_step_moves_reference_text_only(krt: KrtSettings, tmp_path: Path) -> None:
+    text = ring_board(tmp_path / "labels" / "ring.kicad_pcb").read_text(encoding="utf-8")
+    # R2's label put on its own pad 1, where the fab would clip it
+    shifted = text.replace('"R2"\n\t\t\t(at 5.08 -2.37 0)', '"R2"\n\t\t\t(at 0 0 0)', 1)
+    assert shifted != text, "the fixture's R2 label was not found"
+    run = place_labels(provision(krt).installation, shifted)
+    assert run.text is not None, run.log
+    assert (run.returncode, run.placed, run.total, run.unchanged) == (0, 4, 4, ())
+    assert _without_references(run.text) == _without_references(shifted)
+    assert run.text != shifted
 
 
 def test_place_auto_refuses_to_fix_a_part_the_board_lacks(krt: KrtSettings, tmp_path: Path) -> None:

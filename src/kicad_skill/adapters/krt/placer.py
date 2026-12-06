@@ -6,10 +6,19 @@ The chain is the one KRT's own placement skill runs, in the same pinned build th
    when nothing is fixed: the lock verb refuses an empty list);
 2. ``make_unplaced.py --keep-locked``: every other part is piled off the board;
 3. ``py_tools/check_floorplan.py --emit-intent --allow-unplaced``: the intent file (decap limits, keep-outs) the
-   placer reads; the pile is its input by design, so the not-placed-yet refusal is turned off;
+   placer reads; the pile is its input by design, so the not-placed-yet refusal is turned off. KRT emits no
+   decap limit by default, so the caller's limit (rule 11's warning distance unless told otherwise) is written
+   into it as ``decaps.max_pin_distance_mm``: every supply pin's nearest cap on its net within that distance.
+   KRT counts ANY cap on the pin's net, so a bulk cap beside the pin would meet the limit while the small
+   cap sits far off; the caller's bulk caps go into ``decaps.exempt``, which takes them out of every pin's
+   candidates, so the limit asks what rule 11 asks: a non-bulk cap within reach of each supply pin. The
+   exemption also frees the bulk caps from KRT's own decap pull, so the caller's :class:`NearPin` claims
+   (a bulk cap within rule 13's distance of the pin it serves) go in as ``proximity`` claims;
 4. ``py_tools/check_groups.py``: the groups file is checked against the board before anything is placed (exit 4
    refuses it: a movable part in no group, a part in two groups, a reference the board lacks);
-5. ``py_placer/place_simple.py --groups --intent``: each seed placed by annealing, one board per seed.
+5. ``py_placer/place_simple.py --groups --intent``: each seed placed by annealing, one board per seed; with
+   a decap limit also ``--repair-decaps``, which moves a cap the anneal left past it to the nearest legal pose
+   inside it (the limit is only a soft term of the anneal).
 
 Every step must exit 0; any other code stops the chain and the run comes back with no seeds.
 Everything runs in a temporary folder and the user's board is never touched. The seed boards are not read
@@ -31,6 +40,7 @@ from typing import TYPE_CHECKING, cast
 
 from kicad_skill.adapters.kicad_cli.runner import run_tool
 from kicad_skill.adapters.krt.router import LOG_LINES, krt_environment, stage_copy
+from kicad_skill.domain.pcb.lint_support import DECOUPLING_WARNING
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -38,7 +48,18 @@ if TYPE_CHECKING:
     from kicad_skill.adapters.krt.provision import KrtInstallation
     from kicad_skill.domain.pcb.groups import PlacementGroup
 
-__all__ = ["PLACE_TIMEOUT", "PlacedSeed", "PlacerOptions", "PlacerRun", "PlacerStep", "groups_document", "placed_seeds"]
+__all__ = [
+    "PLACE_TIMEOUT",
+    "NearPin",
+    "PlacedSeed",
+    "PlacerOptions",
+    "PlacerRun",
+    "PlacerStep",
+    "groups_document",
+    "hold_near",
+    "limit_decaps",
+    "placed_seeds",
+]
 
 #: Seconds one placer step may take; ``place_simple`` anneals every seed and is the slowest.
 PLACE_TIMEOUT = 3600.0
@@ -52,6 +73,25 @@ _SEED_FILE = re.compile(r"s(\d+)\.kicad_pcb")
 
 
 @dataclass(frozen=True)
+class NearPin:
+    """A part's pad held within ``max_mm`` of another part's pin, pad edge to pad edge (a KRT proximity claim).
+
+    Attributes:
+        ref: the part held, a bulk cap.
+        pad: its pad that is measured, the cap's supply pad.
+        near: the part it is held to.
+        near_pad: the pin it is measured to.
+        max_mm: the farthest the two pads may be apart, mm.
+    """
+
+    ref: str
+    pad: str
+    near: str
+    near_pad: str
+    max_mm: float
+
+
+@dataclass(frozen=True)
 class PlacerOptions:
     """How one placer run goes.
 
@@ -61,12 +101,20 @@ class PlacerOptions:
         jobs: seeds placed in parallel.
         seeds: ``place_simple``'s ``--seeds`` list (``"0-3"``), ``None`` for its default seeds.
         timeout: seconds each step may take.
+        decap_pin_mm: the farthest a supply pin's nearest cap may sit, mm (rule 11's warning distance by
+            default); ``None`` leaves the intent without a decap limit and the caps unrepaired.
+        decap_exempt: caps the limit does not count for any pin (the bulk caps), so a pin needs one of the
+            others within the limit.
+        near: parts held near a pin (the bulk caps, rule 13).
     """
 
     fixed: tuple[str, ...]
     jobs: int = 4
     seeds: str | None = None
     timeout: float = PLACE_TIMEOUT
+    decap_pin_mm: float | None = DECOUPLING_WARNING
+    decap_exempt: tuple[str, ...] = ()
+    near: tuple[NearPin, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -95,11 +143,16 @@ class PlacedSeed:
 
 @dataclass(frozen=True)
 class PlacerRun:
-    """The chain's steps, the seeds it placed (empty when a step failed) and its wall time."""
+    """The chain's steps, the seeds it placed (empty when a step failed), its wall time and the intent it placed by.
+
+    ``intent`` is the floorplan intent ``place_simple`` read, the caller's limits and claims included; ``{}``
+    when the chain stopped before the intent was written.
+    """
 
     steps: tuple[PlacerStep, ...]
     seeds: tuple[PlacedSeed, ...]
     seconds: float
+    intent: dict[str, object]
 
     @property
     def ok(self) -> bool:
@@ -133,6 +186,72 @@ def groups_document(groups: Sequence[PlacementGroup], board_name: str) -> dict[s
     }
 
 
+def limit_decaps(intent: Path, pin_mm: float, *, exempt: Sequence[str] = ()) -> None:
+    """Write ``decaps.max_pin_distance_mm`` and ``decaps.exempt`` into KRT's intent file, keeping its other keys.
+
+    Args:
+        intent: the ``--emit-intent`` file.
+        pin_mm: the farthest a supply pin's nearest cap on its net may sit, mm.
+        exempt: references added to ``decaps.exempt`` (after any it already names), so no pin counts them.
+
+    Raises:
+        ValueError: the file does not hold a JSON object, or its ``decaps`` is not one.
+    """
+    data = json.loads(intent.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{intent.name} does not hold a JSON object")
+    decaps = cast("dict[str, object]", data).setdefault("decaps", {})
+    if not isinstance(decaps, dict):
+        raise ValueError(f"{intent.name}: decaps is not an object")
+    spec = cast("dict[str, object]", decaps)
+    spec["max_pin_distance_mm"] = pin_mm
+    if exempt:
+        named = spec.get("exempt")
+        before = [str(r) for r in cast("list[object]", named)] if isinstance(named, list) else []
+        spec["exempt"] = before + [r for r in exempt if r not in before]
+    intent.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+
+
+def hold_near(intent: Path, claims: Sequence[NearPin]) -> None:
+    """Add one ``proximity`` claim per :class:`NearPin` to KRT's intent file, after any claims it holds.
+
+    A claim for a pair the intent already holds is left out: KRT refuses two claims about one pair.
+
+    Args:
+        intent: the ``--emit-intent`` file.
+        claims: the parts to hold near a pin.
+
+    Raises:
+        ValueError: the file does not hold a JSON object, or its ``proximity`` is not a list.
+    """
+    data = json.loads(intent.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{intent.name} does not hold a JSON object")
+    held = cast("dict[str, object]", data).setdefault("proximity", [])
+    if not isinstance(held, list):
+        raise ValueError(f"{intent.name}: proximity is not a list")
+    rows = cast("list[object]", held)
+    pairs: set[tuple[object, object]] = set()
+    for row in rows:
+        if isinstance(row, dict):
+            known = cast("dict[str, object]", row)
+            pairs.add((known.get("ref"), known.get("near")))
+    for claim in claims:
+        if (claim.ref, claim.near) in pairs:
+            continue
+        pairs.add((claim.ref, claim.near))
+        rows.append(
+            {
+                "ref": claim.ref,
+                "near": claim.near,
+                "max_mm": claim.max_mm,
+                "basis": "pad_edge",
+                "pads": {claim.ref: [claim.pad], claim.near: [claim.near_pad]},
+            }
+        )
+    intent.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+
+
 def _step(installation: KrtInstallation, tool: tuple[str, ...], args: Sequence[str], *, timeout: float) -> PlacerStep:
     src = installation.root / "src"
     done = run_tool(
@@ -146,7 +265,7 @@ def _step(installation: KrtInstallation, tool: tuple[str, ...], args: Sequence[s
 
 
 def _report(path: Path) -> dict[str, object]:
-    """``place_simple``'s JSON report, ``{}`` when it wrote none or wrote something other than an object."""
+    """A JSON object a tool wrote (a seed's report, the intent), ``{}`` when it wrote none or something else."""
     if not path.is_file():
         return {}
     data: object = json.loads(path.read_text(encoding="utf-8"))
@@ -166,7 +285,12 @@ def _seeds(folder: Path) -> tuple[PlacedSeed, ...]:
 
 @contextlib.contextmanager
 def placed_seeds(
-    installation: KrtInstallation, board: Path, groups: dict[str, object], options: PlacerOptions
+    installation: KrtInstallation,
+    board: Path,
+    groups: dict[str, object],
+    options: PlacerOptions,
+    *,
+    text: str | None = None,
 ) -> Generator[PlacerRun]:
     """Place a copy of ``board`` with KRT's placer; the seed boards live until the ``with`` block ends.
 
@@ -175,6 +299,8 @@ def placed_seeds(
         board: the ``.kicad_pcb``; its ``.kicad_pro`` and ``.kicad_dru`` are copied along.
         groups: the groups file, from :func:`groups_document`.
         options: what is fixed, how many seeds and how fast (:class:`PlacerOptions`).
+        text: the board text to place in place of the file's (the file's project files are still copied);
+            ``None`` places the file as it is.
 
     Yields:
         The run; its ``seeds`` are empty when a step failed, and its ``steps`` say which.
@@ -186,6 +312,8 @@ def placed_seeds(
     with tempfile.TemporaryDirectory(prefix="kicad_skill_place_") as tmp:
         folder = Path(tmp)
         copy = stage_copy(board, folder)
+        if text is not None:
+            copy.write_text(text, encoding="utf-8")
         # place_pose's lock verb refuses an empty list of references, so with nothing fixed the copy goes
         # straight to make_unplaced (its --keep-locked then keeps only what the board itself locks)
         locked = folder / "locked.kicad_pcb" if options.fixed else copy
@@ -209,6 +337,7 @@ def placed_seeds(
                     *("--groups", str(groups_file), "--intent", str(intent), "--jobs", str(options.jobs)),
                     *("--json", str(out / "s{seed}.json")),
                     *(("--seeds", options.seeds) if options.seeds else ()),
+                    *(("--repair-decaps",) if options.decap_pin_mm is not None else ()),
                 ],
             ),
         ]
@@ -216,6 +345,10 @@ def placed_seeds(
         for tool, args in chain:
             steps.append(_step(installation, tool, args, timeout=options.timeout))
             if steps[-1].returncode != 0:
-                yield PlacerRun(tuple(steps), (), round(time.monotonic() - started, 2))
+                yield PlacerRun(tuple(steps), (), round(time.monotonic() - started, 2), _report(intent))
                 return
-        yield PlacerRun(tuple(steps), _seeds(out), round(time.monotonic() - started, 2))
+            if tool == _FLOORPLAN and options.decap_pin_mm is not None:
+                limit_decaps(intent, options.decap_pin_mm, exempt=options.decap_exempt)
+            if tool == _FLOORPLAN and options.near:
+                hold_near(intent, options.near)
+        yield PlacerRun(tuple(steps), _seeds(out), round(time.monotonic() - started, 2), _report(intent))
