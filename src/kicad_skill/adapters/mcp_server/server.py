@@ -37,7 +37,7 @@ from kicad_skill.adapters.operations import (
     run_erc,
     run_jobset,
 )
-from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request
+from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
@@ -62,7 +62,16 @@ if TYPE_CHECKING:
 __all__ = ["READ_TOOLS", "WRITE_TOOLS", "build_server", "serve"]
 
 #: Tools that only read: they never write a file the caller has.
-READ_TOOLS = ("version", "erc", "drc", "netlist_same", "schematic_check", "board_pour_check", "board_problems")
+READ_TOOLS = (
+    "version",
+    "erc",
+    "drc",
+    "netlist_same",
+    "schematic_check",
+    "board_pour_check",
+    "board_problems",
+    "board_nearest_fit",
+)
 
 #: Tools that write files, every design-file write through the write guard.
 WRITE_TOOLS = (
@@ -158,6 +167,13 @@ def _register_read_tools(server: MCPServer[Any]) -> None:
         (mm) and items (parts and pads, U1 and U1.4). roles: a roles.toml. Answer yes when no error is open; read it
         before proposing moves for board_apply_moves."""
         return _envelope(lambda: list_board_problems(board, roles_file=roles))
+
+    @server.tool(annotations=_READ)
+    def board_nearest_fit(*, board: str, reference: str, x: float, y: float) -> dict[str, Any]:
+        """The move that puts a part on the free spot of a .kicad_pcb nearest (x, y) mm (its courtyard centre, y
+        down); never writes. The part keeps its side and tries its own angle and a quarter turn. data.move is a move
+        for board_apply_moves, which judges the part with its caps again; answer no when no spot is free."""
+        return _envelope(lambda: nearest_board_fit(board, reference, (x, y)))
 
 
 def _register_output_tools(server: MCPServer[Any]) -> None:

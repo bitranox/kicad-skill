@@ -870,6 +870,34 @@ class Placer:
         self.place(ref, *pose)
         return True
 
+    def nearest_free(self, ref: str, target: Point, *, gap: float = PART_GAP) -> tuple[Point, float] | None:
+        """The free pose for ``ref`` whose courtyard centre lies nearest ``target``, or ``None`` when none is free.
+
+        A pose is the courtyard centre and the angle; the part keeps its side and tries its own angle and a quarter
+        turn, each searched on its own, and the nearer of the two wins (a single search yields every pose of the
+        first angle before any of the second, so its first pose is only the nearest at the part's own angle).
+        Nothing is placed: the caller decides what to do with the pose.
+
+        Raises:
+            PlacementError: ``ref`` is not on the board, or the board has no outline.
+        """
+        outline = self._board.outline
+        if outline is None:
+            raise PlacementError(f"the board has no outline to find {ref} a spot in")
+        self._part(ref)
+        aim = _xy(target)
+        field = self._field(ref, gap)
+        poses: list[tuple[Point, float]] = []
+        current = self._pose[ref][1]
+        for rotation in (current, frame.wrap360(current + 90.0)):
+            spots = sorted(self._spots(ref, outline.box, rotation), key=lambda p: dist(_xy(p), aim))
+            pose = next(
+                ((spot, rotation) for spot in spots if self._fits(ref, (spot, rotation), outline.box, field)), None
+            )
+            if pose is not None:
+                poses.append(pose)
+        return min(poses, key=lambda pose: dist(_xy(pose[0]), aim), default=None)
+
     def _window_pose(
         self, ref: str, region: Box, origin: tuple[float, float], tests: Sequence[Callable[[Point, float], bool]]
     ) -> tuple[Point, float] | None:

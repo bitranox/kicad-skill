@@ -88,6 +88,7 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("drc_refill", {"board": str(small), "schematic_parity": False}),
         ToolCall("board_pour_check", {"board": str(real)}),
         ToolCall("board_problems", {"board": str(real)}),
+        ToolCall("board_nearest_fit", {"board": str(small), "reference": "R2", "x": 30, "y": 30}),
     ]
 
 
@@ -154,6 +155,8 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     assert (small.parent / "fab" / "p_gerbers.zip").is_file()
     assert (real.parent / "fab" / f"{REAL_BOARD_STEM}_CPL_JLC.csv").is_file()
     assert by_call["jobset_run"].envelope["answer"] == "yes"
+    fit = by_call["board_nearest_fit"].envelope
+    assert (fit["answer"], fit["data"]["move"]["reference"]) == ("yes", "R2")
     problems = by_call["board_problems"].envelope["data"]
     assert problems["errors"] == sum(p["severity"] == "error" for p in problems["problems"])
     refill = by_call["drc_refill"].envelope["data"]["refill"]

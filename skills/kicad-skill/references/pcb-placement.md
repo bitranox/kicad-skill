@@ -192,15 +192,19 @@ where parts go.
     list (`[{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4]}]`; `rotate` turns the part
     counter-clockwise about its courtyard centre, then `shift` moves it in mm, y pointing down) and run
     `kicad-skill board apply-moves BOARD --moves FILE [--roles roles.toml]` (MCP `board_apply_moves` with `board` and
-    `moves: {moves: [...], roles, keep}`). The moves apply in list order, and the fit is judged once, after the last, so
-    an earlier move may clear the spot a later one needs. A part's decoupling and bulk caps (as the roles name them) go
-    with it as one rigid group, turned about the part's courtyard centre, unless the move sets `"caps_along": false`;
-    they count as moved parts in everything below. A move naming a missing or locked part, a locked cap of its group
-    included, refuses the whole proposal as bad input, and nothing is applied. A proposal leaving any moved part off the
-    board or on another part is refused before routing (`data.misfits`). Otherwise every moved part is routed again on a
-    copy, the ground pours drawn anew, and the result is compared with the board as it was on unconnected items, then
-    DRC errors, then narrowed grounds, then copper cost (`data.before`, `data.after`). Only a strictly better result is
-    written, back to BOARD through the write guard: the answer is `yes` and `data.kept` true exactly when it was
-    written; a tie is not written (`--keep always`, MCP `keep: "always"`, writes any result). Better is not clean: read
-    `data.after` for what is still open. Check each proposal against the rules above before sending it, the parts the
-    enclosure fixes included: the tool judges connectivity and the score, not the drawer rules.
+    `moves: {moves: [...], roles, keep}`). To find where one part fits,
+    `kicad-skill board nearest-fit BOARD REF --x X --y Y` (MCP `board_nearest_fit`; it never writes) gives the move that
+    puts its courtyard centre on the free spot nearest (X, Y), at its own angle or a quarter turn, in the shape the list
+    takes (`data.move`); only the part is fitted there, its caps are judged when the move is applied. The moves apply in
+    list order, and the fit is judged once, after the last, so an earlier move may clear the spot a later one needs. A
+    part's decoupling and bulk caps (as the roles name them) go with it as one rigid group, turned about the part's
+    courtyard centre, unless the move sets `"caps_along": false`; they count as moved parts in everything below. A move
+    naming a missing or locked part, a locked cap of its group included, refuses the whole proposal as bad input, and
+    nothing is applied. A proposal leaving any moved part off the board or on another part is refused before routing
+    (`data.misfits`). Otherwise every moved part is routed again on a copy, the ground pours drawn anew, and the result
+    is compared with the board as it was on unconnected items, then DRC errors, then narrowed grounds, then copper cost
+    (`data.before`, `data.after`). Only a strictly better result is written, back to BOARD through the write guard: the
+    answer is `yes` and `data.kept` true exactly when it was written; a tie is not written (`--keep always`, MCP
+    `keep: "always"`, writes any result). Better is not clean: read `data.after` for what is still open. Check each
+    proposal against the rules above before sending it, the parts the enclosure fixes included: the tool judges
+    connectivity and the score, not the drawer rules.

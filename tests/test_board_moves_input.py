@@ -6,8 +6,9 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
+from role_fixtures import board, part
 
-from kicad_skill.adapters.operations.board_moves import moves_file, moves_request
+from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.routing_inputs import Keep
 
@@ -63,3 +64,27 @@ def test_a_moves_file_must_be_json_by_name(tmp_path: Path) -> None:
     path.write_text("[]", encoding="utf-8")
     with pytest.raises(InputError):
         moves_file(path, roles=None, keep=Keep.BETTER)
+
+
+def _board(tmp_path: Path) -> Path:
+    path = tmp_path / "b.kicad_pcb"
+    path.write_text(board(part("U1", 20, 10), part("R1", 10, 30)), encoding="utf-8")
+    return path
+
+
+def test_the_nearest_fit_answer_goes_back_through_a_moves_file_unchanged(tmp_path: Path) -> None:
+    pcb = _board(tmp_path)
+    before = pcb.read_bytes()
+    outcome = nearest_board_fit(pcb, "R1", (20, 10))
+    assert isinstance(outcome.data, FitData)
+    assert outcome.answer.value == "yes"
+    assert outcome.data.move is not None
+    listed = [outcome.data.move.model_dump(mode="json")]
+    (move,) = moves_request(moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.BETTER)).moves
+    assert (move.reference, move.shift, move.rotate) == ("R1", outcome.data.move.shift, outcome.data.move.rotate)
+    assert pcb.read_bytes() == before
+
+
+def test_the_nearest_fit_of_a_part_not_on_the_board_is_refused_as_input(tmp_path: Path) -> None:
+    with pytest.raises(InputError, match="no footprint Q9"):
+        nearest_board_fit(_board(tmp_path), "Q9", (5, 5))

@@ -102,6 +102,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   one with the same connections. Each seed reports `ground_turned` (`J5 180`), `ground_reserved` (`J5.6`) and
   `ground_necked`.
 - A part turned to free a cut-off ground pad takes its decoupling and bulk caps along: the group turns as one piece about the part's centre, every part of it must still fit, and all their connections are routed again (`domain.placement.turn_group`, `PartReroute.along`). A cap held where it is blocks the turn, recorded as a try that did not fit; the record names the group (`U1+C1+C2 180`).
+- `board nearest-fit BOARD REF --x X --y Y` (MCP `board_nearest_fit`, read-only): the move that puts a part's
+  courtyard centre on the free spot nearest a point, at its own angle or a quarter turn, whichever lands nearer
+  (`domain.pcb.moves.nearest_fit`, `Placer.nearest_free`). The answer's `data.move` has the shape a moves file
+  takes, so it goes to `board apply-moves` as it is; only the part is fitted, its caps are judged when the move is
+  applied. The answer is no when no spot on the board is free for it.
 - `board problems BOARD [--roles FILE]` (MCP `board_problems`, read-only): every open problem of a routed board,
   errors first. KiCad refills and checks a copy; the list joins its DRC (violations and unconnected items), the
   placement lint, the ground pads the fill leaves cut off and the parts outside their ground's traced pour

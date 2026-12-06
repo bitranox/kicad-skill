@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
+from kicad_skill.domain.pcb.placer import Placer
+from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.placement import PlacementError, shift_group, turn_group
 
 if TYPE_CHECKING:
@@ -21,7 +23,7 @@ if TYPE_CHECKING:
 
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["AppliedMoves", "PartMove", "apply_moves", "decoupling_of"]
+__all__ = ["AppliedMoves", "PartMove", "apply_moves", "decoupling_of", "nearest_fit"]
 
 
 @dataclass(frozen=True)
@@ -76,3 +78,22 @@ def decoupling_of(roles: Roles) -> dict[str, tuple[str, ...]]:
         if cap.capacitor != cap.serves.reference:
             caps.setdefault(cap.serves.reference, set()).add(cap.capacitor)
     return {part: tuple(sorted(found)) for part, found in caps.items()}
+
+
+def nearest_fit(text: str, reference: str, target: tuple[float, float]) -> PartMove | None:
+    """The move that puts ``reference``'s courtyard centre on the free spot nearest ``target``; ``None`` if none.
+
+    The part alone is fitted: its caps go along when the move is applied, and :func:`apply_moves` judges the whole
+    group again, so a spot that leaves a cap on another part comes back as a misfit, never as a silent overlap.
+
+    Raises:
+        PlacementError: ``reference`` is not on the board, or the board has no outline.
+    """
+    placer = Placer(text)
+    pose = placer.nearest_free(reference, Point(*target))
+    if pose is None:
+        return None
+    here, angle = placer.centre(reference), placer.rotation(reference)
+    centre, rotation = pose
+    turn = (rotation - angle) % 360
+    return PartMove(reference, shift=(round(centre.x - here.x, 4), round(centre.y - here.y, 4)), rotate=turn)

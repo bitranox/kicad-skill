@@ -26,10 +26,10 @@ from kicad_skill.adapters.operations.place_auto import stage_board, with_ground_
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part
 from kicad_skill.adapters.operations.routing import routed_drc
-from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput
+from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput, PartMoveInput
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.moves import PartMove, apply_moves, decoupling_of
+from kicad_skill.domain.pcb.moves import PartMove, apply_moves, decoupling_of, nearest_fit
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.placement import PlacementError
@@ -40,7 +40,16 @@ if TYPE_CHECKING:
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.domain.routing.order import OrderRequest
 
-__all__ = ["MoveScore", "MovesData", "MovesRequest", "apply_board_moves", "moves_file", "moves_request"]
+__all__ = [
+    "FitData",
+    "MoveScore",
+    "MovesData",
+    "MovesRequest",
+    "apply_board_moves",
+    "moves_file",
+    "moves_request",
+    "nearest_board_fit",
+]
 
 _COMMAND = "board apply-moves"
 
@@ -208,3 +217,39 @@ def apply_board_moves(
 
 def _since(started: float) -> float:
     return round(time.monotonic() - started, 1)
+
+
+class FitData(BaseModel, frozen=True):
+    """The move that puts a part on the free spot nearest a target.
+
+    Attributes:
+        board: the board searched; it is not written.
+        reference: the part.
+        target: where its courtyard centre was wanted, mm.
+        move: the move, in the shape :func:`apply_board_moves` takes, so it can be sent back as it is; ``None``
+            when no spot on the board is free for it.
+    """
+
+    board: str
+    reference: str
+    target: tuple[float, float]
+    move: PartMoveInput | None
+
+
+def nearest_board_fit(board: str | Path, reference: str, target: tuple[float, float]) -> Outcome:
+    """The move that puts ``reference`` on the free spot nearest ``target``; the board is not written.
+
+    The part alone is fitted, at its own angle or a quarter turn; its caps go along when the move is applied, and
+    :func:`apply_board_moves` judges the whole group again. The answer is yes when a free spot was found.
+
+    Raises:
+        InputError: ``board`` is missing, or ``reference`` is not on it.
+    """
+    pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
+    try:
+        move = nearest_fit(read_text(pcb), reference, target)
+    except PlacementError as error:
+        raise InputError(str(error)) from error
+    shape = None if move is None else PartMoveInput(reference=move.reference, shift=move.shift, rotate=move.rotate)
+    data = FitData(board=str(pcb), reference=reference, target=target, move=shape)
+    return Outcome(command="board nearest-fit", answer=Answer.NO if move is None else Answer.YES, data=data)

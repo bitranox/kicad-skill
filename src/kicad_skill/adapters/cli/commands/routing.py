@@ -17,7 +17,12 @@ from typing import TYPE_CHECKING, Any
 
 import rich_click as click
 
-from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_file, moves_request
+from kicad_skill.adapters.operations.board_moves import (
+    apply_board_moves,
+    moves_file,
+    moves_request,
+    nearest_board_fit,
+)
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
@@ -488,6 +493,36 @@ def cli_board_problems(*, board: str, roles_file: str | None, json_out: bool, js
         "board problems",
         output_mode(json_out=json_out, json_bare=json_bare),
         lambda: list_board_problems(board, roles_file=roles_file),
+    )
+
+
+@cli_board.command("nearest-fit", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@argument("reference")
+@option("--x", "x", type=float, required=True, help="Where the part's courtyard centre is wanted, mm.")
+@option("--y", "y", type=float, required=True, help="Where the part's courtyard centre is wanted, mm (y down).")
+@output_options
+def cli_board_nearest_fit(*, board: str, reference: str, x: float, y: float, json_out: bool, json_bare: bool) -> None:
+    """Find the move that puts REFERENCE on the free spot of BOARD nearest (--x, --y); never writes.
+
+    The part keeps its side and tries its own angle and a quarter turn. The answer is yes with data.move, a move
+    for `board apply-moves` (which judges the part with its caps again), or no when no spot is free.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "nearest-fit", "notes.txt", "R1", "--x", "1", "--y", "2", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board nearest-fit",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: nearest_board_fit(board, reference, (x, y)),
     )
 
 
