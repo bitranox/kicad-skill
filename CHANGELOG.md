@@ -69,6 +69,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   counts them per net. A ground pad cut off by a ring of signal track now needs no ground track when the other
   layer's pour lies under it. `domain.pcb.stitch` (`stitch_points`, `stitch_items`, `StitchRules`);
   `zones.net_fills` and `zones.pieces_abut` are public.
+- `board place-auto` pours a traced ground in one piece: `ground_outline(..., join=Joining(most, width))`
+  joins the outline's pieces with strips of ground copper 2 mm wide (`CORRIDOR`), from the piece holding an
+  edge connector's ground pad (else the largest) to the nearest other piece along the shortest way with fewest
+  turns that keeps clear of other nets' pads, each strip kept only when the other grounds' pour stays whole. A
+  piece no strip joins is not poured (rule 6: no pour piece joined only by a track); its parts are reached by
+  tracks and listed in `GroundOutline.apart` and the seed's `outside_pour`. `PlaceSeedData.pour_strips` counts
+  the strips; `place_auto.with_ground_outlines` is public. Joining is off unless asked for.
 
 ### Changed
 

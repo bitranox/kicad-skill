@@ -11,7 +11,8 @@
    rule 13's distance of the pin it serves instead, and each net tie within 2 mm of the IC ground pin where the
    two grounds meet (rule 8). The written board keeps those pin types.
 3. Each seed is routed for real by the ordered ``route all`` on a copy, after every ground but the one that
-   pours the rest gets a pour outline traced from its parts (:func:`traced_grounds`, :func:`ground_outline`).
+   pours the rest gets a pour outline traced from its parts (:func:`traced_grounds`, :func:`ground_outline`),
+   its pieces joined by strips of ground copper where the other grounds' pour stays whole (rule 6).
 4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then track
    length plus 10 mm per signal via. Only the best routed board is kept in memory.
 5. The best board's reference labels are placed by KRT's ``beautify_labels`` (:func:`place_labels`), which
@@ -44,7 +45,7 @@ from kicad_skill.adapters.operations.route_order import order_request, route_boa
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, net_tie_anchor, plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.ground_split import GroundOutline, ground_outline
+from kicad_skill.domain.pcb.ground_split import GroundOutline, Joining, ground_outline
 from kicad_skill.domain.pcb.groups import placement_groups
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, natural, polarised_kind
 from kicad_skill.domain.pcb.pintypes import with_pin_types
@@ -77,6 +78,7 @@ __all__ = [
     "place_request",
     "placer_options",
     "unrouted_seed",
+    "with_ground_outlines",
 ]
 
 _COMMAND = "board place-auto"
@@ -147,8 +149,10 @@ class PlaceSeedData(BaseModel, frozen=True):
         track_mm: total track length, mm.
         signal_vias: vias neither on a ground nor on a net with a zone of its own.
         cost: track length plus 10 mm per signal via.
-        outside_pour: parts of a traced ground left outside its pour so the other ground's pour stays one
-            piece; their ground pads are reached by routed tracks.
+        outside_pour: parts of a traced ground outside its pour, their ground pads reached by routed tracks:
+            left out so the other ground's pour stays one piece, or in a piece no strip of ground copper could
+            join to the rest (rule 6).
+        pour_strips: strips of ground copper that join a traced ground's pieces into one.
         pour_split: a traced pour still cuts another ground's pour in two (no single part left out joins it).
         seconds: wall time of its routing.
         illegal: the parts the placer left illegal in the seed; such a seed is not routed.
@@ -167,6 +171,7 @@ class PlaceSeedData(BaseModel, frozen=True):
     cost: float
     seconds: float
     outside_pour: list[str]
+    pour_strips: int
     pour_split: bool
     illegal: list[str]
     moved_to_window: list[str]
@@ -274,10 +279,12 @@ def net_tie_ties(board: BoardGeometry, roles: Roles, *, fixed: tuple[str, ...] =
     return tuple(sorted(ties, key=lambda tie: tie.ref))
 
 
-def _with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[str]) -> tuple[str, GroundOutline]:
-    """The board text with a traced pour outline for each ground in ``traced``, and what tracing left out."""
+def with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[str]) -> tuple[str, GroundOutline]:
+    """The board text with a traced pour outline for each ground in ``traced``, its pieces joined by strips where
+    the other grounds stay whole, and a summary: ``left_out`` names every part outside its pour (left out, or in a
+    piece no strip joined), ``joined`` the strips, ``split`` a pour that still cuts another in two."""
     geo = read_board(text)
-    outlines = [(net, ground_outline(geo, net, others=grounds - {net})) for net in traced]
+    outlines = [(net, ground_outline(geo, net, others=grounds - {net}, join=Joining())) for net in traced]
     items = [
         zone_item(net, layer, ZoneShape(piece), name=f"place {net}")
         for net, outline in outlines
@@ -286,8 +293,9 @@ def _with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset
     ]
     summary = GroundOutline(
         (),
-        left_out=tuple(ref for _, outline in outlines for ref in outline.left_out),
+        left_out=tuple(ref for _, outline in outlines for ref in (*outline.left_out, *outline.apart)),
         split=any(outline.split for _, outline in outlines),
+        joined=sum(outline.joined for _, outline in outlines),
     )
     return (insert_items(text, items) if items else text), summary
 
@@ -318,7 +326,7 @@ class _SeedRouter:
         started = time.monotonic()
         order = self.request.order
         with tempfile.TemporaryDirectory(prefix="kicad_skill_seed_") as tmp:
-            poured, outline = _with_ground_outlines(placed.text, self.traced, self.grounds)
+            poured, outline = with_ground_outlines(placed.text, self.traced, self.grounds)
             staged = _stage_seed(self.pcb, Path(tmp), poured)
             outcome = route_board_ordered(staged, order=order, settings=self.settings, force=True, keep_partial=True)
             routed = staged.read_bytes()
@@ -333,6 +341,7 @@ class _SeedRouter:
             track_mm=round(cost.track_mm, 1),
             signal_vias=cost.signal_vias,
             outside_pour=list(outline.left_out),
+            pour_strips=outline.joined,
             pour_split=outline.split,
             cost=round(cost.cost, 1),
             seconds=round(time.monotonic() - started, 1),
@@ -411,6 +420,7 @@ def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
         cost=0.0,
         seconds=0.0,
         outside_pour=[],
+        pour_strips=0,
         pour_split=False,
         illegal=list(seed.illegal),
         moved_to_window=[],

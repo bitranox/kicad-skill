@@ -17,10 +17,12 @@ from kicad_skill.adapters.operations.place_auto import (
     net_tie_ties,
     placer_options,
     unrouted_seed,
+    with_ground_outlines,
 )
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, DECOUPLING_WARNING
+from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
 from kicad_skill.domain.routing.order import OrderRequest
 
@@ -219,3 +221,32 @@ def test_the_second_placement_locks_the_heat_parts_every_electrolytic_and_the_fi
     geo = read_board(text)
     roles = derive_roles(geo, given=GivenRoles(heat_sources=frozenset({"U1"})))
     assert locked_around(geo, roles, fixed=("J1",)) == ("C1", "C3", "J1", "U1")
+
+
+def _gnda(ref: str, x: float, y: float) -> str:
+    return part(ref, x, y, pad("1", -1, 0, f"{ref}_IN"), pad("2", 1, 0, "GNDA"))
+
+
+def _gndd(ref: str, x: float, y: float) -> str:
+    return part(ref, x, y, pad("1", -1, 0, f"{ref}_IN"), pad("2", 1, 0, "GNDD"))
+
+
+def _gnda_zones(text: str) -> list[tuple[tuple[str, ...], int]]:
+    return [(zone.layers, len(zone.polygons)) for zone in read_board(text).zones if zone.net == "GNDA"]
+
+
+def test_a_seeds_traced_ground_is_poured_in_one_piece_joined_by_a_strip() -> None:
+    text = board(_gnda("R1", 10, 20), _gnda("R2", 40, 20), _gndd("R3", 25, 5))
+    poured, summary = with_ground_outlines(text, ("GNDA",), frozenset({"GNDA", "GNDD"}))
+    assert _gnda_zones(poured) == [(("F.Cu",), 1), (("B.Cu",), 1)]
+    assert (summary.joined, summary.left_out, summary.split) == (1, (), False)
+
+
+def test_a_part_no_strip_may_join_is_left_outside_the_pour_and_reported() -> None:
+    # a strip from the top pair down to R3 would wall R4 off from R5
+    parts = (_gnda("R1", 20, 2), _gnda("R2", 25, 2), _gnda("R3", 25, 38), _gndd("R4", 5, 20), _gndd("R5", 45, 20))
+    poured, summary = with_ground_outlines(board(*parts), ("GNDA",), frozenset({"GNDA", "GNDD"}))
+    assert (summary.joined, summary.left_out) == (0, ("R3",))
+    zones = [zone for zone in read_board(poured).zones if zone.net == "GNDA"]
+    assert len(zones) == 2
+    assert not any(polygon.contains(Point(26, 38)) for zone in zones for polygon in zone.polygons)

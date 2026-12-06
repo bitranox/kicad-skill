@@ -6,7 +6,7 @@ import pytest
 from role_fixtures import pad, part
 
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.ground_split import CLOSE, GROW, GroundOutline, ground_outline
+from kicad_skill.domain.pcb.ground_split import CLOSE, CORRIDOR, GROW, GroundOutline, Joining, ground_outline
 from kicad_skill.domain.pcb.polygon import Point, Polygon
 
 OUTLINE = '\t(gr_rect (start 0 0) (end 80 40) (layer "Edge.Cuts"))'
@@ -20,8 +20,10 @@ def _r(ref: str, x: float, y: float, ground: str) -> str:
     return part(ref, x, y, pad("1", -1, 0, f"{ref}_A"), pad("2", 1, 0, ground))
 
 
-def _traced(*items: str, net: str = "GNDA", others: tuple[str, ...] = ("GNDD",)) -> GroundOutline:
-    return ground_outline(read_board(_board(*items)), net, others=others)
+def _traced(
+    *items: str, net: str = "GNDA", others: tuple[str, ...] = ("GNDD",), join: Joining | None = None
+) -> GroundOutline:
+    return ground_outline(read_board(_board(*items)), net, others=others, join=join)
 
 
 def _outline(*items: str, net: str = "GNDA", others: tuple[str, ...] = ("GNDD",)) -> tuple[Polygon, ...]:
@@ -234,3 +236,117 @@ def test_a_long_ground_pin_between_close_pins_still_counts_as_a_pad_the_wall_cut
     traced = _traced(*clusters, header, part("U8", 10, 20, *pins), _r("D2", 70, 20, "GNDD"))
     assert traced.left_out == ("R1",)
     assert traced.split is False
+
+
+# --- joining the pieces with corridors ---
+
+ALL = Joining()
+
+
+def test_two_pieces_are_joined_by_a_corridor_along_the_straight_way() -> None:
+    traced = _traced(_r("R1", 15, 20, "GNDA"), _r("R2", 60, 20, "GNDA"), join=ALL)
+    (piece,) = traced.pieces
+    assert (traced.joined, traced.apart) == (1, ())
+    # halfway, the strip is one band CORRIDOR wide (to a grid step either side), within the parts' rows
+    across = [y / 20 for y in range(0, 800) if piece.contains(Point(37.5, y / 20))]
+    assert across, "no strip halfway"
+    assert across[-1] - across[0] == pytest.approx(len(across) / 20 - 0.05, abs=1e-9)
+    assert across[-1] - across[0] == pytest.approx(CORRIDOR, abs=0.5)
+    assert across[0] >= 16
+    assert across[-1] <= 24
+
+
+def test_without_joining_the_pieces_stay_apart_and_nothing_is_reported() -> None:
+    traced = _traced(_r("R1", 15, 20, "GNDA"), _r("R2", 60, 20, "GNDA"))
+    assert len(traced.pieces) == 2
+    assert (traced.joined, traced.apart) == (0, ())
+
+
+def test_the_corridor_goes_round_another_nets_pad() -> None:
+    blocker = part("R7", 37.5, 20, pad("1", 0, 0, "SIG", w=1.6, h=6))
+    traced = _traced(_r("R1", 15, 20, "GNDA"), _r("R2", 60, 20, "GNDA"), blocker, join=ALL)
+    (piece,) = traced.pieces
+    for y in (17, 20, 23):
+        assert not piece.contains(Point(37.5, y))
+
+
+def test_a_corridor_that_would_cut_the_other_ground_in_two_is_not_made() -> None:
+    # top edge to bottom edge at x 40: the corridor would wall D1 off from D2 (R1 and R0 make the larger piece)
+    top = (_r("R0", 35, 2, "GNDA"), _r("R1", 40, 2, "GNDA"))
+    traced = _traced(*top, _r("R2", 40, 38, "GNDA"), *_digital(), join=ALL)
+    assert (traced.joined, traced.apart) == (0, ("R2",))
+    # the piece left apart is not poured (rule 6: no pour piece joined only by a track); R2 is reached by a track
+    (piece,) = traced.pieces
+    assert piece.contains(Point(41, 2))
+    assert not piece.contains(Point(41, 38))
+
+
+def test_a_corridor_longer_than_the_limit_is_not_made() -> None:
+    traced = _traced(_r("R1", 15, 20, "GNDA"), _r("R2", 60, 20, "GNDA"), join=Joining(most=10))
+    assert (len(traced.pieces), traced.joined, traced.apart) == (1, 0, ("R2",))
+    assert not _inside(traced.pieces, Point(61, 20))
+
+
+def test_the_piece_with_the_edge_connector_is_the_one_the_others_join() -> None:
+    connector = part("J1", 60, 20, pad("1", -1, 0, "SIG"), pad("2", 1, 0, "GNDA"), fp_id="TerminalBlock:TB_1x02")
+    traced = _traced(_r("R1", 15, 20, "GNDA"), connector, join=Joining(most=10))
+    assert traced.apart == ("R1",)
+
+
+def test_pieces_join_one_after_another_nearest_first() -> None:
+    # R2 sits between R1 and R3: two corridors, neither longer than the gap to the nearest piece
+    parts = (_r("R1", 10, 20, "GNDA"), _r("R2", 40, 20, "GNDA"), _r("R3", 70, 20, "GNDA"))
+    traced = _traced(*parts, join=Joining(most=30))
+    assert (len(traced.pieces), traced.joined, traced.apart) == (1, 2, ())
+
+
+def test_a_far_net_tie_is_joined_without_taking_in_its_other_grounds_pad() -> None:
+    traced = _traced(_r("R1", 15, 20, "GNDA"), _tie(60, 20, flip=True), join=ALL)
+    (piece,) = traced.pieces
+    assert piece.contains(Point(60.5, 20))
+    assert not piece.contains(Point(59.5, 20))
+
+
+def test_a_corridor_joins_a_piece_the_wall_check_left_a_part_out_of() -> None:
+    # the wall across the board still loses its edge part; a far part on the ground is joined to the rest
+    traced = _traced(*_wall(40), _r("R20", 60, 20, "GNDA"), *_digital(), join=ALL)
+    assert traced.left_out == ("R1",)
+    assert (len(traced.pieces), traced.joined) == (1, 1)
+
+
+@pytest.mark.parametrize(("most", "width"), [(0.0, 2.0), (-1.0, 2.0), (10.0, 0.0)])
+def test_joining_refuses_a_limit_or_width_that_is_not_positive(most: float, width: float) -> None:
+    with pytest.raises(ValueError, match="positive"):
+        Joining(most=most, width=width)
+
+
+def test_a_strip_longer_than_the_limit_is_not_made_though_the_search_reached_it() -> None:
+    # 13 mm between the pieces: within the search's reach past the 10 mm limit, but longer than the limit
+    traced = _traced(_r("R1", 15, 20, "GNDA"), _r("R2", 34, 20, "GNDA"), join=Joining(most=10))
+    assert (traced.joined, traced.apart) == (0, ("R2",))
+    joined = _traced(_r("R1", 15, 20, "GNDA"), _r("R2", 34, 20, "GNDA"), join=Joining(most=14))
+    assert (joined.joined, joined.apart) == (1, ())
+
+
+def test_a_strip_between_pieces_off_line_takes_one_turn_not_a_staircase() -> None:
+    (piece,) = _outline_joined(_r("R1", 10, 8, "GNDA"), _r("R2", 60, 32, "GNDA"))
+    # two rectangles and one L-shaped strip: a staircase on the 0.25 mm grid would add a corner per step
+    assert len(piece.points) <= 20
+
+
+def _outline_joined(*items: str) -> tuple[Polygon, ...]:
+    return _traced(*items, join=ALL).pieces
+
+
+def test_the_limit_is_the_strips_length_to_a_grid_step() -> None:
+    # 12.5 mm of free cells between the pieces
+    parts = (_r("R1", 15, 20, "GNDA"), _r("R2", 34, 20, "GNDA"))
+    assert _traced(*parts, join=Joining(most=12.25)).apart == ("R2",)
+    assert _traced(*parts, join=Joining(most=13.0)).joined == 1
+
+
+def test_a_refused_strip_does_not_stop_the_next_nearest_piece_from_joining() -> None:
+    # R2 (32 mm below) is nearest, but its strip would wall D1 off from D2; R3 (33 mm right) still joins
+    parts = (_r("R0", 35, 2, "GNDA"), _r("R1", 40, 2, "GNDA"), _r("R2", 40, 38, "GNDA"), _r("R3", 79, 2, "GNDA"))
+    traced = _traced(*parts, *_digital(), join=ALL)
+    assert (traced.joined, traced.apart) == (1, ("R2",))
