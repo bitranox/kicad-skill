@@ -24,7 +24,7 @@ about its pad 1. Coordinates are mm, y pointing down, a positive angle counter-c
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -32,9 +32,17 @@ from kicad_skill.domain.pcb import frame
 from kicad_skill.domain.sexpr import SexprError, Span, spans
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
-__all__ = ["FootprintMove", "MovedFootprint", "Pivot", "Placement", "PlacementError", "move_footprint"]
+__all__ = [
+    "FootprintMove",
+    "MovedFootprint",
+    "Pivot",
+    "Placement",
+    "PlacementError",
+    "move_footprint",
+    "turn_group",
+]
 
 _Point = tuple[float, float]
 
@@ -228,23 +236,54 @@ def move_footprint(
         '(kicad_pcb (footprint "R" (at 1 2 90) (property "Reference" "R1") (pad "1" smd (at 0 0 90))))'
     """
     request = FootprintMove(reference=reference, to=to, rotate=rotate, about=about)  # refuses one that moves nothing
+    return _moved(text, request)
+
+
+def _moved(text: str, request: FootprintMove, *, centre: _Point | None = None) -> MovedFootprint:
+    """The move done on ``text``; ``centre`` is a board point to turn about in place of ``request.about``."""
     try:
         root = spans(text)
     except SexprError as error:
         raise PlacementError(f"the board file does not parse whole: {error}") from None
     try:
-        return _move(text, _find(root, reference), request)
+        return _move(text, _find(root, request.reference), request, centre)
     except frame.FrameError as error:
         raise PlacementError(str(error)) from None
 
 
-def _move(text: str, footprint: Span, request: FootprintMove) -> MovedFootprint:
+def _move(text: str, footprint: Span, request: FootprintMove, centre: _Point | None) -> MovedFootprint:
     _check_movable(footprint, request.reference)
     before, at = _placement(footprint, request.reference)
-    pivot = _pivot(footprint, before, request.about)
+    pivot = centre if centre is not None else _pivot(footprint, before, request.about)
     after, motion = _new_placement(before, pivot=pivot, to=request.to, rotate=request.rotate)
     edits = [(at.start, at.end, _at_text(at, [after.x, after.y, after.angle] if after.angle else [after.x, after.y]))]
     edits += [*_child_edits(footprint, request.rotate), *_zone_edits(footprint, motion)]
     return MovedFootprint(
         text=_apply(text, edits), reference=request.reference, before=before, after=after, pivot=pivot
     )
+
+
+def turn_group(text: str, reference: str, rotate: float, *, along: Sequence[str] = ()) -> MovedFootprint:
+    """Turn ``reference`` about its centre and the parts ``along`` about that same point, as one rigid group.
+
+    A part that keeps its decoupling caps at its pins turns with them: each cap keeps its place and side relative
+    to the part. The result is the first part's move, its text holding the whole group's.
+
+    Raises:
+        PlacementError: one of the parts cannot be moved (missing, ambiguous, locked, holding an unknown item);
+            nothing is turned then.
+
+    Example:
+        >>> board = (
+        ...     '(kicad_pcb (footprint "R" (at 0 0) (property "Reference" "R1") (pad "1" smd (at 0 0)))'
+        ...     ' (footprint "C" (at 2 0) (property "Reference" "C1") (pad "1" smd (at 0 0))))'
+        ... )
+        >>> turned = turn_group(board, "R1", 180, along=["C1"]).text
+        >>> '(footprint "C" (at -2 0 180)' in turned
+        True
+    """
+    moved = move_footprint(text, reference, rotate=rotate)
+    group = moved.text
+    for member in along:
+        group = _moved(group, FootprintMove(reference=member, rotate=rotate), centre=moved.pivot).text
+    return replace(moved, text=group)

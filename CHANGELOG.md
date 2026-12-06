@@ -101,6 +101,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   the pad, and routed with the ground neck allowed. The best result stands, a full-width ground before a narrowed
   one with the same connections. Each seed reports `ground_turned` (`J5 180`), `ground_reserved` (`J5.6`) and
   `ground_necked`.
+- A part turned to free a cut-off ground pad takes its decoupling and bulk caps along: the group turns as one piece about the part's centre, every part of it must still fit, and all their connections are routed again (`domain.placement.turn_group`, `PartReroute.along`). A cap held where it is blocks the turn, recorded as a try that did not fit; the record names the group (`U1+C1+C2 180`).
 - `board place-auto --repair-search first-clean|all` (MCP: `repair_search`): `first-clean` (the default) stops at
   the first clean repair; `all` tries every turn and the placement with room and keeps the best, to compare the
   methods. Either way each seed lists every repair it tried in `ground_repairs` (`RepairTry`: method `turn`, `room`

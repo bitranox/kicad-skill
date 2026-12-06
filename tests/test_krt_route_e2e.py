@@ -298,6 +298,21 @@ def test_a_turned_part_is_routed_again_with_the_pour_drawn_anew_and_the_rest_lef
     assert [t for t in after.tracks if t.net == "B"] == [t for t in before.tracks if t.net == "B"]
 
 
+def test_the_parts_moved_along_with_a_part_are_routed_again_with_it(krt: KrtSettings, tmp_path: Path) -> None:
+    """R3 (on net B) is turned too and named as moved along: without that, B would stay open."""
+    board = _pour_board(tmp_path / "along" / "along.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    turned = move_footprint(board.read_text(encoding="utf-8"), "R1", rotate=180).text
+    board.write_text(move_footprint(turned, "R3", rotate=180).text, encoding="utf-8")
+    outcome = reroute_part(board, PartReroute("R1", OrderRequest(), along=("R3",)), settings=krt)
+    data = outcome.data
+    assert isinstance(data, RouteData), data
+    assert data.drc is not None
+    assert (data.drc.unconnected, data.drc.errors) == (0, 0)
+    changed = {change.net for change in data.changed_nets}
+    assert {"A", "B"} <= changed <= {"A", "B", "GND"}
+
+
 #: Round R3's GND pad 1 on both layers: rule areas forbidding tracks, vias and pour, open only at a slot on the
 #: left 0.5 mm wide that the pour may not enter, so the pad lies in an island a 0.6 mm track cannot leave.
 _SLOT = (34.75, 35.25)

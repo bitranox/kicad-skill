@@ -20,8 +20,13 @@ from kicad_skill.adapters.operations.place_auto import (
     PlaceSeedData,
     RepairMethod,
     RepairSearch,
+    Turn,
+    decoupling_of,
     ground_room,
+    turned_board,
 )
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult
 from kicad_skill.domain.routing.order import OrderRequest
 
@@ -34,6 +39,12 @@ ROUTED = board(
     filled("F.Cu", (0, 0, 20, 20), (25, 0, 40, 20)), filled("B.Cu", (0, 0, 20, 20)), via(5, 10, "GND"), J1
 ).encode()
 PLACED = CoolResult(board(J1), (), ())
+#: The same J1 with a supply pin and C1 decoupling it: a turn of J1 takes C1 along.
+J1_SUPPLIED = part(
+    "J1", 32, 10, pad("1", -1.5, -0.5, "GND"), pad("2", 1.5, 0.5, "SIG"), pad("3", 0, 0.5, "VCC", "power_in")
+)
+C1 = part("C1", 32, 14, pad("1", -0.5, 0, "VCC"), pad("2", 0.5, 0, "GND"), value="100n")
+PLACED_WITH_CAP = CoolResult(board(J1_SUPPLIED, C1), (), ())
 ROOMY = CoolResult(board(J1) + " ", (), ())
 
 Result = tuple[PlaceSeedData, bytes | None]
@@ -68,18 +79,20 @@ class _Router:
     necked: Result = (_seed(1), b"necked")
     grounds: frozenset[str] = frozenset({"GND"})
     turned_asked: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
+    turns_given: list[Turn] = field(default_factory=list[Turn])
     routed_asked: list[tuple[CoolResult, bool]] = field(default_factory=list[tuple[CoolResult, bool]])
 
     def route(self, seed: int, placed: CoolResult, *, neck: bool = False) -> Result:
         self.routed_asked.append((placed, neck))
         return self.necked if neck else self.first
 
-    def turned(self, seed: int, routed: str, placed: CoolResult, turn: tuple[str, int]) -> Result | None:
-        self.turned_asked.append(turn)
-        found = self.turns.get(turn)
+    def turned(self, seed: int, routed: str, placed: CoolResult, turn: Turn) -> Result | None:
+        self.turns_given.append(turn)
+        self.turned_asked.append((turn.reference, turn.angle))
+        found = self.turns.get((turn.reference, turn.angle))
         if found is None:
             return None
-        return found[0].model_copy(update={"ground_turned": f"{turn[0]} {turn[1]}"}), found[1]
+        return found[0].model_copy(update={"ground_turned": turn.target}), found[1]
 
 
 @dataclass
@@ -209,3 +222,42 @@ def test_a_repair_that_only_ties_the_first_routing_leaves_the_first_one_standing
     router = _Router(first=(_seed(1), ROUTED), necked=(_seed(1), b"tie"))
     _, routed = ground_room(router, _Places(), 1, PLACED)
     assert routed == ROUTED
+
+
+def test_a_part_with_a_decoupling_cap_is_turned_with_the_cap_along() -> None:
+    router = _Router(first=(_seed(1), ROUTED), turns={("J1", 180): (_seed(0), b"turned")})
+    result, _ = ground_room(router, _Places(), 1, PLACED_WITH_CAP)
+    assert router.turns_given == [Turn("J1", 180, along=("C1",))]
+    assert result.ground_turned == "J1+C1 180"
+    assert [(r.target, r.kept) for r in result.ground_repairs] == [("J1+C1 180", True)]
+
+
+def test_a_part_without_decoupling_caps_turns_alone() -> None:
+    router = _Router(first=(_seed(1), ROUTED), turns={("J1", 180): (_seed(0), b"turned")})
+    ground_room(router, _Places(), 1, PLACED)
+    assert router.turns_given == [Turn("J1", 180)]
+
+
+def test_a_part_whose_cap_is_held_is_not_turned_and_the_refusal_is_recorded() -> None:
+    router = _Router(first=(_seed(1), ROUTED), turns={("J1", 180): (_seed(0), b"turned")})
+    result, _ = ground_room(router, _Places(fixed=("C1",)), 1, PLACED_WITH_CAP)
+    assert router.turns_given == []
+    turns = [(r.target, r.fits) for r in result.ground_repairs if r.method is RepairMethod.TURN]
+    assert turns == [(f"J1+C1 {angle}", False) for angle in TURNS]
+
+
+def test_a_cap_whose_own_pin_is_typed_as_a_supply_never_turns_along_with_itself() -> None:
+    """A feedthrough-cap symbol can type its pin power_in; the cap is then the nearest supply pin to itself."""
+    feedthrough = part("C2", 36, 14, pad("1", -0.5, 0, "VCC", "power_in"), pad("2", 0.5, 0, "GND"), value="100n")
+    roles = derive_roles(read_board(board(J1_SUPPLIED, C1, feedthrough)))
+    assert ("C2", "C2") in {(cap.capacitor, cap.serves.reference) for cap in roles.decoupling}
+    assert "C2" not in decoupling_of(roles)
+
+
+def test_a_turned_group_stands_only_when_every_part_of_it_still_fits() -> None:
+    """J1 at (32, 10) turned 180 degrees swings C1 from 4 mm below it to 4 mm above: inside the board at y 6."""
+    assert turned_board(board(J1_SUPPLIED, C1), Turn("J1", 180, along=("C1",))) is not None
+    low = part("C1", 32, 19.5, pad("1", -0.5, 0, "VCC"), pad("2", 0.5, 0, "GND"), value="100n")
+    assert turned_board(board(J1_SUPPLIED, low), Turn("J1", 180)) is not None
+    # C1 at y 19.5 lands at y 0.5: its 2 mm courtyard crosses the board edge
+    assert turned_board(board(J1_SUPPLIED, low), Turn("J1", 180, along=("C1",))) is None

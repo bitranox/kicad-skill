@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from kicad_skill.domain.placement import FootprintMove, Pivot, PlacementError, move_footprint
+from kicad_skill.domain.placement import FootprintMove, Pivot, PlacementError, move_footprint, turn_group
 
 COURTYARD = "".join(
     f'\t\t(fp_line (start {a}) (end {b}) (stroke (width 0.05) (type solid)) (layer "F.CrtYd") (uuid "c{i}"))\n'
@@ -110,3 +110,28 @@ def test_a_request_that_moves_nothing_is_refused() -> None:
         move_footprint(BOARD, "R1")
     with pytest.raises(PlacementError, match="by its reference"):
         FootprintMove(" ", rotate=90)
+
+
+def _at(text: str, reference: str) -> str:
+    start = text.index(f'"Reference" "{reference}"')
+    footprint = text.rindex("(footprint", 0, start)
+    return text[text.index("(at ", footprint) : text.index(")", text.index("(at ", footprint)) + 1]
+
+
+def test_a_group_turns_about_the_first_parts_centre_and_every_member_turns_with_it() -> None:
+    """R1's courtyard centre is (11, 20): R2 at (50, 50) goes to (22 - 50, 40 - 50), turned 180 degrees."""
+    moved = turn_group(BOARD, "R1", 180, along=("R2",))
+    assert moved.pivot == (11.0, 20.0)
+    assert _at(moved.text, "R1") == _at(move_footprint(BOARD, "R1", rotate=180).text, "R1")
+    assert _at(moved.text, "R2") == "(at -28 -10 180)"
+
+
+def test_a_quarter_turn_of_a_group_moves_a_member_counter_clockwise_on_screen() -> None:
+    """y points down: (50, 50) is 39 right of and 30 below (11, 20); a quarter turn puts it 30 right and 39 above."""
+    assert _at(turn_group(BOARD, "R1", 90, along=("R2",)).text, "R2") == "(at 41 -19 90)"
+
+
+def test_a_group_with_a_member_that_cannot_move_is_refused_whole() -> None:
+    locked = BOARD.replace("\t\t(at 50 50)\n", "\t\t(at 50 50)\n\t\t(locked yes)\n", 1)
+    with pytest.raises(PlacementError, match="R2 is locked"):
+        turn_group(locked, "R1", 180, along=("R2",))

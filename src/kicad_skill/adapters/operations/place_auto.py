@@ -70,7 +70,7 @@ from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, remove_named, zone_item
-from kicad_skill.domain.placement import PlacementError, move_footprint
+from kicad_skill.domain.placement import PlacementError, turn_group
 from kicad_skill.domain.routing.judge import copper_cost, seed_key, traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
 from kicad_skill.domain.schematic.netlist import parse_netlist
@@ -96,13 +96,16 @@ __all__ = [
     "RepairTry",
     "SeedPlaces",
     "SeedRoutes",
+    "Turn",
     "cool_seed",
+    "decoupling_of",
     "ground_room",
     "locked_around",
     "net_tie_ties",
     "place_board_auto",
     "place_request",
     "placer_options",
+    "turned_board",
     "unrouted_seed",
     "with_ground_outlines",
 ]
@@ -415,28 +418,24 @@ class _SeedRouter:
         return self._judged(_Routed(seed, placed, outline, outcome, routed, started))
 
     def turned(
-        self, seed: int, routed: str, placed: CoolResult, turn: tuple[str, int]
+        self, seed: int, routed: str, placed: CoolResult, turn: Turn
     ) -> tuple[PlaceSeedData, bytes | None] | None:
-        """The routed seed with one part turned about its centre, its connections and the ground pours made again.
+        """The routed seed with one part turned about its centre, its caps along, connections and pours made again.
 
-        ``None`` when the part is locked or its turned courtyard does not fit (:func:`part_fits`).
+        ``None`` when one of the turned parts is locked or its courtyard does not fit (:func:`part_fits`).
         """
-        reference, angle = turn
         started = time.monotonic()
-        try:
-            moved = move_footprint(remove_named(routed, ["place"]), reference, rotate=angle).text
-        except PlacementError:
+        moved = turned_board(routed, turn)
+        if moved is None:
             return None
-        if not part_fits(read_board(moved), reference):
-            return None
-        again = PartReroute(reference, self.request.order, force=True, keep_partial=True)
+        again = PartReroute(turn.reference, self.request.order, force=True, keep_partial=True, along=turn.along)
         with tempfile.TemporaryDirectory(prefix="kicad_skill_turn_") as tmp:
             poured, outline = with_ground_outlines(moved, self.traced, self.grounds)
             staged = _stage_seed(self.pcb, Path(tmp), poured)
             outcome = reroute_part(staged, again, settings=self.settings)
             text = staged.read_bytes()
         result, written = self._judged(_Routed(seed, placed, outline, outcome, text, started))
-        return result.model_copy(update={"ground_turned": f"{reference} {angle}"}), written
+        return result.model_copy(update={"ground_turned": turn.target}), written
 
     def _judged(self, run: _Routed) -> tuple[PlaceSeedData, bytes | None]:
         data = run.outcome.data
@@ -566,9 +565,9 @@ class SeedRoutes(Protocol):
         ...
 
     def turned(
-        self, seed: int, routed: str, placed: CoolResult, turn: tuple[str, int]
+        self, seed: int, routed: str, placed: CoolResult, turn: Turn
     ) -> tuple[PlaceSeedData, bytes | None] | None:
-        """The routed seed with one part turned and its connections made again; ``None`` when the turn does not fit."""
+        """The routed seed with a part and its caps turned and routed again; ``None`` when they do not fit."""
         ...
 
 
@@ -593,6 +592,52 @@ class SeedPlaces(Protocol):
 #: The turns tried on a part whose ground pad is cut off, in order: a half turn first, as it keeps the footprint's
 #: outline where it was.
 TURNS = (180, 90, 270)
+
+
+@dataclass(frozen=True)
+class Turn:
+    """A part to turn by ``angle`` about its centre, with the decoupling caps that turn along with it.
+
+    Example:
+        >>> Turn("U1", 180, along=("C1", "C2")).target
+        'U1+C1+C2 180'
+    """
+
+    reference: str
+    angle: int
+    along: tuple[str, ...] = ()
+
+    @property
+    def parts(self) -> tuple[str, ...]:
+        """The part and its caps."""
+        return (self.reference, *self.along)
+
+    @property
+    def target(self) -> str:
+        """How the repair record names it: the parts joined by ``+``, then the angle."""
+        return f"{'+'.join(self.parts)} {self.angle}"
+
+
+def decoupling_of(roles: Roles) -> dict[str, tuple[str, ...]]:
+    """Each part's decoupling and bulk caps, by the part's reference; a cap never lists itself."""
+    caps: dict[str, set[str]] = {}
+    for cap in roles.decoupling:
+        if cap.capacitor != cap.serves.reference:
+            caps.setdefault(cap.serves.reference, set()).add(cap.capacitor)
+    return {part: tuple(sorted(found)) for part, found in caps.items()}
+
+
+def turned_board(routed: str, turn: Turn) -> str | None:
+    """The routed board with the turn's parts turned as one group, the placement's ``place`` zones dropped.
+
+    ``None`` when one of the parts is locked, or any of them, the part or a cap, no longer fits (:func:`part_fits`).
+    """
+    try:
+        moved = turn_group(remove_named(routed, ["place"]), turn.reference, turn.angle, along=turn.along).text
+    except PlacementError:
+        return None
+    geo = read_board(moved)
+    return moved if all(part_fits(geo, reference) for reference in turn.parts) else None
 
 
 def _clean(seed: PlaceSeedData) -> bool:
@@ -674,11 +719,13 @@ def ground_room(router: SeedRoutes, again: SeedPlaces, seed: int, placed: CoolRe
     board, roles = _roles(placed.text, again.request)
     held = set(locked_around(board, roles, fixed=again.fixed))
     owners = [reference for reference in dict.fromkeys(reference for reference, _ in pads) if reference not in held]
+    caps = decoupling_of(roles)
     repairs = _Repairs(first, [])
     every = again.request.repair_search is RepairSearch.ALL
-    for reference, angle in ((reference, angle) for reference in owners for angle in TURNS):
-        tried = router.turned(seed, text, placed, (reference, angle))
-        repairs.add(RepairMethod.TURN, f"{reference} {angle}", tried)
+    for turn in (Turn(reference, angle, caps.get(reference, ())) for reference in owners for angle in TURNS):
+        # A cap the placement holds cannot follow its part, and a part never turns away from its caps.
+        tried = None if held.intersection(turn.along) else router.turned(seed, text, placed, turn)
+        repairs.add(RepairMethod.TURN, turn.target, tried)
         if not every and tried is not None and tried[1] is not None and _clean(tried[0]):
             return repairs.kept()
     areas = reach_areas(read_board(text), pads)

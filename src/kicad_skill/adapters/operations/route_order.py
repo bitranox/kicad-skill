@@ -370,10 +370,18 @@ class PartReroute:
     order: OrderRequest
     force: bool = False
     keep_partial: bool = False
+    along: tuple[str, ...] = ()
+
+    @property
+    def parts(self) -> tuple[str, ...]:
+        """The part and the parts that moved with it."""
+        return (self.reference, *self.along)
 
 
 def reroute_part(board: str | Path, part: PartReroute, *, settings: KrtSettings) -> Outcome:
-    """Route the connections of ``reference`` again on a board ``route all`` routed, after the part was turned or moved.
+    """Route the connections of a part again on a board ``route all`` routed, after the part was turned or moved.
+
+    The parts that moved with it (``part.along``, its decoupling caps on a turn) are routed again with it.
 
     Its routing is deleted first: its supply and signal nets are undone whole and routed again (the supply ones
     at their width, before the signals), and of its ground nets only the track chains that start at its pads
@@ -383,16 +391,16 @@ def reroute_part(board: str | Path, part: PartReroute, *, settings: KrtSettings)
     vias, ground passes, the neck if ``order`` asks for it, solid pads where spokes starve.
 
     Raises:
-        InputError: ``board`` is not an existing ``.kicad_pcb``, it has no part ``reference``, or two ground
+        InputError: ``board`` is not an existing ``.kicad_pcb``, it lacks one of the parts, or two ground
             nets have no zone.
         KrtSourceError, ToolMissingError, KrtBuildError: the router could not be built.
         ToolError: the router could not start or ran past its timeout.
         KicadCliError, ReportError: a refill or the DRC could not run or be read.
     """
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
-    reference, order = part.reference, part.order
+    order = part.order
     request = RouteRequest(
-        action=RouteAction.REROUTE, scope=RouteScope(kind=ScopeKind.COMPONENTS, names=(reference,)), rules=order.rules
+        action=RouteAction.REROUTE, scope=RouteScope(kind=ScopeKind.COMPONENTS, names=part.parts), rules=order.rules
     )
     decision = check_write(pcb, force=part.force)
     if not decision.allowed:
@@ -401,14 +409,18 @@ def reroute_part(board: str | Path, part: PartReroute, *, settings: KrtSettings)
     geo = read_board(text)
     roles = derive_roles(geo, given=order.given)
     nets = net_groups(geo, roles)
-    footprint = next((fp for fp in geo.footprints if fp.reference == reference), None)
-    if footprint is None:
-        raise InputError(f"the board has no part {reference}")
-    own = {pad.net for pad in footprint.pads if pad.net}
+    footprints = {fp.reference: fp for fp in geo.footprints if fp.reference in part.parts}
+    missing = [reference for reference in part.parts if reference not in footprints]
+    if missing:
+        raise InputError(f"the board has no part {', '.join(missing)}")
+    own = {pad.net for fp in footprints.values() for pad in fp.pads if pad.net}
     redo = NetGroups(
         supply=tuple(n for n in nets.supply if n in own), signal=tuple(n for n in nets.signal if n in own), ground=()
     )
-    shaped = remove_named(without_attached_tracks(text, reference, nets.ground), ["pour"])
+    shaped = text
+    for reference in part.parts:
+        shaped = without_attached_tracks(shaped, reference, nets.ground)
+    shaped = remove_named(shaped, ["pour"])
     zoned = _zoned(read_board(remove_named(shaped, ["cooling"])), nets.ground)
     try:
         rest = _rest_pour(geo, nets.ground, zoned)
