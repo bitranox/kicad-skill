@@ -6,6 +6,39 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- The placer keeps room for every part's reference label while it packs and fills
+  (`kicad_skill.domain.pcb.label_room`): a part takes, besides its courtyard, the box its reference will need at its
+  own size, upright, 0.25 mm out on the first free side in the order `place_references` tries them (a connector's
+  board side first), then turned. A label box keeps the first offset plus the label's own margin (0.75 mm) from
+  every other courtyard and a text height from every other label, and stays on the board. `PlacementSpec.label_room`
+  turns it off. `domain.pcb.silk` exports the label geometry it shares with `place_references`.
+- `kicad_skill.domain.pcb.zones`: copper pours and keep-out areas written into the board text. A pour is one net's
+  zone per copper layer over a given outline, or over the rest of the board (the board outline with every given
+  outline, grown by the split gap, cut out as a hole, clipped to a convex board); pads join it by relief spokes or
+  solidly. A fence is a keep-out with no tracks and, unless allowed, no vias. Every item is named
+  `kicad_skill:<kind> <what>` and gets a UUID from its content, so `remove_named` takes away exactly what a pass
+  wrote and `filled_areas` reads back the fill KiCad put in. Checked by refilling with kicad-cli.
+- `kicad_skill.domain.pcb.cooling`: cooling copper for each heat part, laid out where it stands now: a box from its
+  tab pad grown towards the tab side and to both sides (never back over the pins) until it holds half of rule 17's
+  largest tabled area or reaches another net's pad or the edge; one solid zone of the tab's net per copper layer over
+  it, above the ground pours; thermal vias in and around the tab pad unless the footprint brings its own; the tab
+  pad joined solidly; and a keep-out over the box that keeps tracks out. `thermal_resistance` estimates C/W from the
+  copper area with rule 17's TO-252 table.
+- `kicad_skill.domain.routing.order`: the nets by routing pass (supply: the power entry chain's nets and every bulk
+  capacitor's net; ground; signal) and the router runs of each pass.
+
+### Changed
+
+- `route all` routes in order (plan 5d): the supply nets first and wide (`--supply-width`, default 0.6 mm, where no
+  `--power-net` names them), then the signals; ground is not routed with them. The one ground net with no zone on
+  the board pours over the rest of it on both layers, each heat part (`--roles roles.toml`) gets its cooling copper,
+  KiCad fills them, and only the ground pads the fill left unconnected are routed, each ground net in its own pass
+  with the other grounds' zones fenced off; then a last refill and the DRC that decides the write. `data.order`
+  reports the passes, the pours, the ground items open after the fill, the ground tracks and each heat part's copper
+  area and estimate. `--one-pass` keeps the single run.
+
 ### Fixed
 
 - Two processes that find no KiCadRoutingTools build for the same commit (two sessions routing for the first time,
@@ -100,36 +133,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   cannot give every strip that much is one sized for its part turned a quarter). Inside a block the power entry
   chain comes first (its regulator leading), then the ICs, each small decoupling capacitor and net tie at its pin
   and each bulk capacitor near its pin. The caller may give the order or the regions.
-- The placer keeps room for every part's reference label while it packs and fills
-  (`kicad_skill.domain.pcb.label_room`): a part takes, besides its courtyard, the box its reference will need at its
-  own size, upright, 0.25 mm out on the first free side in the order `place_references` tries them (a connector's
-  board side first), then turned. A label box keeps the first offset plus the label's own margin (0.75 mm) from
-  every other courtyard and a text height from every other label, and stays on the board. `PlacementSpec.label_room`
-  turns it off. `domain.pcb.silk` exports the label geometry it shares with `place_references`.
-- `kicad_skill.domain.pcb.zones`: copper pours and keep-out areas written into the board text. A pour is one net's
-  zone per copper layer over a given outline, or over the rest of the board (the board outline with every given
-  outline, grown by the split gap, cut out as a hole, clipped to a convex board); pads join it by relief spokes or
-  solidly. A fence is a keep-out with no tracks and, unless allowed, no vias. Every item is named
-  `kicad_skill:<kind> <what>` and gets a UUID from its content, so `remove_named` takes away exactly what a pass
-  wrote and `filled_areas` reads back the fill KiCad put in. Checked by refilling with kicad-cli.
-- `kicad_skill.domain.pcb.cooling`: cooling copper for each heat part, laid out where it stands now: a box from its
-  tab pad grown towards the tab side and to both sides (never back over the pins) until it holds half of rule 17's
-  largest tabled area or reaches another net's pad or the edge; one solid zone of the tab's net per copper layer over
-  it, above the ground pours; thermal vias in and around the tab pad unless the footprint brings its own; the tab
-  pad joined solidly; and a keep-out over the box that keeps tracks out. `thermal_resistance` estimates C/W from the
-  copper area with rule 17's TO-252 table.
-- `kicad_skill.domain.routing.order`: the nets by routing pass (supply: the power entry chain's nets and every bulk
-  capacitor's net; ground; signal) and the router runs of each pass.
 
 ### Changed
-
-- `route all` routes in order (plan 5d): the supply nets first and wide (`--supply-width`, default 0.6 mm, where no
-  `--power-net` names them), then the signals; ground is not routed with them. The one ground net with no zone on
-  the board pours over the rest of it on both layers, each heat part (`--roles roles.toml`) gets its cooling copper,
-  KiCad fills them, and only the ground pads the fill left unconnected are routed, each ground net in its own pass
-  with the other grounds' zones fenced off; then a last refill and the DRC that decides the write. `data.order`
-  reports the passes, the pours, the ground items open after the fill, the ground tracks and each heat part's copper
-  area and estimate. `--one-pass` keeps the single run.
 
 - `kicad-skill` needs `tomli` on Python 3.10, where `tomllib` is not in the standard library.
 
