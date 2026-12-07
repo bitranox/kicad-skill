@@ -157,14 +157,28 @@ class AgentRunData(BaseModel, frozen=True):
 
 
 @contextmanager
+def _scratch_folder(prefix: str) -> Generator[Path, None, None]:
+    """A new folder in the system temp folder, removed when the block ends as far as it can be.
+
+    What cannot be removed stays behind, unreported: on Windows a process the agent started can still hold the
+    folder after a timeout stopped the agent (``taskkill /T /F`` ends its children asynchronously), and raising here
+    would discard a run that has already cost money. ``TemporaryDirectory(ignore_cleanup_errors=True)`` does not
+    hold that promise: on Python 3.10 (measured 3.10.22) its cleanup of a folder it may not remove recurses until
+    ``RecursionError``, the flag notwithstanding.
+    """
+    folder = Path(tempfile.mkdtemp(prefix=prefix))
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+@contextmanager
 def agent_workspace() -> Generator[Workspace, None, None]:
-    """A fresh agent folder and journal; both are removed when the block ends."""
-    with (
-        tempfile.TemporaryDirectory(prefix="kicad_skill_llm_") as folder,
-        tempfile.TemporaryDirectory(prefix="kicad_skill_journal_") as journal_dir,
-    ):
-        (Path(folder) / PROPOSALS).mkdir()
-        yield Workspace(Path(folder), Path(journal_dir) / "journal.jsonl")
+    """A fresh agent folder and journal; both are removed when the block ends, and one that cannot be stays behind."""
+    with _scratch_folder("kicad_skill_llm_") as folder, _scratch_folder("kicad_skill_journal_") as journal_dir:
+        (folder / PROPOSALS).mkdir()
+        yield Workspace(folder, journal_dir / "journal.jsonl")
 
 
 def _kicad_skill_dir() -> Path:

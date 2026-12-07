@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import sysconfig
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -147,6 +148,28 @@ def test_a_run_past_its_timeout_is_stopped_and_reported_as_timed_out(tmp_path: P
         run, _ = review_with_llm(workspace, prompt="look", allowed=(), settings=settings)
     assert run.timed_out
     assert not run.finished
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="chmod 0o500 on the temp folder does not stop removing what it holds on Windows or for root",
+)
+def test_a_workspace_folder_that_cannot_be_removed_stays_behind_and_leaving_the_block_raises_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Stands in for a Windows process the killed agent left holding its folder: the folders cannot be removed.
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_root))
+    try:
+        with agent_workspace() as workspace:
+            (workspace.folder / "board.kicad_pcb").write_text("board", encoding="utf-8")
+            workspace.journal.write_text(json.dumps(ENVELOPE) + "\n", encoding="utf-8")
+            temp_root.chmod(0o500)
+        left = sorted(entry.name for entry in temp_root.iterdir())
+        assert left == sorted((workspace.folder.name, workspace.journal.parent.name))
+    finally:
+        temp_root.chmod(0o700)
 
 
 def test_without_claude_on_path_a_run_is_refused_before_it_starts_unless_another_agent_is_named(
