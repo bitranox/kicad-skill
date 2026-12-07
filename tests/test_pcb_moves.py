@@ -108,13 +108,44 @@ def test_the_nearest_fit_to_a_taken_target_is_the_closest_free_spot_and_it_fits(
 
 
 def test_the_nearest_fit_turns_the_part_when_only_a_quarter_turn_fits_the_free_slot() -> None:
-    """Two columns of parts leave a 4.5 mm slot: R1 standing (2 mm plus 1 mm gap a side) fits, lying (4 mm) does not."""
-    walls = [part(f"W{x}{y}", x, y) for x in (10, 18.5) for y in range(14, 27, 2)]
+    """Two columns of parts leave a 2.5 mm slot: R1 standing (2 mm) fits, lying (4 mm) does not."""
+    walls = [part(f"W{x}{y}", x, y) for x in (10, 16.5) for y in range(14, 27, 2)]
     text = board(*walls, R1)
-    move = nearest_fit(text, "R1", (14.25, 20))
+    move = nearest_fit(text, "R1", (13.25, 20))
     assert move is not None
     assert move.rotate % 180 == 90
     applied = apply_moves(text, [move], caps={})
     assert applied.misfits == ()
     x, y = _centre(applied.text, "R1")
-    assert ((x - 14.25) ** 2 + (y - 20) ** 2) ** 0.5 < 1.0
+    assert ((x - 13.25) ** 2 + (y - 20) ** 2) ** 0.5 < 1.0
+
+
+def test_the_nearest_fit_takes_a_slot_the_courtyards_leave_free_though_narrower_than_the_packing_gap() -> None:
+    """A 2.5 mm slot holds R1 standing (2 mm) with 0.25 mm a side: apply_moves accepts it, so nearest_fit offers it.
+
+    The placer packs parts 1 mm apart; a repair judged by apply_moves only needs the courtyards clear (rule 26).
+    """
+    walls = [part(f"W{x}{y}", x, y) for x in (10, 16.5) for y in range(14, 27, 2)]
+    text = board(*walls, R1)
+    move = nearest_fit(text, "R1", (13.25, 20))
+    assert move is not None
+    applied = apply_moves(text, [move], caps={})
+    assert applied.misfits == ()
+    x, y = _centre(applied.text, "R1")
+    assert ((x - 13.25) ** 2 + (y - 20) ** 2) ** 0.5 < 1.0
+
+
+def test_the_nearest_fit_does_not_keep_room_for_another_parts_label() -> None:
+    """Above W1 is where the placer keeps W1's silkscreen label; R1 may stand there, as apply_moves allows.
+
+    Measured: with the room kept, R1 goes 2 mm further up (y 7.5); without it, onto the 0.5 mm grid spot at y 9.5.
+    """
+    labelled = part("W1", 30, 12).replace('(layer "F.Fab")', '(layer "F.SilkS")', 1)
+    assert '"F.SilkS"' in labelled  # the fixture's premise: a silkscreen label, the kind the placer keeps room for
+    text = board(labelled, part("R1", 10, 30, pad("1", -1, 0, "A"), pad("2", 1, 0, "B")))
+    move = nearest_fit(text, "R1", (30, 9.75))
+    assert move is not None
+    applied = apply_moves(text, [move], caps={})
+    assert applied.misfits == ()
+    x, y = _centre(applied.text, "R1")
+    assert ((x - 30) ** 2 + (y - 9.75) ** 2) ** 0.5 < 0.5

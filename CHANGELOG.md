@@ -133,7 +133,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   any other frame), and resvg draws it, 800 px wide. New dependency: `resvg-py` (MIT; wheels for CPython 3.10 and
   later, free-threaded builds included).
 - `board nearest-fit BOARD REF --x X --y Y` (MCP `board_nearest_fit`, read-only): the move that puts a part's
-  courtyard centre on the free spot nearest a point, at its own angle or a quarter turn, whichever lands nearer
+  courtyard centre on the free spot nearest a point, at its own angle or a quarter turn, whichever lands nearer;
+  free by `board apply-moves`' rule, the courtyard clear of every other (no packing gap, no label room)
   (`domain.pcb.moves.nearest_fit`, `Placer.nearest_free`). The answer's `data.move` has the shape a moves file
   takes, so it goes to `board apply-moves` as it is; only the part is fitted, its caps are judged when the move is
   applied. The answer is no when no spot on the board is free for it.

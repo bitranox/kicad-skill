@@ -202,7 +202,10 @@ where parts go.
     `moves: {moves: [...], roles, keep}`). To find where one part fits,
     `kicad-skill board nearest-fit BOARD REF --x X --y Y` (MCP `board_nearest_fit`; it never writes) gives the move that
     puts its courtyard centre on the free spot nearest (X, Y), at its own angle or a quarter turn, in the shape the list
-    takes (`data.move`); only the part is fitted there, its caps are judged when the move is applied. Where the router
+    takes (`data.move`); free means what apply-moves accepts, the courtyard clear of every other, with no packing gap
+    and no room kept for labels (rule 29's assembler spacing is yours to check). When no spot on the board is free at
+    either angle, the answer is `no` and `data.move` is null. Only the part is fitted there; its caps are judged when
+    the move is applied. Where the router
     found no good way, draw the tracks yourself:
     `kicad-skill board draw-routes BOARD --routes FILE [--roles roles.toml]` (MCP `board_draw_routes`) takes a JSON list
     of routes (`[{"net": "S", "width": 0.25, "legs": [{"layer": "F.Cu", "points": [[x, y], ...]}]}]`; each leg starts
