@@ -1,0 +1,91 @@
+"""The shared runner of the LLM steps: one fenced agent run in a staged folder, its verdicts from the journal."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
+from kicad_skill.adapters.operations.llm_runner import (
+    RESULT_CHARS,
+    AgentSettings,
+    agent_ready,
+    agent_workspace,
+    journal_envelopes,
+    review_with_llm,
+)
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
+
+ENVELOPE = {"ok": True, "command": "board area", "answer": "yes"}
+RULE = "Bash(kicad-skill board area *)"
+
+
+def _agent(tmp_path: Path, *, hang: int = 0, answer: str = "done") -> tuple[str, ...]:
+    """A stand-in agent: records where it ran, its argv and PATH, appends one envelope to the journal, answers."""
+    seen = tmp_path / "seen.json"
+    record = "{'cwd': os.getcwd(), 'argv': sys.argv[1:], 'path': os.environ['PATH']}"
+    result = {"type": "result", "result": answer, "num_turns": 3, "total_cost_usd": 0.25}
+    lines = [
+        "import json, os, pathlib, sys, time",
+        f"pathlib.Path({str(seen)!r}).write_text(json.dumps({record}))",
+        f"pathlib.Path(os.environ[{JOURNAL_VARIABLE!r}]).write_text({json.dumps(ENVELOPE)!r} + '\\n')",
+        f"time.sleep({hang})",
+        f"print({json.dumps(result)!r})",
+    ]
+    script = tmp_path / "agent.py"
+    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return (sys.executable, str(script))
+
+
+def test_the_journal_yields_each_json_object_line_in_order_and_skips_the_rest() -> None:
+    text = '{"command": "a"}\nnot json\n[1, 2]\n\n{"command": "b"}\n'
+    assert journal_envelopes(text) == [{"command": "a"}, {"command": "b"}]
+
+
+def test_the_agent_runs_in_the_workspace_with_the_kicad_skill_folder_first_on_path_and_its_journal_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "elsewhere")
+    settings = AgentSettings(model="m1", agent=_agent(tmp_path))
+    with agent_workspace() as workspace:
+        expected = workspace.folder.resolve()
+        run, envelopes = review_with_llm(workspace, prompt="look", allowed=(RULE,), settings=settings)
+        folders = (workspace.folder, workspace.journal.parent)
+    seen = json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))
+    assert Path(seen["cwd"]).resolve() == expected
+    assert seen["path"].split(os.pathsep) == [str(Path(sys.executable).parent), "elsewhere"]
+    assert "look" in seen["argv"]
+    assert "m1" in seen["argv"]
+    assert any(RULE in arg for arg in seen["argv"])
+    assert envelopes == [ENVELOPE]
+    assert (run.finished, run.timed_out, run.cost_usd, run.turns, run.result) == (True, False, 0.25, 3, "done")
+    assert not any(folder.exists() for folder in folders)
+
+
+def test_only_the_end_of_a_long_final_answer_is_kept(tmp_path: Path) -> None:
+    answer = "a" * 500 + "b" * RESULT_CHARS
+    settings = AgentSettings(agent=_agent(tmp_path, answer=answer))
+    with agent_workspace() as workspace:
+        run, _ = review_with_llm(workspace, prompt="look", allowed=(), settings=settings)
+    assert run.result == "b" * RESULT_CHARS
+
+
+def test_a_run_past_its_timeout_is_stopped_and_reported_as_timed_out(tmp_path: Path) -> None:
+    settings = AgentSettings(timeout=2.0, agent=_agent(tmp_path, hang=30))
+    with agent_workspace() as workspace:
+        run, _ = review_with_llm(workspace, prompt="look", allowed=(), settings=settings)
+    assert run.timed_out
+    assert not run.finished
+
+
+def test_without_claude_on_path_a_run_is_refused_before_it_starts_unless_another_agent_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PATH", "elsewhere")
+    with pytest.raises(ToolMissingError, match="claude"):
+        agent_ready(AgentSettings())
+    agent_ready(AgentSettings(agent=(sys.executable,)))

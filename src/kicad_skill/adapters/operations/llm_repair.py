@@ -21,33 +21,34 @@ them, and ``max_usd`` and ``timeout`` bound the run itself.
 
 from __future__ import annotations
 
-import json
 import shutil
-import sys
-import tempfile
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ValidationError
 
-from kicad_skill.adapters.claude_code.headless import CLAUDE_REMEDY, AgentRequest, run_agent
 from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
-from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
 from kicad_skill.adapters.operations.board_problems import ProblemsData, list_board_problems
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
-from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
+from kicad_skill.adapters.operations.llm_runner import (
+    DEFAULT_TIMEOUT,
+    AgentSettings,
+    agent_ready,
+    agent_workspace,
+    journal_envelopes,
+    review_with_llm,
+)
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
 from kicad_skill.domain.pcb.geometry import read_board
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
 
 __all__ = [
-    "DEFAULT_TIMEOUT",
     "GivenBoard",
     "LlmRepairData",
     "LlmRepairRequest",
@@ -71,17 +72,11 @@ READING_VERBS = ("problems", "area", "nearest-fit")
 #: The most writing calls the brief allows, refused ones included.
 WRITE_BUDGET = 6
 
-#: Seconds before the run is stopped: the arms test's longest LLM repair took 701 s.
-DEFAULT_TIMEOUT = 3600.0
-
 #: The roles file's name in the agent's folder.
 ROLES_NAME = "roles.toml"
 
 #: The folder, inside the agent's, where it may write its JSON files.
 PROPOSALS = "proposals"
-
-#: The last characters of the agent's final answer kept for the report.
-RESULT_CHARS = 2000
 
 _BRIEF = """You repair a placed and routed KiCad board with the `kicad-skill` command line. You work in the current \
 folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
@@ -117,6 +112,11 @@ class LlmRepairRequest:
     max_usd: float | None = DEFAULT_LLM_MAX_USD
     timeout: float = DEFAULT_TIMEOUT
     agent: tuple[str, ...] | None = None
+
+    @property
+    def agent_settings(self) -> AgentSettings:
+        """The runner's settings: model, cost cap, timeout and agent program."""
+        return AgentSettings(model=self.model, max_usd=self.max_usd, timeout=self.timeout, agent=self.agent)
 
 
 @dataclass(frozen=True)
@@ -241,17 +241,13 @@ def _write(envelope: dict[str, object]) -> LlmWriteData:
     )
 
 
+def _writes(envelopes: Sequence[dict[str, object]]) -> list[LlmWriteData]:
+    return [_write(envelope) for envelope in envelopes if envelope.get("command") in WRITING_COMMANDS]
+
+
 def journal_writes(text: str) -> list[LlmWriteData]:
     """Each writing command's verdict, in order, from the journal the commands appended to (one envelope a line)."""
-    writes: list[LlmWriteData] = []
-    for line in text.splitlines():
-        try:
-            envelope = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(envelope, dict) and cast("dict[str, object]", envelope).get("command") in WRITING_COMMANDS:
-            writes.append(_write(cast("dict[str, object]", envelope)))
-    return writes
+    return _writes(journal_envelopes(text))
 
 
 def _pad_nets(text: str) -> dict[str, str]:
@@ -264,18 +260,6 @@ def _rewired(before: str, after: str) -> list[str]:
     return sorted(pad for pad in old.keys() | new.keys() if old.get(pad) != new.get(pad))
 
 
-def _kicad_skill_dir() -> Path:
-    """The folder of the ``kicad-skill`` command beside this interpreter, which the agent's PATH starts with.
-
-    Raises:
-        ToolMissingError: the running interpreter's folder holds no ``kicad-skill`` command.
-    """
-    folder = Path(sys.executable).parent
-    if shutil.which("kicad-skill", path=str(folder)) is None:
-        raise ToolMissingError("kicad-skill", f"install kicad-skill so its command sits beside {sys.executable}")
-    return folder
-
-
 def llm_ready(request: LlmRepairRequest) -> None:
     """Refuse up front a step that could not run, so a long placement is not lost to a missing command.
 
@@ -283,9 +267,7 @@ def llm_ready(request: LlmRepairRequest) -> None:
         ToolMissingError: ``claude`` is not on ``PATH`` (when ``request.agent`` names no other program), or no
             ``kicad-skill`` command sits beside this interpreter.
     """
-    if request.agent is None:
-        find_tool("claude", remedy=CLAUDE_REMEDY)
-    _kicad_skill_dir()
+    agent_ready(request.agent_settings)
 
 
 def _stage(folder: Path, pcb: Path, text: str, roles_file: str | None) -> Path:
@@ -325,32 +307,18 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         KicadCliError, ReportError: a DRC could not run or be read.
     """
     started = time.monotonic()
-    # The journal sits outside the agent's folder, where its Write cannot reach; only the commands append to it.
-    with (
-        tempfile.TemporaryDirectory(prefix="kicad_skill_llm_") as tmp,
-        tempfile.TemporaryDirectory(prefix="kicad_skill_journal_") as journal_dir,
-    ):
-        folder = Path(tmp)
-        journal = Path(journal_dir) / "journal.jsonl"
-        staged = _stage(folder, pcb, given.text, request.roles_file)
+    with agent_workspace() as workspace:
+        staged = _stage(workspace.folder, pcb, given.text, request.roles_file)
         errors = _errors(staged, request.roles_file)
         if not errors:
             return LlmRepairData(ran=False, errors_before=0, model=request.model), None
         before = board_score(staged, given.text.encode("utf-8"), given.grounds, necked=given.necked)
         roles = None if request.roles_file is None else ROLES_NAME
-        agent = AgentRequest(
-            prompt=repair_brief(staged.name, roles=roles, rules=RULES_PAGE),
-            workdir=folder,
-            allowed=agent_rules(),
-            model=request.model,
-            max_usd=request.max_usd,
-            timeout=request.timeout,
-            path_dirs=(_kicad_skill_dir(),),
-            environment=((JOURNAL_VARIABLE, str(journal)),),
-        )
-        run = run_agent(agent, command=request.agent)
+        prompt = repair_brief(staged.name, roles=roles, rules=RULES_PAGE)
+        settings = request.agent_settings
+        run, envelopes = review_with_llm(workspace, prompt=prompt, allowed=agent_rules(), settings=settings)
         final = staged.read_text(encoding="utf-8")
-        writes = journal_writes(journal.read_text(encoding="utf-8")) if journal.is_file() else []
+    writes = _writes(envelopes)
     data = LlmRepairData(
         ran=True,
         errors_before=errors,
@@ -361,10 +329,10 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         cost_usd=run.cost_usd,
         turns=run.turns,
         writes=writes,
-        calls=[f"{call.tool}: {call.target}" for call in run.calls],
-        denials=list(run.denials),
+        calls=run.calls,
+        denials=run.denials,
         before=before,
-        result=run.result[-RESULT_CHARS:],
+        result=run.result,
         log=run.log,
     )
     if final == given.text:
