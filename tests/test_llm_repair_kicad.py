@@ -1,0 +1,165 @@
+"""place-auto's LLM repair step on real KiCad DRC: what is kept, what is refused, when the agent starts at all.
+
+The agent is a stand-in script started through this interpreter: it does to the board copy what a real agent's
+kicad-skill calls would (or what the fence keeps a real agent from doing), so the step's judging is the real one.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from typing import TYPE_CHECKING
+
+from board_fixtures import needs_cli_and_footprints, ring_board
+
+from kicad_skill.adapters.operations.llm_repair import GivenBoard, LlmRepairRequest, agent_rules, repair_with_llm
+from kicad_skill.adapters.operations.place_auto import llm_step
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from kicad_skill.adapters.operations.llm_repair import LlmRepairData
+
+pytestmark = needs_cli_and_footprints
+
+# R1 (10, 10), R2 (25, 22), R3 (10, 34), R4 (40, 40); pad 2 sits 10.16 mm right of pad 1. Net S joins R2.2 to R4.1
+# and has no track, so DRC lists one unconnected item; every other net has one pad.
+NETS = {
+    ("R1", "1"): "A",
+    ("R1", "2"): "B",
+    ("R2", "1"): "C",
+    ("R2", "2"): "S",
+    ("R3", "1"): "D",
+    ("R3", "2"): "E",
+    ("R4", "1"): "S",
+    ("R4", "2"): "F",
+}
+TRACK = '\t(segment (start 35.16 22) (end 40 40) (width 0.25) (layer "F.Cu") (net "S"))\n'
+
+
+def _with_track(text: str) -> str:
+    """``text`` with net S routed: one straight track from R2.2 to R4.1."""
+    head, tail = text.rsplit(")", 1)
+    return f"{head}{TRACK}){tail}"
+
+
+def _stand_in(tmp_path: Path, *, writes: str | None, hang: bool = False) -> tuple[str, ...]:
+    """An agent that records its argv, then puts ``writes`` (a file's text) over the board copy, when given.
+
+    With ``writes`` its stream also reports one kept ``apply-moves`` call whose board has GNDA narrowed, as a real
+    agent's would.
+    """
+    script = tmp_path / "agent.py"
+    body = [
+        "import json, pathlib, sys",
+        f"pathlib.Path({str(tmp_path / 'argv.json')!r}).write_text(json.dumps(sys.argv[1:]))",
+    ]
+    if writes is not None:
+        body.append(f"pathlib.Path('p.kicad_pcb').write_text(pathlib.Path({writes!r}).read_text())")
+        body += [f"print({event!r})" for event in _kept_move_events()]
+    if hang:
+        body.append("import time; time.sleep(600)")
+    body.append("print(json.dumps({'type': 'result', 'result': 'done', 'num_turns': 2, 'total_cost_usd': 0.5}))")
+    script.write_text("\n".join(body) + "\n", encoding="utf-8")
+    return (sys.executable, str(script))
+
+
+def _kept_move_events() -> list[str]:
+    score = {"unconnected": 0, "drc_errors": 0, "ground_necked": ["GNDA"], "cost": 20.0}
+    data = {"kept": True, "before": {**score, "unconnected": 1, "ground_necked": []}, "after": score}
+    output = json.dumps({"ok": True, "command": "board apply-moves", "answer": "yes", "data": data})
+    use = {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "Bash",
+        "input": {"command": "kicad-skill board apply-moves p.kicad_pcb"},
+    }
+    result = {"type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": output}
+    return [
+        json.dumps({"type": "assistant", "message": {"content": [use]}}),
+        json.dumps({"type": "user", "message": {"content": [result]}}),
+    ]
+
+
+def _run(tmp_path: Path, board: Path, *, writes: str | None) -> tuple[LlmRepairData, str | None]:
+    return repair_with_llm(board, _given(board), request=_request(tmp_path, writes=writes))
+
+
+def _request(tmp_path: Path, *, writes: str | None, hang: bool = False) -> LlmRepairRequest:
+    agent = _stand_in(tmp_path, writes=writes, hang=hang)
+    return LlmRepairRequest(roles_file=None, model="opus", max_usd=1.0, timeout=5.0 if hang else 120.0, agent=agent)
+
+
+def _given(board: Path) -> GivenBoard:
+    return GivenBoard(board.read_text(encoding="utf-8"), frozenset(), [])
+
+
+def test_a_better_board_from_the_agent_is_kept_and_returned(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
+    better = tmp_path / "better.kicad_pcb"
+    better.write_text(_with_track(board.read_text(encoding="utf-8")), encoding="utf-8")
+    data, text = _run(tmp_path, board, writes=str(better))
+    assert text == better.read_text(encoding="utf-8")
+    assert data.ran
+    assert data.kept
+    assert (data.errors_before, data.cost_usd, data.turns) == (1, 0.5, 2)
+    assert data.before is not None
+    assert data.after is not None
+    assert (data.before.unconnected, data.after.unconnected) == (1, 0)
+    assert [(w.answer, w.kept) for w in data.writes] == [("yes", True)]
+    assert data.after.ground_necked == ["GNDA"], "the narrowed grounds of the last board a call kept"
+    argv = json.loads((tmp_path / "argv.json").read_text(encoding="utf-8"))
+    assert "`p.kicad_pcb`" in argv[1]
+    assert argv[argv.index("--allowedTools") + 1 :] == list(agent_rules())
+
+
+def test_a_board_the_agent_left_as_it_was_is_not_kept(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
+    data, text = _run(tmp_path, board, writes=None)
+    assert text is None
+    assert data.ran
+    assert not data.kept
+    assert data.after is None
+
+
+def test_a_board_whose_pad_nets_changed_is_refused_even_when_it_scores_better(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
+    rewired = ring_board(tmp_path / "rewired" / "p.kicad_pcb", nets={**NETS, ("R4", "1"): "G"})
+    data, text = _run(tmp_path, board, writes=str(rewired))
+    assert text is None
+    assert not data.kept
+    assert "R4.1" in data.refused
+
+
+def test_with_no_error_listed_the_agent_is_not_started(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets={**NETS, ("R4", "1"): "G"})
+    data, text = _run(tmp_path, board, writes=None)
+    assert text is None
+    assert (data.ran, data.errors_before) == (False, 0)
+    assert not (tmp_path / "argv.json").exists()
+
+
+def test_place_auto_goes_on_with_the_agents_board_and_judges_it_clean_from_its_score(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
+    better = tmp_path / "better.kicad_pcb"
+    better.write_text(_with_track(board.read_text(encoding="utf-8")), encoding="utf-8")
+    data, text, clean = llm_step(board, _given(board), request=_request(tmp_path, writes=str(better)), clean=False)
+    assert data.kept
+    assert (text, clean) == (better.read_text(encoding="utf-8"), True)
+
+
+def test_place_auto_keeps_its_own_board_and_verdict_when_the_agent_changed_nothing(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
+    data, text, clean = llm_step(board, _given(board), request=_request(tmp_path, writes=None), clean=False)
+    assert not data.kept
+    assert (text, clean) == (board.read_text(encoding="utf-8"), False)
+
+
+def test_a_better_board_left_by_an_agent_stopped_at_its_timeout_is_judged_and_kept(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
+    better = tmp_path / "better.kicad_pcb"
+    better.write_text(_with_track(board.read_text(encoding="utf-8")), encoding="utf-8")
+    data, text = repair_with_llm(board, _given(board), request=_request(tmp_path, writes=str(better), hang=True))
+    assert (data.timed_out, data.finished) == (True, False)
+    assert data.kept
+    assert text == better.read_text(encoding="utf-8")

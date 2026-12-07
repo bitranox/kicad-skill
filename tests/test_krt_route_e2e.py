@@ -11,6 +11,7 @@ from __future__ import annotations
 import itertools
 import math
 import os
+import sys
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -32,6 +33,7 @@ from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.board_steer import SteerData, steer_board_routes
+from kicad_skill.adapters.operations.llm_repair import LlmRepairRequest
 from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
@@ -553,6 +555,23 @@ def test_place_auto_routes_every_seed_and_writes_the_best(krt: KrtSettings, tmp_
     assert after.tracks, "the written board is the routed seed"
     assert data.labels is not None
     assert (data.labels.returncode, data.labels.placed, data.labels.unchanged) == (0, 4, [])
+
+
+def test_place_auto_asked_for_the_llm_repair_reports_it_and_starts_no_agent_on_a_clean_board(
+    krt: KrtSettings, tmp_path: Path
+) -> None:
+    board = ring_board(tmp_path / "llm" / "ring.kicad_pcb")
+    given = GivenRoles(blocks={"R1": "left", "R2": "left", "R3": "right", "R4": "right"})
+    marker = tmp_path / "agent-started"
+    agent = (sys.executable, "-c", f"open({str(marker)!r}, 'w').close()")
+    llm = LlmRepairRequest(roles_file=None, agent=agent)
+    request = PlaceRequest(order=OrderRequest(given=given), fixed=("R4",), seeds="0", jobs=1, llm=llm)
+    outcome = place_board_auto(board, request=request, settings=krt)
+    assert isinstance(outcome.data, PlaceData)
+    assert outcome.answer.value == "yes", "the premise: seed 0 of the ring board routes clean"
+    assert outcome.data.llm is not None
+    assert (outcome.data.llm.ran, outcome.data.llm.errors_before) == (False, 0)
+    assert not marker.exists()
 
 
 def _without_references(text: str) -> str:

@@ -170,6 +170,17 @@ SEED_LIST = r"\d+(-\d+)?(,\d+(-\d+)?)*"
 _MAX_JOBS = 64
 
 
+#: The model place-auto's LLM repair runs on, until the user sets the default.
+DEFAULT_LLM_MODEL = "opus"
+
+#: The most one LLM repair may spend, US dollars, until the user sets the default.
+DEFAULT_LLM_MAX_USD = 10.0
+
+# A model name reaches the agent's command line as one argument; a leading letter or digit keeps it from being
+# read as an option. Names look like opus, claude-opus-5-5 or claude-opus-5-5[1m].
+_MODEL = r"^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$"
+
+
 class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
     """A placement run with KiCadRoutingTools' placer, as the CLI and the MCP tool take it.
 
@@ -181,6 +192,10 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
         jobs: seeds placed in parallel.
         repair_search: stop at the first clean ground repair, try them all and keep the best, or try none
             (the seed as the router left it).
+        repair_llm: let Claude Code, run headless, repair the chosen board when ``board problems`` lists an error
+            there (needs the ``claude`` command, logged in).
+        llm_model: the model it runs on.
+        llm_max_usd: the most it may spend, US dollars.
     """
 
     netlist: str | None = Field(default=None, max_length=4096)
@@ -191,6 +206,9 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
     seeds: str | None = Field(default=None, max_length=_NAME, pattern=rf"^{SEED_LIST}$")
     jobs: int = Field(default=4, ge=1, le=_MAX_JOBS)
     repair_search: RepairSearch = RepairSearch.FIRST_CLEAN
+    repair_llm: bool = False
+    llm_model: str = Field(default=DEFAULT_LLM_MODEL, max_length=64, pattern=_MODEL)
+    llm_max_usd: float = Field(default=DEFAULT_LLM_MAX_USD, gt=0, le=1000)
 
 
 class Keep(str, Enum):

@@ -236,3 +236,14 @@ where parts go.
     (`--keep always`, MCP `keep: "always"`, writes any result). Better is not clean: read `data.after` for what is still
     open. Check each proposal against the rules above before sending it, the parts the enclosure fixes included: the
     tool judges connectivity and the score, not the drawer rules.
+    `kicad-skill board place-auto BOARD ... --repair-llm` (MCP `place.repair_llm`) does this step without you, once,
+    on the board it chose, and only when `board problems` lists an error there: it starts Claude Code headless (the
+    `claude` command, installed and logged in; place-auto refuses before placing anything when it is missing) in a
+    folder holding a copy of the board, the roles file and this page, with this step's tools and a budget of 6 writing
+    calls; Bash is fenced to the six board commands and writing to the folder's `proposals/`. `--llm-model` names the
+    model (default `opus`), `--llm-max-usd 3` caps what the run may spend in US dollars (default 10). The run stops at
+    that cap or after an hour; what its commands kept by then is judged all the same. The agent's board is taken only
+    when it scores better than the chosen seed by the key above and every pad keeps its net; `data.llm` reports
+    whether it ran (`ran`, and `errors_before` when it did not), each writing call with its verdict (`writes`), the
+    denied calls (`denials`), `cost_usd`, `turns`, `timed_out`, `before` and `after`, whether its board was taken
+    (`kept`), and in `refused` the pads whose net changed when a better board was not taken.

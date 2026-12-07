@@ -11,7 +11,8 @@ was observed on Claude Code 2.1.337 (docs/research/2026-12-07-llm-repair-step-de
   stay inside the working folder.
 
 The run gets no stdin (Claude Code otherwise waits for piped input) and starts in a process group of its own, so a
-timeout stops the shells it started too, not only ``claude`` itself.
+timeout stops the shells it started too, not only ``claude`` itself. A run stopped that way is returned with what
+its stream reached: the work its tools did by then is on disk, and the caller judges it.
 """
 
 from __future__ import annotations
@@ -72,11 +73,15 @@ class AgentRequest:
 
 @dataclass(frozen=True)
 class AgentCall:
-    """One tool call the agent made: the tool, the shell command or file it named, and whether it failed."""
+    """One tool call the agent made: the tool, the shell command or file it named, whether it failed, its output.
+
+    ``output`` is the text the tool gave back (a command's stdout, a refusal); empty until its result arrives.
+    """
 
     tool: str
     target: str
     failed: bool | None
+    output: str = ""
 
 
 @dataclass(frozen=True)
@@ -102,10 +107,11 @@ class ParsedStream:
 
 @dataclass(frozen=True)
 class AgentRun(ParsedStream):
-    """A finished run: its exit code and stderr's last lines beside what its stream says."""
+    """A run: its exit code, stderr's last lines and whether it was stopped at its timeout, beside its stream."""
 
     returncode: int = 0
     log: str = ""
+    timed_out: bool = False
 
 
 def agent_argv(command: Sequence[str], request: AgentRequest) -> list[str]:
@@ -153,6 +159,16 @@ def _target(arguments: object) -> str:
     return ""
 
 
+def _output(content: object) -> str:
+    """A tool result's text: given as a string, or as blocks whose text ones are joined (an image has none)."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    blocks = [cast("dict[str, object]", block) for block in cast("list[object]", content) if isinstance(block, dict)]
+    return "\n".join(str(block.get("text", "")) for block in blocks if block.get("type") == "text")
+
+
 def _denials(event: dict[str, object]) -> tuple[str, ...]:
     listed = event.get("permission_denials")
     if not isinstance(listed, list):
@@ -173,7 +189,8 @@ def parse_stream(text: str) -> ParsedStream:
             if block.get("type") == "tool_use":
                 calls[key] = AgentCall(tool=str(block.get("name")), target=_target(block.get("input")), failed=None)
             elif block.get("type") == "tool_result" and key in calls:
-                calls[key] = AgentCall(calls[key].tool, calls[key].target, failed=block.get("is_error") is True)
+                failed = block.get("is_error") is True
+                calls[key] = AgentCall(calls[key].tool, calls[key].target, failed, _output(block.get("content")))
     if final is None:
         return ParsedStream(tuple(calls.values()), (), finished=False, result="", turns=None, cost_usd=None)
     turns, cost = final.get("num_turns"), final.get("total_cost_usd")
@@ -192,8 +209,8 @@ def _environment(request: AgentRequest) -> dict[str, str]:
     return {**os.environ, "PATH": path}
 
 
-def _stop_tree(process: subprocess.Popen[str]) -> None:
-    """Stop ``process`` and everything it started (its process group, or on Windows its tree)."""
+def _stop_tree(process: subprocess.Popen[str]) -> tuple[str, str]:
+    """Stop ``process`` and everything it started (its process group, or on Windows its tree); what it wrote."""
     if sys.platform == "win32":
         subprocess.run(  # noqa: S603  # nosec B603 B607 - taskkill with a pid this module started
             ["taskkill", "/T", "/F", "/PID", str(process.pid)],  # noqa: S607
@@ -202,7 +219,7 @@ def _stop_tree(process: subprocess.Popen[str]) -> None:
         )
     else:
         os.killpg(process.pid, signal.SIGKILL)
-    process.communicate()
+    return process.communicate()
 
 
 def run_agent(request: AgentRequest, *, command: Sequence[str] | None = None) -> AgentRun:
@@ -214,7 +231,7 @@ def run_agent(request: AgentRequest, *, command: Sequence[str] | None = None) ->
 
     Raises:
         ToolMissingError: ``claude`` is not on ``PATH``.
-        ToolError: the program cannot start or runs past ``request.timeout``.
+        ToolError: the program cannot start.
     """
     program = tuple(command) if command is not None else (find_tool("claude", remedy=CLAUDE_REMEDY),)
     argv = agent_argv(program, request)
@@ -236,11 +253,12 @@ def run_agent(request: AgentRequest, *, command: Sequence[str] | None = None) ->
         )
     except OSError as exc:
         raise ToolError(f"cannot start {program[0]}: {exc}") from None
+    timed_out = False
     try:
         stdout, stderr = process.communicate(timeout=request.timeout)
     except subprocess.TimeoutExpired:
-        _stop_tree(process)
-        raise ToolError(f"the agent did not finish within {request.timeout:g} s") from None
+        stdout, stderr = _stop_tree(process)
+        timed_out = True
     parsed = parse_stream(stdout)
     log = "\n".join(stderr.strip().splitlines()[-LOG_LINES:])
     return AgentRun(
@@ -252,4 +270,5 @@ def run_agent(request: AgentRequest, *, command: Sequence[str] | None = None) ->
         cost_usd=parsed.cost_usd,
         returncode=process.returncode,
         log=log,
+        timed_out=timed_out,
     )

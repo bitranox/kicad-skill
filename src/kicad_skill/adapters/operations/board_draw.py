@@ -19,12 +19,12 @@ from pydantic import BaseModel
 from kicad_skill.adapters.kicad_cli.checks import refill_and_check
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.operations.board_moves import MoveScore, board_score, json_file, validated
+from kicad_skill.adapters.operations.board_moves import json_file, validated
+from kicad_skill.adapters.operations.board_score import MoveScore, board_score
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
-from kicad_skill.adapters.operations.place_auto import stage_board
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import order_request
-from kicad_skill.adapters.operations.routing import drc_summary
+from kicad_skill.adapters.operations.routing import drc_summary, stage_board
 from kicad_skill.adapters.operations.routing_inputs import DrawInput, DrawRouteInput, Keep
 from kicad_skill.domain.pcb.drawn import DrawError, DrawnRoute, Leg, route_items
 from kicad_skill.domain.pcb.geometry import read_board

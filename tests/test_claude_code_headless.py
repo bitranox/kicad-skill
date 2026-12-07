@@ -21,7 +21,7 @@ from kicad_skill.adapters.claude_code.headless import (
     parse_stream,
     run_agent,
 )
-from kicad_skill.adapters.kicad_cli.runner import ToolError, ToolMissingError
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 
 
 def _event(**fields: object) -> str:
@@ -33,8 +33,8 @@ def _use(tool_id: str, name: str, **arguments: object) -> str:
     return _event(type="assistant", message={"content": content})
 
 
-def _result(tool_id: str, *, error: bool) -> str:
-    content = [{"type": "tool_result", "tool_use_id": tool_id, "is_error": error, "content": "..."}]
+def _result(tool_id: str, *, error: bool, output: object = "...") -> str:
+    content = [{"type": "tool_result", "tool_use_id": tool_id, "is_error": error, "content": output}]
     return _event(type="user", message={"content": content})
 
 
@@ -42,10 +42,10 @@ STREAM = "\n".join(
     [
         _event(type="system", subtype="init", tools=["Bash", "Read", "Write"]),
         _use("t1", "Bash", command="kicad-skill board problems b.kicad_pcb --json"),
-        _result("t1", error=False),
+        _result("t1", error=False, output='{"answer": "no"}'),
         "not json: a stray line the tool printed",
         _use("t2", "Write", file_path="/w/moves.json", content="[]"),
-        _result("t2", error=False),
+        _result("t2", error=False, output=[{"type": "text", "text": "File created"}, {"type": "image"}]),
         _use("t3", "Bash", command="ls /"),
         _result("t3", error=True),
         _event(
@@ -63,9 +63,11 @@ STREAM = "\n".join(
 def test_the_stream_gives_every_call_in_order_with_its_outcome_and_the_run_totals() -> None:
     parsed = parse_stream(STREAM)
     assert parsed.calls == (
-        AgentCall(tool="Bash", target="kicad-skill board problems b.kicad_pcb --json", failed=False),
-        AgentCall(tool="Write", target="/w/moves.json", failed=False),
-        AgentCall(tool="Bash", target="ls /", failed=True),
+        AgentCall(
+            tool="Bash", target="kicad-skill board problems b.kicad_pcb --json", failed=False, output='{"answer": "no"}'
+        ),
+        AgentCall(tool="Write", target="/w/moves.json", failed=False, output="File created"),
+        AgentCall(tool="Bash", target="ls /", failed=True, output="..."),
     )
     assert (parsed.finished, parsed.result, parsed.turns, parsed.cost_usd) == (True, "done", 4, 0.25)
     assert parsed.denials == ("Bash: ls /",)
@@ -74,7 +76,8 @@ def test_the_stream_gives_every_call_in_order_with_its_outcome_and_the_run_total
 def test_a_stream_cut_off_before_its_result_is_not_finished_and_has_no_totals() -> None:
     parsed = parse_stream("\n".join(STREAM.splitlines()[:3]))
     assert (parsed.finished, parsed.cost_usd, parsed.turns) == (False, None, None)
-    first = AgentCall(tool="Bash", target="kicad-skill board problems b.kicad_pcb --json", failed=False)
+    command = "kicad-skill board problems b.kicad_pcb --json"
+    first = AgentCall(tool="Bash", target=command, failed=False, output='{"answer": "no"}')
     assert parsed.calls == (first,)
 
 
@@ -155,7 +158,10 @@ def test_the_agent_runs_in_its_folder_with_the_tools_on_its_path_and_nothing_on_
 
 
 _HANGS = """
-import subprocess, sys, time
+import json, subprocess, sys, time
+# the stream so far: one call made and answered, as a run cut off mid-work has
+use = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "kicad-skill board problems b"}}
+print(json.dumps({"type": "assistant", "message": {"content": [use]}}), flush=True)
 # a grandchild that beats a heartbeat into a file, as a tool the agent started would keep running
 subprocess.Popen([sys.executable, "-c",
     "import time\\nwhile True:\\n    open('beat.txt', 'a').write('.')\\n    time.sleep(0.1)"])
@@ -163,11 +169,14 @@ time.sleep(600)
 """
 
 
-def test_a_run_past_its_timeout_is_stopped_with_every_process_it_started(tmp_path: Path) -> None:
+def test_a_run_past_its_timeout_is_stopped_with_every_process_it_started_and_returns_what_it_reached(
+    tmp_path: Path,
+) -> None:
     started = time.monotonic()
-    with pytest.raises(ToolError, match="did not finish"):
-        run_agent(_request(tmp_path, timeout=2.0), command=_stand_in(tmp_path, _HANGS))
+    run = run_agent(_request(tmp_path, timeout=2.0), command=_stand_in(tmp_path, _HANGS))
     assert time.monotonic() - started < 30
+    assert (run.timed_out, run.finished) == (True, False)
+    assert [call.target for call in run.calls] == ["kicad-skill board problems b"]
     beat = tmp_path / "beat.txt"
     assert beat.is_file(), "the fixture's premise: the grandchild was running"
     size = beat.stat().st_size

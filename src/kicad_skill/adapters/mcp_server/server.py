@@ -338,7 +338,9 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object) -> None
         neighbours and, on a board with two grounds, apart from the other ground's blocks; parts in no block and
         place.fixed stay where they are. Seeds rank by unconnected items, then DRC errors, then track mm + 10 per
         signal via; data.seeds lists every seed, data.chosen the one written. The answer is no when even the best
-        leaves something open (it is written all the same). Twelve seeds take minutes each; place.seeds narrows."""
+        leaves something open (it is written all the same). Twelve seeds take minutes each; place.seeds narrows.
+        place.repair_llm lets Claude Code (the claude command, logged in) repair the chosen board when board_problems
+        lists an error there, at most place.llm_max_usd; data.llm reports it, and its board is kept only when better."""
         return _envelope(
             lambda: place_board_auto(
                 board, request=place_request(place), settings=settings_from_config(krt_section), force=force

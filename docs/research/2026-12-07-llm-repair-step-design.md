@@ -20,6 +20,7 @@ read from its own event stream.
 | Can a chain slip past the fence?                    | same                                                                               | `kicad-skill --help; ls /` and `kicad-skill --help && cat /etc/hostname` both denied                                |
 | What may Read open?                                 | same                                                                               | a file in the working directory: yes; `/etc/hostname`: denied                                                       |
 | Can Write be confined?                              | `--tools Bash,Read,Write --allowedTools ... "Edit(./**)"`                          | a file in the working directory written; one outside denied and absent                                              |
+| Can Write be held to one subfolder?                 | `--allowedTools ... "Edit(./proposals/**)"`                                        | `proposals/m.json` written; `b.kicad_pcb` in the folder and `proposals/../x.json` denied; Read of the board allowed  |
 | Is a denial reported?                               | any                                                                                | `result.permission_denials` lists each denied call with its input                                                   |
 | What does a run cost?                               | the four probes                                                                    | `result.total_cost_usd` 0.027 to 0.045 for 1 to 5 turns                                                             |
 
@@ -31,7 +32,8 @@ read from its own event stream.
   agent never learns the real board's path, and its Read and Write stop at that directory (measured above).
 - Allowed: Bash only for the six board commands the arms brief names (`board problems`, `board area`,
   `board nearest-fit`, `board apply-moves`, `board draw-routes`, `board steer-routes`), each as its own
-  `Bash(<kicad-skill> board <verb> *)` rule; Read; Write confined to the directory. `--permission-mode dontAsk`, so
+  `Bash(kicad-skill board <verb> *)` rule; Read; Write only under `proposals/`, so the board copy changes only through
+  the writing commands. `--permission-mode dontAsk`, so
   nothing waits for a person.
 - The brief is the pre-registered one, its paths filled in. Its 6-writing-call budget stays a rule in the brief;
   place-auto counts the writing calls from the event stream and reports them, and `--max-budget-usd` bounds the cost.

@@ -31,7 +31,6 @@
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 import time
 from dataclasses import dataclass, replace
@@ -53,10 +52,17 @@ from kicad_skill.adapters.krt.placer import (
     placed_seeds,
 )
 from kicad_skill.adapters.krt.provision import provision
-from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.llm_repair import (
+    GivenBoard,
+    LlmRepairData,
+    LlmRepairRequest,
+    llm_ready,
+    repair_with_llm,
+)
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part, route_board_ordered
+from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import RepairSearch
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, net_tie_anchor, plan_blocks
@@ -105,7 +111,6 @@ __all__ = [
     "place_board_auto",
     "place_request",
     "placer_options",
-    "stage_board",
     "turned_board",
     "unrouted_seed",
     "with_ground_outlines",
@@ -126,6 +131,7 @@ class PlaceRequest:
         jobs: seeds placed in parallel.
         repair_search: stop at the first clean ground repair, try them all and keep the best, or try none
             (the seed as the router left it).
+        llm: how the LLM repair step runs on the chosen board; ``None`` leaves it out.
     """
 
     order: OrderRequest
@@ -134,6 +140,7 @@ class PlaceRequest:
     seeds: str | None = None
     jobs: int = 4
     repair_search: RepairSearch = RepairSearch.FIRST_CLEAN
+    llm: LlmRepairRequest | None = None
 
 
 def place_request(args: PlaceAutoInput) -> PlaceRequest:
@@ -150,6 +157,9 @@ def place_request(args: PlaceAutoInput) -> PlaceRequest:
         seeds=args.seeds,
         jobs=args.jobs,
         repair_search=args.repair_search,
+        llm=LlmRepairRequest(roles_file=args.roles, model=args.llm_model, max_usd=args.llm_max_usd)
+        if args.repair_llm
+        else None,
     )
 
 
@@ -274,6 +284,7 @@ class PlaceData(BaseModel, frozen=True):
         seeds: every placed seed, routed and judged, best first.
         chosen: the seed written; ``None`` when none was placed.
         labels: the label step on the written board; ``None`` when nothing was written.
+        llm: the LLM repair step on the chosen seed; ``None`` when it was not asked for or no seed was routed.
         write: the board write; ``None`` when nothing was written.
         seconds: wall time of the whole run.
     """
@@ -286,6 +297,7 @@ class PlaceData(BaseModel, frozen=True):
     seeds: list[PlaceSeedData]
     chosen: int | None
     labels: LabelData | None
+    llm: LlmRepairData | None = None
     write: WriteData | None
     seconds: float
 
@@ -382,17 +394,6 @@ def with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[
         joined=sum(outline.joined for _, outline in outlines),
     )
     return (insert_items(text, items) if items else text), summary
-
-
-def stage_board(pcb: Path, folder: Path, text: str) -> Path:
-    """``text`` as ``pcb`` under the board's own name in ``folder``, beside copies of its project files."""
-    for suffix in PROJECT_SUFFIXES:
-        source = pcb.with_suffix(suffix)
-        if suffix != pcb.suffix and source.is_file():
-            shutil.copyfile(source, folder / source.name)
-    staged = folder / pcb.name
-    staged.write_text(text, encoding="utf-8")
-    return staged
 
 
 @dataclass(frozen=True)
@@ -793,6 +794,8 @@ def place_board_auto(
     decision = check_write(pcb, force=force)
     if not decision.allowed:
         return _refused(decision)
+    if request.llm is not None:
+        llm_ready(request.llm)
     text = read_text(pcb)
     geo, roles = _roles(text, request)
     fixed = _fixed(geo, roles, request.fixed)
@@ -834,7 +837,14 @@ def place_board_auto(
     )
     if best is None:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
-    labelled = place_labels(installation, best[2].decode("utf-8"))
+    board_text = best[2].decode("utf-8")
+    clean = best[0][:2] == (0, 0)
+    llm: LlmRepairData | None = None
+    if request.llm is not None:
+        necked = next(seed.ground_necked for seed in judged if seed.seed == best[1])
+        given = GivenBoard(board_text, frozenset(roles.grounds), necked)
+        llm, board_text, clean = llm_step(pcb, given, request=request.llm, clean=clean)
+    labelled = place_labels(installation, board_text)
     labels = LabelData(
         returncode=labelled.returncode,
         placed=labelled.placed,
@@ -842,21 +852,35 @@ def place_board_auto(
         unchanged=list(labelled.unchanged),
         log="" if labelled.text is not None else labelled.log,
     )
-    board_bytes = labelled.text.encode("utf-8") if labelled.text is not None else best[2]
+    board_bytes = (labelled.text if labelled.text is not None else board_text).encode("utf-8")
     try:
         done = guarded_write(pcb, board_bytes, force=force)
     except WriteRefusedError as refused:
         return _refused(refused.decision)
-    clean = best[0][:2] == (0, 0)
     data = data.model_copy(
         update={
             "chosen": best[1],
             "labels": labels,
+            "llm": llm,
             "write": write_data(done.decision, done.summary),
             "seconds": _since(started),
         }
     )
     return Outcome(command=_COMMAND, answer=Answer.YES if clean else Answer.NO, data=data)
+
+
+def llm_step(
+    pcb: Path, given: GivenBoard, *, request: LlmRepairRequest, clean: bool
+) -> tuple[LlmRepairData, str, bool]:
+    """The LLM repair on the chosen board: what it did, the board to go on with, and whether that one is clean.
+
+    The agent's board replaces the one given only when :func:`repair_with_llm` returns it (better, same pad
+    nets); clean is then judged from its score, else ``clean`` (the chosen seed's) stands.
+    """
+    data, repaired = repair_with_llm(pcb, given, request=request)
+    if repaired is None or data.after is None:
+        return data, given.text, clean
+    return data, repaired, (data.after.unconnected, data.after.drc_errors) == (0, 0)
 
 
 def _since(started: float) -> float:

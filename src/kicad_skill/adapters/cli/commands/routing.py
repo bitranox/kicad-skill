@@ -33,7 +33,14 @@ from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
-from kicad_skill.adapters.operations.routing_inputs import Keep, PlaceAutoInput, RepairSearch, footprint_move
+from kicad_skill.adapters.operations.routing_inputs import (
+    DEFAULT_LLM_MAX_USD,
+    DEFAULT_LLM_MODEL,
+    Keep,
+    PlaceAutoInput,
+    RepairSearch,
+    footprint_move,
+)
 from kicad_skill.domain.placement import Pivot
 from kicad_skill.domain.routing.order import SUPPLY_WIDTH
 from kicad_skill.domain.routing.rules import (
@@ -603,6 +610,21 @@ def cli_board_nearest_fit(*, board: str, reference: str, x: float, y: float, jso
     help="A cut-off ground pad: stop at the first clean repair, try them all and keep the best, or (none) leave the "
     "seed as routed.",
 )
+@option(
+    "--repair-llm",
+    is_flag=True,
+    default=False,
+    help="When board problems lists an error on the chosen board, let Claude Code (the claude command, logged in) "
+    "repair it with the board commands; its board is kept only when better.",
+)
+@option("--llm-model", default=DEFAULT_LLM_MODEL, show_default=True, help="The model the LLM repair runs on.")
+@option(
+    "--llm-max-usd",
+    type=float,
+    default=DEFAULT_LLM_MAX_USD,
+    show_default=True,
+    help="The most the LLM repair may spend, US dollars.",
+)
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
 def cli_board_place_auto(
@@ -614,6 +636,9 @@ def cli_board_place_auto(
     seeds: str | None,
     jobs: int,
     repair_search: str,
+    repair_llm: bool,
+    llm_model: str,
+    llm_max_usd: float,
     force: bool,
     json_out: bool,
     json_bare: bool,
@@ -625,6 +650,7 @@ def cli_board_place_auto(
     no block stay where they are. Every seed is routed in order (supply, signals, ground through its
     pour) and judged by what is left unconnected, then DRC errors, then track length plus 10 mm per
     signal via; the best one is written. The answer is no when even the best leaves something open.
+    With --repair-llm, Claude Code run headless repairs the chosen board first when it has an error.
 
     \f
     Example:
@@ -647,6 +673,9 @@ def cli_board_place_auto(
             seeds=seeds,
             jobs=jobs,
             repair_search=RepairSearch(repair_search),
+            repair_llm=repair_llm,
+            llm_model=llm_model,
+            llm_max_usd=llm_max_usd,
         )
         return place_board_auto(board, request=place_request(args), settings=settings_from_config(section), force=force)
 

@@ -9,6 +9,7 @@ from click.testing import CliRunner
 from role_fixtures import pad, part
 
 from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
@@ -63,3 +64,34 @@ def test_the_cli_offers_every_repair_search_and_refuses_another() -> None:
         cli, ["board", "place-auto", "b.kicad_pcb", "--repair-search", "best"], obj=build_testing
     )
     assert refused.exit_code == 2
+
+
+def test_the_llm_repair_reaches_the_request_only_when_asked_with_its_model_cap_and_roles(tmp_path: Path) -> None:
+    assert place_request(PlaceAutoInput()).llm is None
+    roles = _roles(tmp_path, 'R1 = "left"')
+    args = PlaceAutoInput(roles=roles, repair_llm=True, llm_model="claude-opus-5-5[1m]", llm_max_usd=2.5)
+    llm = place_request(args).llm
+    assert llm is not None
+    assert (llm.roles_file, llm.model, llm.max_usd, llm.agent) == (roles, "claude-opus-5-5[1m]", 2.5, None)
+
+
+def test_a_model_name_the_agent_would_read_as_an_option_is_refused() -> None:
+    refused = CliRunner().invoke(
+        cli,
+        ["board", "place-auto", "b.kicad_pcb", "--repair-llm", "--llm-model", "--bare", "--json-bare"],
+        obj=build_testing,
+    )
+    assert refused.exit_code == 2
+    assert "llm_model" in refused.stdout
+
+
+def test_with_the_llm_repair_asked_and_no_claude_command_the_run_is_refused_before_anything_is_placed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board = _board(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    args = PlaceAutoInput(roles=_roles(tmp_path, 'R1 = "left"\nR2 = "right"'), repair_llm=True)
+    settings = KrtSettings(cache_dir=str(tmp_path / "cache"))
+    with pytest.raises(ToolMissingError, match="claude"):
+        place_board_auto(board, request=place_request(args), settings=settings)
+    assert not (tmp_path / "cache").exists(), "the router was built before the refusal"

@@ -8,6 +8,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- `board place-auto --repair-llm` (MCP `place.repair_llm`, with `llm_model` and `llm_max_usd`): when `board problems`
+  lists an error on the board place-auto chose, Claude Code run headless repairs it with the step 10 tools, fenced to
+  the six board commands and to writing its JSON files under `proposals/` of a folder holding a copy of the board,
+  the roles file and the rules page. Its board is taken only when it scores better (unconnected, DRC errors,
+  narrowed grounds, copper) with every pad on the same net; `data.llm` reports the run (writing calls with their
+  verdicts, denials, cost, turns, before and after, kept or why not). Needs the `claude` command, logged in. The run is
+  stopped at the cap or after an hour, and what its commands kept by then is judged all the same; a missing `claude`
+  is refused before anything is placed. Model and cost cap default to `opus` and 10 USD until a measured run settles
+  them.
 - The wheel carries the placement rules page as package data (`kicad_skill/rules/pcb-placement.md`, copied at build
   time from `skills/kicad-skill/references/pcb-placement.md`, which the sdist carries for that), so an installed
   package can hand it to an agent (`kicad_skill.adapters.claude_code.rules.placement_rules`).

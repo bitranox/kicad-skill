@@ -63,6 +63,7 @@ __all__ = [
     "route_setup",
     "routed_drc",
     "settings_from_config",
+    "stage_board",
 ]
 
 #: How a caller asks for an incomplete route to be written anyway, on the CLI and over MCP.
@@ -203,6 +204,17 @@ def _held_back(action: RouteAction, summary: DrcSummary, *, keep_partial: bool) 
 def _failed_run(routed: RoutedBoard) -> str:
     failed = next(run for run in routed.runs if run.returncode != 0)
     return f"not written: route.py run {len(routed.runs)} ({' '.join(failed.args)}) exited {failed.returncode}"
+
+
+def stage_board(pcb: Path, folder: Path, text: str) -> Path:
+    """``text`` as ``pcb`` under the board's own name in ``folder``, beside copies of its project files."""
+    for suffix in PROJECT_SUFFIXES:
+        source = pcb.with_suffix(suffix)
+        if suffix != pcb.suffix and source.is_file():
+            shutil.copyfile(source, folder / source.name)
+    staged = folder / pcb.name
+    staged.write_text(text, encoding="utf-8")
+    return staged
 
 
 def routed_drc(pcb: Path, content: bytes) -> DrcSummary:

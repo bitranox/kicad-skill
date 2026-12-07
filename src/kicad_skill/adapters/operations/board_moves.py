@@ -24,11 +24,12 @@ from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, ch
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_score import MoveScore, board_score
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
-from kicad_skill.adapters.operations.place_auto import LabelData, stage_board, with_ground_outlines
+from kicad_skill.adapters.operations.place_auto import LabelData, with_ground_outlines
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part
-from kicad_skill.adapters.operations.routing import routed_drc
+from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput, PartMoveInput
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.geometry import read_board
@@ -36,7 +37,7 @@ from kicad_skill.domain.pcb.moves import PartMove, apply_moves, decoupling_of, l
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.placement import PlacementError
-from kicad_skill.domain.routing.judge import copper_cost, traced_grounds
+from kicad_skill.domain.routing.judge import traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
@@ -45,11 +46,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "FitData",
-    "MoveScore",
     "MovesData",
     "MovesRequest",
     "apply_board_moves",
-    "board_score",
     "json_file",
     "moves_file",
     "moves_request",
@@ -60,26 +59,6 @@ __all__ = [
 _Model = TypeVar("_Model", bound=BaseModel)
 
 _COMMAND = "board apply-moves"
-
-
-class MoveScore(BaseModel, frozen=True):
-    """How a board stands: what place-auto ranks repairs by.
-
-    Attributes:
-        unconnected: unconnected items in KiCad's DRC.
-        drc_errors: DRC errors.
-        ground_necked: ground nets whose ground pass narrowed a track (none known for the board as given).
-        cost: track length in mm plus 10 mm per signal via.
-    """
-
-    unconnected: int
-    drc_errors: int
-    ground_necked: list[str]
-    cost: float
-
-    def key(self) -> tuple[int, int, int, float]:
-        """Lower is better: unconnected, then errors, then narrowed grounds, then cost."""
-        return (self.unconnected, self.drc_errors, len(self.ground_necked), round(self.cost, 3))
 
 
 class MovesData(BaseModel, frozen=True):
@@ -175,13 +154,6 @@ def moves_request(args: MovesInput) -> MovesRequest:
     except PlacementError as error:
         raise InputError(str(error)) from error
     return MovesRequest(moves=moves, order=order_request(RouteRules(), roles_file=args.roles), keep=args.keep)
-
-
-def board_score(pcb: Path, content: bytes, grounds: frozenset[str], *, necked: list[str]) -> MoveScore:
-    """How ``content`` stands as ``pcb`` would hold it: KiCad's DRC beside its project, and its copper cost."""
-    drc = routed_drc(pcb, content)
-    cost = copper_cost(read_board(content.decode("utf-8")), grounds)
-    return MoveScore(unconnected=drc.unconnected, drc_errors=drc.errors, ground_necked=necked, cost=round(cost.cost, 1))
 
 
 def apply_board_moves(
