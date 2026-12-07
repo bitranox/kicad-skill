@@ -19,7 +19,12 @@ if TYPE_CHECKING:
     from kicad_skill.domain.check.connectivity import ConnectivityDiff, PinGroup
     from kicad_skill.domain.write_guard import ChangeSummary, Decision
 
+#: The environment variable naming a file the CLI appends every command's :meth:`Outcome.envelope` to, one per
+#: line (:mod:`kicad_skill.adapters.cli.output`); unset or empty, none is written.
+JOURNAL_VARIABLE = "KICAD_SKILL_JOURNAL"
+
 __all__ = [
+    "JOURNAL_VARIABLE",
     "Answer",
     "BomData",
     "CheckData",

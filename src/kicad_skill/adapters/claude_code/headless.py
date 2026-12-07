@@ -60,6 +60,7 @@ class AgentRequest:
         max_usd: the most the run may spend, in US dollars; ``None`` sets no cap.
         timeout: seconds before the run is stopped.
         path_dirs: folders put first on the agent's ``PATH``, where the commands its rules name are found.
+        environment: variables set for the agent and every command it runs, over this process's environment.
     """
 
     prompt: str
@@ -69,6 +70,7 @@ class AgentRequest:
     max_usd: float | None
     timeout: float
     path_dirs: tuple[Path, ...] = ()
+    environment: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -206,7 +208,7 @@ def parse_stream(text: str) -> ParsedStream:
 
 def _environment(request: AgentRequest) -> dict[str, str]:
     path = os.pathsep.join([*(str(folder) for folder in request.path_dirs), os.environ.get("PATH", "")])
-    return {**os.environ, "PATH": path}
+    return {**os.environ, **dict(request.environment), "PATH": path}
 
 
 def _stop_tree(process: subprocess.Popen[str]) -> tuple[str, str]:

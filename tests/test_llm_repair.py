@@ -7,13 +7,19 @@ from __future__ import annotations
 
 import json
 
-from kicad_skill.adapters.claude_code.headless import AgentCall
-from kicad_skill.adapters.operations.llm_repair import agent_rules, repair_brief, writing_calls
+from kicad_skill.adapters.operations.llm_repair import agent_rules, journal_writes, repair_brief
 
 
 def test_the_brief_names_the_copy_the_roles_the_rules_the_budget_and_where_proposals_go() -> None:
     brief = repair_brief("b.kicad_pcb", roles="roles.toml", rules="pcb-placement.md")
-    for part in ("`b.kicad_pcb`", "--roles roles.toml", "`pcb-placement.md`", "at most 6", "`proposals/`"):
+    for part in (
+        "`b.kicad_pcb`",
+        "--roles roles.toml",
+        "`pcb-placement.md`",
+        "at most 6",
+        "`proposals/`",
+        "current folder",
+    ):
         assert part in brief, part
     assert "kicad-skill board problems b.kicad_pcb --roles roles.toml --json" in brief
 
@@ -33,6 +39,8 @@ def test_the_agent_may_run_only_the_six_board_commands_and_write_only_proposals(
         "Bash(kicad-skill board apply-moves *)",
         "Bash(kicad-skill board draw-routes *)",
         "Bash(kicad-skill board steer-routes *)",
+        "Bash(kicad-skill --help)",
+        "Bash(kicad-skill board --help)",
         "Edit(./proposals/**)",
     )
 
@@ -41,41 +49,35 @@ def _score(unconnected: int, cost: float) -> dict[str, object]:
     return {"unconnected": unconnected, "drc_errors": 0, "ground_necked": [], "cost": cost}
 
 
-def _envelope(*, kept: bool, after: dict[str, object] | None) -> str:
+def _envelope(command: str, *, kept: bool, after: dict[str, object] | None) -> dict[str, object]:
     data = {"before": _score(2, 100.0), "after": after, "kept": kept}
-    return json.dumps({"ok": True, "command": "board apply-moves", "answer": "yes" if kept else "no", "data": data})
+    return {"ok": True, "command": command, "answer": "yes" if kept else "no", "data": data, "skipped": []}
 
 
-def test_every_writing_call_is_read_back_with_its_verdict_and_reading_calls_are_not() -> None:
-    calls = (
-        AgentCall("Bash", "kicad-skill board problems b.kicad_pcb --json", failed=False, output="{}"),
-        AgentCall("Write", "/w/proposals/m.json", failed=False, output="File created"),
-        AgentCall(
-            "Bash",
-            "kicad-skill board apply-moves b.kicad_pcb --moves proposals/m.json --json",
-            failed=False,
-            output=_envelope(kept=True, after=_score(1, 104.0)),
-        ),
-        AgentCall(
-            "Bash",
-            "kicad-skill board steer-routes b.kicad_pcb --steer proposals/s.json --json",
-            failed=True,
-            output="Error: no such option",
-        ),
-        AgentCall(
-            "Bash",
-            "kicad-skill board draw-routes b.kicad_pcb --routes proposals/r.json --json",
-            failed=False,
-            output=_envelope(kept=False, after=None),
-        ),
-    )
-    writes = writing_calls(calls)
-    assert [(w.command.split()[2], w.answer, w.kept) for w in writes] == [
-        ("apply-moves", "yes", True),
-        ("steer-routes", None, False),
-        ("draw-routes", "no", False),
+def test_each_writing_command_is_read_from_the_journal_with_its_verdict_and_reading_commands_are_not() -> None:
+    error = {"type": "InputError", "message": "steer file s.json does not exist"}
+    refused: dict[str, object] = {"ok": False, "command": "board steer-routes", "answer": None, "error": error}
+    lines: list[dict[str, object]] = [
+        {"ok": True, "command": "board problems", "answer": "no", "data": {"errors": 1}, "skipped": []},
+        _envelope("board apply-moves", kept=True, after=_score(1, 104.0)),
+        refused,
+        _envelope("board draw-routes", kept=False, after=None),
+    ]
+    journal = "\n".join(json.dumps(line) for line in lines) + "\nnot json\n"
+    writes = journal_writes(journal)
+    assert [(w.command, w.answer, w.kept) for w in writes] == [
+        ("board apply-moves", "yes", True),
+        ("board steer-routes", None, False),
+        ("board draw-routes", "no", False),
     ]
     assert writes[0].before is not None
     assert writes[0].after is not None
     assert (writes[0].before.unconnected, writes[0].after.unconnected) == (2, 1)
-    assert (writes[1].before, writes[1].after, writes[2].after) == (None, None, None)
+    assert writes[1].error == "InputError: steer file s.json does not exist"
+    assert (writes[1].before, writes[1].after, writes[2].after, writes[0].error) == (None, None, None, "")
+
+
+def test_the_brief_says_the_rules_page_is_in_the_agents_own_folder_not_in_a_plugin_to_look_for() -> None:
+    brief = repair_brief("b.kicad_pcb", roles=None, rules="pcb-placement.md")
+    assert "plugin" not in brief, "a real agent went looking for the page in its plugin folders and was denied"
+    assert "blocked" in brief

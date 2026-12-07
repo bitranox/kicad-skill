@@ -8,12 +8,17 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- `KICAD_SKILL_JOURNAL`: when it names a file, every command appends the `--json` envelope of its result there,
+  one line per run, whatever it printed, so a caller that runs commands through someone else reads each verdict
+  from the journal.
 - `board place-auto --repair-llm` (MCP `place.repair_llm`, with `llm_model` and `llm_max_usd`): when `board problems`
   lists an error on the board place-auto chose, Claude Code run headless repairs it with the step 10 tools, fenced to
   the six board commands and to writing its JSON files under `proposals/` of a folder holding a copy of the board,
-  the roles file and the rules page. Its board is taken only when it scores better (unconnected, DRC errors,
-  narrowed grounds, copper) with every pad on the same net; `data.llm` reports the run (writing calls with their
-  verdicts, denials, cost, turns, before and after, kept or why not). Needs the `claude` command, logged in. The run is
+  the roles file and the rules page (`--help` allowed and not counted). Its board is taken only when it scores better
+  (unconnected, DRC errors, narrowed grounds, copper) with every pad on the same net; `data.llm` reports the run
+  (every call the agent made, each writing call with the verdict the command itself journaled, denials, cost, turns,
+  before and after, kept or why not). Measured on the pwm SMD board's seed 8: three runs each joined the open
+  connection, at 0.33 to 0.61 USD and 73 to 142 s (`docs/research/2026-12-07-llm-repair-step-design.md`). Needs the `claude` command, logged in. The run is
   stopped at the cap or after an hour, and what its commands kept by then is judged all the same; a missing `claude`
   is refused before anything is placed. Model and cost cap default to `opus` and 10 USD until a measured run settles
   them.

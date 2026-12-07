@@ -3,9 +3,11 @@
 It runs only when ``board problems`` lists an error on the board place-auto chose. The agent works in a folder of
 its own holding a copy of the board beside its project, the roles file and the placement rules page; it never
 learns where the real board is. It gets the brief of the arms test that found the step worth building
-(``docs/research/2026-12-07-repair-arms-prereg.md``), its paths filled in, plus one sentence on where its JSON files
-go. Its fence (:func:`agent_rules`): Bash only for the six board commands, Write only under ``proposals/``, Read
-inside the folder (each measured, ``docs/research/2026-12-07-llm-repair-step-design.md``). So the board copy changes
+(``docs/research/2026-12-07-repair-arms-prereg.md``), its paths filled in, plus where it works and what is blocked
+(the first real run searched the filesystem for the rules page it had beside it, and was denied) and where its JSON
+files go. Its fence (:func:`agent_rules`): Bash only for the six board commands and ``--help`` (allowed and not
+counted), Write only under ``proposals/``, Read inside the folder (each measured,
+``docs/research/2026-12-07-llm-repair-step-design.md``). So the board copy changes
 only through ``apply-moves``, ``draw-routes`` and ``steer-routes``, each of which writes only a better board.
 
 What comes back is judged again all the same, by the :class:`~kicad_skill.adapters.operations.board_score.MoveScore`
@@ -35,6 +37,7 @@ from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
 from kicad_skill.adapters.operations.board_problems import ProblemsData, list_board_problems
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
 from kicad_skill.domain.pcb.geometry import read_board
@@ -42,7 +45,6 @@ from kicad_skill.domain.pcb.geometry import read_board
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from kicad_skill.adapters.claude_code.headless import AgentCall
 
 __all__ = [
     "DEFAULT_TIMEOUT",
@@ -51,14 +53,17 @@ __all__ = [
     "LlmRepairRequest",
     "LlmWriteData",
     "agent_rules",
+    "journal_writes",
     "llm_ready",
     "repair_brief",
     "repair_with_llm",
-    "writing_calls",
 ]
 
 #: The board commands that change the board; each writes only a better board.
 WRITING_VERBS = ("apply-moves", "draw-routes", "steer-routes")
+
+#: Their names in a result envelope.
+WRITING_COMMANDS = tuple(f"board {verb}" for verb in WRITING_VERBS)
 
 #: The board commands that only read it.
 READING_VERBS = ("problems", "area", "nearest-fit")
@@ -78,9 +83,10 @@ PROPOSALS = "proposals"
 #: The last characters of the agent's final answer kept for the report.
 RESULT_CHARS = 2000
 
-_BRIEF = """You repair a placed and routed KiCad board with the `kicad-skill` command line. The board is `{board}` (a \
-copy made for you: write it only through the commands below){roles_clause}. First read the placement rules and their \
-step 10, `{rules}` (references/pcb-placement.md of the kicad-skill plugin). Then run \
+_BRIEF = """You repair a placed and routed KiCad board with the `kicad-skill` command line. You work in the current \
+folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
+The board is `{board}` (a copy made for you: write it only through the commands below){roles_clause}. First read the \
+placement rules and their step 10 in `{rules}`, in this folder. Then run \
 `kicad-skill board problems {board}{roles} --json`. For each problem, look at its surroundings with \
 `kicad-skill board area {board} --x X --y Y{roles} --render PNG --json` and read the PNG; find free spots with \
 `kicad-skill board nearest-fit`. Decide the repair yourself and send it with `kicad-skill board apply-moves`, \
@@ -129,15 +135,15 @@ class GivenBoard:
 
 
 class LlmWriteData(BaseModel, frozen=True):
-    """One writing call the agent made.
+    """One writing command the agent ran, as the command itself recorded it in the journal.
 
     Attributes:
-        command: the shell command it ran.
-        answer: the command's answer (``yes`` written, ``no`` not); ``None`` when its output was no kicad-skill
-            result (a refused or failed call).
+        command: the command (``board apply-moves``); the agent's whole command line is in ``calls``.
+        answer: the command's answer (``yes`` written, ``no`` not); ``None`` when it could not run.
         kept: whether the command wrote the board.
         before: the board as it was; ``None`` when not reported.
         after: the board the command judged; ``None`` when nothing was routed or not reported.
+        error: why it could not run (its error type and message); empty when it ran.
     """
 
     command: str
@@ -145,6 +151,7 @@ class LlmWriteData(BaseModel, frozen=True):
     kept: bool
     before: MoveScore | None
     after: MoveScore | None
+    error: str = ""
 
 
 class LlmRepairData(BaseModel, frozen=True):
@@ -160,6 +167,7 @@ class LlmRepairData(BaseModel, frozen=True):
         cost_usd: what the run cost, as Claude Code reports it.
         turns: the turns it took.
         writes: every writing call, in order.
+        calls: every call the agent made, in order, as ``tool: command or file``.
         denials: each call its fence denied.
         before: the board given; ``None`` when the agent was not started.
         after: the board the agent left; ``None`` when it left it as it was or was not started.
@@ -179,6 +187,7 @@ class LlmRepairData(BaseModel, frozen=True):
     cost_usd: float | None = None
     turns: int | None = None
     writes: list[LlmWriteData] = []
+    calls: list[str] = []
     denials: list[str] = []
     before: MoveScore | None = None
     after: MoveScore | None = None
@@ -205,12 +214,8 @@ def repair_brief(board: str, *, roles: str | None, rules: str) -> str:
 def agent_rules() -> tuple[str, ...]:
     """The agent's permission rules: each board command as its own Bash rule, and Write under ``proposals/``."""
     verbs = (*READING_VERBS, *WRITING_VERBS)
-    return (*(f"Bash(kicad-skill board {verb} *)" for verb in verbs), f"Edit(./{PROPOSALS}/**)")
-
-
-def _is_writing(call: AgentCall) -> bool:
-    words = call.target.split()
-    return call.tool == "Bash" and words[:2] == ["kicad-skill", "board"] and words[2:3] in [[v] for v in WRITING_VERBS]
+    helps = ("Bash(kicad-skill --help)", "Bash(kicad-skill board --help)")
+    return (*(f"Bash(kicad-skill board {verb} *)" for verb in verbs), *helps, f"Edit(./{PROPOSALS}/**)")
 
 
 def _score(value: object) -> MoveScore | None:
@@ -220,27 +225,33 @@ def _score(value: object) -> MoveScore | None:
         return None
 
 
-def _write(call: AgentCall) -> LlmWriteData:
-    try:
-        envelope = json.loads(call.output)
-    except ValueError:
-        envelope = None
-    fields = cast("dict[str, object]", envelope) if isinstance(envelope, dict) else {}
-    raw = fields.get("data")
+def _write(envelope: dict[str, object]) -> LlmWriteData:
+    raw = envelope.get("data")
     data = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
-    answer = fields.get("answer")
+    raw_error = envelope.get("error")
+    error = cast("dict[str, object]", raw_error) if isinstance(raw_error, dict) else {}
+    answer = envelope.get("answer")
     return LlmWriteData(
-        command=call.target,
+        command=str(envelope.get("command")),
         answer=answer if isinstance(answer, str) else None,
         kept=data.get("kept") is True,
         before=_score(data.get("before")),
         after=_score(data.get("after")),
+        error=f"{error.get('type')}: {error.get('message')}" if error else "",
     )
 
 
-def writing_calls(calls: Sequence[AgentCall]) -> list[LlmWriteData]:
-    """Each writing call the agent made, in order, with the verdict its JSON output gave."""
-    return [_write(call) for call in calls if _is_writing(call)]
+def journal_writes(text: str) -> list[LlmWriteData]:
+    """Each writing command's verdict, in order, from the journal the commands appended to (one envelope a line)."""
+    writes: list[LlmWriteData] = []
+    for line in text.splitlines():
+        try:
+            envelope = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(envelope, dict) and cast("dict[str, object]", envelope).get("command") in WRITING_COMMANDS:
+            writes.append(_write(cast("dict[str, object]", envelope)))
+    return writes
 
 
 def _pad_nets(text: str) -> dict[str, str]:
@@ -314,8 +325,13 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         KicadCliError, ReportError: a DRC could not run or be read.
     """
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="kicad_skill_llm_") as tmp:
+    # The journal sits outside the agent's folder, where its Write cannot reach; only the commands append to it.
+    with (
+        tempfile.TemporaryDirectory(prefix="kicad_skill_llm_") as tmp,
+        tempfile.TemporaryDirectory(prefix="kicad_skill_journal_") as journal_dir,
+    ):
         folder = Path(tmp)
+        journal = Path(journal_dir) / "journal.jsonl"
         staged = _stage(folder, pcb, given.text, request.roles_file)
         errors = _errors(staged, request.roles_file)
         if not errors:
@@ -330,10 +346,11 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
             max_usd=request.max_usd,
             timeout=request.timeout,
             path_dirs=(_kicad_skill_dir(),),
+            environment=((JOURNAL_VARIABLE, str(journal)),),
         )
         run = run_agent(agent, command=request.agent)
         final = staged.read_text(encoding="utf-8")
-    writes = writing_calls(run.calls)
+        writes = journal_writes(journal.read_text(encoding="utf-8")) if journal.is_file() else []
     data = LlmRepairData(
         ran=True,
         errors_before=errors,
@@ -344,6 +361,7 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         cost_usd=run.cost_usd,
         turns=run.turns,
         writes=writes,
+        calls=[f"{call.tool}: {call.target}" for call in run.calls],
         denials=list(run.denials),
         before=before,
         result=run.result[-RESULT_CHARS:],

@@ -14,6 +14,7 @@ from board_fixtures import needs_cli_and_footprints, ring_board
 
 from kicad_skill.adapters.operations.llm_repair import GivenBoard, LlmRepairRequest, agent_rules, repair_with_llm
 from kicad_skill.adapters.operations.place_auto import llm_step
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -46,17 +47,19 @@ def _with_track(text: str) -> str:
 def _stand_in(tmp_path: Path, *, writes: str | None, hang: bool = False) -> tuple[str, ...]:
     """An agent that records its argv, then puts ``writes`` (a file's text) over the board copy, when given.
 
-    With ``writes`` its stream also reports one kept ``apply-moves`` call whose board has GNDA narrowed, as a real
-    agent's would.
+    With ``writes`` it also reports one ``apply-moves`` call in its stream, and that call's kept verdict (its board
+    has GNDA narrowed) in the journal the step names, where the real command writes it; its stream carries a
+    different, unparsable output for that call, as a real agent's piped or cut one does.
     """
     script = tmp_path / "agent.py"
     body = [
-        "import json, pathlib, sys",
+        "import json, os, pathlib, sys",
         f"pathlib.Path({str(tmp_path / 'argv.json')!r}).write_text(json.dumps(sys.argv[1:]))",
     ]
     if writes is not None:
         body.append(f"pathlib.Path('p.kicad_pcb').write_text(pathlib.Path({writes!r}).read_text())")
-        body += [f"print({event!r})" for event in _kept_move_events()]
+        body += [f"print({event!r})" for event in _move_call_events()]
+        body.append(f"pathlib.Path(os.environ[{JOURNAL_VARIABLE!r}]).write_text({_kept_move_envelope()!r} + '\\n')")
     if hang:
         body.append("import time; time.sleep(600)")
     body.append("print(json.dumps({'type': 'result', 'result': 'done', 'num_turns': 2, 'total_cost_usd': 0.5}))")
@@ -64,17 +67,20 @@ def _stand_in(tmp_path: Path, *, writes: str | None, hang: bool = False) -> tupl
     return (sys.executable, str(script))
 
 
-def _kept_move_events() -> list[str]:
+def _kept_move_envelope() -> str:
     score = {"unconnected": 0, "drc_errors": 0, "ground_necked": ["GNDA"], "cost": 20.0}
     data = {"kept": True, "before": {**score, "unconnected": 1, "ground_necked": []}, "after": score}
-    output = json.dumps({"ok": True, "command": "board apply-moves", "answer": "yes", "data": data})
+    return json.dumps({"ok": True, "command": "board apply-moves", "answer": "yes", "data": data, "skipped": []})
+
+
+def _move_call_events() -> list[str]:
     use = {
         "type": "tool_use",
         "id": "t1",
         "name": "Bash",
         "input": {"command": "kicad-skill board apply-moves p.kicad_pcb"},
     }
-    result = {"type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": output}
+    result = {"type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": '  "kept": true,'}
     return [
         json.dumps({"type": "assistant", "message": {"content": [use]}}),
         json.dumps({"type": "user", "message": {"content": [result]}}),
@@ -107,6 +113,7 @@ def test_a_better_board_from_the_agent_is_kept_and_returned(tmp_path: Path) -> N
     assert data.after is not None
     assert (data.before.unconnected, data.after.unconnected) == (1, 0)
     assert [(w.answer, w.kept) for w in data.writes] == [("yes", True)]
+    assert data.calls == ["Bash: kicad-skill board apply-moves p.kicad_pcb"]
     assert data.after.ground_necked == ["GNDA"], "the narrowed grounds of the last board a call kept"
     argv = json.loads((tmp_path / "argv.json").read_text(encoding="utf-8"))
     assert "`p.kicad_pcb`" in argv[1]

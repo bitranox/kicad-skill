@@ -11,16 +11,23 @@ here. The exit code means the same in every output mode:
 ``{ok: false, command, answer: null, data: null, skipped: [], error: {type, message}}``.
 ``--json-bare`` prints only ``data``, and on failure only ``{type, message}``. Warnings and
 diagnostics go to stderr in every mode, so stdout stays parseable.
+
+With :data:`JOURNAL_VARIABLE` naming a file, every command also appends its ``--json`` envelope there as one line,
+whatever it printed: a caller that runs commands through someone else (place-auto's LLM step, whose agent may pipe
+or cut the output) reads each verdict from the journal rather than from what reached it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from enum import Enum, IntEnum
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from kicad_skill.adapters.operations.results import (
+    JOURNAL_VARIABLE,
     Answer,
     BomData,
     CheckData,
@@ -45,6 +52,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel, JsonValue
 
 __all__ = [
+    "JOURNAL_VARIABLE",
     "JSON_FLAGS",
     "AnswerExit",
     "OutputMode",
@@ -99,6 +107,18 @@ def wants_json(args: Sequence[str]) -> OutputMode | None:
     if "--json-bare" in before:
         return OutputMode.JSON_BARE
     return OutputMode.JSON if "--json" in before else None
+
+
+def _journal(envelope: JsonValue) -> None:
+    """Append ``envelope`` to the journal file, when :data:`JOURNAL_VARIABLE` names one."""
+    path = os.environ.get(JOURNAL_VARIABLE)
+    if not path:
+        return
+    try:
+        with Path(path).open("a", encoding="utf-8") as journal:
+            journal.write(json.dumps(envelope, ensure_ascii=False) + "\n")
+    except OSError as error:
+        safe_console.echo(f"Warning: journal {path} not written: {error}", err=True)
 
 
 def error_envelope(command: str, error: BaseException) -> dict[str, JsonValue]:
@@ -219,7 +239,9 @@ def run_operation(command: str, mode: OutputMode, action: Callable[[], Outcome])
     try:
         outcome = action()
     except Exception as error:  # the CLI boundary: any failure becomes a typed error and exit 2
+        _journal(error_envelope(command, error))
         code = render_error(command, error, mode)
     else:
+        _journal(outcome.envelope())
         code = render(outcome, mode)
     get_current_context().exit(int(code))
