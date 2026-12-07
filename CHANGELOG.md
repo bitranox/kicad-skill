@@ -8,6 +8,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- The wheel carries the placement rules page as package data (`kicad_skill/rules/pcb-placement.md`, copied at build
+  time from `skills/kicad-skill/references/pcb-placement.md`, which the sdist carries for that), so an installed
+  package can hand it to an agent (`kicad_skill.adapters.claude_code.rules.placement_rules`).
+- `kicad_skill.adapters.claude_code.headless.run_agent`: runs Claude Code headless (`claude -p`) as a fenced agent
+  in one folder, for place-auto's coming LLM repair step: none of the user's plugins, hooks or MCP servers
+  (`--setting-sources project --strict-mcp-config`), only the permission rules given (`--permission-mode dontAsk`),
+  no stdin, its whole process tree stopped on timeout; the event stream is read back into every call with its
+  outcome, the denials, turns and cost. Each fence was measured on Claude Code 2.1.337
+  (`docs/research/2026-12-07-llm-repair-step-design.md`).
 - The placer keeps room for every part's reference label while it packs and fills
   (`kicad_skill.domain.pcb.label_room`): a part takes, besides its courtyard, the box its reference will need at its
   own size, upright, 0.25 mm out on the first free side in the order `place_references` tries them (a connector's

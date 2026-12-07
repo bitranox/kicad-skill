@@ -36,6 +36,7 @@ ALLOWED_TOP_LEVEL = frozenset(
         "src",
         "tests",
         "docs",
+        "skills",
     }
 )
 REQUIRED_TOP_LEVEL = frozenset({"PKG-INFO", "pyproject.toml", "src", "tests"})
@@ -50,6 +51,7 @@ REQUIRED_WHEEL_DATA = (
     f"{PACKAGE}/adapters/config/defaultconfig.d/40-layered-config.toml",
     f"{PACKAGE}/adapters/config/defaultconfig.d/50-krt.toml",
     f"{PACKAGE}/adapters/config/defaultconfig.d/90-logging.toml",
+    f"{PACKAGE}/rules/pcb-placement.md",
 )
 
 
@@ -69,6 +71,9 @@ def _copy_tree_with_decoys(destination: Path) -> Path:
         shutil.copy2(PROJECT_ROOT / name, root / name)
     for name in ("src", "docs", "tests"):
         shutil.copytree(PROJECT_ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    rules = Path("skills") / "kicad-skill" / "references" / "pcb-placement.md"
+    (root / rules).parent.mkdir(parents=True)
+    shutil.copy2(PROJECT_ROOT / rules, root / rules)
     for decoy in DECOY_FILES:
         path = root / decoy
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,3 +158,9 @@ def test_the_sdist_and_the_wheel_carry_the_third_party_notices(
 ) -> None:
     assert "THIRD_PARTY_NOTICES.md" in sdist_members
     assert [name for name in wheel_members if name.endswith(".dist-info/licenses/THIRD_PARTY_NOTICES.md")]
+
+
+def test_the_sdist_carries_of_the_skill_only_the_rules_page_the_wheel_ships(sdist_members: list[str]) -> None:
+    """The wheel copies the rules page from skills/, so the sdist needs it there, and nothing else of the skill."""
+    shipped = sorted(name for name in sdist_members if name.startswith("skills/"))
+    assert shipped == ["skills/kicad-skill/references/pcb-placement.md"]

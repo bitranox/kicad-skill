@@ -145,6 +145,9 @@ include = [
 # files and files hidden through .git/info/exclude or a nested .gitignore (session records,
 # review notes, helper scripts) would ship. tests/test_packaging.py builds the sdist and
 # refuses any other top-level entry.
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills/kicad-skill/references/pcb-placement.md" = "kicad_skill/rules/pcb-placement.md"
 [tool.hatch.build.targets.sdist]
 include = [
     "/src/kicad_skill",
@@ -156,6 +159,7 @@ include = [
     "/THIRD_PARTY_NOTICES.md",
     "/CHANGELOG.md",
     "/pyproject.toml",
+    "/skills/kicad-skill/references/pcb-placement.md",
 ]
 
 [tool.ruff]

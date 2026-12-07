@@ -1,0 +1,255 @@
+"""Run Claude Code headless (``claude -p``) as a fenced agent in one folder, and read back what it did.
+
+The run is shut off from the user's own Claude Code setup and fenced to what the caller allows; each measure below
+was observed on Claude Code 2.1.337 (docs/research/2026-12-07-llm-repair-step-design.md):
+
+* ``--setting-sources project`` loads none of the user's plugins, hooks or settings, and ``--strict-mcp-config``
+  none of their MCP servers, so nothing of theirs acts in the run; the login is still used (``--bare`` would be
+  stricter but reads only an API key).
+* ``--tools Bash,Read,Write`` with ``--allowedTools`` rules and ``--permission-mode dontAsk``: a call no rule allows is
+  denied at once rather than waiting for a person, a chained shell command is judged per part, and Read and Write
+  stay inside the working folder.
+
+The run gets no stdin (Claude Code otherwise waits for piped input) and starts in a process group of its own, so a
+timeout stops the shells it started too, not only ``claude`` itself.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess  # nosec B404 - the program and every argument are built here, no shell parses them
+import sys
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
+
+from kicad_skill.adapters.kicad_cli.runner import ToolError, find_tool
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+__all__ = ["AgentCall", "AgentRequest", "AgentRun", "ParsedStream", "agent_argv", "parse_stream", "run_agent"]
+
+#: How to get the ``claude`` command when it is missing.
+CLAUDE_REMEDY = "install Claude Code (https://code.claude.com/docs) and log in once with `claude`"
+
+#: The built-in tools the agent gets; what each may touch is the caller's ``allowed`` rules.
+AGENT_TOOLS = "Bash,Read,Write"
+
+#: The last lines of the run's stderr kept for a report.
+LOG_LINES = 20
+
+# Windows has no process groups by session: a new process group lets taskkill /T reach the tree. The constant
+# exists only on Windows; elsewhere Popen requires creationflags to be 0.
+_NEW_GROUP: int = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+@dataclass(frozen=True)
+class AgentRequest:
+    """One headless run.
+
+    Attributes:
+        prompt: the task.
+        workdir: the folder the agent works in; Read and Write stay inside it.
+        allowed: the permission rules (``Bash(kicad-skill board problems *)``, ``Edit(./**)``); every other call
+            is denied.
+        model: the model (``opus``, or a full model name).
+        max_usd: the most the run may spend, in US dollars; ``None`` sets no cap.
+        timeout: seconds before the run is stopped.
+        path_dirs: folders put first on the agent's ``PATH``, where the commands its rules name are found.
+    """
+
+    prompt: str
+    workdir: Path
+    allowed: tuple[str, ...]
+    model: str
+    max_usd: float | None
+    timeout: float
+    path_dirs: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True)
+class AgentCall:
+    """One tool call the agent made: the tool, the shell command or file it named, and whether it failed."""
+
+    tool: str
+    target: str
+    failed: bool | None
+
+
+@dataclass(frozen=True)
+class ParsedStream:
+    """What a run's event stream says it did.
+
+    Attributes:
+        calls: every tool call, in order, with its outcome (``None`` when the stream ends before it).
+        denials: each call the permission rules denied, as ``tool: target``.
+        finished: the stream reached its result event.
+        result: the agent's final answer; empty when not finished.
+        turns: the turns the run took; ``None`` when not finished.
+        cost_usd: what the run cost; ``None`` when not finished.
+    """
+
+    calls: tuple[AgentCall, ...]
+    denials: tuple[str, ...]
+    finished: bool
+    result: str
+    turns: int | None
+    cost_usd: float | None
+
+
+@dataclass(frozen=True)
+class AgentRun(ParsedStream):
+    """A finished run: its exit code and stderr's last lines beside what its stream says."""
+
+    returncode: int = 0
+    log: str = ""
+
+
+def agent_argv(command: Sequence[str], request: AgentRequest) -> list[str]:
+    """The command line of the run: ``command`` (``claude``, or a stand-in) and the options that fence it."""
+    argv = [*command, "-p", request.prompt]
+    argv += ["--output-format", "stream-json", "--verbose", "--model", request.model]
+    argv += ["--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"]
+    argv += ["--permission-mode", "dontAsk", "--tools", AGENT_TOOLS]
+    if request.max_usd is not None:
+        argv += ["--max-budget-usd", f"{request.max_usd:g}"]
+    # --allowedTools takes every word up to the next option, so it goes last.
+    return [*argv, "--allowedTools", *request.allowed]
+
+
+def _events(text: str) -> list[dict[str, object]]:
+    """Each JSON object line of the stream; any other line (a stray print) is passed over."""
+    events: list[dict[str, object]] = []
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(cast("dict[str, object]", event))
+    return events
+
+
+def _blocks(event: dict[str, object]) -> list[dict[str, object]]:
+    message = event.get("message")
+    content = cast("dict[str, object]", message).get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return []
+    return [cast("dict[str, object]", block) for block in cast("list[object]", content) if isinstance(block, dict)]
+
+
+def _target(arguments: object) -> str:
+    """The shell command a call ran, or the file it named; empty when it named neither."""
+    if not isinstance(arguments, dict):
+        return ""
+    fields = cast("dict[str, object]", arguments)
+    for key in ("command", "file_path"):
+        value = fields.get(key)
+        if isinstance(value, str):
+            return value
+    return ""
+
+
+def _denials(event: dict[str, object]) -> tuple[str, ...]:
+    listed = event.get("permission_denials")
+    if not isinstance(listed, list):
+        return ()
+    entries = [cast("dict[str, object]", item) for item in cast("list[object]", listed) if isinstance(item, dict)]
+    return tuple(f"{entry.get('tool_name')}: {_target(entry.get('tool_input'))}" for entry in entries)
+
+
+def parse_stream(text: str) -> ParsedStream:
+    """Read a ``--output-format stream-json`` run back: its calls in order, their outcomes and the run's totals."""
+    calls: dict[str, AgentCall] = {}
+    final: dict[str, object] | None = None
+    for event in _events(text):
+        if event.get("type") == "result":
+            final = event
+        for block in _blocks(event):
+            key = str(block.get("id") or block.get("tool_use_id"))
+            if block.get("type") == "tool_use":
+                calls[key] = AgentCall(tool=str(block.get("name")), target=_target(block.get("input")), failed=None)
+            elif block.get("type") == "tool_result" and key in calls:
+                calls[key] = AgentCall(calls[key].tool, calls[key].target, failed=block.get("is_error") is True)
+    if final is None:
+        return ParsedStream(tuple(calls.values()), (), finished=False, result="", turns=None, cost_usd=None)
+    turns, cost = final.get("num_turns"), final.get("total_cost_usd")
+    return ParsedStream(
+        calls=tuple(calls.values()),
+        denials=_denials(final),
+        finished=True,
+        result=str(final.get("result") or ""),
+        turns=turns if isinstance(turns, int) else None,
+        cost_usd=float(cost) if isinstance(cost, (int, float)) else None,
+    )
+
+
+def _environment(request: AgentRequest) -> dict[str, str]:
+    path = os.pathsep.join([*(str(folder) for folder in request.path_dirs), os.environ.get("PATH", "")])
+    return {**os.environ, "PATH": path}
+
+
+def _stop_tree(process: subprocess.Popen[str]) -> None:
+    """Stop ``process`` and everything it started (its process group, or on Windows its tree)."""
+    if sys.platform == "win32":
+        subprocess.run(  # noqa: S603  # nosec B603 B607 - taskkill with a pid this module started
+            ["taskkill", "/T", "/F", "/PID", str(process.pid)],  # noqa: S607
+            capture_output=True,
+            check=False,
+        )
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
+    process.communicate()
+
+
+def run_agent(request: AgentRequest, *, command: Sequence[str] | None = None) -> AgentRun:
+    """Run the agent and read its stream back.
+
+    Args:
+        request: the task, its folder, its rules and its limits.
+        command: the program to run; by default ``claude`` found on ``PATH``.
+
+    Raises:
+        ToolMissingError: ``claude`` is not on ``PATH``.
+        ToolError: the program cannot start or runs past ``request.timeout``.
+    """
+    program = tuple(command) if command is not None else (find_tool("claude", remedy=CLAUDE_REMEDY),)
+    argv = agent_argv(program, request)
+    try:
+        # Trust boundary: argv[0] is claude found on PATH (or the caller's stand-in); the rest is built above from
+        # the request; no shell parses any of it.
+        process = subprocess.Popen(  # noqa: S603  # nosec B603
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=request.workdir,
+            env=_environment(request),
+            start_new_session=sys.platform != "win32",
+            creationflags=_NEW_GROUP,
+        )
+    except OSError as exc:
+        raise ToolError(f"cannot start {program[0]}: {exc}") from None
+    try:
+        stdout, stderr = process.communicate(timeout=request.timeout)
+    except subprocess.TimeoutExpired:
+        _stop_tree(process)
+        raise ToolError(f"the agent did not finish within {request.timeout:g} s") from None
+    parsed = parse_stream(stdout)
+    log = "\n".join(stderr.strip().splitlines()[-LOG_LINES:])
+    return AgentRun(
+        calls=parsed.calls,
+        denials=parsed.denials,
+        finished=parsed.finished,
+        result=parsed.result,
+        turns=parsed.turns,
+        cost_usd=parsed.cost_usd,
+        returncode=process.returncode,
+        log=log,
+    )
