@@ -1,10 +1,11 @@
 """The one runner of kicad-skill's LLM steps: Claude Code, run headless and fenced, in a folder of staged copies.
 
 A step stages the copies its agent works on into :func:`agent_workspace`'s folder, then calls
-:func:`review_with_llm` with its brief and its permission rules. The agent runs there with the ``kicad-skill``
-command beside this interpreter first on its ``PATH``. Every kicad-skill command it runs appends its JSON envelope
-to the journal (``KICAD_SKILL_JOURNAL``), which sits in a folder of its own outside the agent's, where the agent's
-Write cannot reach it: a step reads the commands' verdicts from there, never from what the agent says.
+:func:`review_with_llm` with its brief and its permission rules. The agent runs there with the folder holding this
+install's ``kicad-skill`` command (beside the interpreter, else its scripts folder) first on its ``PATH``. Every
+kicad-skill command it runs appends its JSON envelope to the journal (``KICAD_SKILL_JOURNAL``), which sits in a
+folder of its own outside the agent's, where the agent's Write cannot reach it: a step reads the commands' verdicts
+from there, never from what the agent says.
 """
 
 from __future__ import annotations
@@ -187,7 +188,7 @@ def agent_ready(settings: AgentSettings) -> None:
 
     Raises:
         ToolMissingError: ``claude`` is not on ``PATH`` (when ``settings.agent`` names no other program), or no
-            ``kicad-skill`` command sits beside this interpreter.
+            ``kicad-skill`` command sits beside this interpreter or in its scripts folder.
     """
     if settings.agent is None:
         find_tool("claude", remedy=CLAUDE_REMEDY)
@@ -204,11 +205,14 @@ def _envelope(line: str) -> JournalEnvelope | None:
 def journal_envelopes(text: str) -> list[JournalEnvelope]:
     """Each command envelope in the journal, in order (one a line); a line that holds none is skipped.
 
+    Only ``\\n`` ends a line: the writer leaves U+2028, U+2029 and U+0085 unescaped inside strings, and
+    ``str.splitlines`` would cut such an envelope in two. A ``\\r`` left before the ``\\n`` is JSON whitespace.
+
     Example:
         >>> [e.command for e in journal_envelopes('{"command": "board area"}')]
         ['board area']
     """
-    return [envelope for envelope in map(_envelope, text.splitlines()) if envelope is not None]
+    return [envelope for envelope in map(_envelope, text.split("\n")) if envelope is not None]
 
 
 def read_journal(path: Path) -> list[JournalEnvelope]:
@@ -233,7 +237,8 @@ def review_with_llm(
         How the run went, and every envelope the commands it ran appended to the journal, in order.
 
     Raises:
-        ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter, is missing.
+        ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter or in its scripts folder, is
+            missing.
         ToolError: the agent could not start.
     """
     request = AgentRequest(

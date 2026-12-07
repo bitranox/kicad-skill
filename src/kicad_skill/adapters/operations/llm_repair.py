@@ -262,7 +262,7 @@ def llm_ready(request: LlmRepairRequest) -> None:
 
     Raises:
         ToolMissingError: ``claude`` is not on ``PATH`` (when ``request.agent`` names no other program), or no
-            ``kicad-skill`` command sits beside this interpreter.
+            ``kicad-skill`` command sits beside this interpreter or in its scripts folder.
     """
     agent_ready(request.agent_settings)
 
@@ -298,7 +298,8 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         What the step did, and the agent's board when it is better with the same pad nets, else ``None``.
 
     Raises:
-        ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter, is missing.
+        ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter or in its scripts folder, is
+            missing.
         ToolError: the agent could not start.
         KicadCliError, ReportError: a DRC could not run or be read.
     """

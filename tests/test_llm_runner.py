@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import sysconfig
 from pathlib import Path
@@ -56,20 +57,40 @@ def test_a_journal_line_cut_mid_character_is_skipped_and_the_rest_kept(tmp_path:
     assert read_journal(tmp_path / "missing.jsonl") == []
 
 
-def test_the_kicad_skill_command_is_found_in_the_scripts_folder_when_not_beside_the_interpreter(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_an_envelope_holding_a_unicode_line_separator_is_read_back_whole(tmp_path: Path) -> None:
+    # The writer leaves U+2028, U+2029 and U+0085 unescaped inside strings; only its newline ends an envelope.
+    net = "N" + chr(0x2028) + "E" + chr(0x2029) + "T" + chr(0x0085)
+    line = json.dumps({"command": "board area", "answer": "yes", "data": {"net": net}}, ensure_ascii=False)
+    journal = tmp_path / "journal.jsonl"
+    with journal.open("w", encoding="utf-8") as stream:
+        stream.write(line + "\n" + json.dumps({"command": "board drc"}) + "\n")
+    envelopes = read_journal(journal)
+    assert [e.command for e in envelopes] == ["board area", "board drc"]
+    assert envelopes[0].data == {"net": net}
+    assert [e.command for e in journal_envelopes(line + "\r\n" + line)] == ["board area", "board area"]
+
+
+def _scripts_folder_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An interpreter whose folder holds no ``kicad-skill``, and a scripts folder that does: CI's Windows layout."""
     scripts = tmp_path / "Scripts"
     scripts.mkdir()
+    (tmp_path / "interpreter").mkdir()
     command = scripts / ("kicad-skill.exe" if os.name == "nt" else "kicad-skill")
     command.write_text("", encoding="utf-8")
     command.chmod(0o755)
-    monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "interpreter" / "python"))
 
     def scripts_path(*_args: object, **_kwargs: object) -> str:
         return str(scripts)
 
     monkeypatch.setattr(sysconfig, "get_path", scripts_path)
+    return command
+
+
+def test_the_kicad_skill_command_is_found_in_the_scripts_folder_when_not_beside_the_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = _scripts_folder_only(tmp_path, monkeypatch)
     agent_ready(AgentSettings(agent=("x",)))
     command.unlink()
     with pytest.raises(ToolMissingError, match="kicad-skill"):
@@ -88,7 +109,9 @@ def test_the_agent_runs_in_the_workspace_with_the_kicad_skill_folder_first_on_pa
         folders = (workspace.folder, workspace.journal.parent)
     seen = json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))
     assert Path(seen["cwd"]).resolve() == expected
-    assert seen["path"].split(os.pathsep) == [str(Path(sys.executable).parent), "elsewhere"]
+    first, *rest = seen["path"].split(os.pathsep)
+    assert shutil.which("kicad-skill", path=first) is not None
+    assert rest == ["elsewhere"]
     assert "look" in seen["argv"]
     assert "m1" in seen["argv"]
     assert any(RULE in arg for arg in seen["argv"])
@@ -96,6 +119,18 @@ def test_the_agent_runs_in_the_workspace_with_the_kicad_skill_folder_first_on_pa
     assert any("Edit(./proposals/**)" in arg for arg in seen["argv"])
     assert (run.finished, run.timed_out, run.cost_usd, run.turns, run.result) == (True, False, 0.25, 3, "done")
     assert not any(folder.exists() for folder in folders)
+
+
+def test_the_agent_path_starts_with_the_scripts_folder_when_the_interpreter_folder_has_no_kicad_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = AgentSettings(agent=_agent(tmp_path))
+    command = _scripts_folder_only(tmp_path, monkeypatch)
+    monkeypatch.setenv("PATH", os.pathsep.join(("first", "second")))
+    with agent_workspace() as workspace:
+        review_with_llm(workspace, prompt="look", allowed=(), settings=settings)
+    seen = json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))
+    assert seen["path"].split(os.pathsep) == [str(command.parent), "first", "second"]
 
 
 def test_only_the_end_of_a_long_final_answer_is_kept(tmp_path: Path) -> None:
