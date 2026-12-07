@@ -113,6 +113,22 @@ def test_an_area_radius_out_of_range_is_refused(tmp_path: Path, radius: float) -
         report_board_area(_board(tmp_path), (20, 10), radius=radius)
 
 
+def test_without_render_no_picture_is_drawn(tmp_path: Path) -> None:
+    outcome = report_board_area(_board(tmp_path), (20, 10), radius=4)
+    assert isinstance(outcome.data, AreaData)
+    assert outcome.data.render is None
+
+
+@pytest.mark.parametrize(
+    ("name", "problem"), [("area.svg", "not a .png"), ("missing/area.png", "does not exist")], ids=["svg", "no-folder"]
+)
+def test_a_render_path_that_cannot_hold_the_picture_is_refused_before_anything_is_read(
+    tmp_path: Path, name: str, problem: str
+) -> None:
+    with pytest.raises(InputError, match=problem):
+        report_board_area(_board(tmp_path), (20, 10), render=tmp_path / name)
+
+
 def test_a_routes_file_becomes_the_routes_it_lists(tmp_path: Path) -> None:
     listed = [{"net": "S", "width": 0.3, "legs": [{"layer": "F.Cu", "points": [[0, 0], [5, 0]]}], "replace": True}]
     path = tmp_path / "routes.json"

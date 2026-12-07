@@ -30,6 +30,9 @@ dependencies = [
     # Python 3.11 and fixes the CVEs listed at the dev pin; 4.1.0 is the newest for 3.10.
     "filelock>=4.3.2; python_version >= \"3.11\"",
     "filelock>=4.1.0; python_version < \"3.11\"",
+    # board area renders its cropped SVG to a PNG an LLM can look at (adapters/kicad_cli/render.py);
+    # kicad-cli writes no 2D PNG. Wheels for cp310-abi3, cp314t and abi3t (3.15t).
+    "resvg-py>=0.5.0",
 ]
 license = { text = "MIT" }
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]

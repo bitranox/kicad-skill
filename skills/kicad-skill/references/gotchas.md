@@ -19,6 +19,23 @@ KiCad 10.0.8. One entry each: the trap, the symptom, what to do.
 - Do: after changing a `.kicad_dru`, append a planted rule that must fire (for example `hole_size (min 20mm)`), run
   DRC, confirm the violation appears in the JSON, then remove the planted rule.
 
+### An unknown --theme name gives the built-in colours, whatever the message says
+
+- Trap: `kicad-cli pcb export svg --theme <name>` with a name it does not know prints that it falls back to the PCB
+  editor's theme, but on 10.0.8 it plots in KiCad's built-in colours; only leaving `--theme` out uses the editor's.
+- Symptom: a test of the theme setting passes with a misspelt name, or passes on a machine whose editor theme is the
+  built-in one either way.
+- Do: pass `--theme _builtin_default` for colours that are the same everywhere, and prove it with a planted user
+  theme (a `KICAD_CONFIG_HOME` folder holding `<major.minor>/pcbnew.json` with `appearance.color_theme` and
+  `<major.minor>/colors/<name>.json` with other copper colours), checked against an export without `--theme`.
+
+### A board's SVG page is in board millimetres, and there is no 2D PNG export
+
+- Trap: `kicad-cli pcb render` is the 3D view; a flat picture of a board comes only as SVG (or PDF).
+- Do: export with `--mode-single --exclude-drawing-sheet --page-size-mode 0`: the root `viewBox` starts at `0 0` in
+  mm, the frame of the board file (y down), so setting it to a window crops exactly that window; rasterise the
+  SVG yourself (kicad-skill uses resvg).
+
 ### fp export svg does not create its output folder and exits 0
 
 - Trap: `kicad-cli fp export svg --footprint NAME -o DIR LIBDIR` does not create `DIR`.

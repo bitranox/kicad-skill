@@ -80,6 +80,7 @@ READ_TOOLS = (
 #: Tools that write files, every design-file write through the write guard.
 WRITE_TOOLS = (
     "netlist_export",
+    "board_area_render",
     "bom",
     "fab_export",
     "jlc",
@@ -224,6 +225,13 @@ def _register_output_tools(server: MCPServer[Any]) -> None:
     ) -> dict[str, Any]:
         """Write JLCPCB's BOM and CPL; answer no while parts lack an LCSC number or a position."""
         return _envelope(lambda: export_jlc(board, schematic=schematic, folder=folder, lcsc_field=lcsc_field))
+
+    @server.tool(annotations=_WRITE_OUTPUTS)
+    def board_area_render(*, board: str, x: float, y: float, output: str, radius: float = 8.0) -> dict[str, Any]:
+        """board_area, and the window drawn as a PNG into output (a .png in an existing folder, overwritten): front
+        copper red, back copper blue, silkscreen yellow, courtyards magenta, holes white, a magenta cross at (x, y).
+        data.render is the PNG's path; look at it before proposing moves or drawing tracks there."""
+        return _envelope(lambda: report_board_area(board, (x, y), radius=radius, render=output))
 
 
 def _register_design_tools(server: MCPServer[Any]) -> None:

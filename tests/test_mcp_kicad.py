@@ -95,6 +95,7 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("board_pour_check", {"board": str(real)}),
         ToolCall("board_problems", {"board": str(real)}),
         ToolCall("board_area", {"board": str(real), "x": 40, "y": 20, "radius": 10}),
+        ToolCall("board_area_render", {"board": str(real), "x": 40, "y": 20, "output": str(tmp_path / "area.png")}),
         ToolCall("board_nearest_fit", {"board": str(small), "reference": "R2", "x": 30, "y": 30}),
     ]
 
@@ -120,6 +121,19 @@ def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
     assert (moved["answer"], moved["data"]["misfits"], moved["data"]["after"]) == ("no", ["R1"], None)
     drawn = by_call["board_draw_routes"].envelope
     assert (drawn["answer"], drawn["data"]["kept"], drawn["data"]["items"]) == ("no", False, 1)
+
+
+def _assert_repair_reads(by_call: dict[str, ToolReply], tmp_path: Path) -> None:
+    """The tools an LLM reads before it repairs a board: the area, its picture, the nearest fit, the problems."""
+    area = by_call["board_area"].envelope
+    assert area["answer"] == "yes" and area["data"]["parts"]
+    drawn_area = by_call["board_area_render"].envelope["data"]
+    assert drawn_area["render"] == str(tmp_path / "area.png")
+    assert (tmp_path / "area.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    fit = by_call["board_nearest_fit"].envelope
+    assert (fit["answer"], fit["data"]["move"]["reference"]) == ("yes", "R2")
+    problems = by_call["board_problems"].envelope["data"]
+    assert problems["errors"] == sum(p["severity"] == "error" for p in problems["problems"])
 
 
 def _sheet_violations(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -164,12 +178,7 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     assert (small.parent / "fab" / "p_gerbers.zip").is_file()
     assert (real.parent / "fab" / f"{REAL_BOARD_STEM}_CPL_JLC.csv").is_file()
     assert by_call["jobset_run"].envelope["answer"] == "yes"
-    area = by_call["board_area"].envelope
-    assert area["answer"] == "yes" and area["data"]["parts"]
-    fit = by_call["board_nearest_fit"].envelope
-    assert (fit["answer"], fit["data"]["move"]["reference"]) == ("yes", "R2")
-    problems = by_call["board_problems"].envelope["data"]
-    assert problems["errors"] == sum(p["severity"] == "error" for p in problems["problems"])
+    _assert_repair_reads(by_call, tmp_path)
     refill = by_call["drc_refill"].envelope["data"]["refill"]
     assert refill["verdict"] == "allow_with_backup"
     assert (small.parent / "p.kicad_pcb.bak").is_file()

@@ -192,7 +192,10 @@ where parts go.
     problem, `kicad-skill board area BOARD --x X --y Y [--radius R] [--roles roles.toml]` (MCP `board_area`; R in mm,
     default 8; it never writes) lists the parts whose courtyard reaches into the square of side 2R around it (courtyard
     centre and box, angle, locked, block, roles), the nets there with their pads, track segments, vias and zones, the
-    board area no courtyard covers (`free_mm2`) and the lint findings in it. Then write the moves as a JSON list
+    board area no courtyard covers (`free_mm2`) and the lint findings in it. With `--render FILE.png` (MCP
+    `board_area_render` with `output`) it also draws the window into that PNG, y pointing down as on the board, so look
+    at it before you decide: front copper red, back copper blue, silkscreen yellow, courtyards magenta, holes white, a
+    small magenta cross at (X, Y) in the middle. Then write the moves as a JSON list
     (`[{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4]}]`; `rotate` turns the part
     counter-clockwise about its courtyard centre, then `shift` moves it in mm, y pointing down) and run
     `kicad-skill board apply-moves BOARD --moves FILE [--roles roles.toml]` (MCP `board_apply_moves` with `board` and
