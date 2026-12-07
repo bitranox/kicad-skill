@@ -218,7 +218,10 @@ def apply_board_moves(
     )
     if applied.misfits:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
-    poured, _ = with_ground_outlines(remove_named(applied.text, ["place"]), traced_grounds(geo, roles), grounds)
+    # Traced from the moved board with its old outlines taken off: a ground whose `place` outline is still there
+    # counts as zoned and would not be traced again, leaving it with no zone once that outline is removed.
+    stripped = remove_named(applied.text, ["place"])
+    poured, _ = with_ground_outlines(stripped, traced_grounds(read_board(stripped), roles), grounds)
     first, *rest = applied.moved
     again = PartReroute(first, request.order, force=True, keep_partial=True, along=tuple(rest))
     with tempfile.TemporaryDirectory(prefix="kicad_skill_moves_") as tmp:

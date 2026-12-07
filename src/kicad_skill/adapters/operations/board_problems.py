@@ -27,6 +27,7 @@ from kicad_skill.domain.pcb.lint import lint_board
 from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.problems import GroundGaps, Problem, board_problems
 from kicad_skill.domain.pcb.roles import Roles, derive_roles
+from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.routing.judge import traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
 
@@ -79,7 +80,10 @@ def _filled(pcb: Path, folder: Path) -> tuple[str, DrcReport]:
 def _ground_gaps(geo: BoardGeometry, text: str, roles: Roles) -> GroundGaps:
     grounds = frozenset(roles.grounds)
     cut_off = tuple(pad for net in sorted(grounds) for pad in cut_off_pads(text, net))
-    outlines = [ground_outline(geo, net, others=grounds - {net}, join=Joining()) for net in traced_grounds(geo, roles)]
+    # A `place` outline is place-auto's own trace of a ground, not a zone the user drew: read with it, that ground
+    # counts as zoned and is never traced, so no part would ever be reported outside its pour on a placed board.
+    bare = read_board(remove_named(text, ["place"]))
+    outlines = [ground_outline(geo, net, others=grounds - {net}, join=Joining()) for net in traced_grounds(bare, roles)]
     outside = tuple(dict.fromkeys(ref for outline in outlines for ref in (*outline.left_out, *outline.apart)))
     return GroundGaps(cut_off=cut_off, outside_pour=outside)
 
