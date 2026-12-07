@@ -27,6 +27,7 @@ from kicad_skill.adapters.operations.board_moves import (
 )
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.board_steer import steer_board_routes, steer_file
+from kicad_skill.adapters.operations.llm_repair import LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
@@ -34,7 +35,6 @@ from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import (
-    DEFAULT_LLM_MAX_USD,
     DEFAULT_LLM_MODEL,
     Keep,
     PlaceAutoInput,
@@ -78,10 +78,10 @@ _REROUTE_HELP = (
 )
 
 
-def _config_section() -> object:
-    """The ``[krt]`` section of the loaded configuration; exits 78 when the configuration did not load."""
+def _config_section(name: str = "krt") -> object:
+    """The ``[name]`` section of the loaded configuration (``[krt]`` unless named); exits 78 when it did not load."""
     ctx = get_current_context()
-    return require_config(ctx, get_cli_context(ctx)).get("krt")
+    return require_config(ctx, get_cli_context(ctx)).get(name)
 
 
 def _rule_options(command: Callable[..., Any]) -> Callable[..., Any]:
@@ -621,9 +621,8 @@ def cli_board_nearest_fit(*, board: str, reference: str, x: float, y: float, jso
 @option(
     "--llm-max-usd",
     type=float,
-    default=DEFAULT_LLM_MAX_USD,
-    show_default=True,
-    help="The most the LLM repair may spend, US dollars.",
+    default=None,
+    help="The most the LLM repair may spend, US dollars; default: llm_repair.max_usd in the configuration (10).",
 )
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
@@ -638,7 +637,7 @@ def cli_board_place_auto(
     repair_search: str,
     repair_llm: bool,
     llm_model: str,
-    llm_max_usd: float,
+    llm_max_usd: float | None,
     force: bool,
     json_out: bool,
     json_bare: bool,
@@ -664,8 +663,10 @@ def cli_board_place_auto(
         (2, 'InputError')
     """
     section = _config_section()
+    llm_section = _config_section(LLM_SECTION)
 
     def action() -> Outcome:
+        llm = llm_settings(llm_section)
         args = PlaceAutoInput(
             netlist=netlist,
             roles=roles_file,
@@ -677,7 +678,8 @@ def cli_board_place_auto(
             llm_model=llm_model,
             llm_max_usd=llm_max_usd,
         )
-        return place_board_auto(board, request=place_request(args), settings=settings_from_config(section), force=force)
+        request = place_request(args, llm=llm)
+        return place_board_auto(board, request=request, settings=settings_from_config(section), force=force)
 
     run_operation("board place-auto", output_mode(json_out=json_out, json_bare=json_bare), action)
 

@@ -140,3 +140,12 @@ def test_a_bad_seed_list_is_a_typed_tool_error(tmp_path: Path) -> None:
     assert replies[0].is_error
     assert "seeds" in replies[0].text
     assert board.read_text(encoding="utf-8") == "(kicad_pcb)\n"
+
+
+def test_place_auto_over_mcp_takes_its_llm_cap_from_the_configuration_and_refuses_a_bad_one(tmp_path: Path) -> None:
+    board = tmp_path / "b.kicad_pcb"
+    board.write_text("(kicad_pcb)\n", encoding="utf-8")
+    call = ToolCall("board_place_auto", {"board": str(board), "place": {"repair_llm": True}})
+    _, replies = mcp_session([call], errlog=tmp_path / "e", extra_env={"KICAD_SKILL___LLM_REPAIR__MAX_USD": "0"})
+    assert "llm_repair.max_usd" in replies[0].text
+    assert board.read_text(encoding="utf-8") == "(kicad_pcb)\n"

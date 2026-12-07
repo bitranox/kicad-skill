@@ -241,7 +241,8 @@ where parts go.
     `claude` command, installed and logged in; place-auto refuses before placing anything when it is missing) in a
     folder holding a copy of the board, the roles file and this page, with this step's tools and a budget of 6 writing
     calls; Bash is fenced to the six board commands and their `--help`, and writing to the folder's `proposals/`. `--llm-model` names the
-    model (default `opus`), `--llm-max-usd 3` caps what the run may spend in US dollars (default 10). The run stops at
+    model (default `opus`), `--llm-max-usd 3` caps what the run may spend in US dollars (default: `llm_repair.max_usd` in the configuration,
+    10). The run stops at
     that cap or after an hour; what its commands kept by then is judged all the same. The agent's board is taken only
     when it scores better than the chosen seed by the key above and every pad keeps its net; `data.llm` reports
     whether it ran (`ran`, and `errors_before` when it did not), every call the agent made (`calls`), each writing

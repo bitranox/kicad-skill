@@ -57,6 +57,7 @@ from kicad_skill.adapters.operations.llm_repair import (
     GivenBoard,
     LlmRepairData,
     LlmRepairRequest,
+    LlmSettings,
     llm_ready,
     repair_with_llm,
 )
@@ -143,8 +144,10 @@ class PlaceRequest:
     llm: LlmRepairRequest | None = None
 
 
-def place_request(args: PlaceAutoInput) -> PlaceRequest:
+def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
     """The run's request from the CLI's or the MCP tool's arguments, the roles file read when one is named.
+
+    ``llm`` is the configuration's ``[llm_repair]`` section; its cap applies unless ``args`` names one.
 
     Raises:
         InputError: the roles file is not an existing ``.toml`` file.
@@ -157,7 +160,11 @@ def place_request(args: PlaceAutoInput) -> PlaceRequest:
         seeds=args.seeds,
         jobs=args.jobs,
         repair_search=args.repair_search,
-        llm=LlmRepairRequest(roles_file=args.roles, model=args.llm_model, max_usd=args.llm_max_usd)
+        llm=LlmRepairRequest(
+            roles_file=args.roles,
+            model=args.llm_model,
+            max_usd=llm.max_usd if args.llm_max_usd is None else args.llm_max_usd,
+        )
         if args.repair_llm
         else None,
     )

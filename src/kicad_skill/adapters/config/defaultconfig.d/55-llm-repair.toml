@@ -1,0 +1,17 @@
+# ==============================================================================
+# The LLM repair step of `kicad-skill board place-auto --repair-llm` (MCP place.repair_llm)
+# ==============================================================================
+#
+# The step runs Claude Code headless (the `claude` command, logged in) on the board place-auto chose,
+# when `board problems` lists an error there.
+#
+# Environment variables: KICAD_SKILL___LLM_REPAIR__<KEY>=value (for example
+# KICAD_SKILL___LLM_REPAIR__MAX_USD=3).
+# .env: LLM_REPAIR__<KEY>=value
+[llm_repair]
+
+# Purpose: The most one repair run may spend, in US dollars; `--llm-max-usd` (MCP place.llm_max_usd)
+#          overrides it for one run. Measured repairs cost 0.33 to 0.61, so the default stops only a
+#          runaway.
+# Type: float, above 0 and at most 1000
+max_usd = 10.0

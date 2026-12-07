@@ -5,6 +5,7 @@ from __future__ import annotations
 import rich_click as click
 
 from kicad_skill.adapters.mcp_server import serve
+from kicad_skill.adapters.operations.llm_repair import LLM_SECTION
 
 from ..config_load import require_config
 from ..constants import CLICK_CONTEXT_SETTINGS
@@ -20,7 +21,8 @@ def cli_mcp() -> None:
 
     The tools are the CLI's commands, returning the same JSON envelope; writes go through the
     write guard. stdout carries only the MCP protocol; logs go to stderr. The routing tools use
-    the configuration's [krt] section (the router build), read once at start.
+    the configuration's [krt] section (the router build) and place-auto's LLM repair its [llm_repair] section,
+    both read once at start.
     \f
     Example:
         >>> from click.testing import CliRunner
@@ -31,4 +33,5 @@ def cli_mcp() -> None:
         (0, True)
     """
     ctx = get_current_context()
-    serve(krt_section=require_config(ctx, get_cli_context(ctx)).get("krt"))
+    config = require_config(ctx, get_cli_context(ctx))
+    serve(krt_section=config.get("krt"), llm_section=config.get(LLM_SECTION))
