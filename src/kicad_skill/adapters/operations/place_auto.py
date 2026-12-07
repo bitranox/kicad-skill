@@ -57,7 +57,6 @@ from kicad_skill.adapters.operations.llm_repair import (
     GivenBoard,
     LlmRepairData,
     LlmRepairRequest,
-    LlmSettings,
     llm_ready,
     repair_with_llm,
 )
@@ -86,6 +85,7 @@ from kicad_skill.domain.schematic.netlist import parse_netlist
 if TYPE_CHECKING:
     from kicad_skill.adapters.krt.provision import KrtInstallation
     from kicad_skill.adapters.krt.settings import KrtSettings
+    from kicad_skill.adapters.operations.llm_config import LlmSettings
     from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.roles import Roles
@@ -147,7 +147,7 @@ class PlaceRequest:
 def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
     """The run's request from the CLI's or the MCP tool's arguments, the roles file read when one is named.
 
-    ``llm`` is the configuration's ``[llm_repair]`` section; its cap applies unless ``args`` names one.
+    ``llm`` is the configuration's ``[llm]`` section; its cap applies unless ``args`` names one.
 
     Raises:
         InputError: the roles file is not an existing ``.toml`` file.

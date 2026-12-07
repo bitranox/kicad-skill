@@ -6,17 +6,10 @@ What the step keeps or refuses on a real board is in ``test_llm_repair_kicad.py`
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-import pytest
-from toml_files import read_toml
-
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_repair import (
-    LlmSettings,
     agent_rules,
     journal_writes,
-    llm_settings,
     repair_brief,
 )
 
@@ -92,22 +85,3 @@ def test_the_brief_says_the_rules_page_is_in_the_agents_own_folder_not_in_a_plug
     brief = repair_brief("b.kicad_pcb", roles=None, rules="pcb-placement.md")
     assert "plugin" not in brief, "a real agent went looking for the page in its plugin folders and was denied"
     assert "blocked" in brief
-
-
-def test_the_llm_repair_settings_take_their_defaults_and_refuse_unknown_keys_and_bad_caps() -> None:
-    assert llm_settings(None) == LlmSettings() == llm_settings({})
-    assert llm_settings({"max_usd": 2}).max_usd == 2.0
-    for section, problem in (
-        ({"max_usd": 0}, r"llm_repair\.max_usd: Input should be greater than 0"),
-        ({"max_usd": 1001}, r"llm_repair\.max_usd"),
-        ({"maxusd": 3}, r"llm_repair\.maxusd: Extra inputs are not permitted"),
-        ("10", r"llm_repair: expected a table"),
-    ):
-        with pytest.raises(InputError, match=problem):
-            llm_settings(section)
-
-
-def test_the_shipped_llm_repair_section_holds_the_settings_defaults() -> None:
-    shipped = Path(__file__).parents[1] / "src/kicad_skill/adapters/config/defaultconfig.d/55-llm-repair.toml"
-    assert llm_settings(read_toml(shipped)["llm_repair"]) == LlmSettings()
-    assert LlmSettings().max_usd == 10.0

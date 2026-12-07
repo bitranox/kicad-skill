@@ -42,7 +42,7 @@ from kicad_skill.adapters.operations.board_draw import draw_board_routes
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.board_steer import steer_board_routes
-from kicad_skill.adapters.operations.llm_repair import llm_settings
+from kicad_skill.adapters.operations.llm_config import llm_settings
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
@@ -341,7 +341,7 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_sec
         signal via; data.seeds lists every seed, data.chosen the one written. The answer is no when even the best
         leaves something open (it is written all the same). Twelve seeds take minutes each; place.seeds narrows.
         place.repair_llm lets Claude Code (the claude command, logged in) repair the chosen board when board_problems
-        lists an error there, at most place.llm_max_usd (default: the configuration's llm_repair.max_usd, 10); data.llm
+        lists an error there, at most place.llm_max_usd (default: the configuration's llm.max_usd, 10); data.llm
         reports it, and its board is kept only when better."""
         return _envelope(
             lambda: place_board_auto(
@@ -397,7 +397,7 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
 
 
 def build_server(*, krt_section: object = None, llm_section: object = None) -> MCPServer[Any]:
-    """The MCP server with every KiCad tool registered; the configuration's ``[krt]`` and ``[llm_repair]`` tables."""
+    """The MCP server with every KiCad tool registered; the configuration's ``[krt]`` and ``[llm]`` tables."""
     server: MCPServer[Any] = MCPServer(name="kicad-skill", instructions=INSTRUCTIONS, version=__init__conf__.version)
     _register_read_tools(server)
     _register_output_tools(server)

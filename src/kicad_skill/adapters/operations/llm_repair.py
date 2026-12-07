@@ -26,19 +26,17 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from kicad_skill.adapters.claude_code.headless import CLAUDE_REMEDY, AgentRequest, run_agent
 from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
 from kicad_skill.adapters.operations.board_problems import ProblemsData, list_board_problems
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
@@ -50,16 +48,13 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DEFAULT_TIMEOUT",
-    "LLM_SECTION",
     "GivenBoard",
     "LlmRepairData",
     "LlmRepairRequest",
-    "LlmSettings",
     "LlmWriteData",
     "agent_rules",
     "journal_writes",
     "llm_ready",
-    "llm_settings",
     "repair_brief",
     "repair_with_llm",
 ]
@@ -103,46 +98,6 @@ answer, `data.before` and `data.after`), then the final `board problems` error a
 Write the JSON files you send, and nothing else, in `{proposals}/`."""
 
 _ORDINALS = {6: "sixth"}
-
-
-#: The configuration section holding the step's settings.
-LLM_SECTION = "llm_repair"
-
-
-class LlmSettings(BaseModel, frozen=True):
-    """The ``[llm_repair]`` settings.
-
-    Attributes:
-        max_usd: the most one repair run may spend, US dollars, unless the run names its own cap.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    max_usd: float = Field(default=DEFAULT_LLM_MAX_USD, gt=0, le=1000)
-
-
-def llm_settings(section: object) -> LlmSettings:
-    """The settings in a configuration's ``[llm_repair]`` section; absent keys take their defaults, no section too.
-
-    Raises:
-        InputError: the section is not a table, a key is unknown or a value is out of range; one
-            ``llm_repair.<key>: reason`` per problem.
-
-    Example:
-        >>> llm_settings(None).max_usd, llm_settings({"max_usd": 3}).max_usd
-        (10.0, 3.0)
-    """
-    if section is None:
-        return LlmSettings()
-    if not isinstance(section, Mapping):
-        raise InputError(f"{LLM_SECTION}: expected a table, got {type(section).__name__}")
-    try:
-        return LlmSettings.model_validate(dict(cast("Mapping[str, object]", section)))
-    except ValidationError as error:
-        problems = "; ".join(
-            f"{LLM_SECTION}.{'.'.join(str(part) for part in item['loc'])}: {item['msg']}" for item in error.errors()
-        )
-        raise InputError(problems) from None
 
 
 @dataclass(frozen=True)

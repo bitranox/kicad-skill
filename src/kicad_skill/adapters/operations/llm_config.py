@@ -1,0 +1,55 @@
+"""The ``[llm]`` configuration section: the settings kicad-skill's LLM steps share.
+
+``board place-auto --repair-llm`` (MCP ``place.repair_llm``) reads it; one cap bounds each run.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.routing_inputs import DEFAULT_LLM_MAX_USD
+
+__all__ = ["LLM_SECTION", "LlmSettings", "llm_settings"]
+
+#: The configuration section holding the LLM steps' settings.
+LLM_SECTION = "llm"
+
+
+class LlmSettings(BaseModel, frozen=True):
+    """The ``[llm]`` settings.
+
+    Attributes:
+        max_usd: the most one LLM run may spend, US dollars, unless the run names its own cap.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_usd: float = Field(default=DEFAULT_LLM_MAX_USD, gt=0, le=1000)
+
+
+def llm_settings(section: object) -> LlmSettings:
+    """The settings in a configuration's ``[llm]`` section; absent keys take their defaults, no section too.
+
+    Raises:
+        InputError: the section is not a table, a key is unknown or a value is out of range; one
+            ``llm.<key>: reason`` per problem.
+
+    Example:
+        >>> llm_settings(None).max_usd, llm_settings({"max_usd": 3}).max_usd
+        (10.0, 3.0)
+    """
+    if section is None:
+        return LlmSettings()
+    if not isinstance(section, Mapping):
+        raise InputError(f"{LLM_SECTION}: expected a table, got {type(section).__name__}")
+    try:
+        return LlmSettings.model_validate(dict(cast("Mapping[str, object]", section)))
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{LLM_SECTION}.{'.'.join(str(part) for part in item['loc'])}: {item['msg']}" for item in error.errors()
+        )
+        raise InputError(problems) from None

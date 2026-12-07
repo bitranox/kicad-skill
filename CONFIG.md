@@ -536,18 +536,18 @@ kicad-skill --set krt.repository=https://github.com/me/KiCadRoutingTools \
   --set krt.patches=/home/me/krt-patches route setup
 ```
 
-### `[llm_repair]`: place-auto's LLM repair step
+### `[llm]`: the LLM steps
 
 `kicad-skill board place-auto --repair-llm` (MCP `board_place_auto` with `place.repair_llm`) lets Claude Code, run
 headless, repair the board place-auto chose when `board problems` lists an error there.
 
-| Key       | Default | Meaning                                                                                    |
-|-----------|---------|--------------------------------------------------------------------------------------------|
-| `max_usd` | `10.0`  | The most one repair run may spend, US dollars; `--llm-max-usd` (`place.llm_max_usd`) wins. |
+| Key       | Default | Meaning                                                                                 |
+|-----------|---------|-----------------------------------------------------------------------------------------|
+| `max_usd` | `10.0`  | The most one LLM run may spend, US dollars; `--llm-max-usd` (`place.llm_max_usd`) wins. |
 
 ```bash
-# Cap every repair run at 3 USD
-export KICAD_SKILL___LLM_REPAIR__MAX_USD=3
+# Cap every LLM run at 3 USD
+export KICAD_SKILL___LLM__MAX_USD=3
 ```
 
 ---

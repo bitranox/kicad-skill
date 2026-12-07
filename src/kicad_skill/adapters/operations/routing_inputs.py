@@ -173,7 +173,7 @@ _MAX_JOBS = 64
 #: The model place-auto's LLM repair runs on.
 DEFAULT_LLM_MODEL = "opus"
 
-#: The most one LLM repair may spend, US dollars, unless ``[llm_repair] max_usd`` (55-llm-repair.toml) says otherwise:
+#: The most one LLM repair may spend, US dollars, unless ``[llm] max_usd`` (55-llm.toml) says otherwise:
 #: far above a measured repair (0.33 to 0.61), so it stops a runaway.
 DEFAULT_LLM_MAX_USD = 10.0
 
@@ -196,7 +196,7 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
         repair_llm: let Claude Code, run headless, repair the chosen board when ``board problems`` lists an error
             there (needs the ``claude`` command, logged in).
         llm_model: the model it runs on.
-        llm_max_usd: the most it may spend, US dollars; ``None`` takes the configured cap (``[llm_repair] max_usd``).
+        llm_max_usd: the most it may spend, US dollars; ``None`` takes the configured cap (``[llm] max_usd``).
     """
 
     netlist: str | None = Field(default=None, max_length=4096)

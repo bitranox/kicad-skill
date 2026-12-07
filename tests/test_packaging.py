@@ -50,7 +50,7 @@ REQUIRED_WHEEL_DATA = (
     f"{PACKAGE}/adapters/config/defaultconfig.toml",
     f"{PACKAGE}/adapters/config/defaultconfig.d/40-layered-config.toml",
     f"{PACKAGE}/adapters/config/defaultconfig.d/50-krt.toml",
-    f"{PACKAGE}/adapters/config/defaultconfig.d/55-llm-repair.toml",
+    f"{PACKAGE}/adapters/config/defaultconfig.d/55-llm.toml",
     f"{PACKAGE}/adapters/config/defaultconfig.d/90-logging.toml",
     f"{PACKAGE}/rules/pcb-placement.md",
 )

@@ -12,7 +12,7 @@ from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.inputs import InputError
-from kicad_skill.adapters.operations.llm_repair import LlmSettings
+from kicad_skill.adapters.operations.llm_config import LlmSettings
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch
 from kicad_skill.composition import build_testing
@@ -115,8 +115,8 @@ def test_without_a_cap_of_its_own_the_run_takes_the_configured_one_and_its_own_c
 def test_the_cli_reads_the_cap_from_the_configuration_and_refuses_a_bad_one_before_placing(tmp_path: Path) -> None:
     board = _board(tmp_path)
     before = board.read_bytes()
-    args = ["--set", "llm_repair.max_usd=0", "board", "place-auto", str(board), "--repair-llm", "--json-bare"]
+    args = ["--set", "llm.max_usd=0", "board", "place-auto", str(board), "--repair-llm", "--json-bare"]
     result = CliRunner().invoke(cli, args, obj=build_testing)
     assert result.exit_code == 2
-    assert "llm_repair.max_usd" in result.stdout
+    assert "llm.max_usd" in result.stdout
     assert board.read_bytes() == before

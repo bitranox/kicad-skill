@@ -27,7 +27,7 @@ from kicad_skill.adapters.operations.board_moves import (
 )
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.board_steer import steer_board_routes, steer_file
-from kicad_skill.adapters.operations.llm_repair import LLM_SECTION, llm_settings
+from kicad_skill.adapters.operations.llm_config import LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
@@ -622,7 +622,7 @@ def cli_board_nearest_fit(*, board: str, reference: str, x: float, y: float, jso
     "--llm-max-usd",
     type=float,
     default=None,
-    help="The most the LLM repair may spend, US dollars; default: llm_repair.max_usd in the configuration (10).",
+    help="The most the LLM repair may spend, US dollars; default: llm.max_usd in the configuration (10).",
 )
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
