@@ -48,6 +48,7 @@ __all__ = [
     "PourRules",
     "ZoneError",
     "ZoneShape",
+    "cut_items",
     "filled_areas",
     "grow",
     "insert_items",
@@ -291,8 +292,20 @@ def _name(item: Span) -> str:
 def remove_named(text: str, prefixes: Collection[str]) -> str:
     """The board text without the board-level zones whose name starts with ``kicad_skill:<prefix>``."""
     wanted = tuple(NAME_PREFIX + prefix for prefix in prefixes)
-    doomed = [item for item in spans(text).items if item.head == "zone" and _name(item).startswith(wanted)]
-    for item in sorted(doomed, key=lambda i: i.start, reverse=True):
+    return cut_items(
+        text, [item for item in spans(text).items if item.head == "zone" and _name(item).startswith(wanted)]
+    )
+
+
+def cut_items(text: str, items: Iterable[Span]) -> str:
+    r"""``text`` without ``items`` (spans of it), each with the blanks before it and its line end.
+
+    Example:
+        >>> board = '(kicad_pcb\n\t(gr_line (layer "User.1"))\n\t(via)\n)\n'
+        >>> cut_items(board, [i for i in spans(board).items if i.head == "gr_line"])
+        '(kicad_pcb\n\t(via)\n)\n'
+    """
+    for item in sorted(items, key=lambda i: i.start, reverse=True):
         end = item.end
         while end < len(text) and text[end] in " \t":
             end += 1

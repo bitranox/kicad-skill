@@ -110,6 +110,17 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   drawn angular. `"replace": true` takes the net's tracks off first (its vias stay). KiCad refills and checks the
   result, judged on the `board apply-moves` key; only a strictly better board is written, refilled. The moves
   file reader and the score are shared with `board apply-moves` (`json_file`, `validated`, `board_score`).
+- `board steer-routes BOARD --steer FILE [--roles FILE] [--keep better|always]` (MCP `board_steer_routes`): the
+  router steered rather than the track drawn. A JSON object of `passes` (router runs in order, each its nets, the
+  copper layers it may use, its width, and whether its nets' copper is undone first), `keepouts` (rectangles no
+  routed copper of the passes may reach) and `keep_away` (two net groups the router keeps a gap apart where it
+  can, KRT's `--keep-away`). KRT keeps only a track's centre line out of a keep-out, so each rectangle is drawn
+  grown by half the widest track plus the widest clearance, on a User layer nothing on the board uses, and taken
+  off before KiCad refills and checks the result (`domain.routing.steer`). Copper found inside a keep-out anyway
+  is reported (`data.entered`) and such a result is kept only with `--keep always`; otherwise it is judged and
+  kept like `board draw-routes`. A ground net cannot be undone by a pass (that would take its pour connections, stitch and
+  cooling vias with it): its pass must say `"reroute": false`. The MCP server's instructions now name the repair
+  tools.
 - `board area BOARD --x X --y Y [--radius R] [--roles FILE]` (MCP `board_area`, read-only): what surrounds one
   place, for whoever proposes a move there (`domain.pcb.area.board_area`). In the square of side 2R it lists each
   part whose courtyard reaches in (courtyard centre and box, angle, locked, block, roles such as heat source,

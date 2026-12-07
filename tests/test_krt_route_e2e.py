@@ -8,6 +8,8 @@ nets changed. Skipped, saying so, only when cargo is missing; a missing git or u
 
 from __future__ import annotations
 
+import itertools
+import math
 import os
 from typing import TYPE_CHECKING, cast
 
@@ -29,11 +31,12 @@ from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_docum
 from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
+from kicad_skill.adapters.operations.board_steer import SteerData, steer_board_routes
 from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup
-from kicad_skill.adapters.operations.routing_inputs import Keep
+from kicad_skill.adapters.operations.routing_inputs import Keep, SteerInput
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
@@ -44,12 +47,14 @@ from kicad_skill.domain.pcb.zones import insert_items
 from kicad_skill.domain.placement import FootprintMove, move_footprint
 from kicad_skill.domain.routing.order import OrderRequest
 from kicad_skill.domain.routing.rules import PowerNet, RouteAction, RouteRequest, RouteRules, RouteScope, ScopeKind
+from kicad_skill.domain.routing.steer import KeepOut
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from kicad_skill.adapters.operations.results import Outcome
+    from kicad_skill.domain.pcb.geometry import TrackView
     from kicad_skill.domain.sexpr import Span
 
 
@@ -560,3 +565,81 @@ def test_place_auto_refuses_to_fix_a_part_the_board_lacks(krt: KrtSettings, tmp_
     request = PlaceRequest(order=OrderRequest(), fixed=("R9",), seeds="0", jobs=1)
     with pytest.raises(ValueError, match="R9"):
         place_board_auto(board, request=request, settings=krt)
+
+
+#: The ring with one signal net S from R2 pad 2 (upper left) to R4 pad 1 (lower right); the other pads are A, B, D
+#: and ground, so S is the only net the steering tests route.
+STEER_NETS = {
+    ("R1", "1"): "GND",
+    ("R1", "2"): "A",
+    ("R2", "1"): "B",
+    ("R2", "2"): "S",
+    ("R3", "1"): "GND",
+    ("R3", "2"): "D",
+    ("R4", "1"): "S",
+    ("R4", "2"): "GND",
+}
+
+#: An area across S's direct path, measured: routed freely, S runs straight through it.
+STEER_BOX = KeepOut(28.0, 27.0, 47.0, 33.0)
+
+
+def _steer(board: Path, spec: dict[str, object], settings: KrtSettings) -> SteerData:
+    outcome = steer_board_routes(board, SteerInput.model_validate(spec), settings=settings)
+    assert isinstance(outcome.data, SteerData)
+    return outcome.data
+
+
+def _clearance(track: TrackView, box: KeepOut) -> float:
+    """How far the track's copper stays from ``box``, sampled every 0.02 mm along its centre line."""
+    gaps: list[float] = []
+    for a, b in itertools.pairwise(track.points):
+        steps = max(1, int(math.hypot(b.x - a.x, b.y - a.y) / 0.02))
+        for i in range(steps + 1):
+            x, y = a.x + (b.x - a.x) * i / steps, a.y + (b.y - a.y) * i / steps
+            dx = max(box.x0 - x, 0.0, x - box.x1)
+            dy = max(box.y0 - y, 0.0, y - box.y1)
+            gaps.append(math.hypot(dx, dy) - track.width / 2)
+    return min(gaps)
+
+
+def test_a_keepout_steers_a_net_around_an_area_the_free_route_crosses(krt: KrtSettings, tmp_path: Path) -> None:
+    free = ring_board(tmp_path / "free" / "ring.kicad_pcb", nets=STEER_NETS)
+    _steer(free, {"passes": [{"nets": ["S"]}]}, krt)
+    crossing = [t for t in read_board(free.read_text(encoding="utf-8")).tracks if t.net == "S"]
+    assert min(_clearance(t, STEER_BOX) for t in crossing) < 0, "control: S no longer crosses the box"
+    board = ring_board(tmp_path / "steered" / "ring.kicad_pcb", nets=STEER_NETS)
+    box = {"x0": STEER_BOX.x0, "y0": STEER_BOX.y0, "x1": STEER_BOX.x1, "y1": STEER_BOX.y1}
+    data = _steer(board, {"passes": [{"nets": ["S"]}], "keepouts": [box]}, krt)
+    assert (data.kept, data.entered, data.keepout_layer) == (True, [], "User.1")
+    assert data.after is not None and data.after.unconnected < data.before.unconnected
+    text = board.read_text(encoding="utf-8")
+    routed = [t for t in read_board(text).tracks if t.net == "S"]
+    assert routed
+    assert min(_clearance(t, STEER_BOX) for t in routed) > 0
+    assert '(layer "User.1")' not in text
+
+
+def test_a_pass_on_one_layer_routes_its_net_only_there(krt: KrtSettings, tmp_path: Path) -> None:
+    free = ring_board(tmp_path / "free" / "ring.kicad_pcb", nets=STEER_NETS)
+    _steer(free, {"passes": [{"nets": ["S"]}]}, krt)
+    assert "F.Cu" in {t.layer for t in read_board(free.read_text(encoding="utf-8")).tracks if t.net == "S"}, (
+        "control: S left F.Cu"
+    )
+    board = ring_board(tmp_path / "back" / "ring.kicad_pcb", nets=STEER_NETS)
+    data = _steer(board, {"passes": [{"nets": ["S"], "layers": ["B.Cu"], "width": 0.5}]}, krt)
+    assert data.kept
+    routed = [t for t in read_board(board.read_text(encoding="utf-8")).tracks if t.net == "S"]
+    assert routed
+    assert {(t.layer, t.width) for t in routed} == {("B.Cu", 0.5)}
+
+
+def test_steering_that_changes_nothing_is_not_written(krt: KrtSettings, tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "again" / "ring.kicad_pcb", nets=STEER_NETS)
+    assert _steer(board, {"passes": [{"nets": ["S"]}]}, krt).kept
+    routed = board.read_bytes()
+    data = _steer(board, {"passes": [{"nets": ["S"]}]}, krt)
+    assert [run.args[-1] == "--undo" for run in data.runs] == [True, False]
+    assert data.after is not None
+    assert (data.kept, data.after.key()) == (False, data.before.key())
+    assert board.read_bytes() == routed

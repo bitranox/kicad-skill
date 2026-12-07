@@ -162,6 +162,19 @@ These apply to scripts that import `pcbnew`, which is removed in KiCad 11 (`kica
   stall by placement, or route power at a width that fits a header pin's escape and widen afterwards. The pass limit is
   spelled `--router.autorouter.max_passes=N`; `-mp` is deprecated. `-h` lists only the classic flags.
 
+## KiCadRoutingTools
+
+### `route.py --keepout` keeps the track's centre line out, not its copper
+
+- Trap: KRT reads closed `gr_poly` / `gr_rect` drawings on the `--keepout-layer` (default `User.2`) as areas to
+  avoid, and its search keeps the routed track's centre line out of them. Measured on the pinned build: a 0.3 mm
+  track ran exactly on a keep-out's edge, half its copper inside.
+- Symptom: a net routed "around" an area still puts copper in it, and DRC says nothing, because the drawing is a
+  user graphic, not a rule area.
+- Do: draw the area grown by half the widest track plus the clearance, and check the routed copper against the
+  area you meant. `board steer-routes` does both (`data.entered`). KRT reads the drawing by its layer name even when
+  the board does not declare that User layer; take the drawing off before KiCad loads the board.
+
 ## Parts APIs
 
 ### jlcsearch: send a User-Agent, give ohms, read the per-row flags

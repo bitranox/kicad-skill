@@ -26,14 +26,21 @@ from kicad_skill.domain.routing.rules import (
 )
 
 __all__ = [
+    "DrawInput",
+    "DrawLegInput",
+    "DrawRouteInput",
     "FootprintMoveInput",
     "Keep",
+    "KeepAwayInput",
+    "KeepOutInput",
     "MovesInput",
     "PartMoveInput",
     "PlaceAutoInput",
     "RepairSearch",
     "RouteRequestInput",
     "RouteRulesInput",
+    "SteerInput",
+    "SteerPassInput",
     "footprint_move",
 ]
 
@@ -272,5 +279,59 @@ class DrawInput(BaseModel, frozen=True, extra="forbid"):
     """
 
     routes: tuple[DrawRouteInput, ...] = Field(min_length=1, max_length=64)
+    roles: str | None = Field(default=None, max_length=4096)
+    keep: Keep = Keep.BETTER
+
+
+_NetName = Annotated[str, StringConstraints(min_length=1, max_length=_NAME)]
+
+
+class SteerPassInput(BaseModel, frozen=True, extra="forbid"):
+    """One router run of a steered routing.
+
+    Attributes:
+        nets: the nets routed, exact names.
+        layers: the copper layers the run may use; empty for all of the board's.
+        width: the track width, mm; by default the board's net classes.
+        reroute: take the nets' copper off first (KiCadRoutingTools undoes the whole net, vias included).
+    """
+
+    nets: tuple[_NetName, ...] = Field(min_length=1, max_length=256)
+    layers: tuple[Annotated[str, StringConstraints(pattern=_COPPER_LAYER)], ...] = Field(default=(), max_length=32)
+    width: float | None = Field(default=None, ge=0.05, le=10.0)
+    reroute: bool = True
+
+
+class KeepOutInput(BaseModel, frozen=True, extra="forbid"):
+    """A rectangle no routed copper may reach: corners ``(x0, y0)`` and ``(x1, y1)``, mm, y down."""
+
+    x0: _Coordinate
+    y0: _Coordinate
+    x1: _Coordinate
+    y1: _Coordinate
+
+
+class KeepAwayInput(BaseModel, frozen=True, extra="forbid"):
+    """Keep the nets ``first`` and ``second`` ``gap`` mm apart where the router can (a cost, not a wall)."""
+
+    first: tuple[_NetName, ...] = Field(min_length=1, max_length=64)
+    second: tuple[_NetName, ...] = Field(min_length=1, max_length=64)
+    gap: float = Field(gt=0.0, le=10.0)
+
+
+class SteerInput(BaseModel, frozen=True, extra="forbid"):
+    """A steered routing to run on a board and judge.
+
+    Attributes:
+        passes: the router runs, in order.
+        keepouts: rectangles no routed copper of these passes may reach.
+        keep_away: net groups the router keeps apart where it can.
+        roles: a ``roles.toml`` naming the grounds the copper cost leaves out.
+        keep: write only a better result, or any.
+    """
+
+    passes: tuple[SteerPassInput, ...] = Field(min_length=1, max_length=32)
+    keepouts: tuple[KeepOutInput, ...] = Field(default=(), max_length=64)
+    keep_away: tuple[KeepAwayInput, ...] = Field(default=(), max_length=16)
     roles: str | None = Field(default=None, max_length=4096)
     keep: Keep = Keep.BETTER

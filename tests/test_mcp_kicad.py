@@ -67,6 +67,7 @@ def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
             "board_apply_moves", {"board": str(board), "moves": {"moves": [{"reference": "R1", "shift": [500, 0]}]}}
         ),
         ToolCall("board_draw_routes", {"board": str(ring), "routes": {"routes": [_STUB]}}),
+        ToolCall("board_steer_routes", {"board": str(ring), "steer": _STEER}),
         ToolCall("route", {"board": str(ring), "request": request}),
         ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
     ]
@@ -75,6 +76,10 @@ def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
 #: A stub on the ring board's net A that reaches nothing: KiCad judges it no better, so it is not written and the
 #: ring is routed afterwards as it was.
 _STUB = {"net": "A", "width": 0.25, "legs": [{"layer": "F.Cu", "points": [[1, 1], [2, 1]]}]}
+
+#: One steered pass over net A with a keep-out in a corner: the stand-in router adds a segment that joins nothing,
+#: away from the keep-out, so the result is judged no better and the ring board stays as it was.
+_STEER = {"passes": [{"nets": ["A"], "width": 0.3}], "keepouts": [{"x0": 0, "y0": 0, "x1": 0.5, "y1": 0.5}]}
 
 
 def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
@@ -121,6 +126,12 @@ def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
     assert (moved["answer"], moved["data"]["misfits"], moved["data"]["after"]) == ("no", ["R1"], None)
     drawn = by_call["board_draw_routes"].envelope
     assert (drawn["answer"], drawn["data"]["kept"], drawn["data"]["items"]) == ("no", False, 1)
+    steered = by_call["board_steer_routes"].envelope
+    assert (steered["answer"], steered["data"]["kept"], steered["data"]["entered"]) == ("no", False, [])
+    (run,) = steered["data"]["runs"]
+    layer = steered["data"]["keepout_layer"]
+    assert run["args"][run["args"].index("--keepout-layer") + 1] == layer
+    assert run["args"][run["args"].index("--track-width") + 1] == "0.3"
 
 
 def _assert_repair_reads(by_call: dict[str, ToolReply], tmp_path: Path) -> None:

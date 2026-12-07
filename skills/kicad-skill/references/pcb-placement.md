@@ -209,15 +209,24 @@ where parts go.
     where the one before ends, on another layer, with a via there), bends every corner into an arc (3 x the width unless
     `radius` says otherwise, shrunk to half of each straight beside it; a corner that then cannot hold half the width is
     refused), takes the net's tracks off first with `"replace": true` (its vias stay), and is judged and kept like a set
-    of moves. The moves apply in list order, and the fit is judged once, after the last, so an earlier move may clear
-    the spot a later one needs. A part's decoupling and bulk caps (as the roles name them) go with it as one rigid
-    group, turned about the part's courtyard centre, unless the move sets `"caps_along": false`; they count as moved
-    parts in everything below. A move naming a missing or locked part, a locked cap of its group included, refuses the
-    whole proposal as bad input, and nothing is applied. A proposal leaving any moved part off the board or on another
-    part is refused before routing (`data.misfits`). Otherwise every moved part is routed again on a copy, the ground
-    pours drawn anew, and the result is compared with the board as it was on unconnected items, then DRC errors, then
-    narrowed grounds, then copper cost (`data.before`, `data.after`). Only a strictly better result is written, back to
-    BOARD through the write guard: the answer is `yes` and `data.kept` true exactly when it was written; a tie is not
-    written (`--keep always`, MCP `keep: "always"`, writes any result). Better is not clean: read `data.after` for what
-    is still open. Check each proposal against the rules above before sending it, the parts the enclosure fixes
-    included: the tool judges connectivity and the score, not the drawer rules.
+    of moves. To let the router do it your way instead,
+    `kicad-skill board steer-routes BOARD --steer FILE [--roles roles.toml]` (MCP `board_steer_routes` with `board` and
+    `steer: {passes, keepouts, keep_away, roles, keep}`) takes a JSON object: `passes`, router runs in order, each
+    `{"nets": ["S"], "layers": ["B.Cu"], "width": 0.4}` (`layers` and `width` may be left out: all copper layers, the
+    board's net classes; its nets' copper is undone first unless `"reroute": false`, and a ground net needs false),
+    `keepouts`, rectangles `{"x0": .., "y0": .., "x1": .., "y1": ..}` (mm, y down) no routed copper of the passes may
+    reach, and `keep_away`, a list of `{"first": [...], "second": [...], "gap": 0.5}`, which the router keeps where it
+    can (a cost, not a wall). `data.runs` lists every router run and `data.entered` any keep-out its copper reached
+    anyway (such a result is not kept, unless `keep` is `always`); otherwise it is judged and kept like a set of moves.
+    The moves apply in list order, and the fit is judged once, after the last, so an earlier move may clear the spot a
+    later one needs. A part's decoupling and bulk caps (as the roles name them) go with it as one rigid group, turned
+    about the part's courtyard centre, unless the move sets `"caps_along": false`; they count as moved parts in
+    everything below. A move naming a missing or locked part, a locked cap of its group included, refuses the whole
+    proposal as bad input, and nothing is applied. A proposal leaving any moved part off the board or on another part is
+    refused before routing (`data.misfits`). Otherwise every moved part is routed again on a copy, the ground pours
+    drawn anew, and the result is compared with the board as it was on unconnected items, then DRC errors, then narrowed
+    grounds, then copper cost (`data.before`, `data.after`). Only a strictly better result is written, back to BOARD
+    through the write guard: the answer is `yes` and `data.kept` true exactly when it was written; a tie is not written
+    (`--keep always`, MCP `keep: "always"`, writes any result). Better is not clean: read `data.after` for what is still
+    open. Check each proposal against the rules above before sending it, the parts the enclosure fixes included: the
+    tool judges connectivity and the score, not the drawer rules.

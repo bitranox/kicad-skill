@@ -41,6 +41,7 @@ from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_draw import draw_board_routes
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.board_problems import list_board_problems
+from kicad_skill.adapters.operations.board_steer import steer_board_routes
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
@@ -53,6 +54,7 @@ from kicad_skill.adapters.operations.routing_inputs import (
     MovesInput,
     PlaceAutoInput,
     RouteRequestInput,
+    SteerInput,
 )
 from kicad_skill.domain.check.report import Severity
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
@@ -94,13 +96,15 @@ WRITE_TOOLS = (
     "board_place_auto",
     "board_apply_moves",
     "board_draw_routes",
+    "board_steer_routes",
 )
 
 INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
 routing with KiCadRoutingTools (route_setup builds it once; route, route_undo), footprint_move and net_rename;
 board_place_auto places a whole board with KRT's placer, routes every seed and writes the best;
-board_apply_moves applies proposed part moves to a routed board, routes the moved parts again and keeps the
-result only when it is better.
+board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
+board_apply_moves (part moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
+layers, widths, keep-outs) change it and keep the result only when it is better.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
 Every tool returns {ok, command, answer, data, skipped}; answer is "yes" (clean, same, written) or "no"
@@ -121,6 +125,7 @@ MoveArgs = FootprintMoveInput
 PlaceArgs = PlaceAutoInput
 MovesArgs = MovesInput
 DrawArgs = DrawInput
+SteerArgs = SteerInput
 
 
 def _envelope(action: Callable[[], Outcome]) -> dict[str, Any]:
@@ -367,6 +372,21 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
         and cost, and only a better result is written (routes.keep "always" writes it regardless). The answer is
         yes when the result was written."""
         return _envelope(lambda: draw_board_routes(board, routes, force=force))
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def board_steer_routes(*, board: str, steer: SteerArgs, force: bool = False) -> dict[str, Any]:
+        """Steer the router on a routed board and judge the result. steer.passes run in order, each one router run
+        over its nets (exact names), by default after their copper is undone (reroute; a ground net is refused, give
+        it reroute false): layers limits it to those copper layers, width sets its track width (mm). steer.keepouts
+        are rectangles {x0, y0, x1, y1} (mm, y down) no routed copper of the passes may reach; steer.keep_away
+        [{first, second, gap}] asks the router to keep two net groups gap mm apart where it can. KiCad refills and
+        checks the result; data.runs lists every router run, data.entered any keep-out copper reached anyway, and
+        data.before / data.after compare unconnected items, DRC errors and cost; only a better result with no
+        copper in a keep-out is written (steer.keep "always" writes any finished result). The answer is yes when
+        the result was written."""
+        return _envelope(
+            lambda: steer_board_routes(board, steer, settings=settings_from_config(krt_section), force=force)
+        )
 
 
 def build_server(*, krt_section: object = None) -> MCPServer[Any]:

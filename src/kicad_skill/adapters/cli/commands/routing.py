@@ -26,6 +26,7 @@ from kicad_skill.adapters.operations.board_moves import (
     nearest_board_fit,
 )
 from kicad_skill.adapters.operations.board_problems import list_board_problems
+from kicad_skill.adapters.operations.board_steer import steer_board_routes, steer_file
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
@@ -747,3 +748,56 @@ def cli_board_draw_routes(
         output_mode(json_out=json_out, json_bare=json_bare),
         lambda: draw_board_routes(board, routes_file(routes_path, roles=roles_file, keep=Keep(keep)), force=force),
     )
+
+
+@cli_board.command("steer-routes", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option(
+    "--steer",
+    "steer_path",
+    required=True,
+    metavar="FILE",
+    help='A JSON object: {"passes": [{"nets": ["S"], "layers": ["B.Cu"], "width": 0.5, "reroute": true}], '
+    '"keepouts": [{"x0": 28, "y0": 27, "x1": 47, "y1": 33}], "keep_away": [{"first": ["CLK"], "second": ["AIN"], '
+    '"gap": 0.5}]}.',
+)
+@option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming the grounds.")
+@option(
+    "--keep",
+    type=click.Choice(sorted(str(keep.value) for keep in Keep)),
+    default=Keep.BETTER.value,
+    show_default=True,
+    help="Write only a result better than the board as it was, or any result.",
+)
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_steer_routes(
+    *, board: str, steer_path: str, roles_file: str | None, keep: str, force: bool, json_out: bool, json_bare: bool
+) -> None:
+    """Steer the router on the routed BOARD, and keep the result if the board gets better.
+
+    Each pass is one router run over its nets, in the order given, by default after their copper is undone: on the
+    layers it names, at the width it names. Keep-outs are rectangles no routed copper of the passes may reach;
+    keep-away rules ask the router to keep two net groups a gap apart where it can. A ground net cannot be undone
+    (give its pass "reroute": false). KiCad refills and checks the result; only one better than the board as it
+    was, by unconnected items, DRC errors and cost, with no copper inside a keep-out, is written (--keep always
+    writes any finished result). The answer is yes when the result was written.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "steer-routes", "notes.txt", "--steer", "steer.json", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    section = _config_section()
+
+    def action() -> Outcome:
+        args = steer_file(steer_path, roles=roles_file, keep=Keep(keep))
+        return steer_board_routes(board, args, settings=settings_from_config(section), force=force)
+
+    run_operation("board steer-routes", output_mode(json_out=json_out, json_bare=json_bare), action)
