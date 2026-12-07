@@ -70,6 +70,11 @@ class TextView:
     pen: float = DEFAULT_PEN
     justify: frozenset[str] = frozenset()
 
+    @property
+    def on_back(self) -> bool:
+        """Whether it lies on a back layer (``B.SilkS``, ``B.Fab``)."""
+        return self.layer.startswith("B.")
+
 
 def _yes(span: Span | None) -> bool:
     return span is not None and [i.text for i in span.items[1:]] == ["yes"]

@@ -5,7 +5,8 @@ says which parts to turn or shift; this applies it exactly (:func:`apply_moves`,
 when a moved part no longer fits, routes every moved part again on a copy (:func:`reroute_part`: their routing
 deleted, the ground outlines traced anew for the new positions, the pours redrawn and repaired), and compares the
 result with the board as it was by the same key place-auto ranks repairs by: unconnected items, DRC errors, ground
-nets narrowed, cost. Only a better result is written (``keep=always`` writes it regardless, for a look at it).
+nets narrowed, cost. Only a better result is written (``keep=always`` writes it regardless, for a look at it), with
+the reference labels of the moved parts, and of the parts whose labels they now cover, placed again.
 """
 
 from __future__ import annotations
@@ -21,15 +22,17 @@ from pydantic import BaseModel, ValidationError
 
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.labels import place_labels
+from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
-from kicad_skill.adapters.operations.place_auto import stage_board, with_ground_outlines
+from kicad_skill.adapters.operations.place_auto import LabelData, stage_board, with_ground_outlines
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part
 from kicad_skill.adapters.operations.routing import routed_drc
 from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput, PartMoveInput
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.moves import PartMove, apply_moves, decoupling_of, nearest_fit
+from kicad_skill.domain.pcb.moves import PartMove, apply_moves, decoupling_of, labels_to_place, nearest_fit
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.placement import PlacementError
@@ -89,6 +92,8 @@ class MovesData(BaseModel, frozen=True):
         before: the board as it was.
         after: the board after the moves and the new routing; ``None`` when nothing was routed.
         kept: whether the result was written.
+        labels: the reference labels placed again on the written board: the moved parts' and those a moved part
+            now covers; ``None`` when nothing was written.
         write: the write, when one happened.
         seconds: wall time.
     """
@@ -99,6 +104,7 @@ class MovesData(BaseModel, frozen=True):
     before: MoveScore
     after: MoveScore | None
     kept: bool
+    labels: LabelData | None = None
     write: WriteData | None
     seconds: float
 
@@ -234,11 +240,27 @@ def apply_board_moves(
     data = data.model_copy(update={"after": after})
     if not keep:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+    # Labels touch only the Reference text, never copper, so the board judged above is the board written.
+    routed_text = routed.decode("utf-8")
+    refs = labels_to_place(routed_text, applied.moved)
+    run = place_labels(provision(settings).installation, routed_text, refs=refs)
+    labels = LabelData(
+        returncode=run.returncode,
+        placed=run.placed,
+        total=run.total,
+        unchanged=list(run.unchanged),
+        log="" if run.text is not None else run.log,
+    )
     try:
-        done = guarded_write(pcb, routed, force=force)
+        done = guarded_write(pcb, routed if run.text is None else run.text.encode("utf-8"), force=force)
     except WriteRefusedError as refused:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
-    update = {"kept": True, "write": write_data(done.decision, done.summary), "seconds": _since(started)}
+    update = {
+        "kept": True,
+        "labels": labels,
+        "write": write_data(done.decision, done.summary),
+        "seconds": _since(started),
+    }
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
 
 

@@ -10,7 +10,7 @@ import pytest
 from role_fixtures import board, pad, part
 
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.moves import PartMove, apply_moves, nearest_fit
+from kicad_skill.domain.pcb.moves import PartMove, apply_moves, labels_to_place, nearest_fit
 from kicad_skill.domain.placement import PlacementError
 
 U1 = part("U1", 20, 10, pad("8", -1.5, 0, "VCC", "power_in"), pad("4", 1.5, 0, "GND", "power_in"))
@@ -149,3 +149,27 @@ def test_the_nearest_fit_does_not_keep_room_for_another_parts_label() -> None:
     assert applied.misfits == ()
     x, y = _centre(applied.text, "R1")
     assert ((x - 30) ** 2 + (y - 9.75) ** 2) ** 0.5 < 0.5
+
+
+def _labelled(ref: str, x: float, y: float, at: tuple[float, float], layer: str = "F.SilkS") -> str:
+    """A fixture part whose reference stands at ``at`` from its origin, on ``layer``."""
+    return part(ref, x, y).replace('(at 0 -2.5) (layer "F.Fab")', f'(at {at[0]} {at[1]}) (layer "{layer}")', 1)
+
+
+def test_the_labels_to_place_after_a_move_are_the_moved_parts_and_the_labels_they_cover() -> None:
+    """R1 now stands on (30, 5): W1's silkscreen label there is covered; W2's is elsewhere, W3's is fab, W4's back."""
+    text = board(
+        part("R1", 30, 5),
+        _labelled("W1", 30, 12, (0, -7)),
+        _labelled("W2", 50, 12, (0, -7)),
+        _labelled("W3", 30, 20, (0, -15), layer="F.Fab"),
+        _labelled("W4", 40, 12, (-10, -7), layer="B.SilkS"),
+    )
+    assert labels_to_place(text, ["R1"]) == ("R1", "W1")
+
+
+def test_the_labels_to_place_keep_the_moved_parts_order_and_name_a_covered_label_once() -> None:
+    text = board(
+        part("R2", 10, 5), part("R1", 30, 5), _labelled("W1", 30, 12, (0, -7)), _labelled("W5", 10, 12, (20, -7))
+    )
+    assert labels_to_place(text, ["R2", "R1"]) == ("R2", "R1", "W1", "W5")

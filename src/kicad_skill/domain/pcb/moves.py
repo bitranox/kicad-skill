@@ -12,10 +12,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.geometry import Side, read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
 from kicad_skill.domain.pcb.placer import PlacementSpec, Placer
-from kicad_skill.domain.pcb.polygon import Point
+from kicad_skill.domain.pcb.polygon import Point, polygons_overlap
 from kicad_skill.domain.placement import PlacementError, shift_group, turn_group
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["AppliedMoves", "PartMove", "apply_moves", "decoupling_of", "nearest_fit"]
+__all__ = ["AppliedMoves", "PartMove", "apply_moves", "decoupling_of", "labels_to_place", "nearest_fit"]
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,8 @@ def nearest_fit(text: str, reference: str, target: tuple[float, float]) -> PartM
 
     A spot is free by the rule :func:`apply_moves` judges by: the courtyard on the board and clear of every other
     courtyard. The placer's packing gap and the room it keeps for reference labels are not asked for here: they would
-    hide spots a repair can use.
+    hide spots a repair can use, and the labels a move buries are placed again when it is written
+    (:func:`labels_to_place`).
 
     The part alone is fitted: its caps go along when the move is applied, and :func:`apply_moves` judges the whole
     group again, so a spot that leaves a cap on another part comes back as a misfit, never as a silent overlap.
@@ -101,3 +102,28 @@ def nearest_fit(text: str, reference: str, target: tuple[float, float]) -> PartM
     centre, rotation = pose
     turn = (rotation - angle) % 360
     return PartMove(reference, shift=(round(centre.x - here.x, 4), round(centre.y - here.y, 4)), rotate=turn)
+
+
+def labels_to_place(text: str, moved: Sequence[str]) -> tuple[str, ...]:
+    """The parts whose reference labels are placed again after ``moved`` were moved on the board ``text``.
+
+    Every moved part, in the order given, then each other part whose silkscreen label a moved courtyard now covers,
+    on the same side, by reference. A label moves with its own part, so it is the labels of the parts left standing
+    that a move buries; a fab-layer label is never printed and is left alone.
+    """
+    parts = {fp.reference: fp for fp in read_board(text).footprints}
+    movers = [parts[ref] for ref in moved if ref in parts]
+    covered = sorted(
+        ref
+        for ref, fp in parts.items()
+        if ref not in moved
+        and (label := fp.reference_text) is not None
+        and not label.hidden
+        and label.layer.endswith(".SilkS")
+        and any(
+            (mover.side is Side.BACK) == label.on_back and polygons_overlap(label.outline, courtyard)
+            for mover in movers
+            for courtyard in mover.courtyards
+        )
+    )
+    return (*dict.fromkeys(moved), *covered)

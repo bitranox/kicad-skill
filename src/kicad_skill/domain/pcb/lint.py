@@ -121,7 +121,7 @@ def _shown_reference(fp: FootprintView) -> TextView | None:
 
 
 def _text_side(text: TextView) -> Side:
-    return Side.BACK if text.layer.startswith("B.") else Side.FRONT
+    return Side.BACK if text.on_back else Side.FRONT
 
 
 # --- the board's edge ------------------------------------------------------------------------

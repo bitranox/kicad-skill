@@ -199,7 +199,10 @@ where parts go.
     (`[{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4]}]`; `rotate` turns the part
     counter-clockwise about its courtyard centre, then `shift` moves it in mm, y pointing down) and run
     `kicad-skill board apply-moves BOARD --moves FILE [--roles roles.toml]` (MCP `board_apply_moves` with `board` and
-    `moves: {moves: [...], roles, keep}`). To find where one part fits,
+    `moves: {moves: [...], roles, keep}`). On the board it writes it places again the reference labels of the moved
+    parts and of every part whose silkscreen label a moved part now covers (`data.labels`); the other labels stay
+    where they are. A label it finds no legal spot for stays where it was and is named in `data.labels.unchanged`:
+    move it yourself or move the part that covers it. To find where one part fits,
     `kicad-skill board nearest-fit BOARD REF --x X --y Y` (MCP `board_nearest_fit`; it never writes) gives the move that
     puts its courtyard centre on the free spot nearest (X, Y), at its own angle or a quarter turn, in the shape the list
     takes (`data.move`); free means what apply-moves accepts, the courtyard clear of every other, with no packing gap

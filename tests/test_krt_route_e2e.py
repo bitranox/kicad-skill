@@ -40,7 +40,7 @@ from kicad_skill.adapters.operations.routing_inputs import Keep, SteerInput
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
-from kicad_skill.domain.pcb.moves import PartMove
+from kicad_skill.domain.pcb.moves import PartMove, apply_moves, labels_to_place, nearest_fit
 from kicad_skill.domain.pcb.polygon import Box, Point
 from kicad_skill.domain.pcb.roles import GivenRoles
 from kicad_skill.domain.pcb.zones import insert_items
@@ -338,6 +338,30 @@ def test_moves_that_repair_a_board_are_routed_and_written(krt: KrtSettings, tmp_
     assert (data.after.unconnected, data.after.drc_errors) == (0, 0)
     assert (answer, data.kept, data.moved) == ("yes", True, ["R1"])
     assert data.write is not None
+
+
+def _label(text: str, reference: str) -> tuple[Point, float]:
+    found = next(fp.reference_text for fp in read_board(text).footprints if fp.reference == reference)
+    assert found is not None
+    return found.position, found.angle
+
+
+def test_a_move_places_again_the_label_it_buries_and_leaves_the_others(krt: KrtSettings, tmp_path: Path) -> None:
+    """R4 moved onto R2's silkscreen reference: R2's label is placed clear of R4, R1's and R3's stay as they were."""
+    board = _pour_board(tmp_path / "labels" / "labels.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    text = board.read_text(encoding="utf-8")
+    move = nearest_fit(text, "R4", (_label(text, "R2")[0].x, _label(text, "R2")[0].y))
+    assert move is not None
+    moved = apply_moves(text, [move], caps={}).text
+    assert labels_to_place(moved, ["R4"]) == ("R4", "R2"), "the fixture's premise: the move buries R2's label"
+    answer, data = _moves(board, krt, move, keep=Keep.ALWAYS)
+    assert (answer, data.kept, data.misfits) == ("yes", True, [])
+    assert data.labels is not None
+    assert (data.labels.returncode, data.labels.unchanged) == (0, [])
+    written = board.read_text(encoding="utf-8")
+    assert labels_to_place(written, ["R4"]) == ("R4",)
+    assert [_label(written, ref) for ref in ("R1", "R3")] == [_label(text, ref) for ref in ("R1", "R3")]
 
 
 def test_every_part_a_proposal_moves_is_routed_again(krt: KrtSettings, tmp_path: Path) -> None:

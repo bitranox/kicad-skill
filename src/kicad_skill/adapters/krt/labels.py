@@ -10,6 +10,7 @@ still report ``silk_overlap`` for a few.
 
 from __future__ import annotations
 
+import glob
 import json
 import tempfile
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ from kicad_skill.adapters.kicad_cli.runner import run_tool
 from kicad_skill.adapters.krt.router import LOG_LINES, krt_environment
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from kicad_skill.adapters.krt.provision import KrtInstallation
 
 __all__ = ["LABEL_TIMEOUT", "LabelRun", "place_labels"]
@@ -54,12 +57,16 @@ class LabelRun:
     log: str
 
 
-def place_labels(installation: KrtInstallation, text: str, *, timeout: float = LABEL_TIMEOUT) -> LabelRun:
+def place_labels(
+    installation: KrtInstallation, text: str, *, refs: Sequence[str] | None = None, timeout: float = LABEL_TIMEOUT
+) -> LabelRun:
     """Place the reference labels of the board ``text`` and hand back the labelled board.
 
     Args:
         installation: the KRT build to run.
         text: the board's ``.kicad_pcb`` text.
+        refs: the references whose labels are placed; ``None`` places every label. The others stay where they
+            are, as obstacles the placed ones keep clear of.
         timeout: seconds the step may take.
 
     Returns:
@@ -69,11 +76,13 @@ def place_labels(installation: KrtInstallation, text: str, *, timeout: float = L
         ToolError: the tool's Python cannot start or the step passes ``timeout``.
     """
     src = installation.root / "src"
+    # The tool takes glob patterns: escaped, a reference holding `[` or `*` names only itself.
+    scope = ["--refs", *(glob.escape(ref) for ref in refs)] if refs is not None else []
     with tempfile.TemporaryDirectory(prefix="kicad_skill_labels_") as tmp:
         board, labelled = Path(tmp) / "board.kicad_pcb", Path(tmp) / "labelled.kicad_pcb"
         board.write_text(text, encoding="utf-8")
         done = run_tool(
-            [str(installation.python), "-X", "utf8", str(src.joinpath(*_TOOL)), str(board), str(labelled)],
+            [str(installation.python), "-X", "utf8", str(src.joinpath(*_TOOL)), str(board), str(labelled), *scope],
             cwd=src,
             env=krt_environment(),
             timeout=timeout,

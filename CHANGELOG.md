@@ -151,8 +151,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `domain.placement.shift_group`); the fit of every moved part is judged after all moves, and a misfit is refused
   before any routing. The moved parts are routed again on a copy with the ground outlines traced anew, and the result
   is written only when it beats the board as it was on unconnected items, DRC errors, narrowed ground nets and
-  copper cost (`--keep always` writes it regardless). It is the instrument for repairs an LLM or a person proposes
-  where place-auto's fixed repairs leave a problem open.
+  copper cost (`--keep always` writes it regardless). On the board it writes, the reference labels of the moved
+  parts and of each part whose silkscreen label a moved courtyard now covers are placed again (`data.labels`;
+  `domain.pcb.moves.labels_to_place`, KRT `beautify_labels` scoped by `place_labels(refs=...)`); every other label
+  stays where it is. It is the instrument for repairs an LLM or a person proposes where place-auto's fixed repairs
+  leave a problem open.
 - `board place-auto --repair-search first-clean|all|none` (MCP: `repair_search`): `first-clean` (the default) stops at
   the first clean repair; `all` tries every turn and the placement with room and keeps the best, to compare the
   methods. Either way each seed lists every repair it tried in `ground_repairs` (`RepairTry`: method `turn`, `room`
