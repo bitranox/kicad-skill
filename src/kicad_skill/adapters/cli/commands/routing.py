@@ -600,7 +600,8 @@ def cli_board_nearest_fit(*, board: str, reference: str, x: float, y: float, jso
     type=click.Choice(sorted(str(search.value) for search in RepairSearch)),
     default=RepairSearch.FIRST_CLEAN.value,
     show_default=True,
-    help="A cut-off ground pad: stop at the first clean repair, or try them all and keep the best.",
+    help="A cut-off ground pad: stop at the first clean repair, try them all and keep the best, or (none) leave the "
+    "seed as routed.",
 )
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options

@@ -56,9 +56,9 @@ def test_the_repair_search_reaches_the_request_and_defaults_to_the_first_clean_r
     assert place_request(PlaceAutoInput(repair_search=RepairSearch.ALL)).repair_search is RepairSearch.ALL
 
 
-def test_the_cli_offers_both_repair_searches_and_refuses_another() -> None:
+def test_the_cli_offers_every_repair_search_and_refuses_another() -> None:
     shown = CliRunner().invoke(cli, ["board", "place-auto", "--help"], obj=build_testing)
-    assert "first-clean" in shown.output and "all" in shown.output
+    assert "first-clean" in shown.output and "all" in shown.output and "none" in shown.output
     refused = CliRunner().invoke(
         cli, ["board", "place-auto", "b.kicad_pcb", "--repair-search", "best"], obj=build_testing
     )

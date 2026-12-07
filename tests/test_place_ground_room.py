@@ -261,3 +261,16 @@ def test_a_turned_group_stands_only_when_every_part_of_it_still_fits() -> None:
     assert turned_board(board(J1_SUPPLIED, low), Turn("J1", 180)) is not None
     # C1 at y 19.5 lands at y 0.5: its 2 mm courtyard crosses the board edge
     assert turned_board(board(J1_SUPPLIED, low), Turn("J1", 180, along=("C1",))) is None
+
+
+def test_no_repair_search_returns_the_first_routing_untouched_with_nothing_tried() -> None:
+    """The raw seed an LLM repairs from: a cut-off ground pad stays as the router left it."""
+    router = _Router(
+        first=(_seed(1), ROUTED),
+        turns={("J1", 180): (_seed(0), b"turned")},
+        necked=(_seed(0, necked=("GND",)), b"room"),
+    )
+    places = _Places(request=PlaceRequest(order=OrderRequest(), repair_search=RepairSearch.NONE))
+    result, routed = ground_room(router, places, 1, PLACED)
+    assert (routed, result.ground_repairs, result.unconnected) == (ROUTED, [], 1)
+    assert (router.turned_asked, places.asked) == ([], [])

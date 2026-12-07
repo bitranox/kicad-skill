@@ -152,11 +152,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   is written only when it beats the board as it was on unconnected items, DRC errors, narrowed ground nets and
   copper cost (`--keep always` writes it regardless). It is the instrument for repairs an LLM or a person proposes
   where place-auto's fixed repairs leave a problem open.
-- `board place-auto --repair-search first-clean|all` (MCP: `repair_search`): `first-clean` (the default) stops at
+- `board place-auto --repair-search first-clean|all|none` (MCP: `repair_search`): `first-clean` (the default) stops at
   the first clean repair; `all` tries every turn and the placement with room and keeps the best, to compare the
   methods. Either way each seed lists every repair it tried in `ground_repairs` (`RepairTry`: method `turn`, `room`
   or `neck`, target, whether it fit, unconnected items, DRC errors, narrowed nets, cost, seconds, and which one is
-  kept), so which method wins where can be read across boards.
+  kept), so which method wins where can be read across boards. `none` tries no repair: the seed stays as the
+  router left it, the starting board for an LLM's repair with the repair tools.
 
 ### Changed
 

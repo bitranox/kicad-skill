@@ -124,7 +124,8 @@ class PlaceRequest:
         fixed: references that stay where they are.
         seeds: ``place_simple``'s ``--seeds`` list (``"0-3"``); ``None`` for its default twelve.
         jobs: seeds placed in parallel.
-        repair_search: stop at the first clean ground repair, or try them all and keep the best.
+        repair_search: stop at the first clean ground repair, try them all and keep the best, or try none
+            (the seed as the router left it).
     """
 
     order: OrderRequest
@@ -699,10 +700,11 @@ def ground_room(router: SeedRoutes, again: SeedPlaces, seed: int, placed: CoolRe
     :attr:`RepairSearch.FIRST_CLEAN` the first clean turn stands at once; with :attr:`RepairSearch.ALL` every
     repair is tried and the best kept. Then the seed is placed again with room beside the pads and routed with the
     ground pass allowed to narrow; when that placement fails, the seed as it was is routed again with it. The
-    result lists every repair tried in ``ground_repairs``.
+    result lists every repair tried in ``ground_repairs``. With :attr:`RepairSearch.NONE` nothing is tried: the
+    first routing stands as the router left it.
     """
     first = router.route(seed, placed)
-    if first[1] is None or not first[0].unconnected:
+    if first[1] is None or not first[0].unconnected or again.request.repair_search is RepairSearch.NONE:
         return first
     text = first[1].decode("utf-8")
     pads = [pad for net in sorted(router.grounds) for pad in cut_off_pads(text, net)]
