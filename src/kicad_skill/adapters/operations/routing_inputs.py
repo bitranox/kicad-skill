@@ -170,10 +170,10 @@ SEED_LIST = r"\d+(-\d+)?(,\d+(-\d+)?)*"
 _MAX_JOBS = 64
 
 
-#: The model place-auto's LLM repair runs on, until the user sets the default.
+#: The model place-auto's LLM repair runs on.
 DEFAULT_LLM_MODEL = "opus"
 
-#: The most one LLM repair may spend, US dollars, until the user sets the default.
+#: The most one LLM repair may spend, US dollars: far above a measured repair (0.33 to 0.61), so it stops a runaway.
 DEFAULT_LLM_MAX_USD = 10.0
 
 # A model name reaches the agent's command line as one argument; a leading letter or digit keeps it from being

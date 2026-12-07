@@ -18,10 +18,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   (unconnected, DRC errors, narrowed grounds, copper) with every pad on the same net; `data.llm` reports the run
   (every call the agent made, each writing call with the verdict the command itself journaled, denials, cost, turns,
   before and after, kept or why not). Measured on the pwm SMD board's seed 8: three runs each joined the open
-  connection, at 0.33 to 0.61 USD and 73 to 142 s (`docs/research/2026-12-07-llm-repair-step-design.md`). Needs the `claude` command, logged in. The run is
-  stopped at the cap or after an hour, and what its commands kept by then is judged all the same; a missing `claude`
-  is refused before anything is placed. Model and cost cap default to `opus` and 10 USD until a measured run settles
-  them.
+  connection, at 0.33 to 0.61 USD and 73 to 142 s (`docs/research/2026-12-07-llm-repair-step-design.md`). Needs the
+  `claude` command, logged in. The run is stopped at the cap or after an hour, and what its commands kept by then is
+  judged all the same; a missing `claude` is refused before anything is placed. Model and cost cap default to `opus`
+  and 10 USD.
 - The wheel carries the placement rules page as package data (`kicad_skill/rules/pcb-placement.md`, copied at build
   time from `skills/kicad-skill/references/pcb-placement.md`, which the sdist carries for that), so an installed
   package can hand it to an agent (`kicad_skill.adapters.claude_code.rules.placement_rules`).

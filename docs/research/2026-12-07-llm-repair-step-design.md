@@ -72,6 +72,7 @@ What the runs changed:
 - `data.llm.calls` lists every call, so a run can be audited by what the agent did, not only by its outcome: run 1
   succeeded without the rules.
 
-## Not decided here
+## Defaults
 
-The default cost cap and model are put to the user with the first measured cost of a real repair run.
+Model `opus` and a cost cap of 10 USD, chosen with the three runs above in hand: about 16 times the most
+expensive run, so the cap stops a runaway rather than a normal repair; `--llm-max-usd` lowers it per call.
