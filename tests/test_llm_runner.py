@@ -5,17 +5,20 @@ from __future__ import annotations
 import json
 import os
 import sys
+import sysconfig
 from pathlib import Path
 
 import pytest
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.operations.llm_runner import (
+    PROPOSALS,
     RESULT_CHARS,
     AgentSettings,
     agent_ready,
     agent_workspace,
     journal_envelopes,
+    read_journal,
     review_with_llm,
 )
 from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
@@ -41,9 +44,36 @@ def _agent(tmp_path: Path, *, hang: int = 0, answer: str = "done") -> tuple[str,
     return (sys.executable, str(script))
 
 
-def test_the_journal_yields_each_json_object_line_in_order_and_skips_the_rest() -> None:
-    text = '{"command": "a"}\nnot json\n[1, 2]\n\n{"command": "b"}\n'
-    assert journal_envelopes(text) == [{"command": "a"}, {"command": "b"}]
+def test_the_journal_yields_each_envelope_line_in_order_and_skips_the_rest() -> None:
+    text = '{"command": "a"}\nnot json\n[1, 2]\n{"answer": "yes"}\n\n{"command": "b", "answer": "no"}\n'
+    assert [(e.command, e.answer) for e in journal_envelopes(text)] == [("a", None), ("b", "no")]
+
+
+def test_a_journal_line_cut_mid_character_is_skipped_and_the_rest_kept(tmp_path: Path) -> None:
+    journal = tmp_path / "journal.jsonl"
+    journal.write_bytes(json.dumps(ENVELOPE).encode() + b'\n{"command": "board area", "answer": "\xc3')
+    assert [e.command for e in read_journal(journal)] == ["board area"]
+    assert read_journal(tmp_path / "missing.jsonl") == []
+
+
+def test_the_kicad_skill_command_is_found_in_the_scripts_folder_when_not_beside_the_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    command = scripts / ("kicad-skill.exe" if os.name == "nt" else "kicad-skill")
+    command.write_text("", encoding="utf-8")
+    command.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
+
+    def scripts_path(*_args: object, **_kwargs: object) -> str:
+        return str(scripts)
+
+    monkeypatch.setattr(sysconfig, "get_path", scripts_path)
+    agent_ready(AgentSettings(agent=("x",)))
+    command.unlink()
+    with pytest.raises(ToolMissingError, match="kicad-skill"):
+        agent_ready(AgentSettings(agent=("x",)))
 
 
 def test_the_agent_runs_in_the_workspace_with_the_kicad_skill_folder_first_on_path_and_its_journal_read_back(
@@ -53,6 +83,7 @@ def test_the_agent_runs_in_the_workspace_with_the_kicad_skill_folder_first_on_pa
     settings = AgentSettings(model="m1", agent=_agent(tmp_path))
     with agent_workspace() as workspace:
         expected = workspace.folder.resolve()
+        assert (workspace.folder / PROPOSALS).is_dir()
         run, envelopes = review_with_llm(workspace, prompt="look", allowed=(RULE,), settings=settings)
         folders = (workspace.folder, workspace.journal.parent)
     seen = json.loads((tmp_path / "seen.json").read_text(encoding="utf-8"))
@@ -61,7 +92,8 @@ def test_the_agent_runs_in_the_workspace_with_the_kicad_skill_folder_first_on_pa
     assert "look" in seen["argv"]
     assert "m1" in seen["argv"]
     assert any(RULE in arg for arg in seen["argv"])
-    assert envelopes == [ENVELOPE]
+    assert [(e.command, e.answer) for e in envelopes] == [("board area", "yes")]
+    assert any("Edit(./proposals/**)" in arg for arg in seen["argv"])
     assert (run.finished, run.timed_out, run.cost_usd, run.turns, run.result) == (True, False, 0.25, 3, "done")
     assert not any(folder.exists() for folder in folders)
 

@@ -9,16 +9,16 @@ Write cannot reach it: a step reads the commands' verdicts from there, never fro
 
 from __future__ import annotations
 
-import json
 import shutil
 import sys
+import sysconfig
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from kicad_skill.adapters.claude_code.headless import CLAUDE_REMEDY, AgentRequest, run_agent
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
@@ -26,17 +26,23 @@ from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
 from kicad_skill.adapters.operations.routing_inputs import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
 __all__ = [
     "DEFAULT_TIMEOUT",
+    "PROPOSALS",
     "RESULT_CHARS",
+    "RUNNER_RULES",
     "AgentRunData",
     "AgentSettings",
+    "JournalEnvelope",
+    "JournalError",
     "Workspace",
     "agent_ready",
     "agent_workspace",
+    "fence",
     "journal_envelopes",
+    "read_journal",
     "review_with_llm",
 ]
 
@@ -45,6 +51,52 @@ DEFAULT_TIMEOUT = 3600.0
 
 #: The last characters of the agent's final answer kept for the report.
 RESULT_CHARS = 2000
+
+#: The folder, inside the agent's, where the agent may write; the only place it may.
+PROPOSALS = "proposals"
+
+#: The rules every agent gets on top of its step's: the top-level help, and writing under ``proposals/``.
+RUNNER_RULES = ("Bash(kicad-skill --help)", f"Edit(./{PROPOSALS}/**)")
+
+
+class JournalError(BaseModel, frozen=True):
+    """A command's error, as its envelope carries it.
+
+    Attributes:
+        type: the error's type name.
+        message: what went wrong.
+    """
+
+    type: str = ""
+    message: str = ""
+
+
+class JournalEnvelope(BaseModel, frozen=True):
+    """One command's result, as the command appended it to the journal.
+
+    Attributes:
+        command: the command (``board apply-moves``).
+        answer: its answer (``yes``, ``no``); ``None`` when it could not run.
+        data: its data; each step reads the fields of the commands it judges.
+        error: why it could not run; ``None`` when it ran.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    command: str
+    answer: str | None = None
+    data: object = None
+    error: JournalError | None = None
+
+
+def fence(rules: Sequence[str]) -> tuple[str, ...]:
+    """``rules`` and the runner's own rules after them, each once, so no step can leave the fence out.
+
+    Example:
+        >>> fence(("Bash(kicad-skill board area *)",))
+        ('Bash(kicad-skill board area *)', 'Bash(kicad-skill --help)', 'Edit(./proposals/**)')
+    """
+    return tuple(dict.fromkeys((*rules, *RUNNER_RULES)))
 
 
 @dataclass(frozen=True)
@@ -110,19 +162,24 @@ def agent_workspace() -> Generator[Workspace, None, None]:
         tempfile.TemporaryDirectory(prefix="kicad_skill_llm_") as folder,
         tempfile.TemporaryDirectory(prefix="kicad_skill_journal_") as journal_dir,
     ):
+        (Path(folder) / PROPOSALS).mkdir()
         yield Workspace(Path(folder), Path(journal_dir) / "journal.jsonl")
 
 
 def _kicad_skill_dir() -> Path:
-    """The folder of the ``kicad-skill`` command beside this interpreter, which the agent's PATH starts with.
+    """The folder holding this install's ``kicad-skill`` command, which the agent's PATH starts with.
+
+    A venv puts it beside the interpreter; an install into a system interpreter puts it in the interpreter's
+    scripts folder (on Windows ``Scripts`` below ``python.exe``, as CI's install does). Both are tried, in that
+    order.
 
     Raises:
-        ToolMissingError: the running interpreter's folder holds no ``kicad-skill`` command.
+        ToolMissingError: neither folder holds a ``kicad-skill`` command.
     """
-    folder = Path(sys.executable).parent
-    if shutil.which("kicad-skill", path=str(folder)) is None:
-        raise ToolMissingError("kicad-skill", f"install kicad-skill so its command sits beside {sys.executable}")
-    return folder
+    for folder in (Path(sys.executable).parent, Path(sysconfig.get_path("scripts"))):
+        if shutil.which("kicad-skill", path=str(folder)) is not None:
+            return folder
+    raise ToolMissingError("kicad-skill", f"install kicad-skill into the environment of {sys.executable}")
 
 
 def agent_ready(settings: AgentSettings) -> None:
@@ -137,27 +194,39 @@ def agent_ready(settings: AgentSettings) -> None:
     _kicad_skill_dir()
 
 
-def journal_envelopes(text: str) -> list[dict[str, object]]:
-    """Each JSON object in the journal, in order (one envelope a line); a line that holds none is skipped.
+def _envelope(line: str) -> JournalEnvelope | None:
+    try:
+        return JournalEnvelope.model_validate_json(line)
+    except ValidationError:
+        return None
+
+
+def journal_envelopes(text: str) -> list[JournalEnvelope]:
+    """Each command envelope in the journal, in order (one a line); a line that holds none is skipped.
 
     Example:
-        >>> journal_envelopes('{"command": "board area"}')
-        [{'command': 'board area'}]
+        >>> [e.command for e in journal_envelopes('{"command": "board area"}')]
+        ['board area']
     """
-    envelopes: list[dict[str, object]] = []
-    for line in text.splitlines():
-        try:
-            envelope = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(envelope, dict):
-            envelopes.append(cast("dict[str, object]", envelope))
-    return envelopes
+    return [envelope for envelope in map(_envelope, text.splitlines()) if envelope is not None]
+
+
+def read_journal(path: Path) -> list[JournalEnvelope]:
+    """The journal's envelopes; none when no command wrote one.
+
+    A command stopped at the timeout can leave its line cut mid-character: the broken bytes are replaced, so that
+    line is skipped and every whole one before it is kept, rather than the run being lost to a decode error.
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    return journal_envelopes(text)
 
 
 def review_with_llm(
     workspace: Workspace, *, prompt: str, allowed: tuple[str, ...], settings: AgentSettings
-) -> tuple[AgentRunData, list[dict[str, object]]]:
+) -> tuple[AgentRunData, list[JournalEnvelope]]:
     """Run the agent in ``workspace.folder`` with ``prompt``, fenced by the permission rules ``allowed``.
 
     Returns:
@@ -170,7 +239,7 @@ def review_with_llm(
     request = AgentRequest(
         prompt=prompt,
         workdir=workspace.folder,
-        allowed=allowed,
+        allowed=fence(allowed),
         model=settings.model,
         max_usd=settings.max_usd,
         timeout=settings.timeout,
@@ -189,5 +258,4 @@ def review_with_llm(
         result=run.result[-RESULT_CHARS:],
         log=run.log,
     )
-    journal = workspace.journal.read_text(encoding="utf-8") if workspace.journal.is_file() else ""
-    return data, journal_envelopes(journal)
+    return data, read_journal(workspace.journal)

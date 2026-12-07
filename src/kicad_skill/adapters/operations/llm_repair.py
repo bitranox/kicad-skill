@@ -33,9 +33,12 @@ from kicad_skill.adapters.operations.board_problems import ProblemsData, list_bo
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
 from kicad_skill.adapters.operations.llm_runner import (
     DEFAULT_TIMEOUT,
+    PROPOSALS,
     AgentSettings,
+    JournalEnvelope,
     agent_ready,
     agent_workspace,
+    fence,
     journal_envelopes,
     review_with_llm,
 )
@@ -74,9 +77,6 @@ WRITE_BUDGET = 6
 
 #: The roles file's name in the agent's folder.
 ROLES_NAME = "roles.toml"
-
-#: The folder, inside the agent's, where it may write its JSON files.
-PROPOSALS = "proposals"
 
 _BRIEF = """You repair a placed and routed KiCad board with the `kicad-skill` command line. You work in the current \
 folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
@@ -212,10 +212,9 @@ def repair_brief(board: str, *, roles: str | None, rules: str) -> str:
 
 
 def agent_rules() -> tuple[str, ...]:
-    """The agent's permission rules: each board command as its own Bash rule, and Write under ``proposals/``."""
+    """The agent's permission rules: each board command as its own Bash rule, the board help, and the runner's."""
     verbs = (*READING_VERBS, *WRITING_VERBS)
-    helps = ("Bash(kicad-skill --help)", "Bash(kicad-skill board --help)")
-    return (*(f"Bash(kicad-skill board {verb} *)" for verb in verbs), *helps, f"Edit(./{PROPOSALS}/**)")
+    return fence((*(f"Bash(kicad-skill board {verb} *)" for verb in verbs), "Bash(kicad-skill board --help)"))
 
 
 def _score(value: object) -> MoveScore | None:
@@ -225,24 +224,22 @@ def _score(value: object) -> MoveScore | None:
         return None
 
 
-def _write(envelope: dict[str, object]) -> LlmWriteData:
-    raw = envelope.get("data")
+def _write(envelope: JournalEnvelope) -> LlmWriteData:
+    raw = envelope.data
     data = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
-    raw_error = envelope.get("error")
-    error = cast("dict[str, object]", raw_error) if isinstance(raw_error, dict) else {}
-    answer = envelope.get("answer")
+    error = envelope.error
     return LlmWriteData(
-        command=str(envelope.get("command")),
-        answer=answer if isinstance(answer, str) else None,
+        command=envelope.command,
+        answer=envelope.answer,
         kept=data.get("kept") is True,
         before=_score(data.get("before")),
         after=_score(data.get("after")),
-        error=f"{error.get('type')}: {error.get('message')}" if error else "",
+        error="" if error is None else f"{error.type}: {error.message}",
     )
 
 
-def _writes(envelopes: Sequence[dict[str, object]]) -> list[LlmWriteData]:
-    return [_write(envelope) for envelope in envelopes if envelope.get("command") in WRITING_COMMANDS]
+def _writes(envelopes: Sequence[JournalEnvelope]) -> list[LlmWriteData]:
+    return [_write(envelope) for envelope in envelopes if envelope.command in WRITING_COMMANDS]
 
 
 def journal_writes(text: str) -> list[LlmWriteData]:
@@ -275,7 +272,6 @@ def _stage(folder: Path, pcb: Path, text: str, roles_file: str | None) -> Path:
     if roles_file is not None:
         shutil.copyfile(roles_file, folder / ROLES_NAME)
     (folder / RULES_PAGE).write_text(placement_rules(), encoding="utf-8")
-    (folder / PROPOSALS).mkdir()
     return staged
 
 

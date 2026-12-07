@@ -43,8 +43,8 @@ def test_the_agent_may_run_only_the_six_board_commands_and_write_only_proposals(
         "Bash(kicad-skill board apply-moves *)",
         "Bash(kicad-skill board draw-routes *)",
         "Bash(kicad-skill board steer-routes *)",
-        "Bash(kicad-skill --help)",
         "Bash(kicad-skill board --help)",
+        "Bash(kicad-skill --help)",
         "Edit(./proposals/**)",
     )
 
