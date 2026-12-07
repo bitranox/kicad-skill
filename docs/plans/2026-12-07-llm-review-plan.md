@@ -37,7 +37,7 @@ judging command and an apply command.
 
 | Milestone | Delivers                                                                                                                                                | Ends with                                                |
 |-----------|---------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------|
-| M1        | `[llm]` section; the shared runner `llm_runner.py`; the repair step on it, behaviour unchanged                                                          | gate green, two commits                                  |
+| M1        | `[llm]` section; the shared runner `llm_runner.py`; the repair step on it, behaviour unchanged; runner hardening (Task 3)                                                          | gate green, two commits                                  |
 | M2        | `board judge-moves`, the unrouted placement key, `board review-placement`, proposal folders, `board apply-review`, `place-auto --place-only`, MCP tools | gate green; one real run on pwm SMD, cost recorded       |
 | M3        | the drag pass at `Schematic.write` with its receipt, `schematic review --generator`, `schematic apply-review`                                           | gate green; one real run on one pwm sheet, cost recorded |
 
@@ -70,8 +70,12 @@ below, on purpose.
 - Verification: the existing repair tests pass unchanged (`tests/test_llm_repair.py`, and the KiCad-marked
   `tests/test_llm_repair_kicad.py`, which drives `repair_with_llm` end to end with a stand-in agent); a new runner
   test with a stand-in agent runs on all three systems (no KiCad); a mutation battery on the runner.
-- Memory: the runner reads the journal whole; it grows by one envelope per command the agent ran, bounded by the
-  agent's turns, so it does not grow with any caller-sized input.
+- Memory: the runner reads the journal whole; it grows by one envelope per command the agent ran. No turn cap is
+  passed, so what bounds it is the run's cost cap and its timeout (with `max_usd` `None`, the timeout alone); each
+  envelope is one command's JSON output. It does not grow with a caller-sized input (lens review F7).
+- Task 3 (from the lens review, F1, F3, F4, F5): the runner finds `kicad-skill` in the interpreter's scripts folder
+  too (CI installs into the interpreter, no venv), owns the `proposals/` folder and its own fence rules, reads a
+  journal line cut mid-character without losing the run, and returns typed envelopes.
 
 ### M2: placement review
 
@@ -91,6 +95,8 @@ below, on purpose.
 - Verification: unit fixtures for each key component and refusal; stand-in agents for the review; mutation arms on
   every judge and refusal; one real run on pwm SMD (`--place-only`, review, apply, `route all`), cost and keys
   recorded in the design doc.
+- Settled when M2's tasks are written (lens review F6): the review requests and `LlmRepairRequest` carry the
+  runner's `AgentSettings` as one field instead of repeating its four.
 
 ### M3: schematic review
 
@@ -101,6 +107,10 @@ below, on purpose.
 - `adapters/operations/schematic_review.py`: `schematic review ROOT --generator "<command>"` (argv fixed at staging,
   process-group kill on timeout, explicit encoding); judge = kicad-cli netlist against the board's, receipt, ERC,
   schematic lint; `schematic apply-review PROPOSAL` merges by (sheet, reference) with from-positions.
+- A change list (`sheet-changes.json`, `KICAD_SKILL_SHEET_CHANGES`, a proposal's `changes.json`) is capped by a byte
+  limit on its file and an entry count, as the moves file is (design section 4; lens review F10).
+- OPEN for the user before M3's tasks (lens review F9): design section 3 says a stale entry "is reported and not
+  applied"; section 4 says `apply-review` "refuses ... a stale entry ... and never writes half". Which governs?
 - Verification: drag unit tests; a stand-in generator; KiCad-marked judge tests; one real run on one pwm sheet.
 
 ---
@@ -216,8 +226,9 @@ In `tests/test_packaging.py` line 53: `f"{PACKAGE}/adapters/config/defaultconfig
 - [ ] **Step 2: Run the tests to see them fail at assertion level**
 
 Run: `.venv/bin/python -m pytest tests/test_place_auto.py::test_the_cli_reads_the_cap_from_the_configuration_and_refuses_a_bad_one_before_placing -q`
-Expected: FAIL at `assert result.exit_code == 2` (the unknown `[llm]` section is ignored, so the cap is not
-refused). This is the assertion-level RED; `tests/test_llm_config.py` fails at collection (`No module named
+Expected: FAIL at `assert "llm.max_usd" in result.stdout`: the unknown `[llm]` section is ignored, and place-auto
+exits 2 for another reason before the cap matters (`InputError` "no part of the board belongs to a schematic block",
+or `ToolMissingError` without `claude` on PATH; lens review F8, probed). This is the assertion-level RED; `tests/test_llm_config.py` fails at collection (`No module named
 ...llm_config`) until Step 3.
 
 - [ ] **Step 3: Write the section module**
@@ -837,7 +848,7 @@ Expected: all pass; `tests/test_llm_repair*.py` unchanged since Task 1.
 
 ```json
 {
-  "tests": ["tests/test_llm_runner.py", "tests/test_llm_repair.py"],
+  "tests": ["tests/test_llm_runner.py", "tests/test_llm_repair.py", "tests/test_llm_repair_kicad.py"],
   "arms": [
     {"label": "journal not passed", "file": "src/kicad_skill/adapters/operations/llm_runner.py",
      "old": "        environment=((JOURNAL_VARIABLE, str(workspace.journal)),),\n", "new": "        environment=(),\n"},
@@ -852,15 +863,290 @@ Expected: all pass; `tests/test_llm_repair*.py` unchanged since Task 1.
     {"label": "non-object lines kept", "file": "src/kicad_skill/adapters/operations/llm_runner.py",
      "old": "        if isinstance(envelope, dict):\n", "new": "        if True:\n"},
     {"label": "reading commands counted as writes", "file": "src/kicad_skill/adapters/operations/llm_repair.py",
-     "old": "if envelope.get(\"command\") in WRITING_COMMANDS]", "new": "]"}
+     "old": "if envelope.get(\"command\") in WRITING_COMMANDS]", "new": "]"},
+    {"label": "claude checked although another agent is named", "file": "src/kicad_skill/adapters/operations/llm_runner.py",
+     "old": "    if settings.agent is None:\n", "new": "    if True:\n"},
+    {"label": "model ignored", "file": "src/kicad_skill/adapters/operations/llm_runner.py",
+     "old": "        model=settings.model,\n", "new": "        model=DEFAULT_LLM_MODEL,\n"},
+    {"label": "agent runs elsewhere", "file": "src/kicad_skill/adapters/operations/llm_runner.py",
+     "old": "        workdir=workspace.folder,\n", "new": "        workdir=workspace.journal.parent,\n"},
+    {"label": "repair drops the journal's verdicts", "file": "src/kicad_skill/adapters/operations/llm_repair.py",
+     "old": "    writes = _writes(envelopes)\n", "new": "    writes = []\n"}
   ]
 }
 ```
 
-Run: `.venv/bin/python /home/srvadmin/.claude/plugins/cache/bitranox-skills/bitranox/12.2.4/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-runner.json --timeout 180 --log-dir <scratchpad>/arms-runner-logs`
-Expected: baseline green first and last, every arm KILLED.
+Run: `.venv/bin/python /home/srvadmin/.claude/plugins/cache/bitranox-skills/bitranox/12.2.4/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-runner.json --timeout 900 --log-dir <scratchpad>/arms-runner-logs`
+(900 s: with the timeout arm, `test_llm_repair_kicad.py`'s stand-in agent sleeps its full 600 s; at 300 s that
+arm read TIMEOUT although `test_llm_runner.py` had already failed it.)
+Expected: baseline green first and last, every arm KILLED (`tests/test_llm_repair_kicad.py` needs KiCad: run the
+battery on a host that has it, as this one does; lens review F2).
 
 - [ ] **Step 7: Gate and commit**
 
 Gate as in Global Constraints; on `ALL GATES PASSED`, `git add` the two new files and `llm_repair.py`, commit with
 the message file. Subject: `LLM steps share one runner: staging, fenced agent run, journal`.
+
+### Task 3: the runner owns its fence and its journal, and finds kicad-skill outside a venv
+
+Lens review findings F1, F3, F4, F5 (2026-12-07): the runner refused every non-venv install on Windows (CI's
+included), left the `proposals/` fence to each caller, lost a whole run to one journal line cut mid-character, and
+handed back raw dicts.
+
+**Files:**
+- Modify: `src/kicad_skill/adapters/operations/llm_runner.py`
+- Modify: `src/kicad_skill/adapters/operations/llm_repair.py` (`PROPOSALS`, `agent_rules`, `_stage`, `_write`, `_writes`)
+- Modify: `tests/test_llm_runner.py`, `tests/test_llm_repair.py:45-57,59-90` (the fence order and the journal test)
+
+**Interfaces:**
+- Consumes: Task 2's runner.
+- Produces (`llm_runner`): `PROPOSALS: str = "proposals"`, `RUNNER_RULES: tuple[str, ...]`,
+  `fence(rules: Sequence[str]) -> tuple[str, ...]`, `class JournalError(BaseModel, frozen=True)` (`type`, `message`),
+  `class JournalEnvelope(BaseModel, frozen=True)` (`command: str`, `answer: str | None`, `data: object`,
+  `error: JournalError | None`), `read_journal(path: Path) -> list[JournalEnvelope]`;
+  `journal_envelopes(text) -> list[JournalEnvelope]`; `review_with_llm` returns `list[JournalEnvelope]`;
+  `agent_workspace()` creates `folder / PROPOSALS`.
+
+**Out of scope** - do NOT touch: `LlmRepairRequest`'s fields (lens finding F6 is settled when M2's tasks are
+written); `headless.py`.
+
+**STOP conditions** - stop and report rather than improvise, if:
+- `tests/test_llm_repair_kicad.py` needs a change to pass;
+- a test outside the Files list pins the old `ToolMissingError` text of `_kicad_skill_dir`;
+- an arm of the battery survives and is not an equivalent mutant.
+
+- [ ] **Step 1: Write the failing tests**
+
+In `tests/test_llm_runner.py`: add `import sysconfig` and `from kicad_skill.adapters.operations.llm_runner import
+PROPOSALS, read_journal` (to the existing import block), and replace the journal test and the envelope assertion:
+
+```python
+def test_the_journal_yields_each_envelope_line_in_order_and_skips_the_rest() -> None:
+    text = '{"command": "a"}\nnot json\n[1, 2]\n{"answer": "yes"}\n\n{"command": "b", "answer": "no"}\n'
+    assert [(e.command, e.answer) for e in journal_envelopes(text)] == [("a", None), ("b", "no")]
+
+
+def test_a_journal_line_cut_mid_character_is_skipped_and_the_rest_kept(tmp_path: Path) -> None:
+    journal = tmp_path / "journal.jsonl"
+    journal.write_bytes(json.dumps(ENVELOPE).encode() + b'\n{"command": "board area", "answer": "\xc3')
+    assert [e.command for e in read_journal(journal)] == ["board area"]
+    assert read_journal(tmp_path / "missing.jsonl") == []
+
+
+def test_the_kicad_skill_command_is_found_in_the_scripts_folder_when_not_beside_the_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    command = scripts / ("kicad-skill.exe" if os.name == "nt" else "kicad-skill")
+    command.write_text("", encoding="utf-8")
+    command.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python"))
+
+    def scripts_path(*_args: object, **_kwargs: object) -> str:
+        return str(scripts)
+
+    monkeypatch.setattr(sysconfig, "get_path", scripts_path)
+    agent_ready(AgentSettings(agent=("x",)))
+    command.unlink()
+    with pytest.raises(ToolMissingError, match="kicad-skill"):
+        agent_ready(AgentSettings(agent=("x",)))
+```
+
+In `test_the_agent_runs_in_the_workspace_...`: inside the `with` block add
+`assert (workspace.folder / PROPOSALS).is_dir()`; replace `assert envelopes == [ENVELOPE]` with
+`assert [(e.command, e.answer) for e in envelopes] == [("board area", "yes")]`; add
+`assert any("Edit(./proposals/**)" in arg for arg in seen["argv"])` (the caller passed only `RULE`).
+
+In `tests/test_llm_repair.py` the fence test's expected tuple becomes (the runner's rules come last):
+
+```python
+    assert agent_rules() == (
+        "Bash(kicad-skill board problems *)",
+        "Bash(kicad-skill board area *)",
+        "Bash(kicad-skill board nearest-fit *)",
+        "Bash(kicad-skill board apply-moves *)",
+        "Bash(kicad-skill board draw-routes *)",
+        "Bash(kicad-skill board steer-routes *)",
+        "Bash(kicad-skill board --help)",
+        "Bash(kicad-skill --help)",
+        "Edit(./proposals/**)",
+    )
+```
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `.venv/bin/python -m pytest tests/test_llm_runner.py -q` (import error until Step 3: `PROPOSALS`,
+`read_journal`), then after Step 3 `tests/test_llm_repair.py`. The assertion-level RED is the battery of Step 5.
+
+- [ ] **Step 3: Implement**
+
+`llm_runner.py`: add `import sysconfig`; `from collections.abc import Sequence` joins the `TYPE_CHECKING` block;
+the pydantic import becomes `from pydantic import BaseModel, ConfigDict, ValidationError`; `json` and `cast` are no
+longer imported. Add to `__all__`: `"PROPOSALS"`, `"RUNNER_RULES"`, `"JournalEnvelope"`, `"JournalError"`,
+`"fence"`, `"read_journal"`, keeping it sorted (ruff RUF022). New and changed code:
+
+```python
+#: The folder, inside the agent's, where the agent may write; the only place it may.
+PROPOSALS = "proposals"
+
+#: The rules every agent gets on top of its step's: the top-level help, and writing under ``proposals/``.
+RUNNER_RULES = ("Bash(kicad-skill --help)", f"Edit(./{PROPOSALS}/**)")
+
+
+class JournalError(BaseModel, frozen=True):
+    """A command's error, as its envelope carries it.
+
+    Attributes:
+        type: the error's type name.
+        message: what went wrong.
+    """
+
+    type: str = ""
+    message: str = ""
+
+
+class JournalEnvelope(BaseModel, frozen=True):
+    """One command's result, as the command appended it to the journal.
+
+    Attributes:
+        command: the command (``board apply-moves``).
+        answer: its answer (``yes``, ``no``); ``None`` when it could not run.
+        data: its data; each step reads the fields of the commands it judges.
+        error: why it could not run; ``None`` when it ran.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    command: str
+    answer: str | None = None
+    data: object = None
+    error: JournalError | None = None
+
+
+def fence(rules: Sequence[str]) -> tuple[str, ...]:
+    """``rules`` and the runner's own rules after them, each once, so no step can leave the fence out.
+
+    Example:
+        >>> fence(("Bash(kicad-skill board area *)",))
+        ('Bash(kicad-skill board area *)', 'Bash(kicad-skill --help)', 'Edit(./proposals/**)')
+    """
+    return tuple(dict.fromkeys((*rules, *RUNNER_RULES)))
+```
+
+`agent_workspace` creates the writable folder before it yields:
+
+```python
+    with (
+        tempfile.TemporaryDirectory(prefix="kicad_skill_llm_") as folder,
+        tempfile.TemporaryDirectory(prefix="kicad_skill_journal_") as journal_dir,
+    ):
+        (Path(folder) / PROPOSALS).mkdir()
+        yield Workspace(Path(folder), Path(journal_dir) / "journal.jsonl")
+```
+
+`_kicad_skill_dir` looks in the interpreter's scripts folder too:
+
+```python
+def _kicad_skill_dir() -> Path:
+    """The folder holding this install's ``kicad-skill`` command, which the agent's PATH starts with.
+
+    A venv puts it beside the interpreter; an install into a system interpreter puts it in the interpreter's
+    scripts folder (on Windows ``Scripts`` below ``python.exe``, as CI's install does). Both are tried, in that
+    order.
+
+    Raises:
+        ToolMissingError: neither folder holds a ``kicad-skill`` command.
+    """
+    for folder in (Path(sys.executable).parent, Path(sysconfig.get_path("scripts"))):
+        if shutil.which("kicad-skill", path=str(folder)) is not None:
+            return folder
+    raise ToolMissingError("kicad-skill", f"install kicad-skill into the environment of {sys.executable}")
+```
+
+`journal_envelopes` and the new `read_journal`:
+
+```python
+def _envelope(line: str) -> JournalEnvelope | None:
+    try:
+        return JournalEnvelope.model_validate_json(line)
+    except ValidationError:
+        return None
+
+
+def journal_envelopes(text: str) -> list[JournalEnvelope]:
+    """Each command envelope in the journal, in order (one a line); a line that holds none is skipped.
+
+    Example:
+        >>> [e.command for e in journal_envelopes('{"command": "board area"}')]
+        ['board area']
+    """
+    return [envelope for envelope in map(_envelope, text.splitlines()) if envelope is not None]
+
+
+def read_journal(path: Path) -> list[JournalEnvelope]:
+    """The journal's envelopes; none when no command wrote one.
+
+    A command stopped at the timeout can leave its line cut mid-character: the broken bytes are replaced, so that
+    line is skipped and every whole one before it is kept, rather than the run being lost to a decode error.
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    return journal_envelopes(text)
+```
+
+In `review_with_llm`: the return annotation becomes `tuple[AgentRunData, list[JournalEnvelope]]`, the request's
+rules `allowed=fence(allowed),`, and its last two lines become `return data, read_journal(workspace.journal)`.
+
+`llm_repair.py`: delete `PROPOSALS` and its comment, and import `PROPOSALS`, `JournalEnvelope` and `fence` from the
+runner (`journal_envelopes` stays imported); `agent_rules` becomes:
+
+```python
+def agent_rules() -> tuple[str, ...]:
+    """The agent's permission rules: each board command as its own Bash rule, the board help, and the runner's."""
+    verbs = (*READING_VERBS, *WRITING_VERBS)
+    return fence((*(f"Bash(kicad-skill board {verb} *)" for verb in verbs), "Bash(kicad-skill board --help)"))
+```
+
+`_stage` drops its line `(folder / PROPOSALS).mkdir()`; `_write` and `_writes` take envelopes:
+
+```python
+def _write(envelope: JournalEnvelope) -> LlmWriteData:
+    raw = envelope.data
+    data = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
+    error = envelope.error
+    return LlmWriteData(
+        command=envelope.command,
+        answer=envelope.answer,
+        kept=data.get("kept") is True,
+        before=_score(data.get("before")),
+        after=_score(data.get("after")),
+        error="" if error is None else f"{error.type}: {error.message}",
+    )
+
+
+def _writes(envelopes: Sequence[JournalEnvelope]) -> list[LlmWriteData]:
+    return [_write(envelope) for envelope in envelopes if envelope.command in WRITING_COMMANDS]
+```
+
+- [ ] **Step 4: Run the tests to see them pass**
+
+Run: `.venv/bin/python -m pytest tests/test_llm_runner.py tests/test_llm_repair.py tests/test_llm_repair_kicad.py tests/test_place_auto.py -q`
+and `.venv/bin/python -m pytest --doctest-modules src/kicad_skill/adapters/operations/llm_runner.py -q`.
+Expected: all pass.
+
+- [ ] **Step 5: Mutation battery**
+
+A spec of its own (`<scratchpad>/arms-runner-3.json`), tests `tests/test_llm_runner.py`, `tests/test_llm_repair.py`,
+arms on `llm_runner.py`: `errors="replace"` removed (`encoding="utf-8", errors="replace")` ->
+`encoding="utf-8")`); the scripts folder dropped (`(Path(sys.executable).parent, Path(sysconfig.get_path("scripts")))`
+-> `(Path(sys.executable).parent,)`); the fence not applied (`allowed=fence(allowed),` -> `allowed=allowed,`); the
+writable folder not made (`        (Path(folder) / PROPOSALS).mkdir()\n` -> ``). Run as in Task 2, Step 6. Expected:
+every arm KILLED.
+
+- [ ] **Step 6: Gate and commit**
+
+Gate as in Global Constraints; subject: `LLM runner: owns the proposals fence, reads a cut journal, finds
+kicad-skill outside a venv`.
