@@ -37,7 +37,7 @@ judging command and an apply command.
 
 | Milestone | Delivers                                                                                                                                                | Ends with                                                |
 |-----------|---------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------|
-| M1        | `[llm]` section; the shared runner `llm_runner.py`; the repair step on it, behaviour unchanged; runner hardening (Task 3)                                                          | gate green, two commits                                  |
+| M1        | `[llm]` section; the shared runner `llm_runner.py`; the repair step on it, behaviour unchanged; runner hardening (Task 3)                               | gate green, two commits                                  |
 | M2        | `board judge-moves`, the unrouted placement key, `board review-placement`, proposal folders, `board apply-review`, `place-auto --place-only`, MCP tools | gate green; one real run on pwm SMD, cost recorded       |
 | M3        | the drag pass at `Schematic.write` with its receipt, `schematic review --generator`, `schematic apply-review`                                           | gate green; one real run on one pwm sheet, cost recorded |
 
@@ -97,6 +97,14 @@ below, on purpose.
   recorded in the design doc.
 - Settled when M2's tasks are written (lens review F6): the review requests and `LlmRepairRequest` carry the
   runner's `AgentSettings` as one field instead of repeating its four.
+- Carried from M1's end reviews into M2's tasks (recorded, not fixed in M1; the fix round 4b8cb1c changed the
+  journal split to `split("\n")`, which Task 3's block now shows): `review_with_llm` returns a bare tuple (a small
+  record instead); `AgentRunData.calls` flattens the headless calls to strings and drops `failed` (M2's report.json
+  needs them typed); `LlmRepairData` copies `AgentRunData`'s nine fields by hand (nest the run, so a new field
+  reaches every step); the journal is parsed whole and kept (7.4x its size, measured; filter by command while
+  reading, line by line); `journal_writes` is dead in production; the `[llm]` defaults and their measured-repair
+  comments live in `routing_inputs.py` and `55-llm.toml` (move them to `llm_config.py`, reword for every step);
+  `DEFAULT_TIMEOUT` shares its name with `kicad_cli.runner`'s 600 s one; `JournalEnvelope.answer` is a plain `str`.
 
 ### M3: schematic review
 
@@ -1081,7 +1089,7 @@ def journal_envelopes(text: str) -> list[JournalEnvelope]:
         >>> [e.command for e in journal_envelopes('{"command": "board area"}')]
         ['board area']
     """
-    return [envelope for envelope in map(_envelope, text.splitlines()) if envelope is not None]
+    return [envelope for envelope in map(_envelope, text.split("\n")) if envelope is not None]
 
 
 def read_journal(path: Path) -> list[JournalEnvelope]:
