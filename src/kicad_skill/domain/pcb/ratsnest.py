@@ -128,4 +128,5 @@ def count_crossings(wires: Iterable[Airwire]) -> int:
 def ratsnest(board: BoardGeometry, *, exclude: Collection[str] = ()) -> Ratsnest:
     """The board's airwires (nets in ``exclude`` left out), their crossings and total length."""
     wires = airwires(net_pads(board, exclude=exclude))
-    return Ratsnest(tuple(wires), count_crossings(wires), sum(w.length for w in wires))
+    # Summed from 0.0, so a board with no airwire has the float length its type promises, not the int 0.
+    return Ratsnest(tuple(wires), count_crossings(wires), sum((w.length for w in wires), 0.0))

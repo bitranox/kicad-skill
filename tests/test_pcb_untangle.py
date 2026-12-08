@@ -227,3 +227,8 @@ def test_the_same_board_untangles_the_same_way_every_time_and_the_text_matches_t
     assert len(result.turned) >= 2 and result.passes >= 2
     after = ratsnest(read_board(first.text()))
     assert (after.crossings, round(after.length, 6)) == (result.crossings_after, result.length_after)
+
+
+def test_a_board_without_airwires_reports_its_length_as_the_float_zero() -> None:
+    result = Placer(board(part("R1", 10, 10))).untangle()
+    assert repr((result.length_before, result.length_after)) == "(0.0, 0.0)"

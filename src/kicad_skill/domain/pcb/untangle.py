@@ -136,7 +136,7 @@ class _State:
                     nets.setdefault(pad.net, []).append(pad.centre)
         wires = tuple(airwires({net: points for net, points in nets.items() if len(points) > 1}))
         pairs = tuple(crossing_pairs(wires))
-        return _Score(len(pairs), sum(w.length for w in wires), wires, pairs)
+        return _Score(len(pairs), sum((w.length for w in wires), 0.0), wires, pairs)
 
     def turned(self, ref: str, pivot: Point) -> dict[str, tuple[_Pad, ...]]:
         flipped = tuple(
