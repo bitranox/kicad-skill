@@ -1,6 +1,8 @@
 """The proposal's renders drawn by kicad-cli: the whole board as given and as judged, each a PNG.
 
-The board is board_fixtures' ring of four stock resistors, which kicad-cli draws with their pads and courtyards.
+The board is board_fixtures' ring of four stock resistors, which kicad-cli draws with their pads and courtyards. The
+pixels are read from the PNG itself (``png_pixels``): no pixel has the colour of ``board area``'s centre cross, which
+marks the place a window asks about and on a whole board would mark nothing and cover a part.
 """
 
 from __future__ import annotations
@@ -9,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from board_fixtures import needs_cli_and_footprints, ring_board
+from png_pixels import RGBA, count_pixels, png_rows
 
 from kicad_skill.adapters.operations.board_judge import PlacementKeyData
 from kicad_skill.adapters.operations.llm_runner import AgentRunData
@@ -33,6 +36,7 @@ if TYPE_CHECKING:
 pytestmark = needs_cli_and_footprints
 
 PNG = b"\x89PNG\r\n\x1a\n"
+CROSS: RGBA = (255, 0, 255, 255)
 
 
 def test_both_renders_are_pngs_of_the_whole_board_as_given_and_as_judged(tmp_path: Path) -> None:
@@ -61,3 +65,4 @@ def test_both_renders_are_pngs_of_the_whole_board_as_given_and_as_judged(tmp_pat
     drawn = [(folder / name).read_bytes() for name in (RENDER_BEFORE, RENDER_AFTER)]
     assert all(png.startswith(PNG) for png in drawn)
     assert drawn[0] != drawn[1], "R4 stands elsewhere on the judged board"
+    assert [count_pixels(png_rows(png), CROSS) for png in drawn] == [0, 0], "no centre cross on a whole board"

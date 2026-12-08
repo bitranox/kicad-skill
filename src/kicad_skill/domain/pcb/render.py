@@ -3,8 +3,9 @@
 kicad-cli exports a board as an SVG of its page (``--page-size-mode 0``): the root element's ``viewBox`` starts at
 ``0 0`` and runs in millimetres, the same frame as the board file's coordinates (y down). Pointing the ``viewBox`` at
 a window therefore shows exactly that window, and ``width`` / ``height`` set the picture's pixels. A cross marks the
-window's centre, the place asked about. An SVG whose frame is not the board's (another origin, another unit, a scale)
-is refused rather than cropped to the wrong place.
+window's centre, the place asked about; a picture of a whole board asks about no place, so it can leave the cross out.
+An SVG whose frame is not the board's (another origin, another unit, a scale) is refused rather than cropped to the
+wrong place.
 """
 
 from __future__ import annotations
@@ -31,11 +32,11 @@ class RenderError(ValueError):
     """The SVG is not a board page this module can crop: no root element, or a frame other than board millimetres."""
 
 
-def crop_svg(svg: str, box: tuple[float, float, float, float], *, pixels: int) -> str:
+def crop_svg(svg: str, box: tuple[float, float, float, float], *, pixels: int, mark_centre: bool = True) -> str:
     """``svg`` showing only ``box`` (``x0, y0, x1, y1``, mm), ``pixels`` wide, with a cross at the box's centre.
 
     The height follows the box's shape. Only the root element's ``width``, ``height`` and ``viewBox`` change, and
-    the cross is drawn last, over everything.
+    the cross is drawn last, over everything; ``mark_centre=False`` leaves it out.
 
     Raises:
         RenderError: no ``<svg>`` root with a ``width``, ``height`` and ``viewBox``, or a ``viewBox`` that does not
@@ -64,6 +65,8 @@ def crop_svg(svg: str, box: tuple[float, float, float, float], *, pixels: int) -
     for name, value in size.items():
         tag = re.sub(rf'\b{name}="[^"]*"', f'{name}="{value}"', tag, count=1)
     cropped = svg[: root.start()] + tag + svg[root.end() :]
+    if not mark_centre:
+        return cropped
     end = cropped.rindex("</svg>")
     return cropped[:end] + _cross((x0 + x1) / 2, (y0 + y1) / 2, min(wide, high)) + cropped[end:]
 

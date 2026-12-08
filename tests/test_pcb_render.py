@@ -37,6 +37,13 @@ def test_a_cross_is_drawn_last_at_the_window_centre() -> None:
     assert cropped.index('<path d="M10 10"/>') < cropped.index(cross)
 
 
+def test_a_window_asked_for_no_mark_is_the_same_crop_without_the_cross() -> None:
+    marked = crop_svg(PAGE, (30.0, 20.0, 50.0, 30.0), pixels=800)
+    bare = crop_svg(PAGE, (30.0, 20.0, 50.0, 30.0), pixels=800, mark_centre=False)
+    assert "#ff00ff" not in bare
+    assert bare == marked[: marked.rindex("<g ")] + marked[marked.rindex("</svg>") :]
+
+
 def test_everything_but_the_root_and_the_cross_is_kept() -> None:
     cropped = crop_svg(PAGE, (0.0, 0.0, 10.0, 10.0), pixels=100)
     assert cropped.startswith('<?xml version="1.0"?>\n<svg\n  xmlns="http://www.w3.org/2000/svg"\n')

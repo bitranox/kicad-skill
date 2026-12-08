@@ -98,13 +98,15 @@ class _Drawer:
 
     def __init__(self, *, fail: bool = False) -> None:
         self.drawn: list[tuple[str, list[str], tuple[float, float, float, float]]] = []
+        self.marks: list[bool] = []
         self.fail = fail
 
-    def __call__(self, staged: Path, box: tuple[float, float, float, float], out: Path) -> Path:
+    def __call__(self, staged: Path, box: tuple[float, float, float, float], out: Path, *, mark_centre: bool) -> Path:
         if self.fail:
             raise RuntimeError("the drawer failed")
         siblings = sorted(p.name for p in staged.parent.iterdir())
         self.drawn.append((staged.read_text(encoding="utf-8"), siblings, box))
+        self.marks.append(mark_centre)
         out.write_bytes(b"PNG")
         return out
 
@@ -161,6 +163,7 @@ def test_a_written_proposal_reads_back_as_written_with_the_judged_board_and_both
         (JUDGED, ["p.kicad_pcb", "p.kicad_pro"]),
     ]
     assert {box for _, _, box in drawer.drawn} == {(-2.0, -2.0, 52.0, 42.0)}, "the outline and a 2 mm margin"
+    assert drawer.marks == [False, False], "a whole board has no one place for the centre cross to mark"
 
 
 def test_a_board_without_an_outline_is_drawn_around_its_courtyards_and_one_with_neither_is_refused(

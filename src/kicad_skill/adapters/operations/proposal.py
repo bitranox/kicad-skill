@@ -25,7 +25,7 @@ import json
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, model_validator
 
@@ -42,7 +42,7 @@ from kicad_skill.domain.pcb.polygon import Box, Point
 from kicad_skill.domain.pcb.render import RenderError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
     from datetime import datetime
 
 __all__ = [
@@ -54,6 +54,7 @@ __all__ = [
     "PROPOSAL_REPORT",
     "RENDER_AFTER",
     "RENDER_BEFORE",
+    "BoardRender",
     "ChangeCall",
     "InputFile",
     "Proposal",
@@ -288,6 +289,14 @@ def changed_inputs(proposal: Proposal, board_dir: Path) -> list[str]:
     return changed
 
 
+class BoardRender(Protocol):
+    """What draws a board's window into a PNG: :func:`~kicad_skill.adapters.kicad_cli.render.render_window`."""
+
+    def __call__(self, board: Path, box: tuple[float, float, float, float], out: Path, /, *, mark_centre: bool) -> Path:
+        """Write the PNG ``out`` and return it; ``mark_centre`` draws a cross at the window's centre."""
+        ...
+
+
 @dataclass(frozen=True)
 class ReviewedBoard:
     """The board a review was given and the one it judged.
@@ -309,7 +318,7 @@ def write_proposal(
     report: ProposalReport,
     changes: Sequence[ChangeCall],
     board: ReviewedBoard,
-    render: Callable[[Path, tuple[float, float, float, float], Path], Path] = render_window,
+    render: BoardRender = render_window,
 ) -> Proposal:
     """Write the proposal into the empty ``folder``: the change list, the judged board, both renders, the report last.
 
@@ -318,7 +327,8 @@ def write_proposal(
         report: the report; its ``changes_sha256`` is :func:`changes_digest` of ``changes``.
         changes: the change list.
         board: the board file, the board as given and the judged board.
-        render: draws a board's window into a PNG (:func:`~kicad_skill.adapters.kicad_cli.render.render_window`).
+        render: draws a board's window into a PNG (:func:`~kicad_skill.adapters.kicad_cli.render.render_window`),
+            asked to leave the centre cross out: a whole board has no one place to mark.
 
     Raises:
         ValueError: ``report`` names another change list than ``changes``.
@@ -334,7 +344,7 @@ def write_proposal(
         for name, text in ((RENDER_BEFORE, board.before), (RENDER_AFTER, board.judged)):
             staged = Path(tmp) / name
             staged.mkdir()
-            render(stage_board(board.path, staged, text), _board_box(text), folder / name)
+            render(stage_board(board.path, staged, text), _board_box(text), folder / name, mark_centre=False)
     (folder / PROPOSAL_REPORT).write_bytes(report.model_dump_json(indent=2).encode("utf-8") + b"\n")
     return Proposal(folder=folder, report=report, changes=tuple(changes), changes_sha256=report.changes_sha256)
 

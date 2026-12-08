@@ -34,9 +34,16 @@ _BACKGROUND = "#101010"
 
 
 def render_window(
-    board: Path, box: tuple[float, float, float, float], out: Path, *, pixels: int = RENDER_PIXELS
+    board: Path,
+    box: tuple[float, float, float, float],
+    out: Path,
+    *,
+    pixels: int = RENDER_PIXELS,
+    mark_centre: bool = True,
 ) -> Path:
     """Write the part of ``board`` inside ``box`` (``x0, y0, x1, y1``, mm) to the PNG ``out``, a cross at its centre.
+
+    ``mark_centre=False`` leaves the cross out, for a picture of a whole board, which asks about no one place.
 
     Raises:
         KicadCliError: kicad-cli is missing or failed.
@@ -48,7 +55,7 @@ def render_window(
         run_kicad_cli(
             [*args, "--theme", _THEME, "--layers", ",".join(RENDER_LAYERS), "-o", str(page), str(board)]
         ).checked()
-        svg = crop_svg(read_text(page), box, pixels=pixels)
+        svg = crop_svg(read_text(page), box, pixels=pixels, mark_centre=mark_centre)
     try:
         png = resvg_py.svg_to_bytes(svg_string=svg, background=_BACKGROUND, skip_system_fonts=True)
     except ValueError as error:
