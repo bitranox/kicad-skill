@@ -117,8 +117,10 @@ below, on purpose.
   schematic lint; `schematic apply-review PROPOSAL` merges by (sheet, reference) with from-positions.
 - A change list (`sheet-changes.json`, `KICAD_SKILL_SHEET_CHANGES`, a proposal's `changes.json`) is capped by a byte
   limit on its file and an entry count, as the moves file is (design section 4; lens review F10).
-- OPEN for the user before M3's tasks (lens review F9): design section 3 says a stale entry "is reported and not
-  applied"; section 4 says `apply-review` "refuses ... a stale entry ... and never writes half". Which governs?
+- A stale entry (its part no longer sits where it was judged) is treated like an entry the user removed: reported,
+  dropped, the rest applied and judged again, the new key shown before writing; a refusal of that re-judge writes
+  nothing (user decision on lens review F9, 2026-12-07: "Drop stale, re-judge rest (Recommended)"; supersedes design
+  section 3's "reported and not applied" and section 4's "refuses ... a stale entry").
 - Verification: drag unit tests; a stand-in generator; KiCad-marked judge tests; one real run on one pwm sheet.
 
 ---
