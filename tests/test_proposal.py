@@ -1,0 +1,394 @@
+"""The proposal folder: claimed before a review runs, written with its report last, read back as untrusted input.
+
+Boards are role_fixtures' text; the renders go through a stand-in drawer passed in at ``write_proposal``'s ``render``
+seam, which records what it was asked to draw. The real drawer, which needs kicad-cli, is in
+``test_proposal_kicad.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import threading
+import tracemalloc
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+
+import pytest
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.operations.board_judge import PlacementKeyData
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_runner import AgentCallData, AgentRunData
+from kicad_skill.adapters.operations.proposal import (
+    MAX_CHANGE_CALLS,
+    MAX_CHANGES_BYTES,
+    MAX_MOVES_PER_CALL,
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    RENDER_AFTER,
+    RENDER_BEFORE,
+    ChangeCall,
+    InputFile,
+    Proposal,
+    ProposalReport,
+    ReviewedBoard,
+    changed_inputs,
+    changes_digest,
+    encode_changes,
+    file_sha256,
+    input_name,
+    proposal_folder,
+    read_proposal,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.routing_inputs import MovesInput, PartMoveInput
+from kicad_skill.domain.pcb.placement_key import PlacementKey
+from kicad_skill.domain.pcb.render import RenderError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator, Sequence
+    from pathlib import Path
+
+NOW = datetime(2026, 12, 8, 11, 22, 33, tzinfo=timezone(timedelta(hours=1)))
+BEFORE = board(part("R1", 10, 10, pad("1", 0, 0, "A")), part("R2", 30, 30, pad("1", 0, 0, "A")))
+JUDGED = board(part("R1", 10, 10, pad("1", 0, 0, "A")), part("R2", 20, 10, pad("1", 0, 0, "A")))
+CALLS = (
+    ChangeCall(moves=(PartMoveInput(reference="R2", shift=(-10.0, -20.0)),)),
+    ChangeCall(moves=(PartMoveInput(reference="R1", rotate=90.0), PartMoveInput(reference="R2", caps_along=False))),
+)
+RUN = AgentRunData(
+    finished=True,
+    timed_out=False,
+    returncode=0,
+    cost_usd=0.5,
+    turns=3,
+    calls=[AgentCallData(tool="Bash", target="kicad-skill board judge-moves p.kicad_pcb", failed=False)],
+    denials=["Bash: rm p.kicad_pcb"],
+    result="done",
+    log="",
+)
+
+
+def _key(crossings: int, length: float) -> PlacementKeyData:
+    return PlacementKeyData.of(PlacementKey(0, 0, 0, crossings, length))
+
+
+def _report(changes: Sequence[ChangeCall] = CALLS, **update: object) -> ProposalReport:
+    fields: dict[str, object] = {
+        "board": "p.kicad_pcb",
+        "inputs": (InputFile(name="p.kicad_pcb", sha256="0" * 64),),
+        "routed": False,
+        "before": _key(1, 40.0),
+        "after": _key(0, 10.0),
+        "cumulative": (_key(0, 20.0), _key(0, 10.0)),
+        "changes_sha256": changes_digest(changes),
+        "run": RUN,
+        "model": "opus",
+        "created": NOW,
+    }
+    return ProposalReport.model_validate({**fields, **update})
+
+
+class _Drawer:
+    """A stand-in for ``render_window``: records each board it is asked to draw and writes a few bytes."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.drawn: list[tuple[str, list[str], tuple[float, float, float, float]]] = []
+        self.fail = fail
+
+    def __call__(self, staged: Path, box: tuple[float, float, float, float], out: Path) -> Path:
+        if self.fail:
+            raise RuntimeError("the drawer failed")
+        siblings = sorted(p.name for p in staged.parent.iterdir())
+        self.drawn.append((staged.read_text(encoding="utf-8"), siblings, box))
+        out.write_bytes(b"PNG")
+        return out
+
+
+def _written(tmp_path: Path, drawer: _Drawer | None = None) -> Proposal:
+    pcb = tmp_path / "p.kicad_pcb"
+    pcb.write_text(BEFORE, encoding="utf-8")
+    (tmp_path / "p.kicad_pro").write_text("{}", encoding="utf-8")
+    folder = proposal_folder(pcb, NOW)
+    reviewed = ReviewedBoard(path=pcb, before=BEFORE, judged=JUDGED)
+    return write_proposal(folder, report=_report(), changes=CALLS, board=reviewed, render=drawer or _Drawer())
+
+
+def test_the_folder_is_created_beside_the_board_named_for_its_stem_and_the_time(tmp_path: Path) -> None:
+    folder = proposal_folder(tmp_path / "p.kicad_pcb", NOW)
+    assert folder == tmp_path / "p.review-20261208-112233"
+    assert folder.is_dir()
+    assert list(folder.iterdir()) == []
+
+
+def test_a_second_review_started_in_the_same_second_is_refused_and_the_next_second_is_not(tmp_path: Path) -> None:
+    proposal_folder(tmp_path / "p.kicad_pcb", NOW)
+    with pytest.raises(InputError, match="exists already"):
+        proposal_folder(tmp_path / "p.kicad_pcb", NOW + timedelta(microseconds=999))
+    assert proposal_folder(tmp_path / "p.kicad_pcb", NOW + timedelta(seconds=1)).is_dir()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="a mode-0500 folder stops only non-root POSIX")
+def test_a_board_in_a_folder_that_cannot_be_written_has_no_proposal_folder(tmp_path: Path) -> None:
+    shut = tmp_path / "shut"
+    shut.mkdir()
+    shut.chmod(0o500)
+    try:
+        with pytest.raises(InputError, match="cannot create the proposal folder"):
+            proposal_folder(shut / "p.kicad_pcb", NOW)
+    finally:
+        shut.chmod(0o700)
+
+
+def test_a_written_proposal_reads_back_as_written_with_the_judged_board_and_both_renders(tmp_path: Path) -> None:
+    drawer = _Drawer()
+    written = _written(tmp_path, drawer)
+    folder = written.folder
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        [PROPOSAL_CHANGES, PROPOSAL_REPORT, "p.kicad_pcb", RENDER_BEFORE, RENDER_AFTER]
+    )
+    assert (folder / "p.kicad_pcb").read_bytes() == JUDGED.encode("utf-8")
+    read = read_proposal(folder)
+    assert read == written
+    assert (read.report, read.changes, read.trimmed) == (_report(), CALLS, False)
+    assert read.board == folder / "p.kicad_pcb"
+    assert [(text, siblings) for text, siblings, _ in drawer.drawn] == [
+        (BEFORE, ["p.kicad_pcb", "p.kicad_pro"]),
+        (JUDGED, ["p.kicad_pcb", "p.kicad_pro"]),
+    ]
+    assert {box for _, _, box in drawer.drawn} == {(-2.0, -2.0, 52.0, 42.0)}, "the outline and a 2 mm margin"
+
+
+def test_a_board_without_an_outline_is_drawn_around_its_courtyards_and_one_with_neither_is_refused(
+    tmp_path: Path,
+) -> None:
+    def bare(*items: str) -> str:
+        return "(kicad_pcb (version 20260206)\n" + "\n".join(items) + "\n)\n"
+
+    pcb = tmp_path / "p.kicad_pcb"
+    drawer = _Drawer()
+    parts = bare(part("R1", 10, 10, pad("1", 0, 0, "A")), part("R2", 20, 30, pad("1", 0, 0, "A")))
+    write_proposal(
+        proposal_folder(pcb, NOW),
+        report=_report(),
+        changes=CALLS,
+        board=ReviewedBoard(pcb, parts, parts),
+        render=drawer,
+    )
+    assert {box for _, _, box in drawer.drawn} == {(6.0, 7.0, 24.0, 33.0)}, "R1 and R2's courtyards, 2 mm around"
+    folder = proposal_folder(pcb, NOW + timedelta(seconds=1))
+    with pytest.raises(RenderError, match="no outline and no part"):
+        write_proposal(folder, report=_report(), changes=CALLS, board=ReviewedBoard(pcb, bare(), bare()), render=drawer)
+    assert not (folder / PROPOSAL_REPORT).exists()
+
+
+def test_the_change_list_is_written_as_the_report_records_it(tmp_path: Path) -> None:
+    written = _written(tmp_path)
+    raw = (written.folder / PROPOSAL_CHANGES).read_bytes()
+    assert raw == encode_changes(CALLS)
+    turned = {"reference": "R1", "shift": [0.0, 0.0], "rotate": 90.0, "caps_along": True}
+    assert json.loads(raw)[1]["moves"][0] == turned
+    report = json.loads((written.folder / PROPOSAL_REPORT).read_text(encoding="utf-8"))
+    assert report["changes_sha256"] == changes_digest(CALLS)
+    assert report["created"] == "2026-12-08T11:22:33+01:00"
+    assert report["run"]["denials"] == ["Bash: rm p.kicad_pcb"]
+
+
+def test_a_report_naming_another_change_list_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    pcb = tmp_path / "p.kicad_pcb"
+    folder = proposal_folder(pcb, NOW)
+    report = _report(changes=CALLS[:1])
+    with pytest.raises(ValueError, match="changes_sha256"):
+        write_proposal(folder, report=report, changes=CALLS, board=ReviewedBoard(pcb, BEFORE, JUDGED), render=_Drawer())
+    assert list(folder.iterdir()) == []
+
+
+def test_a_render_that_fails_leaves_no_report_so_the_folder_never_reads_as_a_proposal(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="drawer failed"):
+        _written(tmp_path, _Drawer(fail=True))
+    folder = tmp_path / "p.review-20261208-112233"
+    assert not (folder / PROPOSAL_REPORT).exists()
+    with pytest.raises(InputError, match=re.escape("report.json is missing")):
+        read_proposal(folder)
+
+
+def test_a_change_list_the_user_trimmed_reads_as_trimmed(tmp_path: Path) -> None:
+    folder = _written(tmp_path).folder
+    (folder / PROPOSAL_CHANGES).write_bytes(encode_changes(CALLS[1:]))
+    read = read_proposal(folder)
+    assert (read.changes, read.trimmed) == (CALLS[1:], True)
+    (folder / PROPOSAL_CHANGES).write_bytes(encode_changes([]))
+    assert read_proposal(folder).changes == ()
+
+
+def _replace(folder: Path, name: str, text: str) -> None:
+    (folder / name).write_text(text, encoding="utf-8")
+
+
+def _edit_report(folder: Path, **update: object) -> None:
+    report = json.loads((folder / PROPOSAL_REPORT).read_text(encoding="utf-8"))
+    _replace(folder, PROPOSAL_REPORT, json.dumps({**report, **update}))
+
+
+def _move(reference: str = "R1") -> dict[str, object]:
+    return {"reference": reference, "shift": [1, 0]}
+
+
+#: Each damage done to a written proposal, and the words its refusal must carry.
+DAMAGES: list[tuple[Callable[[Path], object], str]] = [
+    (lambda f: (f / PROPOSAL_REPORT).unlink(), "report.json is missing"),
+    (lambda f: _replace(f, PROPOSAL_REPORT, "{"), "report.json is not JSON"),
+    (lambda f: _edit_report(f, board="../p.kicad_pcb"), "board: String should match pattern"),
+    (lambda f: _edit_report(f, board="p.kicad_pcb:x.kicad_pcb"), "board: String should match pattern"),
+    (lambda f: _edit_report(f, routed=True), "every key must be a MoveScore"),
+    (lambda f: _edit_report(f, inputs=[{"name": "p.kicad_pcb", "sha256": "x"}]), "inputs.0.sha256"),
+    (lambda f: _edit_report(f, extra=1), "extra: Extra inputs are not permitted"),
+    (lambda f: (f / PROPOSAL_CHANGES).unlink(), "changes.json is missing"),
+    (lambda f: _replace(f, PROPOSAL_CHANGES, "[{"), "changes.json is not JSON"),
+    (lambda f: _replace(f, PROPOSAL_CHANGES, '[{"moves": []}]'), "calls.0.moves: Tuple should have at least 1"),
+    (
+        lambda f: _replace(f, PROPOSAL_CHANGES, json.dumps([{"moves": [{**_move(), "jump": 1}]}])),
+        "calls.0.moves.0.jump: Extra inputs are not permitted",
+    ),
+    (
+        lambda f: _replace(f, PROPOSAL_CHANGES, json.dumps([{"moves": [_move()] * (MAX_MOVES_PER_CALL + 1)}])),
+        f"calls.0.moves: Tuple should have at most {MAX_MOVES_PER_CALL} items",
+    ),
+    (
+        lambda f: _replace(f, PROPOSAL_CHANGES, json.dumps([{"moves": [_move()]}] * (MAX_CHANGE_CALLS + 1))),
+        f"calls: Tuple should have at most {MAX_CHANGE_CALLS} items",
+    ),
+    (lambda f: (f / "p.kicad_pcb").unlink(), "holds no judged board p.kicad_pcb"),
+]
+
+
+@pytest.mark.parametrize(("damage", "message"), DAMAGES)
+def test_a_damaged_proposal_is_refused_naming_what_is_wrong(
+    tmp_path: Path, damage: Callable[[Path], object], message: str
+) -> None:
+    folder = _written(tmp_path).folder
+    damage(folder)
+    with pytest.raises(InputError, match=re.escape(message)):
+        read_proposal(folder)
+
+
+def test_a_folder_that_is_not_there_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(InputError, match="is not a folder"):
+        read_proposal(tmp_path / "p.review-20261208-112233")
+
+
+def _oversized(path: Path, size: int) -> None:
+    """A file of ``size`` bytes that takes no disk: a hole."""
+    with path.open("wb") as stream:
+        stream.truncate(size)
+
+
+@pytest.mark.parametrize("name", [PROPOSAL_CHANGES, PROPOSAL_REPORT])
+def test_a_file_over_its_cap_is_refused_after_reading_no_more_than_the_cap_whatever_its_size(
+    tmp_path: Path, name: str
+) -> None:
+    folder = _written(tmp_path).folder
+    peaks: list[int] = []
+    for size in (64 << 20, 640 << 20):
+        _oversized(folder / name, size)
+        tracemalloc.start()
+        try:
+            with pytest.raises(InputError, match=f"{name} is larger than"):
+                read_proposal(folder)
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+    assert peaks[1] < peaks[0] * 1.1 + (1 << 20), peaks
+    assert peaks[1] < 20 << 20, "never more than the cap is read"
+
+
+def test_the_longest_list_a_review_writes_reads_back_under_the_cap(tmp_path: Path) -> None:
+    longest = "R" * 256
+    move = PartMoveInput(reference=longest, shift=(-1000.0, -1000.0), rotate=-360.0, caps_along=False)
+    calls = [ChangeCall(moves=(move,) * MAX_MOVES_PER_CALL)] * MAX_CHANGE_CALLS
+    encoded = encode_changes(calls)
+    assert len(encoded) <= MAX_CHANGES_BYTES
+    folder = _written(tmp_path).folder
+    (folder / PROPOSAL_CHANGES).write_bytes(encoded)
+    assert read_proposal(folder).changes == tuple(calls)
+
+
+def test_a_call_holds_as_many_moves_as_one_judge_moves_call_takes() -> None:
+    limits = [getattr(meta, "max_length", None) for meta in MovesInput.model_fields["moves"].metadata]
+    assert MAX_MOVES_PER_CALL in limits
+
+
+def test_an_input_is_named_relative_to_the_board_folder_when_it_lies_there_else_absolute(tmp_path: Path) -> None:
+    folder = tmp_path / "board"
+    assert input_name(folder / "sub" / "roles.toml", folder) == "sub/roles.toml"
+    assert input_name(tmp_path / "roles.toml", folder) == str(tmp_path / "roles.toml")
+
+
+def test_the_inputs_that_changed_since_the_review_are_named(tmp_path: Path) -> None:
+    folder = tmp_path / "board"
+    folder.mkdir()
+    for name, text in (("p.kicad_pcb", BEFORE), ("p.kicad_pro", "{}"), ("gone.kicad_dru", "x")):
+        (folder / name).write_text(text, encoding="utf-8")
+    outside = tmp_path / "roles.toml"
+    outside.write_text("[blocks]\n", encoding="utf-8")
+    names = ("p.kicad_pcb", "p.kicad_pro", "gone.kicad_dru", input_name(outside, folder))
+    inputs = tuple(InputFile(name=n, sha256=file_sha256(folder / n)) for n in names)
+    proposal = Proposal(folder=folder / "p.review", report=_report(inputs=inputs), changes=CALLS, changes_sha256="")
+    assert changed_inputs(proposal, folder) == []
+    (folder / "p.kicad_pro").write_text("{ }", encoding="utf-8")
+    (folder / "gone.kicad_dru").unlink()
+    outside.write_text("[blocks]\nU1 = 'x'\n", encoding="utf-8")
+    assert changed_inputs(proposal, folder) == ["p.kicad_pro", "gone.kicad_dru", str(outside)]
+    (folder / "p.kicad_pcb").unlink()
+    (folder / "p.kicad_pcb").mkdir()
+    assert changed_inputs(proposal, folder)[0] == "p.kicad_pcb", "a folder in a file's place has changed"
+
+
+@contextmanager
+def _fed_pipe(path: Path) -> Generator[None]:
+    """A named pipe in place of ``path``, fed ``[]`` by a writer waiting for a reader; the writer is let go after.
+
+    Code that opens the pipe reads ``[]`` (a valid, empty change list) instead of waiting forever, so a reader that
+    does not ask first fails the test rather than hanging it.
+    """
+    path.unlink()
+    os.mkfifo(path)
+    writer = threading.Thread(target=path.write_bytes, args=(b"[]",), daemon=True)
+    writer.start()
+    try:
+        yield
+    finally:
+        release = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        writer.join(timeout=10)
+        os.close(release)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a named pipe is POSIX")
+def test_a_named_pipe_in_a_files_place_is_refused_without_opening_it(tmp_path: Path) -> None:
+    folder = _written(tmp_path).folder
+    refused = re.escape("changes.json is missing or not a regular file")
+    with _fed_pipe(folder / PROPOSAL_CHANGES), pytest.raises(InputError, match=refused):
+        read_proposal(folder)
+    with _fed_pipe(tmp_path / "p.kicad_pro"), pytest.raises(FileNotFoundError, match="not a regular file"):
+        file_sha256(tmp_path / "p.kicad_pro")
+
+
+def test_a_file_is_hashed_a_piece_at_a_time_whatever_its_size(tmp_path: Path) -> None:
+    peaks: list[int] = []
+    for size in (8 << 20, 80 << 20):
+        big = tmp_path / f"{size}.bin"
+        with big.open("wb") as stream:
+            stream.truncate(size)
+        tracemalloc.start()
+        try:
+            file_sha256(big)
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+        big.unlink()
+    assert peaks[1] < peaks[0] * 1.1 + (1 << 20), peaks
+    assert peaks[1] < 4 << 20, peaks
