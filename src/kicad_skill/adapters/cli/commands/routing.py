@@ -32,6 +32,7 @@ from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SE
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.placement_review import review_placement, review_request
 from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
@@ -39,6 +40,7 @@ from kicad_skill.adapters.operations.routing_inputs import (
     Keep,
     PlaceAutoInput,
     RepairSearch,
+    ReviewPlacementInput,
     footprint_move,
 )
 from kicad_skill.domain.placement import Pivot
@@ -774,6 +776,51 @@ def cli_board_judge_moves(
         return judge_board_moves(copy, request, settings=settings_from_config(section))
 
     run_operation("board judge-moves", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_board.command("review-placement", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@option("--llm-model", default=DEFAULT_LLM_MODEL, show_default=True, help="The model the review runs on.")
+@option(
+    "--llm-max-usd",
+    type=float,
+    default=None,
+    help="The most the review may spend, US dollars; default: llm.max_usd in the configuration (10).",
+)
+@output_options
+def cli_board_review_placement(
+    *, board: str, roles_file: str | None, llm_model: str, llm_max_usd: float | None, json_out: bool, json_bare: bool
+) -> None:
+    """Let Claude Code (the claude command, logged in) review BOARD's placement and propose part moves beside it.
+
+    The agent works on a copy of BOARD and judges each list of moves it proposes with board judge-moves. The calls
+    its judge kept are judged again here, in order, on a fresh copy; when they make the placement better, a folder
+    <name>.review-<YYYYmmdd-HHMMSS> is written beside BOARD: changes.json (the moves, one list per judged call; delete
+    a call to reject it), report.json (keys before, after and after each call, the agent's calls and cost), the
+    judged board and before/after pictures. BOARD itself is never written: board apply-review writes it. The answer
+    is yes when a proposal was written, no when no move made the placement better.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "review-placement", "notes.txt", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    section = _config_section()
+    llm_section = _config_section(LLM_SECTION)
+
+    def action() -> Outcome:
+        args = ReviewPlacementInput(roles=roles_file, llm_model=llm_model, llm_max_usd=llm_max_usd)
+        request = review_request(args, llm=llm_settings(llm_section))
+        return review_placement(board, request, settings=settings_from_config(section))
+
+    run_operation("board review-placement", output_mode(json_out=json_out, json_bare=json_bare), action)
 
 
 @cli_board.command("draw-routes", context_settings=CLICK_CONTEXT_SETTINGS)

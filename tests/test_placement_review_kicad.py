@@ -1,0 +1,278 @@
+"""``board review-placement`` end to end with a stand-in agent: real judge-moves calls, a real re-judge, kicad-cli.
+
+The agent is a script started through this interpreter. It does what a real agent's commands would: it writes move
+lists under ``proposals/`` and runs the real ``kicad-skill board judge-moves`` on its copy, which journals each call
+where the review reads it. It also does what a fenced agent cannot (forge a journal line, write the copy directly),
+to show the review trusts neither. The board is board_fixtures' ring of four stock resistors, unrouted: R1 (10, 10),
+R2 (25, 22), R3 (10, 34), R4 (40, 40). Its roles file puts all four in one block, which costs one lint warning, so
+the key shows whether the roles reached the judge: (0, 0, 1, 2, 111.67). The router build is the stand-in, which has
+no label tool, so the label step reports that it did not finish.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+
+import pytest
+from board_fixtures import needs_cli_and_footprints, ring_board
+from click.testing import CliRunner
+from krt_fixtures import fake_build
+from role_fixtures import filled
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import ToolError
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_runner import AgentSettings
+from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
+from kicad_skill.adapters.operations.proposal import (
+    MAX_CHANGE_CALLS,
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    RENDER_AFTER,
+    RENDER_BEFORE,
+    changed_inputs,
+    read_proposal,
+)
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
+from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.moves import PartMove, apply_moves
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from kicad_skill.adapters.operations.results import Outcome
+
+pytestmark = [
+    *needs_cli_and_footprints,
+    pytest.mark.os_posix,  # the stand-in router build links this interpreter, which needs a POSIX symlink
+]
+
+NOW = datetime(2026, 12, 8, 11, 22, 33, tzinfo=timezone(timedelta(hours=1)))
+FOLDER = "p.review-20261208-112233"
+ROLES = '[blocks]\nR1 = "ring"\nR2 = "ring"\nR3 = "ring"\nR4 = "ring"\n'
+
+#: R4 10 mm left and up: crossings 2, airwires 87.63 mm. Then R3 10 mm right, its caps (none) left: 72.47 mm.
+Moves = list[dict[str, object]]
+
+R4_IN: Moves = [{"reference": "R4", "shift": [-10, -10]}]
+R3_IN: Moves = [{"reference": "R3", "shift": [10, 0], "caps_along": False}]
+#: R2 20 mm down: a third crossing, so never better.
+R2_DOWN: Moves = [{"reference": "R2", "shift": [0, 20]}]
+
+RESULT = {"type": "result", "result": "done", "num_turns": 2, "total_cost_usd": 0.5}
+
+_PRELUDE = [
+    "import json, os, pathlib, shutil, subprocess, sys, time",
+    "roles = ['--roles', 'roles.toml'] if pathlib.Path('roles.toml').exists() else []",
+    "def judge(board, moves, name):",
+    "    pathlib.Path('proposals', name).write_text(json.dumps(moves))",
+    "    args = ['kicad-skill', 'board', 'judge-moves', board, '--moves', f'proposals/{name}', *roles, '--json']",
+    "    subprocess.run(args, check=False, capture_output=True)",
+]
+
+
+def _judge(moves: Moves, name: str, *, board: str = "p.kicad_pcb") -> str:
+    """The agent's line judging ``moves`` (written to ``proposals/<name>``) on ``board``."""
+    return f"judge({board!r}, {moves!r}, {name!r})"
+
+
+def _judge_elsewhere(moves: Moves, name: str) -> str:
+    """The agent's lines judging ``moves`` on a copy of its copy that it made under ``proposals/``."""
+    return "shutil.copyfile('p.kicad_pcb', 'proposals/other.kicad_pcb')\n" + _judge(
+        moves, name, board="proposals/other.kicad_pcb"
+    )
+
+
+def _forge(moves: Moves) -> str:
+    """The agent's line appending a journal line that claims ``moves`` were judged on the copy and kept."""
+    key = {
+        "refused": 0,
+        "lint_errors": 0,
+        "lint_warnings": 0,
+        "crossings": 0,
+        "airwire_mm": 1.0,
+        "key": [0, 0, 0, 0, 1],
+    }
+    data = {
+        "board": "<copy>",
+        "routed": False,
+        "requested": moves,
+        "moved": [move["reference"] for move in moves],
+        "misfits": [],
+        "before": key,
+        "after": key,
+        "moves": None,
+        "kept": True,
+        "seconds": 0.1,
+    }
+    line = json.dumps({"ok": True, "command": "board judge-moves", "answer": "yes", "data": data, "skipped": []})
+    copy = "str(pathlib.Path('p.kicad_pcb').resolve())"
+    return f"open(os.environ[{JOURNAL_VARIABLE!r}], 'a').write({line!r}.replace('<copy>', {copy}) + '\\n')"
+
+
+def _stand_in(tmp_path: Path, lines: list[str]) -> tuple[str, ...]:
+    """An agent that marks that it started, runs ``lines`` in its folder, and ends with a result event."""
+    marker = f"pathlib.Path({str(tmp_path / 'started')!r}).write_text('yes')"
+    body = [*_PRELUDE, marker, *lines, f"print(json.dumps({RESULT!r}))"]
+    script = tmp_path / "agent.py"
+    script.write_text("\n".join(body) + "\n", encoding="utf-8")
+    return (sys.executable, str(script))
+
+
+def _ring(tmp_path: Path, *, outline: bool = False) -> Path:
+    """The ring board and its roles file under ``tmp_path/board``; with ``outline``, a project file and the ``place``
+    pour outline a place-auto run would have drawn for a ground net GND."""
+    pcb = ring_board(tmp_path / "board" / "p.kicad_pcb")
+    (pcb.parent / "roles.toml").write_text(ROLES, encoding="utf-8")
+    if outline:
+        head, tail = pcb.read_text(encoding="utf-8").rsplit(")", 1)
+        pcb.write_text(f"{head}{filled('F.Cu', net='GND', name='place GND')}\n){tail}", encoding="utf-8")
+        pcb.with_suffix(".kicad_pro").write_text("{}\n", encoding="utf-8")
+    return pcb
+
+
+def _review(
+    tmp_path: Path, lines: list[str], *, timeout: float = 600.0, agent: tuple[str, ...] | None = None
+) -> tuple[Path, Outcome]:
+    """The ring board reviewed by a stand-in running ``lines`` (or by ``agent``), unless ``_ring`` laid one already."""
+    pcb = tmp_path / "board" / "p.kicad_pcb"
+    pcb = pcb if pcb.is_file() else _ring(tmp_path)
+    settings = AgentSettings(agent=agent or _stand_in(tmp_path, lines), timeout=timeout)
+    request = ReviewRequest(roles_file=str(pcb.parent / "roles.toml"), settings=settings)
+    return pcb, review_placement(pcb, request, settings=fake_build(tmp_path / "cache"), now=lambda: NOW)
+
+
+def _data(outcome: Outcome) -> ReviewData:
+    assert isinstance(outcome.data, ReviewData), outcome.data
+    return outcome.data
+
+
+def test_the_kept_calls_judged_better_again_are_proposed_beside_the_board_and_the_board_is_not_written(
+    tmp_path: Path,
+) -> None:
+    given = _ring(tmp_path, outline=True).read_bytes()
+    lines = [_judge(R4_IN, "a.json"), _judge(R2_DOWN, "b.json"), _judge_elsewhere(R2_DOWN, "c.json")]
+    board, outcome = _review(tmp_path, [*lines, _judge(R3_IN, "d.json")])
+    data = _data(outcome)
+    assert board.read_bytes() == given, "the board is never written"
+    assert (outcome.answer.value, data.proposal) == ("yes", str(board.parent / FOLDER))
+    assert (data.judged, data.kept, data.proposed, data.routed) == (3, 2, 2, False)
+    assert data.before is not None
+    assert [key.key for key in (data.before, *data.cumulative)] == [
+        [0, 0, 1, 2, 111.67],
+        [0, 0, 1, 2, 87.63],
+        [0, 0, 1, 2, 72.47],
+    ]
+    assert data.after == data.cumulative[-1]
+    assert (data.run.cost_usd, data.run.turns, data.run.timed_out) == (0.5, 2, False)
+    assert data.labels is not None and data.labels.log, "the stand-in build has no label tool"
+    assert data.stale_outlines == ["GND"]
+    folder = board.parent / FOLDER
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        [PROPOSAL_CHANGES, PROPOSAL_REPORT, board.name, RENDER_BEFORE, RENDER_AFTER]
+    )
+    assert json.loads((folder / PROPOSAL_CHANGES).read_text(encoding="utf-8")) == [
+        {"moves": [{"reference": "R4", "shift": [-10.0, -10.0], "rotate": 0.0, "caps_along": True}]},
+        {"moves": [{"reference": "R3", "shift": [10.0, 0.0], "rotate": 0.0, "caps_along": False}]},
+    ]
+    judged = read_board((folder / board.name).read_text(encoding="utf-8"))
+    assert {fp.reference: (fp.position.x, fp.position.y) for fp in judged.footprints} == {
+        "R1": (10.0, 10.0),
+        "R2": (25.0, 22.0),
+        "R3": (20.0, 34.0),
+        "R4": (30.0, 30.0),
+    }
+    proposal = read_proposal(folder)
+    assert [entry.name for entry in proposal.report.inputs] == ["p.kicad_pcb", "p.kicad_pro", "roles.toml"]
+    assert proposal.report.stale_outlines == ("GND",)
+    assert (proposal.report.created, proposal.report.model, proposal.trimmed) == (NOW, "opus", False)
+    assert proposal.report.cumulative == tuple(data.cumulative)
+    assert changed_inputs(proposal, board.parent) == []
+    (board.parent / "roles.toml").write_text(ROLES + "\n", encoding="utf-8")
+    assert changed_inputs(proposal, board.parent) == ["roles.toml"]
+
+
+def test_with_no_kept_call_the_answer_is_no_nothing_is_written_and_a_copy_changed_otherwise_counts_for_nothing(
+    tmp_path: Path,
+) -> None:
+    given = ring_board(tmp_path / "given" / "p.kicad_pcb").read_text(encoding="utf-8")
+    moved = apply_moves(given, (PartMove("R4", shift=(-10, -10)),), caps={}).text
+    write_copy = f"pathlib.Path('p.kicad_pcb').write_text({moved!r})"
+    board, outcome = _review(tmp_path, [_judge(R2_DOWN, "a.json"), write_copy])
+    data = _data(outcome)
+    assert (outcome.answer.value, data.proposal, data.judged, data.kept, data.proposed) == ("no", None, 1, 0, 0)
+    assert (data.before, data.after, data.cumulative, data.labels) == (None, None, [], None)
+    assert data.run.cost_usd == 0.5, "the run is reported when nothing is proposed"
+    assert sorted(p.name for p in board.parent.iterdir()) == ["p.kicad_pcb", "roles.toml"]
+
+
+def test_a_kept_call_the_judge_does_not_keep_again_ends_the_proposal_there(tmp_path: Path) -> None:
+    board, outcome = _review(tmp_path, [_judge(R4_IN, "a.json"), _forge(R2_DOWN), _judge(R3_IN, "b.json")])
+    data = _data(outcome)
+    assert (outcome.answer.value, data.kept, data.proposed) == ("yes", 3, 1)
+    changes = json.loads((board.parent / FOLDER / PROPOSAL_CHANGES).read_text(encoding="utf-8"))
+    assert [call["moves"][0]["reference"] for call in changes] == ["R4"]
+
+
+def test_a_forged_first_call_leaves_nothing_to_propose(tmp_path: Path) -> None:
+    board, outcome = _review(tmp_path, [_forge(R2_DOWN), _judge(R4_IN, "a.json")])
+    data = _data(outcome)
+    assert (outcome.answer.value, data.kept, data.proposed, data.proposal) == ("no", 2, 0, None)
+    assert not (board.parent / FOLDER).exists()
+
+
+def test_a_run_cut_off_at_its_timeout_proposes_what_its_journal_held_by_then(tmp_path: Path) -> None:
+    board, outcome = _review(tmp_path, [_judge(R4_IN, "a.json"), "time.sleep(600)"], timeout=10.0)
+    data = _data(outcome)
+    assert (outcome.answer.value, data.run.timed_out, data.proposed) == ("yes", True, 1)
+    assert read_proposal(board.parent / FOLDER).report.run.timed_out is True
+
+
+def test_no_more_kept_calls_than_a_change_list_holds_are_judged_again_or_proposed(tmp_path: Path) -> None:
+    step: Moves = [{"reference": "R4", "shift": [-0.3, -0.3]}]
+    _, outcome = _review(tmp_path, [_forge(step)] * (MAX_CHANGE_CALLS + 1))
+    data = _data(outcome)
+    assert (outcome.answer.value, data.kept, data.proposed) == ("yes", MAX_CHANGE_CALLS + 1, MAX_CHANGE_CALLS)
+
+
+def test_a_review_that_fails_after_claiming_its_folder_leaves_no_folder_behind(tmp_path: Path) -> None:
+    with pytest.raises(ToolError, match="cannot start"):
+        _review(tmp_path, [], agent=(str(tmp_path / "no-such-agent"),))
+    assert sorted(p.name for p in (tmp_path / "board").iterdir()) == ["p.kicad_pcb", "roles.toml"]
+
+
+def test_a_second_review_in_the_same_second_is_refused_before_its_agent_starts(tmp_path: Path) -> None:
+    (tmp_path / "board" / FOLDER).mkdir(parents=True)
+    with pytest.raises(InputError, match="exists already"):
+        _review(tmp_path, [_judge(R4_IN, "a.json")])
+    assert not (tmp_path / "started").exists(), "the agent never started"
+    assert list((tmp_path / "board" / FOLDER).iterdir()) == []
+
+
+def claude_on_path(folder: Path) -> str:
+    """A ``PATH`` starting with ``folder``, where a stand-in ``claude`` that judges nothing and ends at once is put."""
+    claude = folder / "claude"
+    folder.mkdir(parents=True, exist_ok=True)
+    claude.write_text(f"#!{sys.executable}\nprint({json.dumps(json.dumps(RESULT))})\n", encoding="utf-8")
+    claude.chmod(0o755)
+    return os.pathsep.join([str(folder), os.environ.get("PATH", "")])
+
+
+def test_the_cli_exits_1_with_answer_no_when_the_agent_finds_nothing_better(tmp_path: Path) -> None:
+    pcb = ring_board(tmp_path / "board" / "p.kicad_pcb")
+    fake_build(tmp_path / "cache")
+    env = {"PATH": claude_on_path(tmp_path / "bin"), "KICAD_SKILL___KRT__CACHE_DIR": str(tmp_path / "cache")}
+    result = CliRunner(env=env).invoke(cli, ["board", "review-placement", str(pcb), "--json"], obj=build_testing)
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.stdout)
+    assert (envelope["command"], envelope["answer"], envelope["data"]["proposal"]) == (
+        "board review-placement",
+        "no",
+        None,
+    )
+    assert sorted(p.name for p in pcb.parent.iterdir()) == ["p.kicad_pcb"]

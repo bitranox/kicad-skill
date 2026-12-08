@@ -1,0 +1,173 @@
+"""``board review-placement`` without an agent run: its brief, its fence, the calls it reads, its refusals up front.
+
+The journal is a list of envelopes built here the way ``board judge-moves`` writes them; the runs that start an
+agent are in ``test_placement_review_kicad.py``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_judge import JudgeData, PlacementKeyData
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_config import LlmSettings
+from kicad_skill.adapters.operations.llm_runner import RUNNER_RULES, JournalEnvelope
+from kicad_skill.adapters.operations.placement_review import (
+    ReviewRequest,
+    agent_rules,
+    journal_calls,
+    review_brief,
+    review_placement,
+    review_request,
+)
+from kicad_skill.adapters.operations.proposal import ChangeCall
+from kicad_skill.adapters.operations.results import Answer
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput, ReviewPlacementInput
+from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.placement_key import PlacementKey
+from kicad_skill.domain.pcb.roles import RolesFileError
+
+COPY = "/work/p.kicad_pcb"
+R1 = PartMoveInput(reference="R1", shift=(-10.0, -10.0))
+R2 = PartMoveInput(reference="R2", rotate=90.0)
+
+
+def _judged(*, kept: bool, moves: tuple[PartMoveInput, ...] = (R1,), board: str = COPY) -> dict[str, object]:
+    """``board judge-moves`` data for an unrouted copy, as the journal holds it."""
+    key = PlacementKeyData.of(PlacementKey(0, 0, 0, 1, 10.0))
+    data = JudgeData(
+        board=board,
+        routed=False,
+        requested=list(moves),
+        moved=[move.reference for move in moves],
+        misfits=[],
+        before=key,
+        after=key,
+        moves=None,
+        kept=kept,
+        seconds=0.1,
+    )
+    return data.model_dump(mode="json")
+
+
+def _envelope(answer: Answer | None, data: object, *, error: object = None) -> JournalEnvelope:
+    return JournalEnvelope.model_validate(
+        {"command": "board judge-moves", "answer": answer, "data": data, "error": error}
+    )
+
+
+def test_the_brief_names_the_copy_its_roles_the_rules_page_and_the_judge_with_the_proposals_folder() -> None:
+    brief = review_brief("p.kicad_pcb", roles="roles.toml", rules="pcb-placement.md")
+    assert "kicad-skill board judge-moves p.kicad_pcb --moves proposals/<file>.json --roles roles.toml --json" in brief
+    assert "kicad-skill board problems p.kicad_pcb --roles roles.toml --json" in brief
+    assert "`pcb-placement.md`" in brief
+    bare = review_brief("p.kicad_pcb", roles=None, rules="pcb-placement.md")
+    assert "--roles" not in bare
+    assert "roles file" not in bare
+
+
+def test_the_agent_may_run_the_three_reading_commands_its_judge_and_the_board_help_and_nothing_else() -> None:
+    assert agent_rules() == (
+        "Bash(kicad-skill board problems *)",
+        "Bash(kicad-skill board area *)",
+        "Bash(kicad-skill board nearest-fit *)",
+        "Bash(kicad-skill board judge-moves *)",
+        "Bash(kicad-skill board --help)",
+        *RUNNER_RULES,
+    )
+
+
+def test_the_change_list_holds_only_the_calls_on_the_copy_its_judge_kept_in_their_order() -> None:
+    envelopes = [
+        _envelope(Answer.YES, _judged(kept=True)),
+        _envelope(Answer.NO, _judged(kept=False, moves=(R2,))),
+        _envelope(Answer.NO, {"write": {"path": COPY, "allowed": False}}),
+        _envelope(None, None, error={"type": "InputError", "message": "no part R9"}),
+        _envelope(Answer.YES, _judged(kept=True, board="/work/proposals/other.kicad_pcb")),
+        _envelope(Answer.NO, _judged(kept=True, moves=(R2,))),
+        _envelope(Answer.YES, _judged(kept=False, moves=(R2,))),
+        _envelope(Answer.YES, _judged(kept=True, moves=(R2, R1))),
+    ]
+    calls = journal_calls(envelopes, Path(COPY))
+    assert calls.judged == 7, "every call but the one on another file"
+    assert calls.kept == (ChangeCall(moves=(R1,)), ChangeCall(moves=(R2, R1)))
+
+
+def test_a_journal_without_a_judged_call_keeps_nothing() -> None:
+    calls = journal_calls([], Path(COPY))
+    assert (calls.judged, calls.kept) == (0, ())
+
+
+def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
+    configured = LlmSettings(max_usd=3.0)
+    request = review_request(ReviewPlacementInput(roles="r.toml", llm_model="sonnet"), llm=configured)
+    assert (request.roles_file, request.settings.model, request.settings.max_usd) == ("r.toml", "sonnet", 3.0)
+    assert review_request(ReviewPlacementInput(llm_max_usd=0.5), llm=configured).settings.max_usd == 0.5
+
+
+def _board(tmp_path: Path) -> Path:
+    pcb = tmp_path / "p.kicad_pcb"
+    pcb.write_text(board(part("R1", 10, 10, pad("1", 0, 0, "A")), part("R2", 30, 30, pad("1", 0, 0, "A"))))
+    return pcb
+
+
+def _refused(tmp_path: Path, board_file: Path, roles: str | None, error: type[Exception], match: str) -> None:
+    """The review of ``board_file`` is refused with ``error`` before anything is built, staged or claimed.
+
+    ``PATH`` holds no ``claude``, so a refusal that came too late is refused for that instead.
+    """
+    before = sorted(path.name for path in tmp_path.iterdir())
+    settings = KrtSettings(cache_dir=str(tmp_path / "cache"))
+    with pytest.raises(error, match=match):
+        review_placement(board_file, ReviewRequest(roles_file=roles), settings=settings)
+    assert sorted(path.name for path in tmp_path.iterdir()) == before, "nothing is built or claimed"
+
+
+@pytest.fixture(autouse=True)
+def _no_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+
+
+def test_a_missing_board_or_roles_file_is_refused_before_anything_else(tmp_path: Path) -> None:
+    _refused(tmp_path, tmp_path / "gone.kicad_pcb", None, InputError, "board .* does not exist")
+    _refused(tmp_path, _board(tmp_path), str(tmp_path / "gone.toml"), InputError, "roles file .* does not exist")
+
+
+def test_a_roles_file_that_does_not_read_as_roles_is_refused_before_the_agent_starts(tmp_path: Path) -> None:
+    roles = tmp_path / "roles.toml"
+    roles.write_text("heat_parts = 3\n", encoding="utf-8")
+    _refused(tmp_path, _board(tmp_path), str(roles), RolesFileError, "heat_parts")
+
+
+def test_without_claude_on_path_the_review_is_refused_before_the_router_is_built_or_a_folder_claimed(
+    tmp_path: Path,
+) -> None:
+    _refused(tmp_path, _board(tmp_path), None, ToolMissingError, "claude")
+
+
+@pytest.mark.parametrize(("roles", "error"), [(None, "InputError"), ("heat_parts = 3\n", "RolesFileError")])
+def test_the_cli_answers_exit_2_naming_the_refusal_of_its_board_or_its_roles_file(
+    tmp_path: Path, roles: str | None, error: str
+) -> None:
+    args = ["board", "review-placement", str(tmp_path / "gone.kicad_pcb"), "--json-bare"]
+    if roles is not None:
+        (tmp_path / "roles.toml").write_text(roles, encoding="utf-8")
+        args = [
+            "board",
+            "review-placement",
+            str(_board(tmp_path)),
+            "--roles",
+            str(tmp_path / "roles.toml"),
+            "--json-bare",
+        ]
+    result = CliRunner().invoke(cli, args, obj=build_testing)
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["type"] == error

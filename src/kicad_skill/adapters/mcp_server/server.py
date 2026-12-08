@@ -46,6 +46,7 @@ from kicad_skill.adapters.operations.llm_config import llm_settings
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.placement_review import review_placement, review_request
 from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
@@ -54,6 +55,7 @@ from kicad_skill.adapters.operations.routing_inputs import (
     FootprintMoveInput,
     MovesInput,
     PlaceAutoInput,
+    ReviewPlacementInput,
     RouteRequestInput,
     SteerInput,
 )
@@ -95,6 +97,7 @@ WRITE_TOOLS = (
     "footprint_move",
     "net_rename",
     "board_place_auto",
+    "board_review_placement",
     "board_apply_moves",
     "board_draw_routes",
     "board_steer_routes",
@@ -103,6 +106,7 @@ WRITE_TOOLS = (
 INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
 routing with KiCadRoutingTools (route_setup builds it once; route, route_undo), footprint_move and net_rename;
 board_place_auto places a whole board with KRT's placer, routes every seed and writes the best;
+board_review_placement lets Claude Code propose part moves in a folder beside the board, never writing the board;
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_apply_moves (part moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
 layers, widths, keep-outs) change it and keep the result only when it is better.
@@ -116,6 +120,7 @@ is refused unless force=true; outside git a .bak is kept. Paths must exist and b
 _READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True)
 _WRITE_OUTPUTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True)
 _WRITE_DESIGN = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False)
+_WRITE_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False)
 
 FailOn = Literal["error", "warning"]
 
@@ -124,6 +129,7 @@ FailOn = Literal["error", "warning"]
 RouteArgs = RouteRequestInput
 MoveArgs = FootprintMoveInput
 PlaceArgs = PlaceAutoInput
+ReviewArgs = ReviewPlacementInput
 MovesArgs = MovesInput
 DrawArgs = DrawInput
 SteerArgs = SteerInput
@@ -349,6 +355,24 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_sec
                 request=place_request(place, llm=llm_settings(llm_section)),
                 settings=settings_from_config(krt_section),
                 force=force,
+            )
+        )
+
+    @server.tool(annotations=_WRITE_NEW)
+    def board_review_placement(*, board: str, review: ReviewArgs | None = None) -> dict[str, Any]:
+        """Let Claude Code (the claude command, logged in) review a board's placement on a copy and propose part
+        moves: each list it judges with board judge-moves and keeps is judged again on a fresh copy, and when they
+        make the placement better a folder <name>.review-<YYYYmmdd-HHMMSS> is written beside the board with
+        changes.json (one list of moves per judged call), report.json, the judged board and before/after pictures.
+        The board is never written; data.proposal names the folder (answer yes), or no move made it better (answer
+        no, nothing written). review.roles names a roles.toml; the run spends at most review.llm_max_usd (default:
+        the configuration's llm.max_usd, 10)."""
+        args = ReviewArgs() if review is None else review
+        return _envelope(
+            lambda: review_placement(
+                board,
+                review_request(args, llm=llm_settings(llm_section)),
+                settings=settings_from_config(krt_section),
             )
         )
 

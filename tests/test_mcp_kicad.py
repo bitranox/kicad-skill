@@ -25,6 +25,7 @@ from cli_helpers import kicad_report, violation_keys, violation_kinds
 from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
 from krt_fixtures import fake_build
 from mcp_helpers import ToolCall, ToolReply, mcp_session
+from test_placement_review_kicad import claude_on_path
 from test_route_operation import routed_board_file
 
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
@@ -102,6 +103,7 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("board_area", {"board": str(real), "x": 40, "y": 20, "radius": 10}),
         ToolCall("board_area_render", {"board": str(real), "x": 40, "y": 20, "output": str(tmp_path / "area.png")}),
         ToolCall("board_nearest_fit", {"board": str(small), "reference": "R2", "x": 30, "y": 30}),
+        ToolCall("board_review_placement", {"board": str(small)}),
     ]
 
 
@@ -164,7 +166,7 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     ring = ring_board(tmp_path / "ring" / "ring.kicad_pcb")
     ring_before = ring.read_bytes()
     calls = _calls(small, real, tmp_path) + _route_calls(routed, ring)
-    env = {"KICAD_SKILL___KRT__CACHE_DIR": str(cache)}
+    env = {"KICAD_SKILL___KRT__CACHE_DIR": str(cache), "PATH": claude_on_path(tmp_path / "bin")}
     _, replies = mcp_session(calls, errlog=tmp_path / "server.err", extra_env=env)
     by_call: dict[str, ToolReply] = {}
     for call, reply in zip(calls, replies, strict=True):
@@ -190,6 +192,9 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     assert (real.parent / "fab" / f"{REAL_BOARD_STEM}_CPL_JLC.csv").is_file()
     assert by_call["jobset_run"].envelope["answer"] == "yes"
     _assert_repair_reads(by_call, tmp_path)
+    reviewed = by_call["board_review_placement"].envelope
+    assert (reviewed["answer"], reviewed["data"]["judged"], reviewed["data"]["proposal"]) == ("no", 0, None)
+    assert not any(path.name.startswith("p.review-") for path in small.parent.iterdir())
     refill = by_call["drc_refill"].envelope["data"]["refill"]
     assert refill["verdict"] == "allow_with_backup"
     assert (small.parent / "p.kicad_pcb.bak").is_file()

@@ -38,6 +38,7 @@ __all__ = [
     "PartMoveInput",
     "PlaceAutoInput",
     "RepairSearch",
+    "ReviewPlacementInput",
     "RouteRequestInput",
     "RouteRulesInput",
     "SteerInput",
@@ -247,6 +248,20 @@ class MovesInput(BaseModel, frozen=True, extra="forbid"):
     moves: tuple[PartMoveInput, ...] = Field(min_length=1, max_length=256)
     roles: str | None = Field(default=None, max_length=4096)
     keep: Keep = Keep.BETTER
+
+
+class ReviewPlacementInput(BaseModel, frozen=True, extra="forbid"):
+    """A placement review by Claude Code, as the CLI and the MCP tool take it.
+
+    Attributes:
+        roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        llm_model: the model the agent runs on.
+        llm_max_usd: the most the run may spend, US dollars; ``None`` takes the configured cap (``[llm] max_usd``).
+    """
+
+    roles: str | None = Field(default=None, max_length=4096)
+    llm_model: str = Field(default=DEFAULT_LLM_MODEL, max_length=64, pattern=_MODEL)
+    llm_max_usd: float | None = Field(default=None, gt=0, le=1000)
 
 
 #: A copper layer name as KiCad writes it: the outer layers and up to 30 inner ones.

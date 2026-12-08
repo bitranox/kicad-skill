@@ -23,7 +23,7 @@ from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_m
 from kicad_skill.adapters.operations.board_moves import MovesRequest, moves_file, moves_request
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.results import RefusedData
-from kicad_skill.adapters.operations.routing_inputs import Keep
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.composition import build_testing
 from kicad_skill.domain.pcb.geometry import read_board
 
@@ -78,6 +78,14 @@ def test_moves_that_uncross_two_nets_are_judged_better_and_written(tmp_path: Pat
     assert data.write is not None
     assert data.moves is None
     assert _at(copy, "R2") == (20.0, 10.0)
+
+
+def test_the_moves_are_reported_as_the_call_named_them_for_the_review_to_take_from_the_journal(
+    tmp_path: Path,
+) -> None:
+    moves = [{"reference": "R2", "shift": [-10, -20], "rotate": 90, "caps_along": False}]
+    _, data = _judge(_copy(tmp_path, *CROSSED), _request(tmp_path, moves))
+    assert data.requested == [PartMoveInput(reference="R2", shift=(-10.0, -20.0), rotate=90.0, caps_along=False)]
 
 
 def test_a_key_equal_to_the_one_before_is_not_better_and_nothing_is_written(tmp_path: Path) -> None:

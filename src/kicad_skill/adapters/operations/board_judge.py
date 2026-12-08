@@ -34,7 +34,7 @@ from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
-from kicad_skill.adapters.operations.routing_inputs import Keep
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import apply_moves, decoupling_of
 from kicad_skill.domain.pcb.placement_key import PlacementKey, is_routed, placement_key
@@ -90,6 +90,8 @@ class JudgeData(BaseModel, frozen=True):
     Attributes:
         board: the copy judged.
         routed: whether the copy held a track or a via, so it was judged routed.
+        requested: the moves as the call named them, in the shape a moves file holds them: what a review's change
+            list takes from the journal.
         moved: every part moved, caps included, in the order the moves named them.
         misfits: moved parts that no longer fit.
         before: the unrouted copy's placement key as it was; ``None`` for a routed copy.
@@ -102,6 +104,7 @@ class JudgeData(BaseModel, frozen=True):
 
     board: str
     routed: bool
+    requested: list[PartMoveInput]
     moved: list[str]
     misfits: list[str]
     before: PlacementKeyData | None
@@ -142,6 +145,7 @@ def _judge_routed(pcb: Path, request: MovesRequest, *, settings: KrtSettings, st
     data = JudgeData(
         board=str(pcb),
         routed=True,
+        requested=_requested(request),
         moved=moves.moved,
         misfits=moves.misfits,
         before=None,
@@ -169,6 +173,7 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
     data = JudgeData(
         board=str(pcb),
         routed=False,
+        requested=_requested(request),
         moved=list(applied.moved),
         misfits=list(applied.misfits),
         before=PlacementKeyData.of(before),
@@ -185,6 +190,14 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
     update = {"kept": True, "write": write_data(done.decision, done.summary), "seconds": _since(started)}
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
+
+
+def _requested(request: MovesRequest) -> list[PartMoveInput]:
+    """The request's moves as a moves file holds them; each came from one, so each fits its shape."""
+    return [
+        PartMoveInput(reference=move.reference, shift=move.shift, rotate=move.rotate, caps_along=move.caps_along)
+        for move in request.moves
+    ]
 
 
 def _since(started: float) -> float:

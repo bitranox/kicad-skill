@@ -17,7 +17,7 @@ from role_fixtures import board, pad, part, track
 from kicad_skill.adapters.kicad_cli.runner import run_git
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest
-from kicad_skill.adapters.operations.routing_inputs import Keep
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.domain.pcb.moves import PartMove
 from kicad_skill.domain.routing.order import OrderRequest
 
@@ -65,6 +65,7 @@ def test_a_routed_copy_is_judged_as_apply_moves_judges_it_and_kept_only_when_bet
     assert data.moves.after is not None, "the moved part was routed again"
     assert data.moves.after.key() > data.moves.before.key()
     assert (data.routed, data.before, data.after, data.moved, data.misfits) == (True, None, None, ["R2"], [])
+    assert data.requested == [PartMoveInput(reference="R2", shift=(0.0, 5.0))]
     assert (outcome.command, outcome.answer.value) == ("board judge-moves", "no")
     assert (data.kept, data.moves.kept) == (False, False)
     assert copy.read_bytes() == before
