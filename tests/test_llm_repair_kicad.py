@@ -95,7 +95,7 @@ def _run(tmp_path: Path, board: Path, *, writes: str | None) -> tuple[LlmRepairD
 def _request(tmp_path: Path, *, writes: str | None, hang: bool = False) -> LlmRepairRequest:
     agent = _stand_in(tmp_path, writes=writes, hang=hang)
     settings = AgentSettings(model="opus", max_usd=1.0, timeout=5.0 if hang else 120.0, agent=agent)
-    return LlmRepairRequest(roles_file=None, agent=settings)
+    return LlmRepairRequest(roles_file=None, settings=settings)
 
 
 def _given(board: Path) -> GivenBoard:

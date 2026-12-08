@@ -163,7 +163,7 @@ def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
         repair_search=args.repair_search,
         llm=LlmRepairRequest(
             roles_file=args.roles,
-            agent=AgentSettings(
+            settings=AgentSettings(
                 model=args.llm_model,
                 max_usd=llm.max_usd if args.llm_max_usd is None else args.llm_max_usd,
             ),

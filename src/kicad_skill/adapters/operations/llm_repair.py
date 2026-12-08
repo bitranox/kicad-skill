@@ -100,11 +100,11 @@ class LlmRepairRequest:
 
     Attributes:
         roles_file: the roles file place-auto was given; ``None`` when none.
-        agent: how the agent runs: model, cost cap, timeout and agent program.
+        settings: how the agent runs: model, cost cap, timeout and agent program.
     """
 
     roles_file: str | None
-    agent: AgentSettings = field(default_factory=AgentSettings)
+    settings: AgentSettings = field(default_factory=AgentSettings)
 
 
 @dataclass(frozen=True)
@@ -226,10 +226,10 @@ def llm_ready(request: LlmRepairRequest) -> None:
     """Refuse up front a step that could not run, so a long placement is not lost to a missing command.
 
     Raises:
-        ToolMissingError: ``claude`` is not on ``PATH`` (when ``request.agent.agent`` names no other program), or no
+        ToolMissingError: ``claude`` is not on ``PATH`` (when ``request.settings.agent`` names no other program), or no
             ``kicad-skill`` command sits beside this interpreter or in its scripts folder.
     """
-    agent_ready(request.agent)
+    agent_ready(request.settings)
 
 
 def _stage(folder: Path, pcb: Path, text: str, roles_file: str | None) -> Path:
@@ -273,17 +273,17 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         staged = _stage(workspace.folder, pcb, given.text, request.roles_file)
         errors = _errors(staged, request.roles_file)
         if not errors:
-            return LlmRepairData(ran=False, errors_before=0, model=request.agent.model), None
+            return LlmRepairData(ran=False, errors_before=0, model=request.settings.model), None
         before = board_score(staged, given.text.encode("utf-8"), given.grounds, necked=given.necked)
         roles = None if request.roles_file is None else ROLES_NAME
         prompt = repair_brief(staged.name, roles=roles, rules=RULES_PAGE)
         run = review_with_llm(
-            workspace, prompt=prompt, allowed=agent_rules(), settings=request.agent, commands=WRITING_COMMANDS
+            workspace, prompt=prompt, allowed=agent_rules(), settings=request.settings, commands=WRITING_COMMANDS
         )
         final = staged.read_text(encoding="utf-8")
     writes = [LlmWriteData.from_envelope(envelope) for envelope in run.envelopes]
     data = LlmRepairData(
-        ran=True, errors_before=errors, model=request.agent.model, writes=writes, before=before, run=run.data
+        ran=True, errors_before=errors, model=request.settings.model, writes=writes, before=before, run=run.data
     )
     if final == given.text:
         return data.model_copy(update={"seconds": round(time.monotonic() - started, 1)}), None

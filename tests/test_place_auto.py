@@ -79,7 +79,7 @@ def test_the_llm_repair_reaches_the_request_only_when_asked_with_its_model_cap_a
     args = PlaceAutoInput(roles=roles, repair_llm=True, llm_model="claude-opus-5-5[1m]", llm_max_usd=2.5)
     llm = place_request(args, llm=LlmSettings()).llm
     assert llm is not None
-    settings = llm.agent
+    settings = llm.settings
     assert (llm.roles_file, settings.model, settings.max_usd) == (roles, "claude-opus-5-5[1m]", 2.5)
     assert (settings.timeout, settings.agent) == (AGENT_TIMEOUT, None)
 
@@ -112,7 +112,7 @@ def test_without_a_cap_of_its_own_the_run_takes_the_configured_one_and_its_own_c
     capped = place_request(PlaceAutoInput(repair_llm=True, llm_max_usd=1.5), llm=configured).llm
     assert asked is not None
     assert capped is not None
-    assert (asked.agent.max_usd, capped.agent.max_usd) == (3.0, 1.5)
+    assert (asked.settings.max_usd, capped.settings.max_usd) == (3.0, 1.5)
 
 
 def test_the_cli_reads_the_cap_from_the_configuration_and_refuses_a_bad_one_before_placing(tmp_path: Path) -> None:

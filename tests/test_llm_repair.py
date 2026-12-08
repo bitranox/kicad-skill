@@ -100,5 +100,5 @@ def test_the_brief_says_the_rules_page_is_in_the_agents_own_folder_not_in_a_plug
 
 def test_a_repair_request_carries_the_runners_settings_with_their_defaults() -> None:
     request = LlmRepairRequest(roles_file=None)
-    assert request.agent == AgentSettings()
-    assert (request.agent.model, request.agent.max_usd, request.agent.timeout) == ("opus", 10.0, AGENT_TIMEOUT)
+    assert request.settings == AgentSettings()
+    assert (request.settings.model, request.settings.max_usd, request.settings.timeout) == ("opus", 10.0, AGENT_TIMEOUT)
