@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from board_fixtures import needs_cli_and_footprints, ring_board
 
 from kicad_skill.adapters.operations.llm_repair import GivenBoard, LlmRepairRequest, agent_rules, repair_with_llm
+from kicad_skill.adapters.operations.llm_runner import AgentCallData, AgentSettings
 from kicad_skill.adapters.operations.place_auto import llm_step
 from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
 
@@ -93,7 +94,8 @@ def _run(tmp_path: Path, board: Path, *, writes: str | None) -> tuple[LlmRepairD
 
 def _request(tmp_path: Path, *, writes: str | None, hang: bool = False) -> LlmRepairRequest:
     agent = _stand_in(tmp_path, writes=writes, hang=hang)
-    return LlmRepairRequest(roles_file=None, model="opus", max_usd=1.0, timeout=5.0 if hang else 120.0, agent=agent)
+    settings = AgentSettings(model="opus", max_usd=1.0, timeout=5.0 if hang else 120.0, agent=agent)
+    return LlmRepairRequest(roles_file=None, agent=settings)
 
 
 def _given(board: Path) -> GivenBoard:
@@ -108,12 +110,15 @@ def test_a_better_board_from_the_agent_is_kept_and_returned(tmp_path: Path) -> N
     assert text == better.read_text(encoding="utf-8")
     assert data.ran
     assert data.kept
-    assert (data.errors_before, data.cost_usd, data.turns) == (1, 0.5, 2)
+    assert data.run is not None
+    assert (data.errors_before, data.run.cost_usd, data.run.turns) == (1, 0.5, 2)
     assert data.before is not None
     assert data.after is not None
     assert (data.before.unconnected, data.after.unconnected) == (1, 0)
     assert [(w.answer, w.kept) for w in data.writes] == [("yes", True)]
-    assert data.calls == ["Bash: kicad-skill board apply-moves p.kicad_pcb"]
+    assert data.run.calls == [
+        AgentCallData(tool="Bash", target="kicad-skill board apply-moves p.kicad_pcb", failed=False)
+    ]
     assert data.after.ground_necked == ["GNDA"], "the narrowed grounds of the last board a call kept"
     argv = json.loads((tmp_path / "argv.json").read_text(encoding="utf-8"))
     assert "`p.kicad_pcb`" in argv[1]
@@ -142,7 +147,7 @@ def test_with_no_error_listed_the_agent_is_not_started(tmp_path: Path) -> None:
     board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets={**NETS, ("R4", "1"): "G"})
     data, text = _run(tmp_path, board, writes=None)
     assert text is None
-    assert (data.ran, data.errors_before) == (False, 0)
+    assert (data.ran, data.errors_before, data.run) == (False, 0, None)
     assert not (tmp_path / "argv.json").exists()
 
 
@@ -167,6 +172,7 @@ def test_a_better_board_left_by_an_agent_stopped_at_its_timeout_is_judged_and_ke
     better = tmp_path / "better.kicad_pcb"
     better.write_text(_with_track(board.read_text(encoding="utf-8")), encoding="utf-8")
     data, text = repair_with_llm(board, _given(board), request=_request(tmp_path, writes=str(better), hang=True))
-    assert (data.timed_out, data.finished) == (True, False)
+    assert data.run is not None
+    assert (data.run.timed_out, data.run.finished) == (True, False)
     assert data.kept
     assert text == better.read_text(encoding="utf-8")

@@ -60,6 +60,7 @@ from kicad_skill.adapters.operations.llm_repair import (
     llm_ready,
     repair_with_llm,
 )
+from kicad_skill.adapters.operations.llm_runner import AgentSettings
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import stage_board
@@ -162,8 +163,10 @@ def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
         repair_search=args.repair_search,
         llm=LlmRepairRequest(
             roles_file=args.roles,
-            model=args.llm_model,
-            max_usd=llm.max_usd if args.llm_max_usd is None else args.llm_max_usd,
+            agent=AgentSettings(
+                model=args.llm_model,
+                max_usd=llm.max_usd if args.llm_max_usd is None else args.llm_max_usd,
+            ),
         )
         if args.repair_llm
         else None,

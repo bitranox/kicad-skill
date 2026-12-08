@@ -245,6 +245,7 @@ where parts go.
     10). The run stops at
     that cap or after an hour; what its commands kept by then is judged all the same. The agent's board is taken only
     when it scores better than the chosen seed by the key above and every pad keeps its net; `data.llm` reports
-    whether it ran (`ran`, and `errors_before` when it did not), every call the agent made (`calls`), each writing
-    call with its verdict (`writes`), the denied calls (`denials`), `cost_usd`, `turns`, `timed_out`, `before` and
-    `after`, whether its board was taken (`kept`), and in `refused` the pads whose net changed when a better board was not taken.
+    whether it ran (`ran`, and `errors_before` when it did not), each writing call with its verdict (`writes`),
+    `before` and `after`, whether its board was taken (`kept`), in `refused` the pads whose net changed when a better
+    board was not taken, and under `run` how the agent's run went: every call it made (`calls`, each with its `tool`,
+    `target` and whether it `failed`), the denied calls (`denials`), `cost_usd`, `turns` and `timed_out`.

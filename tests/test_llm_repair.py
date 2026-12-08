@@ -6,12 +6,20 @@ What the step keeps or refuses on a real board is in ``test_llm_repair_kicad.py`
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING
 
 from kicad_skill.adapters.operations.llm_repair import (
+    WRITING_COMMANDS,
+    LlmRepairRequest,
+    LlmWriteData,
     agent_rules,
-    journal_writes,
     repair_brief,
 )
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, AgentSettings, read_journal
+from kicad_skill.adapters.operations.results import Answer
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def test_the_brief_names_the_copy_the_roles_the_rules_the_budget_and_where_proposals_go() -> None:
@@ -58,7 +66,9 @@ def _envelope(command: str, *, kept: bool, after: dict[str, object] | None) -> d
     return {"ok": True, "command": command, "answer": "yes" if kept else "no", "data": data, "skipped": []}
 
 
-def test_each_writing_command_is_read_from_the_journal_with_its_verdict_and_reading_commands_are_not() -> None:
+def test_each_writing_command_is_read_from_the_journal_with_its_verdict_and_reading_commands_are_not(
+    tmp_path: Path,
+) -> None:
     error = {"type": "InputError", "message": "steer file s.json does not exist"}
     refused: dict[str, object] = {"ok": False, "command": "board steer-routes", "answer": None, "error": error}
     lines: list[dict[str, object]] = [
@@ -67,12 +77,13 @@ def test_each_writing_command_is_read_from_the_journal_with_its_verdict_and_read
         refused,
         _envelope("board draw-routes", kept=False, after=None),
     ]
-    journal = "\n".join(json.dumps(line) for line in lines) + "\nnot json\n"
-    writes = journal_writes(journal)
+    journal = tmp_path / "journal.jsonl"
+    journal.write_text("\n".join(json.dumps(line) for line in lines) + "\nnot json\n", encoding="utf-8")
+    writes = [LlmWriteData.from_envelope(e) for e in read_journal(journal, commands=WRITING_COMMANDS)]
     assert [(w.command, w.answer, w.kept) for w in writes] == [
-        ("board apply-moves", "yes", True),
+        ("board apply-moves", Answer.YES, True),
         ("board steer-routes", None, False),
-        ("board draw-routes", "no", False),
+        ("board draw-routes", Answer.NO, False),
     ]
     assert writes[0].before is not None
     assert writes[0].after is not None
@@ -85,3 +96,9 @@ def test_the_brief_says_the_rules_page_is_in_the_agents_own_folder_not_in_a_plug
     brief = repair_brief("b.kicad_pcb", roles=None, rules="pcb-placement.md")
     assert "plugin" not in brief, "a real agent went looking for the page in its plugin folders and was denied"
     assert "blocked" in brief
+
+
+def test_a_repair_request_carries_the_runners_settings_with_their_defaults() -> None:
+    request = LlmRepairRequest(roles_file=None)
+    assert request.agent == AgentSettings()
+    assert (request.agent.model, request.agent.max_usd, request.agent.timeout) == ("opus", 10.0, AGENT_TIMEOUT)

@@ -27,7 +27,7 @@ from kicad_skill.adapters.operations.board_moves import (
 )
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.board_steer import steer_board_routes, steer_file
-from kicad_skill.adapters.operations.llm_config import LLM_SECTION, llm_settings
+from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
@@ -35,7 +35,6 @@ from kicad_skill.adapters.operations.pour_check import check_pours
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import (
-    DEFAULT_LLM_MODEL,
     Keep,
     PlaceAutoInput,
     RepairSearch,

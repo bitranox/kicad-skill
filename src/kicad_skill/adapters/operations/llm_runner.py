@@ -1,11 +1,11 @@
 """The one runner of kicad-skill's LLM steps: Claude Code, run headless and fenced, in a folder of staged copies.
 
 A step stages the copies its agent works on into :func:`agent_workspace`'s folder, then calls
-:func:`review_with_llm` with its brief and its permission rules. The agent runs there with the folder holding this
-install's ``kicad-skill`` command (beside the interpreter, else its scripts folder) first on its ``PATH``. Every
-kicad-skill command it runs appends its JSON envelope to the journal (``KICAD_SKILL_JOURNAL``), which sits in a
-folder of its own outside the agent's, where the agent's Write cannot reach it: a step reads the commands' verdicts
-from there, never from what the agent says.
+:func:`review_with_llm` with its brief, its permission rules and the commands whose verdicts it judges. The agent
+runs there with the folder holding this install's ``kicad-skill`` command (beside the interpreter, else its scripts
+folder) first on its ``PATH``. Every kicad-skill command it runs appends its JSON envelope to the journal
+(``KICAD_SKILL_JOURNAL``), which sits in a folder of its own outside the agent's, where the agent's Write cannot reach
+it: a step reads the commands' verdicts from there, never from what the agent says.
 """
 
 from __future__ import annotations
@@ -23,32 +23,33 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from kicad_skill.adapters.claude_code.headless import CLAUDE_REMEDY, AgentRequest, run_agent
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
-from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
-from kicad_skill.adapters.operations.routing_inputs import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
+from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE, Answer
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Collection, Generator, Sequence
 
 __all__ = [
-    "DEFAULT_TIMEOUT",
+    "AGENT_TIMEOUT",
     "PROPOSALS",
     "RESULT_CHARS",
     "RUNNER_RULES",
+    "AgentCallData",
     "AgentRunData",
     "AgentSettings",
     "JournalEnvelope",
     "JournalError",
+    "LlmRun",
     "Workspace",
     "agent_ready",
     "agent_workspace",
     "fence",
-    "journal_envelopes",
     "read_journal",
     "review_with_llm",
 ]
 
-#: Seconds before a run is stopped: the arms test's longest LLM repair took 701 s.
-DEFAULT_TIMEOUT = 3600.0
+#: Seconds before a run of any LLM step is stopped: the arms test's longest LLM repair took 701 s.
+AGENT_TIMEOUT = 3600.0
 
 #: The last characters of the agent's final answer kept for the report.
 RESULT_CHARS = 2000
@@ -77,7 +78,7 @@ class JournalEnvelope(BaseModel, frozen=True):
 
     Attributes:
         command: the command (``board apply-moves``).
-        answer: its answer (``yes``, ``no``); ``None`` when it could not run.
+        answer: its answer; ``None`` when it could not run.
         data: its data; each step reads the fields of the commands it judges.
         error: why it could not run; ``None`` when it ran.
     """
@@ -85,7 +86,7 @@ class JournalEnvelope(BaseModel, frozen=True):
     model_config = ConfigDict(extra="ignore")
 
     command: str
-    answer: str | None = None
+    answer: Answer | None = None
     data: object = None
     error: JournalError | None = None
 
@@ -113,7 +114,7 @@ class AgentSettings:
 
     model: str = DEFAULT_LLM_MODEL
     max_usd: float | None = DEFAULT_LLM_MAX_USD
-    timeout: float = DEFAULT_TIMEOUT
+    timeout: float = AGENT_TIMEOUT
     agent: tuple[str, ...] | None = None
 
 
@@ -130,6 +131,20 @@ class Workspace:
     journal: Path
 
 
+class AgentCallData(BaseModel, frozen=True):
+    """One call the agent made, as its stream reported it.
+
+    Attributes:
+        tool: the tool (``Bash``, ``Write``).
+        target: the shell command or the file it named.
+        failed: whether the call failed; ``None`` when the stream ended before its result.
+    """
+
+    tool: str
+    target: str
+    failed: bool | None
+
+
 class AgentRunData(BaseModel, frozen=True):
     """How the agent's run went, as its stream and its exit reported it.
 
@@ -139,7 +154,7 @@ class AgentRunData(BaseModel, frozen=True):
         returncode: the agent's exit code.
         cost_usd: what the run cost, as Claude Code reports it.
         turns: the turns it took.
-        calls: every call the agent made, in order, as ``tool: command or file``.
+        calls: every call the agent made, in order.
         denials: each call its fence denied.
         result: the end of the agent's final answer.
         log: the last lines the agent wrote to stderr.
@@ -150,10 +165,23 @@ class AgentRunData(BaseModel, frozen=True):
     returncode: int | None
     cost_usd: float | None
     turns: int | None
-    calls: list[str]
+    calls: list[AgentCallData]
     denials: list[str]
     result: str
     log: str
+
+
+@dataclass(frozen=True)
+class LlmRun:
+    """One run of the agent, as a step judges it.
+
+    Attributes:
+        data: how the run went.
+        envelopes: the envelopes of the commands the step asked for, in the order they ran.
+    """
+
+    data: AgentRunData
+    envelopes: list[JournalEnvelope]
 
 
 @contextmanager
@@ -209,46 +237,57 @@ def agent_ready(settings: AgentSettings) -> None:
     _kicad_skill_dir()
 
 
-def _envelope(line: str) -> JournalEnvelope | None:
+def _envelope(line: bytes, commands: Collection[str]) -> JournalEnvelope | None:
+    """The line's envelope when it holds one of ``commands``; ``None`` for any other line.
+
+    A line that is no envelope (not JSON, no ``command``, an answer other than yes or no) is skipped like one of a
+    command not asked for: the journal is written by every command the agent ran, and one bad line must not cost
+    the run.
+    """
     try:
-        return JournalEnvelope.model_validate_json(line)
+        envelope = JournalEnvelope.model_validate_json(line.decode("utf-8", errors="replace"))
     except ValidationError:
         return None
+    return envelope if envelope.command in commands else None
 
 
-def journal_envelopes(text: str) -> list[JournalEnvelope]:
-    """Each command envelope in the journal, in order (one a line); a line that holds none is skipped.
+def read_journal(path: Path, *, commands: Collection[str]) -> list[JournalEnvelope]:
+    """The envelopes of ``commands`` in the journal, in order; none when no such command wrote one.
 
-    Only ``\\n`` ends a line: the writer leaves U+2028, U+2029 and U+0085 unescaped inside strings, and
-    ``str.splitlines`` would cut such an envelope in two. A ``\\r`` left before the ``\\n`` is JSON whitespace.
-
-    Example:
-        >>> [e.command for e in journal_envelopes('{"command": "board area"}')]
-        ['board area']
-    """
-    return [envelope for envelope in map(_envelope, text.split("\n")) if envelope is not None]
-
-
-def read_journal(path: Path) -> list[JournalEnvelope]:
-    """The journal's envelopes; none when no command wrote one.
-
-    A command stopped at the timeout can leave its line cut mid-character: the broken bytes are replaced, so that
-    line is skipped and every whole one before it is kept, rather than the run being lost to a decode error.
+    The journal is read a line at a time and only the envelopes kept are held, so the commands a step does not
+    judge (the agent's reading commands, often most of a run) cost no memory however long the run was. Only ``\\n``
+    ends a line: the writer leaves U+2028, U+2029 and U+0085 unescaped inside strings, and a text-mode split would
+    cut such an envelope in two; a ``\\r`` left before the ``\\n`` is JSON whitespace. A command stopped at the
+    timeout can leave its line cut mid-character: the broken bytes are replaced, so that line is skipped and every
+    whole one is kept, rather than the run being lost to a decode error.
     """
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        stream = path.open("rb")
     except FileNotFoundError:
         return []
-    return journal_envelopes(text)
+    with stream:
+        return [envelope for envelope in (_envelope(line, commands) for line in stream) if envelope is not None]
 
 
 def review_with_llm(
-    workspace: Workspace, *, prompt: str, allowed: tuple[str, ...], settings: AgentSettings
-) -> tuple[AgentRunData, list[JournalEnvelope]]:
+    workspace: Workspace,
+    *,
+    prompt: str,
+    allowed: tuple[str, ...],
+    settings: AgentSettings,
+    commands: Collection[str],
+) -> LlmRun:
     """Run the agent in ``workspace.folder`` with ``prompt``, fenced by the permission rules ``allowed``.
 
+    Args:
+        workspace: where the agent works and the journal it is given.
+        prompt: the step's brief.
+        allowed: the step's permission rules; the runner's own are added after them.
+        settings: model, cost cap, timeout and agent program.
+        commands: the commands whose envelopes the step judges (``board apply-moves``); the rest are not kept.
+
     Returns:
-        How the run went, and every envelope the commands it ran appended to the journal, in order.
+        How the run went, and the envelopes of ``commands`` the run's commands appended to the journal, in order.
 
     Raises:
         ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter or in its scripts folder, is
@@ -272,9 +311,9 @@ def review_with_llm(
         returncode=run.returncode,
         cost_usd=run.cost_usd,
         turns=run.turns,
-        calls=[f"{call.tool}: {call.target}" for call in run.calls],
+        calls=[AgentCallData(tool=call.tool, target=call.target, failed=call.failed) for call in run.calls],
         denials=list(run.denials),
         result=run.result[-RESULT_CHARS:],
         log=run.log,
     )
-    return data, read_journal(workspace.journal)
+    return LlmRun(data=data, envelopes=read_journal(workspace.journal, commands=commands))

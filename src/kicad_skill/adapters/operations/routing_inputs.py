@@ -13,6 +13,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL
 from kicad_skill.domain.placement import FootprintMove, Pivot, PlacementError
 from kicad_skill.domain.routing.order import SUPPLY_WIDTH
 from kicad_skill.domain.routing.rules import (
@@ -169,13 +170,6 @@ SEED_LIST = r"\d+(-\d+)?(,\d+(-\d+)?)*"
 #: Seeds a run may place in parallel: each is its own process holding a copy of the board.
 _MAX_JOBS = 64
 
-
-#: The model place-auto's LLM repair runs on.
-DEFAULT_LLM_MODEL = "opus"
-
-#: The most one LLM repair may spend, US dollars, unless ``[llm] max_usd`` (55-llm.toml) says otherwise:
-#: far above a measured repair (0.33 to 0.61), so it stops a runaway.
-DEFAULT_LLM_MAX_USD = 10.0
 
 # A model name reaches the agent's command line as one argument; a leading letter or digit keeps it from being
 # read as an option. Names look like opus, claude-opus-5-5 or claude-opus-5-5[1m].

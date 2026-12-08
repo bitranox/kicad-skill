@@ -1,6 +1,7 @@
-"""The ``[llm]`` configuration section: the settings kicad-skill's LLM steps share.
+"""The ``[llm]`` configuration section and the defaults every LLM step of kicad-skill shares.
 
-``board place-auto --repair-llm`` (MCP ``place.repair_llm``) reads it; one cap bounds each run.
+Each LLM step (``board place-auto --repair-llm``, MCP ``place.repair_llm``) runs on :data:`DEFAULT_LLM_MODEL` unless
+the run names another, and reads its cost cap from here: one cap bounds each run of any step.
 """
 
 from __future__ import annotations
@@ -11,19 +12,25 @@ from typing import cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kicad_skill.adapters.operations.inputs import InputError
-from kicad_skill.adapters.operations.routing_inputs import DEFAULT_LLM_MAX_USD
 
-__all__ = ["LLM_SECTION", "LlmSettings", "llm_settings"]
+__all__ = ["DEFAULT_LLM_MAX_USD", "DEFAULT_LLM_MODEL", "LLM_SECTION", "LlmSettings", "llm_settings"]
 
 #: The configuration section holding the LLM steps' settings.
 LLM_SECTION = "llm"
+
+#: The model every LLM step runs on unless the run names another.
+DEFAULT_LLM_MODEL = "opus"
+
+#: The most one run of any LLM step may spend, US dollars, unless ``[llm] max_usd`` (55-llm.toml) or the run says
+#: otherwise. It is meant to stop a runaway, not to ration a normal run: a measured repair cost 0.33 to 0.61.
+DEFAULT_LLM_MAX_USD = 10.0
 
 
 class LlmSettings(BaseModel, frozen=True):
     """The ``[llm]`` settings.
 
     Attributes:
-        max_usd: the most one LLM run may spend, US dollars, unless the run names its own cap.
+        max_usd: the most one run of any LLM step may spend, US dollars, unless the run names its own cap.
     """
 
     model_config = ConfigDict(extra="forbid")

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import shutil
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ValidationError
@@ -32,18 +32,17 @@ from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
 from kicad_skill.adapters.operations.board_problems import ProblemsData, list_board_problems
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
 from kicad_skill.adapters.operations.llm_runner import (
-    DEFAULT_TIMEOUT,
     PROPOSALS,
+    AgentRunData,
     AgentSettings,
     JournalEnvelope,
     agent_ready,
     agent_workspace,
     fence,
-    journal_envelopes,
     review_with_llm,
 )
+from kicad_skill.adapters.operations.results import Answer
 from kicad_skill.adapters.operations.routing import stage_board
-from kicad_skill.adapters.operations.routing_inputs import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
 from kicad_skill.domain.pcb.geometry import read_board
 
 if TYPE_CHECKING:
@@ -52,12 +51,12 @@ if TYPE_CHECKING:
 
 
 __all__ = [
+    "WRITING_COMMANDS",
     "GivenBoard",
     "LlmRepairData",
     "LlmRepairRequest",
     "LlmWriteData",
     "agent_rules",
-    "journal_writes",
     "llm_ready",
     "repair_brief",
     "repair_with_llm",
@@ -101,22 +100,11 @@ class LlmRepairRequest:
 
     Attributes:
         roles_file: the roles file place-auto was given; ``None`` when none.
-        model: the model the agent runs on.
-        max_usd: the most the run may spend, US dollars; ``None`` sets no cap.
-        timeout: seconds before the run is stopped.
-        agent: the agent program and its leading arguments; ``None`` runs ``claude`` found on ``PATH``.
+        agent: how the agent runs: model, cost cap, timeout and agent program.
     """
 
     roles_file: str | None
-    model: str = DEFAULT_LLM_MODEL
-    max_usd: float | None = DEFAULT_LLM_MAX_USD
-    timeout: float = DEFAULT_TIMEOUT
-    agent: tuple[str, ...] | None = None
-
-    @property
-    def agent_settings(self) -> AgentSettings:
-        """The runner's settings: model, cost cap, timeout and agent program."""
-        return AgentSettings(model=self.model, max_usd=self.max_usd, timeout=self.timeout, agent=self.agent)
+    agent: AgentSettings = field(default_factory=AgentSettings)
 
 
 @dataclass(frozen=True)
@@ -147,11 +135,26 @@ class LlmWriteData(BaseModel, frozen=True):
     """
 
     command: str
-    answer: str | None
+    answer: Answer | None
     kept: bool
     before: MoveScore | None
     after: MoveScore | None
     error: str = ""
+
+    @classmethod
+    def from_envelope(cls, envelope: JournalEnvelope) -> LlmWriteData:
+        """The verdict the writing command journaled; a score it did not report, or could not, reads ``None``."""
+        raw = envelope.data
+        data = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
+        error = envelope.error
+        return cls(
+            command=envelope.command,
+            answer=envelope.answer,
+            kept=data.get("kept") is True,
+            before=_score(data.get("before")),
+            after=_score(data.get("after")),
+            error="" if error is None else f"{error.type}: {error.message}",
+        )
 
 
 class LlmRepairData(BaseModel, frozen=True):
@@ -161,40 +164,25 @@ class LlmRepairData(BaseModel, frozen=True):
         ran: whether the agent was started.
         errors_before: the errors ``board problems`` listed on the board given.
         model: the model asked for.
-        finished: the agent's run reached its end (it was not cut off).
-        timed_out: the run was stopped at its timeout; what its commands kept by then is judged all the same.
-        returncode: the agent's exit code; ``None`` when it was not started.
-        cost_usd: what the run cost, as Claude Code reports it.
-        turns: the turns it took.
         writes: every writing call, in order.
-        calls: every call the agent made, in order, as ``tool: command or file``.
-        denials: each call its fence denied.
         before: the board given; ``None`` when the agent was not started.
         after: the board the agent left; ``None`` when it left it as it was or was not started.
         kept: whether the agent's board is the one place-auto goes on with.
         refused: why a better board was not taken (a pad whose net changed); empty otherwise.
-        result: the end of the agent's final answer.
-        log: the last lines the agent wrote to stderr.
+        run: how the agent's run went (its calls, denials, cost, turns, whether it timed out; what its commands kept
+            by then is judged all the same); ``None`` when it was not started.
         seconds: wall time of the step.
     """
 
     ran: bool
     errors_before: int
     model: str
-    finished: bool = False
-    timed_out: bool = False
-    returncode: int | None = None
-    cost_usd: float | None = None
-    turns: int | None = None
     writes: list[LlmWriteData] = []
-    calls: list[str] = []
-    denials: list[str] = []
     before: MoveScore | None = None
     after: MoveScore | None = None
     kept: bool = False
     refused: str = ""
-    result: str = ""
-    log: str = ""
+    run: AgentRunData | None = None
     seconds: float = 0.0
 
 
@@ -224,29 +212,6 @@ def _score(value: object) -> MoveScore | None:
         return None
 
 
-def _write(envelope: JournalEnvelope) -> LlmWriteData:
-    raw = envelope.data
-    data = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
-    error = envelope.error
-    return LlmWriteData(
-        command=envelope.command,
-        answer=envelope.answer,
-        kept=data.get("kept") is True,
-        before=_score(data.get("before")),
-        after=_score(data.get("after")),
-        error="" if error is None else f"{error.type}: {error.message}",
-    )
-
-
-def _writes(envelopes: Sequence[JournalEnvelope]) -> list[LlmWriteData]:
-    return [_write(envelope) for envelope in envelopes if envelope.command in WRITING_COMMANDS]
-
-
-def journal_writes(text: str) -> list[LlmWriteData]:
-    """Each writing command's verdict, in order, from the journal the commands appended to (one envelope a line)."""
-    return _writes(journal_envelopes(text))
-
-
 def _pad_nets(text: str) -> dict[str, str]:
     return {f"{fp.reference}.{pad.number}": pad.net for fp in read_board(text).footprints for pad in fp.pads}
 
@@ -261,10 +226,10 @@ def llm_ready(request: LlmRepairRequest) -> None:
     """Refuse up front a step that could not run, so a long placement is not lost to a missing command.
 
     Raises:
-        ToolMissingError: ``claude`` is not on ``PATH`` (when ``request.agent`` names no other program), or no
+        ToolMissingError: ``claude`` is not on ``PATH`` (when ``request.agent.agent`` names no other program), or no
             ``kicad-skill`` command sits beside this interpreter or in its scripts folder.
     """
-    agent_ready(request.agent_settings)
+    agent_ready(request.agent)
 
 
 def _stage(folder: Path, pcb: Path, text: str, roles_file: str | None) -> Path:
@@ -292,7 +257,7 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
     Args:
         pcb: the board file; its project files are copied beside the agent's copy.
         given: the board to repair, its grounds and its narrowed grounds.
-        request: model, cost cap, timeout, the roles file and the agent program.
+        request: the roles file, and how the agent runs (model, cost cap, timeout, agent program).
 
     Returns:
         What the step did, and the agent's board when it is better with the same pad nets, else ``None``.
@@ -308,29 +273,17 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         staged = _stage(workspace.folder, pcb, given.text, request.roles_file)
         errors = _errors(staged, request.roles_file)
         if not errors:
-            return LlmRepairData(ran=False, errors_before=0, model=request.model), None
+            return LlmRepairData(ran=False, errors_before=0, model=request.agent.model), None
         before = board_score(staged, given.text.encode("utf-8"), given.grounds, necked=given.necked)
         roles = None if request.roles_file is None else ROLES_NAME
         prompt = repair_brief(staged.name, roles=roles, rules=RULES_PAGE)
-        settings = request.agent_settings
-        run, envelopes = review_with_llm(workspace, prompt=prompt, allowed=agent_rules(), settings=settings)
+        run = review_with_llm(
+            workspace, prompt=prompt, allowed=agent_rules(), settings=request.agent, commands=WRITING_COMMANDS
+        )
         final = staged.read_text(encoding="utf-8")
-    writes = _writes(envelopes)
+    writes = [LlmWriteData.from_envelope(envelope) for envelope in run.envelopes]
     data = LlmRepairData(
-        ran=True,
-        errors_before=errors,
-        model=request.model,
-        finished=run.finished,
-        timed_out=run.timed_out,
-        returncode=run.returncode,
-        cost_usd=run.cost_usd,
-        turns=run.turns,
-        writes=writes,
-        calls=run.calls,
-        denials=run.denials,
-        before=before,
-        result=run.result,
-        log=run.log,
+        ran=True, errors_before=errors, model=request.agent.model, writes=writes, before=before, run=run.data
     )
     if final == given.text:
         return data.model_copy(update={"seconds": round(time.monotonic() - started, 1)}), None

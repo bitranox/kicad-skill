@@ -34,6 +34,7 @@ from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.board_steer import SteerData, steer_board_routes
 from kicad_skill.adapters.operations.llm_repair import LlmRepairRequest
+from kicad_skill.adapters.operations.llm_runner import AgentSettings
 from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
@@ -564,7 +565,7 @@ def test_place_auto_asked_for_the_llm_repair_reports_it_and_starts_no_agent_on_a
     given = GivenRoles(blocks={"R1": "left", "R2": "left", "R3": "right", "R4": "right"})
     marker = tmp_path / "agent-started"
     agent = (sys.executable, "-c", f"open({str(marker)!r}, 'w').close()")
-    llm = LlmRepairRequest(roles_file=None, agent=agent)
+    llm = LlmRepairRequest(roles_file=None, agent=AgentSettings(agent=agent))
     request = PlaceRequest(order=OrderRequest(given=given), fixed=("R4",), seeds="0", jobs=1, llm=llm)
     outcome = place_board_auto(board, request=request, settings=krt)
     assert isinstance(outcome.data, PlaceData)
