@@ -31,6 +31,7 @@ from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_document, placed_seeds
 from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.board_steer import SteerData, steer_board_routes
 from kicad_skill.adapters.operations.llm_repair import LlmRepairRequest
@@ -341,6 +342,22 @@ def test_moves_that_repair_a_board_are_routed_and_written(krt: KrtSettings, tmp_
     assert (data.after.unconnected, data.after.drc_errors) == (0, 0)
     assert (answer, data.kept, data.moved) == ("yes", True, ["R1"])
     assert data.write is not None
+
+
+def test_judge_moves_routes_a_routed_copy_again_and_keeps_the_repair(krt: KrtSettings, tmp_path: Path) -> None:
+    """The repair above through ``board judge-moves``: a routed copy goes to apply-moves, its result nested."""
+    board = _pour_board(tmp_path / "judge" / "judge.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    board.write_text(move_footprint(board.read_text(encoding="utf-8"), "R1", rotate=180).text, encoding="utf-8")
+    request = MovesRequest(moves=(PartMove("R1", rotate=180),), order=OrderRequest())
+    outcome = judge_board_moves(board, request, settings=krt)
+    data = outcome.data
+    assert isinstance(data, JudgeData), data
+    assert data.moves is not None
+    assert data.moves.after is not None
+    assert data.moves.before.unconnected > 0
+    assert (data.moves.after.unconnected, data.moves.after.drc_errors) == (0, 0)
+    assert (outcome.answer.value, data.routed, data.kept, data.moved) == ("yes", True, True, ["R1"])
 
 
 def _label(text: str, reference: str) -> tuple[Point, float]:

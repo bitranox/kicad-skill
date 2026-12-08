@@ -19,6 +19,7 @@ import rich_click as click
 
 from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_draw import draw_board_routes, routes_file
+from kicad_skill.adapters.operations.board_judge import judge_board_moves
 from kicad_skill.adapters.operations.board_moves import (
     apply_board_moves,
     moves_file,
@@ -731,6 +732,48 @@ def cli_board_apply_moves(
         return apply_board_moves(board, request, settings=settings_from_config(section), force=force)
 
     run_operation("board apply-moves", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_board.command("judge-moves", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("copy")
+@option(
+    "--moves",
+    "moves_path",
+    required=True,
+    metavar="FILE",
+    help='A JSON list of moves: [{"reference": "R1", "rotate": 180, "shift": [0, -4], "caps_along": true}, ...].',
+)
+@option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@output_options
+def cli_board_judge_moves(
+    *, copy: str, moves_path: str, roles_file: str | None, json_out: bool, json_bare: bool
+) -> None:
+    """Judge a list of part moves on COPY, a review's copy of a board, and write the copy only when it got better.
+
+    The placement review's judging command. An unrouted COPY (no track, no via) is judged by its placement key:
+    refused parts (off the board, on another part), lint errors, lint warnings, airwire crossings, airwire length,
+    ground nets left out; a routed COPY as board apply-moves judges it, the moved parts routed again. A move leaving
+    a part that no longer fits is refused. COPY's git state is never checked; a KiCad lock still refuses the write.
+    The answer is yes when COPY was written.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "judge-moves", "notes.txt", "--moves", "moves.json", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    section = _config_section()
+
+    def action() -> Outcome:
+        request = moves_request(moves_file(moves_path, roles=roles_file, keep=Keep.BETTER))
+        return judge_board_moves(copy, request, settings=settings_from_config(section))
+
+    run_operation("board judge-moves", output_mode(json_out=json_out, json_bare=json_bare), action)
 
 
 @cli_board.command("draw-routes", context_settings=CLICK_CONTEXT_SETTINGS)
