@@ -36,7 +36,8 @@ from kicad_skill.composition import build_testing
 from kicad_skill.domain.pcb.placement_key import PlacementKey
 from kicad_skill.domain.pcb.roles import RolesFileError
 
-COPY = "/work/p.kicad_pcb"
+# Spelled as this OS spells a path: the judge records str() of a resolved Path, so Windows writes backslashes.
+COPY = str(Path("/work") / "p.kicad_pcb")
 R1 = PartMoveInput(reference="R1", shift=(-10.0, -10.0))
 R2 = PartMoveInput(reference="R2", rotate=90.0)
 
