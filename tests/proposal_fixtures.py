@@ -49,7 +49,21 @@ R4_IN = ChangeCall(moves=(PartMoveInput(reference="R4", shift=(-25.0, 0.0)),))
 R4_OUT = ChangeCall(moves=(PartMoveInput(reference="R4", shift=(5.0, 0.0)),))
 
 RUN = AgentRunData(
-    finished=True, timed_out=False, returncode=0, cost_usd=0.5, turns=3, calls=[], denials=[], result="", log=""
+    finished=True,
+    timed_out=False,
+    returncode=0,
+    cost_usd=0.5,
+    turns=3,
+    subtype="success",
+    is_error=False,
+    stopped_at_cap=False,
+    max_usd=10.0,
+    calls=[],
+    calls_cut=0,
+    denials=[],
+    denials_cut=0,
+    result="",
+    log="",
 )
 
 

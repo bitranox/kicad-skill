@@ -94,9 +94,13 @@ class ParsedStream:
         calls: every tool call, in order, with its outcome (``None`` when the stream ends before it).
         denials: each call the permission rules denied, as ``tool: target``.
         finished: the stream reached its result event.
-        result: the agent's final answer; empty when not finished.
+        result: the agent's final answer, or the result's ``errors`` joined when it ended in an error; empty when
+            not finished.
         turns: the turns the run took; ``None`` when not finished.
         cost_usd: what the run cost; ``None`` when not finished.
+        subtype: the result event's ``subtype`` as Claude Code wrote it (``success``, ``error_max_budget_usd``);
+            ``None`` when not finished or not given.
+        is_error: the result event's ``is_error``; ``False`` when not finished or not given.
     """
 
     calls: tuple[AgentCall, ...]
@@ -105,6 +109,8 @@ class ParsedStream:
     result: str
     turns: int | None
     cost_usd: float | None
+    subtype: str | None = None
+    is_error: bool = False
 
 
 @dataclass(frozen=True)
@@ -195,15 +201,28 @@ def parse_stream(text: str) -> ParsedStream:
                 calls[key] = AgentCall(calls[key].tool, calls[key].target, failed, _output(block.get("content")))
     if final is None:
         return ParsedStream(tuple(calls.values()), (), finished=False, result="", turns=None, cost_usd=None)
-    turns, cost = final.get("num_turns"), final.get("total_cost_usd")
+    turns, cost, subtype = final.get("num_turns"), final.get("total_cost_usd"), final.get("subtype")
     return ParsedStream(
         calls=tuple(calls.values()),
         denials=_denials(final),
         finished=True,
-        result=str(final.get("result") or ""),
+        result=_answer(final),
         turns=turns if isinstance(turns, int) else None,
         cost_usd=float(cost) if isinstance(cost, (int, float)) else None,
+        subtype=subtype if isinstance(subtype, str) else None,
+        is_error=final.get("is_error") is True,
     )
+
+
+def _answer(final: dict[str, object]) -> str:
+    """The result event's answer: its ``result``, else (the error kind has none) its ``errors`` one per line."""
+    result = final.get("result")
+    if isinstance(result, str) and result:
+        return result
+    errors = final.get("errors")
+    if not isinstance(errors, list):
+        return ""
+    return "\n".join(str(error) for error in cast("list[object]", errors))
 
 
 def _environment(request: AgentRequest) -> dict[str, str]:
@@ -270,6 +289,8 @@ def run_agent(request: AgentRequest, *, command: Sequence[str] | None = None) ->
         result=parsed.result,
         turns=parsed.turns,
         cost_usd=parsed.cost_usd,
+        subtype=parsed.subtype,
+        is_error=parsed.is_error,
         returncode=process.returncode,
         log=log,
         timed_out=timed_out,

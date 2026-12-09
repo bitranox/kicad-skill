@@ -105,9 +105,9 @@ MAX_MOVES_PER_CALL = 256
 #: moves, each with a 256-character reference, about 3.4 MB) fits under it.
 MAX_CHANGES_BYTES = 4 << 20
 
-#: The largest ``report.json`` read, in bytes. Its bulk is the agent's calls, one entry per tool use, bounded by the
-#: run's turns; a cap far above any run, so a report is never refused for a long run, while a file grown by hand to
-#: gigabytes is.
+#: The largest ``report.json`` read, in bytes. Its bulk is the agent's calls, which the run data bounds in number and
+#: length (``llm_runner.MAX_CALLS``, ``TARGET_CHARS``), so a report of any run fits, while a file grown by hand to
+#: gigabytes is refused. :func:`write_proposal` checks a report against it before writing anything.
 MAX_REPORT_BYTES = 16 << 20
 
 #: The subfolder holding a trimmed list's re-judged board and its record.
@@ -377,7 +377,8 @@ def write_proposal(
 
     Raises:
         ValueError: ``report`` names another change list than ``changes``, or another judged board than
-            ``board.judged``.
+            ``board.judged``, or it is larger than :data:`MAX_REPORT_BYTES`, so it could not be read back; each is
+            refused before anything is written.
         KicadCliError, RenderError: a board could not be drawn.
         OSError: a file could not be written.
     """
@@ -387,6 +388,9 @@ def write_proposal(
     judged = board.judged.encode("utf-8")
     if hashlib.sha256(judged).hexdigest() != report.judged_sha256:
         raise ValueError("the report's judged_sha256 is not the digest of the judged board it is written with")
+    report_bytes = report.model_dump_json(indent=2).encode("utf-8") + b"\n"
+    if len(report_bytes) > MAX_REPORT_BYTES:
+        raise ValueError(f"the report is {len(report_bytes)} bytes, larger than the {MAX_REPORT_BYTES} it is read with")
     (folder / PROPOSAL_CHANGES).write_bytes(encoded)
     (folder / report.board).write_bytes(judged)
     with tempfile.TemporaryDirectory(prefix="kicad_skill_proposal_") as tmp:
@@ -394,7 +398,7 @@ def write_proposal(
             staged = Path(tmp) / name
             staged.mkdir()
             render(stage_board(board.path, staged, text), _board_box(text), folder / name, mark_centre=False)
-    (folder / PROPOSAL_REPORT).write_bytes(report.model_dump_json(indent=2).encode("utf-8") + b"\n")
+    (folder / PROPOSAL_REPORT).write_bytes(report_bytes)
     return Proposal(folder=folder, report=report, changes=tuple(changes), changes_sha256=report.changes_sha256)
 
 

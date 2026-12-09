@@ -10,14 +10,18 @@ import sysconfig
 import tempfile
 import tracemalloc
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.operations.llm_runner import (
+    MAX_CALLS,
     PROPOSALS,
     RESULT_CHARS,
+    TARGET_CHARS,
     AgentCallData,
+    AgentRunData,
     AgentSettings,
     agent_ready,
     agent_workspace,
@@ -25,6 +29,9 @@ from kicad_skill.adapters.operations.llm_runner import (
     review_with_llm,
 )
 from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE, Answer
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 ENVELOPE = {"ok": True, "command": "board area", "answer": "yes"}
 RULE = "Bash(kicad-skill board area *)"
@@ -48,16 +55,26 @@ def _call_events() -> list[str]:
     ]
 
 
-def _agent(tmp_path: Path, *, hang: int = 0, answer: str = "done") -> tuple[str, ...]:
-    """A stand-in agent: records where it ran, its argv and PATH, appends one envelope to the journal, answers."""
+def _agent(
+    tmp_path: Path,
+    *,
+    hang: int = 0,
+    answer: str = "done",
+    final: Mapping[str, object] | None = None,
+    events: list[str] | None = None,
+) -> tuple[str, ...]:
+    """A stand-in agent: records where it ran, its argv and PATH, appends one envelope to the journal, answers.
+
+    ``final`` replaces its result event, ``events`` the calls its stream reports.
+    """
     seen = tmp_path / "seen.json"
     record = "{'cwd': os.getcwd(), 'argv': sys.argv[1:], 'path': os.environ['PATH']}"
-    result = {"type": "result", "result": answer, "num_turns": 3, "total_cost_usd": 0.25}
+    result = dict(final) if final else {"type": "result", "result": answer, "num_turns": 3, "total_cost_usd": 0.25}
     lines = [
         "import json, os, pathlib, sys, time",
         f"pathlib.Path({str(seen)!r}).write_text(json.dumps({record}))",
         f"pathlib.Path(os.environ[{JOURNAL_VARIABLE!r}]).write_text({json.dumps(ENVELOPE)!r} + '\\n')",
-        *(f"print({event!r})" for event in _call_events()),
+        *(f"print({event!r})" for event in (_call_events() if events is None else events)),
         f"time.sleep({hang})",
         f"print({json.dumps(result)!r})",
     ]
@@ -227,6 +244,50 @@ def test_only_the_end_of_a_long_final_answer_is_kept(tmp_path: Path) -> None:
     with agent_workspace() as workspace:
         run = review_with_llm(workspace, prompt="look", allowed=(), settings=settings, commands=AREA)
     assert run.data.result == "b" * RESULT_CHARS
+
+
+def _capped(tmp_path: Path, subtype: str) -> AgentRunData:
+    """The run data of an agent whose result event has ``subtype``, run under a cap of 2.5 USD."""
+    final = {"type": "result", "subtype": subtype, "is_error": True, "num_turns": 9, "total_cost_usd": 2.6}
+    settings = AgentSettings(max_usd=2.5, agent=_agent(tmp_path, final=final))
+    with agent_workspace() as workspace:
+        return review_with_llm(workspace, prompt="look", allowed=(), settings=settings, commands=AREA).data
+
+
+def test_a_run_stopped_at_its_cost_cap_says_so_with_the_cap_and_the_raw_subtype(tmp_path: Path) -> None:
+    data = _capped(tmp_path, "error_max_budget_usd")
+    assert (data.subtype, data.is_error, data.stopped_at_cap, data.max_usd) == ("error_max_budget_usd", True, True, 2.5)
+
+
+def test_only_the_documented_budget_subtype_counts_as_a_stop_at_the_cap(tmp_path: Path) -> None:
+    data = _capped(tmp_path, "error_max_turns")
+    assert (data.subtype, data.stopped_at_cap, data.max_usd) == ("error_max_turns", False, 2.5)
+
+
+def test_a_finished_run_records_its_cap_and_was_not_stopped_at_it(tmp_path: Path) -> None:
+    settings = AgentSettings(max_usd=None, agent=_agent(tmp_path))
+    with agent_workspace() as workspace:
+        data = review_with_llm(workspace, prompt="look", allowed=(), settings=settings, commands=AREA).data
+    assert (data.subtype, data.is_error, data.stopped_at_cap, data.max_usd) == (None, False, False, None)
+
+
+def _many_calls(count: int, target: str) -> list[str]:
+    """A stream of ``count`` Bash calls, each naming ``target`` and denied."""
+    uses = [{"type": "tool_use", "id": f"t{i}", "name": "Bash", "input": {"command": target}} for i in range(count)]
+    return [json.dumps({"type": "assistant", "message": {"content": uses}})]
+
+
+def test_the_calls_and_denials_kept_are_bounded_in_number_and_length_and_the_cut_ones_counted(tmp_path: Path) -> None:
+    """However long a run, what is kept of it fits a report that can be read back (MAX_REPORT_BYTES)."""
+    target = "k" * (TARGET_CHARS + 500)
+    denials = [{"tool_name": "Bash", "tool_input": {"command": target}}] * (MAX_CALLS + 7)
+    final = {"type": "result", "result": "x", "num_turns": 1, "total_cost_usd": 0.1, "permission_denials": denials}
+    settings = AgentSettings(agent=_agent(tmp_path, final=final, events=_many_calls(MAX_CALLS + 7, target)))
+    with agent_workspace() as workspace:
+        data = review_with_llm(workspace, prompt="look", allowed=(), settings=settings, commands=AREA).data
+    assert (len(data.calls), data.calls_cut, len(data.denials), data.denials_cut) == (MAX_CALLS, 7, MAX_CALLS, 7)
+    assert {len(call.target) for call in data.calls} == {TARGET_CHARS}
+    assert {len(denial) for denial in data.denials} == {TARGET_CHARS}
 
 
 def test_a_run_past_its_timeout_is_stopped_and_reported_as_timed_out(tmp_path: Path) -> None:

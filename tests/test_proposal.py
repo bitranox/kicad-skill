@@ -21,14 +21,22 @@ from typing import TYPE_CHECKING
 import pytest
 from role_fixtures import board, pad, part
 
-from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
-from kicad_skill.adapters.operations.llm_runner import AgentCallData, AgentRunData
+from kicad_skill.adapters.operations.llm_runner import (
+    LOG_CHARS,
+    MAX_CALLS,
+    RESULT_CHARS,
+    TARGET_CHARS,
+    AgentCallData,
+    AgentRunData,
+)
 from kicad_skill.adapters.operations.proposal import (
     MAX_CHANGE_CALLS,
     MAX_CHANGES_BYTES,
     MAX_MOVES_PER_CALL,
     MAX_REJUDGED_BYTES,
+    MAX_REPORT_BYTES,
     PROPOSAL_CHANGES,
     PROPOSAL_REPORT,
     REJUDGED_FOLDER,
@@ -74,8 +82,14 @@ RUN = AgentRunData(
     returncode=0,
     cost_usd=0.5,
     turns=3,
+    subtype="success",
+    is_error=False,
+    stopped_at_cap=False,
+    max_usd=10.0,
     calls=[AgentCallData(tool="Bash", target="kicad-skill board judge-moves p.kicad_pcb", failed=False)],
+    calls_cut=0,
     denials=["Bash: rm p.kicad_pcb"],
+    denials_cut=0,
     result="done",
     log="",
 )
@@ -355,6 +369,44 @@ def test_the_longest_list_a_review_writes_reads_back_under_the_cap(tmp_path: Pat
     folder = _written(tmp_path).folder
     (folder / PROPOSAL_CHANGES).write_bytes(encoded)
     assert read_proposal(folder).changes == tuple(calls)
+
+
+#: A character JSON writes as six bytes (``\\u0001``): the most any kept character can cost.
+_WIDE = "\x01"
+
+
+def test_the_longest_run_a_review_keeps_gives_a_report_under_its_read_cap() -> None:
+    """Every bounded field at its bound, of the character that costs most: the report still reads back."""
+    call = AgentCallData(tool=_WIDE * 64, target=_WIDE * TARGET_CHARS, failed=None)
+    run = RUN.model_copy(
+        update={
+            "subtype": _WIDE * 64,
+            "calls": [call] * MAX_CALLS,
+            "denials": [_WIDE * TARGET_CHARS] * MAX_CALLS,
+            "result": _WIDE * RESULT_CHARS,
+            "log": _WIDE * LOG_CHARS,
+        }
+    )
+    inputs = tuple(InputFile(name=_WIDE * 4095 + str(i), sha256="0" * 64) for i in range(8))
+    report = _report(
+        run=AgentRunData.model_validate(run.model_dump()),
+        inputs=(InputFile(name="p.kicad_pcb", sha256="0" * 64), *inputs[1:]),
+        cumulative=(_key(0, 10.0),) * MAX_CHANGE_CALLS,
+        stale_outlines=(_WIDE * 256,) * 64,
+        model=_WIDE * 64,
+    )
+    assert len(report.model_dump_json(indent=2).encode("utf-8")) + 1 <= MAX_REPORT_BYTES
+
+
+def test_a_report_over_its_read_cap_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    """A routed key's narrowed grounds are the board's own nets: a report can still outgrow the cap that way."""
+    pcb = tmp_path / "p.kicad_pcb"
+    folder = proposal_folder(pcb, NOW)
+    heavy = MoveScore(unconnected=0, drc_errors=0, ground_necked=["G" * 1000] * 600, cost=1.0)
+    report = _report(routed=True, before=heavy, after=heavy, cumulative=(heavy,) * MAX_CHANGE_CALLS)
+    with pytest.raises(ValueError, match="larger than"):
+        write_proposal(folder, report=report, changes=CALLS, board=ReviewedBoard(pcb, BEFORE, JUDGED), render=_Drawer())
+    assert list(folder.iterdir()) == []
 
 
 def test_a_call_holds_as_many_moves_as_one_judge_moves_call_takes() -> None:

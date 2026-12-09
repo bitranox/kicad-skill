@@ -73,9 +73,30 @@ def test_the_stream_gives_every_call_in_order_with_its_outcome_and_the_run_total
     assert parsed.denials == ("Bash: ls /",)
 
 
+def test_the_result_events_subtype_and_error_flag_are_kept_raw() -> None:
+    parsed = parse_stream(STREAM)
+    assert (parsed.subtype, parsed.is_error) == ("success", False)
+
+
+def test_a_result_of_the_error_kind_gives_its_subtype_and_its_errors_as_the_answer() -> None:
+    """The documented error arm of the result message has no ``result``; its ``errors`` say what went wrong."""
+    stopped = _event(
+        type="result",
+        subtype="error_max_budget_usd",
+        is_error=True,
+        num_turns=9,
+        total_cost_usd=10.02,
+        errors=["budget reached", "stopped"],
+    )
+    parsed = parse_stream(stopped)
+    assert (parsed.finished, parsed.subtype, parsed.is_error) == (True, "error_max_budget_usd", True)
+    assert (parsed.result, parsed.turns, parsed.cost_usd) == ("budget reached\nstopped", 9, 10.02)
+
+
 def test_a_stream_cut_off_before_its_result_is_not_finished_and_has_no_totals() -> None:
     parsed = parse_stream("\n".join(STREAM.splitlines()[:3]))
     assert (parsed.finished, parsed.cost_usd, parsed.turns) == (False, None, None)
+    assert (parsed.subtype, parsed.is_error) == (None, False)
     command = "kicad-skill board problems b.kicad_pcb --json"
     first = AgentCall(tool="Bash", target=command, failed=False, output='{"answer": "no"}')
     assert parsed.calls == (first,)

@@ -17,9 +17,9 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kicad_skill.adapters.claude_code.headless import CLAUDE_REMEDY, AgentRequest, run_agent
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
@@ -29,11 +29,17 @@ from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE, Answer
 if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Sequence
 
+    from kicad_skill.adapters.claude_code.headless import AgentRun
+
 __all__ = [
     "AGENT_TIMEOUT",
+    "BUDGET_SUBTYPE",
+    "LOG_CHARS",
+    "MAX_CALLS",
     "PROPOSALS",
     "RESULT_CHARS",
     "RUNNER_RULES",
+    "TARGET_CHARS",
     "AgentCallData",
     "AgentRunData",
     "AgentSettings",
@@ -46,6 +52,7 @@ __all__ = [
     "fence",
     "read_journal",
     "review_with_llm",
+    "run_data",
 ]
 
 #: Seconds before a run of any LLM step is stopped: the arms test's longest LLM repair took 701 s.
@@ -53,6 +60,21 @@ AGENT_TIMEOUT = 3600.0
 
 #: The last characters of the agent's final answer kept for the report.
 RESULT_CHARS = 2000
+
+#: The most calls, and the most denials, a run's data keeps (the first ones; the rest are counted). A one-hour run
+#: makes a few hundred calls; the bound keeps a report under its read cap however long the run.
+MAX_CALLS = 500
+
+#: The first characters of a call's shell command or file name kept, and of a denial.
+TARGET_CHARS = 1000
+
+#: The last characters of the run's stderr tail kept.
+LOG_CHARS = 4000
+
+#: The result subtype Claude Code ends a run with when it reached its ``--max-budget-usd`` cap: one of the subtypes
+#: the Agent SDK's result message documents (``error_max_turns``, ``error_during_execution``, ``error_max_budget_usd``,
+#: ``error_max_structured_output_retries``). That it means the cap is read from its name; the docs give no prose.
+BUDGET_SUBTYPE = "error_max_budget_usd"
 
 #: The folder, inside the agent's, where the agent may write; the only place it may.
 PROPOSALS = "proposals"
@@ -140,24 +162,33 @@ class AgentCallData(BaseModel, frozen=True):
         failed: whether the call failed; ``None`` when the stream ended before its result.
     """
 
-    tool: str
-    target: str
+    tool: str = Field(max_length=64)
+    target: str = Field(max_length=TARGET_CHARS)
     failed: bool | None
 
 
 class AgentRunData(BaseModel, frozen=True):
     """How the agent's run went, as its stream and its exit reported it.
 
+    Every text and list is bounded, so a report holding it stays under its read cap however long the run.
+
     Attributes:
-        finished: the run reached its end (it was not cut off).
+        finished: the stream reached its result event (it was not cut off).
         timed_out: the run was stopped at its timeout.
         returncode: the agent's exit code.
         cost_usd: what the run cost, as Claude Code reports it.
         turns: the turns it took.
-        calls: every call the agent made, in order.
-        denials: each call its fence denied.
+        subtype: the result event's subtype as Claude Code wrote it; ``None`` when there was none.
+        is_error: the result event said the run ended in an error.
+        stopped_at_cap: the run was stopped at its cost cap (the subtype is :data:`BUDGET_SUBTYPE`).
+        max_usd: the cost cap the run had, US dollars; ``None`` when it had none.
+        calls: the calls the agent made, in order, the first :data:`MAX_CALLS`, each target cut to
+            :data:`TARGET_CHARS`.
+        calls_cut: the calls past those.
+        denials: each call its fence denied, bounded as ``calls``.
+        denials_cut: the denials past those.
         result: the end of the agent's final answer.
-        log: the last lines the agent wrote to stderr.
+        log: the end of the last lines the agent wrote to stderr.
     """
 
     finished: bool
@@ -165,10 +196,16 @@ class AgentRunData(BaseModel, frozen=True):
     returncode: int | None
     cost_usd: float | None
     turns: int | None
-    calls: list[AgentCallData]
-    denials: list[str]
-    result: str
-    log: str
+    subtype: str | None = Field(max_length=64)
+    is_error: bool
+    stopped_at_cap: bool
+    max_usd: float | None
+    calls: list[AgentCallData] = Field(max_length=MAX_CALLS)
+    calls_cut: int = Field(ge=0)
+    denials: list[Annotated[str, Field(max_length=TARGET_CHARS)]] = Field(max_length=MAX_CALLS)
+    denials_cut: int = Field(ge=0)
+    result: str = Field(max_length=RESULT_CHARS)
+    log: str = Field(max_length=LOG_CHARS)
 
 
 @dataclass(frozen=True)
@@ -305,15 +342,30 @@ def review_with_llm(
         environment=((JOURNAL_VARIABLE, str(workspace.journal)),),
     )
     run = run_agent(request, command=settings.agent)
-    data = AgentRunData(
+    return LlmRun(
+        data=run_data(run, max_usd=settings.max_usd), envelopes=read_journal(workspace.journal, commands=commands)
+    )
+
+
+def run_data(run: AgentRun, *, max_usd: float | None) -> AgentRunData:
+    """What a step keeps of ``run``, which had the cap ``max_usd``: everything bounded, the cut calls counted."""
+    calls = [
+        AgentCallData(tool=call.tool[:64], target=call.target[:TARGET_CHARS], failed=call.failed) for call in run.calls
+    ]
+    return AgentRunData(
         finished=run.finished,
         timed_out=run.timed_out,
         returncode=run.returncode,
         cost_usd=run.cost_usd,
         turns=run.turns,
-        calls=[AgentCallData(tool=call.tool, target=call.target, failed=call.failed) for call in run.calls],
-        denials=list(run.denials),
+        subtype=None if run.subtype is None else run.subtype[:64],
+        is_error=run.is_error,
+        stopped_at_cap=run.subtype == BUDGET_SUBTYPE,
+        max_usd=max_usd,
+        calls=calls[:MAX_CALLS],
+        calls_cut=max(0, len(calls) - MAX_CALLS),
+        denials=[denial[:TARGET_CHARS] for denial in run.denials[:MAX_CALLS]],
+        denials_cut=max(0, len(run.denials) - MAX_CALLS),
         result=run.result[-RESULT_CHARS:],
-        log=run.log,
+        log=run.log[-LOG_CHARS:],
     )
-    return LlmRun(data=data, envelopes=read_journal(workspace.journal, commands=commands))
