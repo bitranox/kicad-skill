@@ -8,6 +8,49 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- `board review-placement BOARD [--roles FILE] [--llm-model M] [--llm-max-usd USD]` (MCP `board_review_placement`
+  with `board` and `review: {roles, llm_model, llm_max_usd}`): Claude Code, run headless, reviews a board's
+  placement on a copy in a folder of its own, with the roles file and the placement rules page, and proposes part
+  moves; the board itself is never written. Bash is fenced to `board problems`, `board area`, `board nearest-fit`,
+  `board judge-moves` and `--help`, and writing to the folder's `proposals/`. What the agent says decides nothing:
+  the change list is read from the command journal (each `board judge-moves` call on the copy that its judge kept,
+  in order, with the moves it judged) and judged again, call by call, on a fresh copy of the board, up to the first
+  call that is no longer better. When that makes the placement better, a folder `<name>.review-<YYYYmmdd-HHMMSS>/`
+  is written beside the board and the answer is `yes` with its path (`data.proposal`): `changes.json` (one list of
+  moves per judged call; delete a call to reject it), the judged board under the board's own file name (on an
+  unrouted board the moved parts' reference labels placed again), `before.png` and `after.png` (the whole board as
+  given and as judged), and `report.json` (the sha256 of the board, its project files and the roles file; the key
+  before, after and after each call; the agent's run, the model and the time; the sha256 of the judged board and of
+  `changes.json`). Otherwise the answer is `no` and nothing is written. On an unrouted board `data.stale_outlines`
+  names each ground whose traced pour outline the proposal carries unchanged (`route all` pours a ground as its
+  outline is drawn). The board, the roles file, `claude`, `kicad-skill`, `kicad-cli`, the router build and the
+  folder's name are checked before the agent starts. The run spends at most `--llm-max-usd` US dollars (default:
+  `llm.max_usd` in the configuration, 10) and stops after an hour; what its journal holds by then is judged.
+- `board apply-review PROPOSAL [--accept] [--force]` (MCP `board_apply_review` with `proposal`, `accept` and
+  `force`): writes the board a placement review proposed, through the write guard. Refused when the board, its
+  project files or the roles file changed since the review (`data.changed` names them). With `changes.json` as the
+  review wrote it, the judged board stored in the folder is written as it is (a routed board is not routed again).
+  With calls removed, reordered or edited it takes two calls: the first judges what is left again, call by call, on
+  a fresh copy of the board, stores the result in the folder (`rejudged/`), writes nothing and answers `no` with the
+  new keys; the second, with `--accept` (MCP `accept: true`), writes exactly that stored board, refused when
+  `changes.json` changed again since. A call that writes nothing answers `no`, and `data.step` says what it did:
+  `rejudged`, `inputs-changed`, `stored-changed`, `empty`, `not-better`, `nothing-to-accept` or `changed-again`
+  (`written` when it wrote the board).
+- `board judge-moves COPY --moves FILE [--roles FILE]` (CLI only: the placement review's judging command): judges a
+  list of part moves on a review's copy of a board and writes the copy only when it got better. An unrouted copy (no
+  track, no via) is judged without KiCad by its placement key (`domain.pcb.placement_key`): parts refused (off the
+  board, on another part), then lint errors, lint warnings without the `reference-*` rules, airwire crossings and
+  airwire length, the ground nets left out; a routed copy as `board apply-moves` judges it, the moved parts routed
+  again (`data.moves`). A move leaving a part that no longer fits is refused. The copy's git state is never checked;
+  a KiCad lock still refuses the write.
+- `board place-auto --place-only` (MCP `place.place_only`): KRT places the seeds and none is routed. Each seed, its
+  electrolytics moved out of a hot part's way and its ground outlines traced, is judged by its placement key
+  (`data.seeds[].key`), the seeds are listed best first by that key, and the best legal seed is written with its
+  reference labels placed, for a placement review before routing. The answer is `yes` when the written seed's key
+  has no refused part and no lint error. A place-only seed's routing fields (`unconnected`, `drc_errors`,
+  `track_mm`, `signal_vias`, `cost`) are null. The routed judge across all seeds is what matters: on the pwm SMD
+  board the seeds' routed scores ranged from 549 to 1130, so a placement-only pick can choose a seed that routes
+  worse. Refused with `--repair-search`, `--repair-llm`, `--llm-model` or `--llm-max-usd` set away from its default.
 - `KICAD_SKILL_JOURNAL`: when it names a file, every command appends the `--json` envelope of its result there,
   one line per run, whatever it printed, so a caller that runs commands through someone else reads each verdict
   from the journal.
@@ -29,8 +72,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   time from `skills/kicad-skill/references/pcb-placement.md`, which the sdist carries for that), so an installed
   package can hand it to an agent (`kicad_skill.adapters.claude_code.rules.placement_rules`).
 - `kicad_skill.adapters.claude_code.headless.run_agent`: runs Claude Code headless (`claude -p`) as a fenced agent
-  in one folder, for place-auto's coming LLM repair step: none of the user's plugins, hooks or MCP servers
-  (`--setting-sources project --strict-mcp-config`), only the permission rules given (`--permission-mode dontAsk`),
+  in one folder, for the LLM steps (place-auto's repair, the placement review): none of the user's plugins, hooks
+  or MCP servers (`--setting-sources project --strict-mcp-config`), only the permission rules given
+  (`--permission-mode dontAsk`),
   no stdin, its whole process tree stopped on timeout; the event stream is read back into every call with its
   outcome, the denials, turns and cost. Each fence was measured on Claude Code 2.1.337
   (`docs/research/2026-12-07-llm-repair-step-design.md`).
@@ -59,9 +103,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   become its groups (analog and digital blocks kept apart), every seed is routed by the ordered `route all` and
   judged by unconnected items, DRC errors, then track length plus 10 mm per signal via, and the best is written.
   A seed in which the placer left parts illegal (on another part, off the board) is listed with those parts and
-  not routed; the other seeds stand. Each ground but the one that pours the rest gets a pour outline traced from
-  its parts, and a part whose inclusion would cut the other ground's pour in two is left outside it, reached by a
-  routed track.
+  not routed, its routing fields (`unconnected`, `drc_errors`, `track_mm`, `signal_vias`, `cost`, `outside_pour`,
+  `pour_strips`, `pour_split`) null; the other seeds stand. Each ground but the one that pours the rest gets a pour
+  outline traced from its parts, and a part whose inclusion would cut the other ground's pour in two is left
+  outside it, reached by a routed track.
 - The placer holds each supply pin's 100n within 5 mm (rule 11), each bulk capacitor within 12 mm of the pin
   it serves (rule 13) and each net tie within 2 mm of the IC ground pin where the two grounds meet (rule 8). The
   supply pins' types from the netlist are written onto the board's pads, as KiCad's update from the schematic

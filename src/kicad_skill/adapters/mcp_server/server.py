@@ -107,10 +107,12 @@ WRITE_TOOLS = (
 
 INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
 routing with KiCadRoutingTools (route_setup builds it once; route, route_undo), footprint_move and net_rename;
-board_place_auto places a whole board with KRT's placer, routes every seed and writes the best;
+board_place_auto places a whole board with KRT's placer, routes every seed and writes the best (place_only:
+routes none and writes the seed with the best placement key, for board_review_placement before routing);
 board_review_placement lets Claude Code propose part moves in a folder beside the board, never writing the board;
 board_apply_review writes what such a folder proposes (trimmed: judged again first, then accept=true writes it);
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
+board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
 layers, widths, keep-outs) change it and keep the result only when it is better.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference

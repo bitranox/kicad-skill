@@ -29,6 +29,9 @@ You can use it in three ways:
   board, named nets, or the nets of chosen parts. You can also delete the tracks of chosen
   nets, or re-route them with other rules after you move or turn a part. A run never rips up nets
   outside the request unless you allow it.
+- It places a board with KiCadRoutingTools' placer (`board place-auto`), and Claude Code, run
+  headless, can review a placement and propose part moves in a folder beside the board
+  (`board review-placement`); `board apply-review` writes them once you have looked.
 - It never writes a file that KiCad has open. A tracked file with uncommitted
   changes is written only with `--force`, and a `.bak` keeps the old content. Each write reports
   what it changed.
@@ -130,7 +133,10 @@ unless you pass `--force`.
 
 `kicad-skill mcp` serves these tools over stdin and stdout: `version`, `erc`, `drc`,
 `netlist_same`, `schematic_check`, `netlist_export`, `bom`, `fab_export`, `jlc`, `jobset_run`,
-`drc_refill`, `route_setup`, `route`, `route_undo` and `footprint_move`. Each one runs the same
+`drc_refill`, `route_setup`, `route`, `route_undo`, `footprint_move`, `net_rename`,
+`board_place_auto`, `board_review_placement`, `board_apply_review`, `board_problems`, `board_area`,
+`board_area_render`, `board_nearest_fit`, `board_pour_check`, `board_apply_moves`,
+`board_draw_routes` and `board_steer_routes`. Each one runs the same
 operation as its CLI command and returns the same envelope. Writes go through the same guard. The
 read-only tools say so in their annotations.
 

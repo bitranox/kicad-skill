@@ -538,12 +538,14 @@ kicad-skill --set krt.repository=https://github.com/me/KiCadRoutingTools \
 
 ### `[llm]`: the LLM steps
 
-`kicad-skill board place-auto --repair-llm` (MCP `board_place_auto` with `place.repair_llm`) lets Claude Code, run
-headless, repair the board place-auto chose when `board problems` lists an error there.
+Two commands run Claude Code headless (the `claude` command, logged in), and both read this section:
+`kicad-skill board place-auto --repair-llm` (MCP `board_place_auto` with `place.repair_llm`) repairs the board
+place-auto chose when `board problems` lists an error there, and `kicad-skill board review-placement` (MCP
+`board_review_placement`) reviews a board's placement and proposes part moves beside it.
 
-| Key       | Default | Meaning                                                                                 |
-|-----------|---------|-----------------------------------------------------------------------------------------|
-| `max_usd` | `10.0`  | The most one LLM run may spend, US dollars; `--llm-max-usd` (`place.llm_max_usd`) wins. |
+| Key       | Default | Meaning                                                                                                                                              |
+|-----------|---------|------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `max_usd` | `10.0`  | The most each run of every LLM step may spend, US dollars; the step's `--llm-max-usd` (`place.llm_max_usd`, `review.llm_max_usd`) wins for that run. |
 
 ```bash
 # Cap every LLM run at 3 USD

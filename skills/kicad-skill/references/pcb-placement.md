@@ -179,6 +179,29 @@ where parts go.
 8. Check: `kicad-skill drc` clean of courtyard overlaps; measure every drawer rule above that the design has a number
    for (decoupling distances, edge distance, hot-part distances) from the pad positions, and prove each check goes red
    on a part moved out of place.
+   To let Claude Code look at the placement before you route, run
+   `kicad-skill board review-placement BOARD [--roles roles.toml]` (MCP `board_review_placement` with `board` and
+   `review: {roles, llm_model, llm_max_usd}`). It starts Claude Code headless (the `claude` command, installed and
+   logged in) on a copy of the board with this page and the roles file; the agent reads the copy with
+   `board problems`, `board area` and `board nearest-fit` (step 10) and judges each list of moves it proposes with
+   `kicad-skill board judge-moves`, which writes the copy only when the list makes it better. On an unrouted board
+   better means a smaller placement key: refused parts (off the board, on another part), then lint errors, lint
+   warnings (the reference label rules left out), airwire crossings and airwire length, the ground nets left out;
+   on a routed board it means what `board apply-moves` (step 10) judges, the moved parts routed again. The calls
+   kept are judged again in order on a fresh copy; when they make the placement better, a folder
+   `<name>.review-<YYYYmmdd-HHMMSS>` is written beside the board, and the board itself is never written. The
+   folder holds `changes.json` (one list of moves per judged call), `report.json` (the keys before, after and after
+   each call, the agent's calls and cost), the judged board, and `before.png` and `after.png`. Look at the
+   pictures and the keys, and delete from `changes.json` each call you reject. Then
+   `kicad-skill board apply-review FOLDER` (MCP `board_apply_review` with `proposal`) writes the judged board
+   through the write guard. With calls removed, reordered or edited it writes nothing at first: it judges what is
+   left again on a fresh copy, stores the result and answers `no` with the new keys (`data.step` is `rejudged`);
+   `kicad-skill board apply-review FOLDER --accept` (MCP `accept: true`) then writes that stored board. A board,
+   project file or roles file changed since the review is refused (`data.changed` names it). The review spends at
+   most `--llm-max-usd` US dollars (default: `llm.max_usd` in the configuration, 10). To have the parts placed for
+   such a review, `kicad-skill board place-auto BOARD --place-only` (MCP `place.place_only`) lets KRT place every
+   seed, routes none, and writes the seed with the best placement key (`data.seeds[].key`). A placement key does
+   not foretell the routed result, so route the reviewed board and judge it as step 9 says.
 9. Route (`kicad-skill route all`): supply nets first and wide while the board is empty, a bulk capacitor's supply
    net among them, then the signals, ground last through its pour; only the ground pads the filled pour leaves
    unconnected get tracks. Heat parts get their cooling copper laid out anew where they stand after untangling (rule
@@ -249,3 +272,5 @@ where parts go.
     `before` and `after`, whether its board was taken (`kept`), in `refused` the pads whose net changed when a better
     board was not taken, and under `run` how the agent's run went: every call it made (`calls`, each with its `tool`,
     `target` and whether it `failed`), the denied calls (`denials`), `cost_usd`, `turns` and `timed_out`.
+    `kicad-skill board review-placement` (step 8) takes a routed board too: each list of moves is then judged as
+    `board apply-moves` judges it, and `board apply-review` writes the result once you have looked.

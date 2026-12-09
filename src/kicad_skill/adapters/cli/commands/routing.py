@@ -358,7 +358,7 @@ def cli_route_undo(
 
 @click.group("board", context_settings=CLICK_CONTEXT_SETTINGS)
 def cli_board() -> None:
-    """Edit a board file: move or turn parts, rename a net.
+    """Place, review and edit a board file: place its parts, move or turn them, judge moves, rename a net.
 
     \f
     Example:
@@ -656,7 +656,7 @@ def cli_board_place_auto(
     json_out: bool,
     json_bare: bool,
 ) -> None:
-    """Place BOARD with KiCadRoutingTools' placer, route every seed, and write the one that routes best.
+    """Place BOARD with KiCadRoutingTools' placer, route every seed (none with --place-only), write the best.
 
     Each schematic block becomes one group, kept near its neighbours on the signal path and, on a
     board with an analog and a digital ground, apart from the blocks on the other ground. Parts in

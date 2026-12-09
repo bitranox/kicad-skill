@@ -31,7 +31,7 @@ pinned source commit (about a minute) and every later call reuses the build.
 | Draw schematic sheets (one, or a root with child sheets), derive a footprint | the Python API: `kicad_skill.schematic`, `kicad_skill.footprint` (no CLI or MCP tool does this) |
 | Checks and exports inside your own Python build script                       | `kicad_skill.check`, `kicad_skill.fab`, `kicad_skill.guard`                                     |
 
-CLI command and MCP tool names: `erc`, `drc`, `netlist same` / `netlist_same`, `netlist export` /
+CLI command and MCP tool names: `version`, `erc`, `drc`, `netlist same` / `netlist_same`, `netlist export` /
 `netlist_export`, `schematic check` / `schematic_check`, `bom`, `fab export` / `fab_export`, `jlc`,
 `jobset run` / `jobset_run`, `drc --refill-zones --save-board` / `drc_refill`, `route setup` /
 `route_setup`, `route all|nets|component` / `route`, `route undo` / `route_undo`, `board move` /
@@ -39,13 +39,15 @@ CLI command and MCP tool names: `erc`, `drc`, `netlist same` / `netlist_same`, `
 `board problems` / `board_problems`, `board area` / `board_area` and `board_area_render`,
 `board nearest-fit` / `board_nearest_fit`, `board apply-moves` / `board_apply_moves`,
 `board draw-routes` / `board_draw_routes`, `board steer-routes` / `board_steer_routes`,
-`board pour-check` / `board_pour_check`.
+`board pour-check` / `board_pour_check`, `board review-placement` / `board_review_placement`,
+`board apply-review` / `board_apply_review`, and `board judge-moves` (CLI only: the review's judge).
 The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
 rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and
 `power_nets` (patterns); `footprint_move` takes `move: {reference, x, y, rotate, about}`;
 `board_apply_moves` takes `moves: {moves: [{reference, shift, rotate, caps_along}], roles, keep: better|always}`; `net_rename`
-takes `old`, `new` and `force`.
+takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, llm_model,
+llm_max_usd}`; `board_apply_review` takes `proposal`, `accept` and `force`.
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
