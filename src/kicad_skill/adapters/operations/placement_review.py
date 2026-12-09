@@ -48,9 +48,9 @@ from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
-from kicad_skill.adapters.operations.board_judge import JudgeData, PlacementKeyData, judge_board_moves
+from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import moves_request
-from kicad_skill.adapters.operations.board_score import MoveScore
+from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,

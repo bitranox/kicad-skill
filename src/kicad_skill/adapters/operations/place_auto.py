@@ -27,6 +27,11 @@
    guard, refused like any write (a file open in KiCad, uncommitted changes without ``force``); when the
    label step does not finish, the board is written with the labels as the placer left them, and
    :class:`LabelData` says so.
+6. With ``place_only`` (``--place-only``) no seed is routed: each placed seed, its electrolytics moved into their
+   window as in step 2, gets the ground pour outlines step 3 traces (``route all`` pours through them later) and
+   is judged by its placement key, as ``board judge-moves`` judges an unrouted board
+   (:func:`placed_only_seed`); the best key is written as in step 5, with no ground repair and no LLM step. The
+   routing options are refused with it (:func:`place_request`): nothing would read them.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ from kicad_skill.adapters.krt.placer import (
     placed_seeds,
 )
 from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.llm_repair import (
     GivenBoard,
@@ -64,7 +70,7 @@ from kicad_skill.adapters.operations.llm_runner import AgentSettings
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import stage_board
-from kicad_skill.adapters.operations.routing_inputs import RepairSearch
+from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, net_tie_anchor, plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
@@ -75,6 +81,7 @@ from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, natural
 from kicad_skill.domain.pcb.moves import decoupling_of
 from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.pintypes import with_pin_types
+from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, remove_named, zone_item
@@ -87,9 +94,8 @@ if TYPE_CHECKING:
     from kicad_skill.adapters.krt.provision import KrtInstallation
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.adapters.operations.llm_config import LlmSettings
-    from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput
     from kicad_skill.domain.pcb.geometry import BoardGeometry
-    from kicad_skill.domain.pcb.roles import Roles
+    from kicad_skill.domain.pcb.roles import GivenRoles, Roles
     from kicad_skill.domain.routing.order import OrderRequest
     from kicad_skill.domain.write_guard import Decision
 
@@ -112,6 +118,7 @@ __all__ = [
     "net_tie_ties",
     "place_board_auto",
     "place_request",
+    "placed_only_seed",
     "placer_options",
     "turned_board",
     "unrouted_seed",
@@ -134,6 +141,7 @@ class PlaceRequest:
         repair_search: stop at the first clean ground repair, try them all and keep the best, or try none
             (the seed as the router left it).
         llm: how the LLM repair step runs on the chosen board; ``None`` leaves it out.
+        place_only: route no seed: judge each by its placement key and write the best (module text, step 6).
     """
 
     order: OrderRequest
@@ -143,6 +151,11 @@ class PlaceRequest:
     jobs: int = 4
     repair_search: RepairSearch = RepairSearch.FIRST_CLEAN
     llm: LlmRepairRequest | None = None
+    place_only: bool = False
+
+
+#: The options only a routed seed reads: the ground repair search and the LLM repair with its model and cap.
+_ROUTING_OPTIONS = ("repair_search", "repair_llm", "llm_model", "llm_max_usd")
 
 
 def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
@@ -151,8 +164,13 @@ def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
     ``llm`` is the configuration's ``[llm]`` section; its cap applies unless ``args`` names one.
 
     Raises:
-        InputError: the roles file is not an existing ``.toml`` file.
+        InputError: ``place_only`` with a routing option set away from its default (nothing would read it), or the
+            roles file is not an existing ``.toml`` file.
     """
+    ignored = [name for name in _ROUTING_OPTIONS if getattr(args, name) != PlaceAutoInput.model_fields[name].default]
+    if args.place_only and ignored:
+        named = ", ".join(f"--{name.replace('_', '-')} ({name})" for name in ignored)
+        raise InputError(f"--place-only (place_only) routes no seed, so it cannot take {named}: nothing would read it")
     order = order_request(RouteRules(), roles_file=args.roles)
     return PlaceRequest(
         order=order,
@@ -170,6 +188,7 @@ def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
         )
         if args.repair_llm
         else None,
+        place_only=args.place_only,
     )
 
 
@@ -234,21 +253,27 @@ class RepairTry(BaseModel, frozen=True):
 
 
 class PlaceSeedData(BaseModel, frozen=True):
-    """One seed, routed and judged.
+    """One seed, routed and judged, or (``place_only``) placed and judged by its placement key.
+
+    A field only routing fills is ``None`` for a seed that was not routed (an illegal seed, every seed of a
+    ``place_only`` run), never a zero that reads like a measurement.
 
     Attributes:
         seed: the seed number.
         unconnected: unconnected items after a refill; ``None`` when routing failed or the seed was not routed.
         drc_errors: DRC errors; ``None`` when routing failed or the seed was not routed.
-        track_mm: total track length, mm.
-        signal_vias: vias neither on a ground nor on a net with a zone of its own.
-        cost: track length plus 10 mm per signal via.
+        track_mm: total track length, mm; ``None`` when the seed was not routed.
+        signal_vias: vias neither on a ground nor on a net with a zone of its own; ``None`` when not routed.
+        cost: track length plus 10 mm per signal via; ``None`` when the seed was not routed.
         outside_pour: parts of a traced ground outside its pour, their ground pads reached by routed tracks:
             left out so the other ground's pour stays one piece, or in a piece no strip of ground copper could
-            join to the rest (rule 6).
-        pour_strips: strips of ground copper that join a traced ground's pieces into one.
-        pour_split: a traced pour still cuts another ground's pour in two (no single part left out joins it).
-        seconds: wall time of its routing.
+            join to the rest (rule 6); ``None`` when no outline was traced (an illegal seed).
+        pour_strips: strips of ground copper that join a traced ground's pieces into one; ``None`` when no outline
+            was traced.
+        pour_split: a traced pour still cuts another ground's pour in two (no single part left out joins it);
+            ``None`` when no outline was traced.
+        seconds: wall time spent on the seed after the placer: its routing and repairs, or (``place_only``) its
+            outlines and key.
         illegal: the parts the placer left illegal in the seed; such a seed is not routed.
         moved_to_window: electrolytics moved before routing into their window: far enough from every heat
             source (rule 18) and, for a bulk one, near enough to its pin (rule 13); KRT then placed the rest
@@ -261,18 +286,20 @@ class PlaceSeedData(BaseModel, frozen=True):
             placed again with room kept free; empty when that placement does not stand.
         ground_necked: ground nets whose ground pass narrowed the track where the supply width could not pass.
         ground_repairs: every repair tried on a cut-off ground pad, in order, the one that stands marked ``kept``.
+        key: its placement key (``place_only``), what the seeds rank by then; ``None`` for a routed seed and for an
+            illegal one.
     """
 
     seed: int
     unconnected: int | None
     drc_errors: int | None
-    track_mm: float
-    signal_vias: int
-    cost: float
+    track_mm: float | None
+    signal_vias: int | None
+    cost: float | None
     seconds: float
-    outside_pour: list[str]
-    pour_strips: int
-    pour_split: bool
+    outside_pour: list[str] | None
+    pour_strips: int | None
+    pour_split: bool | None
     illegal: list[str]
     moved_to_window: list[str]
     outside_window: list[str]
@@ -280,6 +307,7 @@ class PlaceSeedData(BaseModel, frozen=True):
     ground_reserved: list[str]
     ground_necked: list[str]
     ground_repairs: list[RepairTry]
+    key: PlacementKeyData | None = None
 
 
 class PlaceData(BaseModel, frozen=True):
@@ -291,10 +319,11 @@ class PlaceData(BaseModel, frozen=True):
         fixed: the parts that stayed where they were.
         traced_grounds: the grounds whose pour outline was traced from their parts.
         steps: the placer chain's tool runs.
-        seeds: every placed seed, routed and judged, best first.
-        chosen: the seed written; ``None`` when none was placed.
+        seeds: every placed seed, routed (or with ``place_only`` keyed) and judged, best first.
+        chosen: the seed written; ``None`` when none was placed legally.
         labels: the label step on the written board; ``None`` when nothing was written.
-        llm: the LLM repair step on the chosen seed; ``None`` when it was not asked for or no seed was routed.
+        llm: the LLM repair step on the chosen seed; ``None`` when it was not asked for (never with ``place_only``)
+            or no seed was routed.
         write: the board write; ``None`` when nothing was written.
         seconds: wall time of the whole run.
     """
@@ -757,13 +786,13 @@ def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
         seed=seed.seed,
         unconnected=None,
         drc_errors=None,
-        track_mm=0.0,
-        signal_vias=0,
-        cost=0.0,
+        track_mm=None,
+        signal_vias=None,
+        cost=None,
         seconds=0.0,
-        outside_pour=[],
-        pour_strips=0,
-        pour_split=False,
+        outside_pour=None,
+        pour_strips=None,
+        pour_split=None,
         illegal=list(seed.illegal),
         moved_to_window=[],
         outside_window=[],
@@ -775,9 +804,83 @@ def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
 
 
 def _rank(seed: PlaceSeedData) -> tuple[int, int, float]:
-    if seed.unconnected is None or seed.drc_errors is None:
-        return (2**31, 2**31, seed.cost)
+    if seed.unconnected is None or seed.drc_errors is None or seed.cost is None:
+        return (2**31, 2**31, seed.cost or 0.0)
     return seed_key(seed.unconnected, seed.drc_errors, seed.cost)
+
+
+def _seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
+    """What the seeds rank by: a keyed (``place_only``) seed by its placement key, a routed one by :func:`_rank`.
+
+    Both start with what makes a board unusable (refused misfits and lint errors; unconnected items and DRC errors),
+    so the written seed is clean when the first two are zero.
+    """
+    return tuple(seed.key.key) if seed.key is not None else _rank(seed)
+
+
+def placed_only_seed(
+    seed: int, placed: CoolResult, *, traced: tuple[str, ...], grounds: frozenset[str], given: GivenRoles | None
+) -> tuple[PlaceSeedData, bytes]:
+    """A ``place_only`` seed: its board with the traced ground outlines, judged by its placement key, and its bytes.
+
+    The key is the one ``board judge-moves`` reports for the board as written (roles from the board and ``given``,
+    the label rules left out, so placing the labels afterwards leaves it as it is); what only routing measures is
+    ``None``.
+
+    Args:
+        seed: the seed number.
+        placed: the seed's board, its electrolytics moved into their window.
+        traced: the grounds whose pour outline is traced from their parts (``route all`` pours through them).
+        grounds: every ground net.
+        given: the roles from the caller's roles file.
+    """
+    started = time.monotonic()
+    poured, outline = with_ground_outlines(placed.text, traced, grounds)
+    geo = read_board(poured)
+    key = placement_key(geo, roles=derive_roles(geo, given=given))
+    result = PlaceSeedData(
+        seed=seed,
+        unconnected=None,
+        drc_errors=None,
+        track_mm=None,
+        signal_vias=None,
+        cost=None,
+        seconds=round(time.monotonic() - started, 1),
+        outside_pour=list(outline.left_out),
+        pour_strips=outline.joined,
+        pour_split=outline.split,
+        illegal=[],
+        moved_to_window=list(placed.moved),
+        outside_window=list(placed.stuck),
+        ground_turned="",
+        ground_reserved=[],
+        ground_necked=[],
+        ground_repairs=[],
+        key=PlacementKeyData.of(key),
+    )
+    return result, poured.encode("utf-8")
+
+
+@dataclass(frozen=True)
+class _SeedJudge:
+    """How a legal seed is judged: its electrolytics moved into their window, then routed and repaired, or keyed."""
+
+    router: _SeedRouter
+    again: _Replacer
+
+    def judged(self, seed: PlacedSeed) -> Routing:
+        """The seed's record and the board it leaves: routed (:func:`ground_room`), or (``place_only``) keyed."""
+        request = self.again.request
+        original = seed.board.read_text(encoding="utf-8")
+        placed = cool_seed(original, request, self.again.fixed)
+        if placed.moved:
+            placed = self.again.around(seed.seed, placed, original)
+        if not request.place_only:
+            return ground_room(self.router, self.again, seed.seed, placed)
+        router = self.router
+        return placed_only_seed(
+            seed.seed, placed, traced=router.traced, grounds=router.grounds, given=request.order.given
+        )
 
 
 def _refused(decision: Decision) -> Outcome:
@@ -789,9 +892,10 @@ def place_board_auto(
 ) -> Outcome:
     """Place ``board`` with KRT's placer, route every seed, write the best (see the module text).
 
-    The answer is ``yes`` when the best seed was written with nothing unconnected and no DRC error; ``no``
-    when the write was refused, no seed was placed, or the best seed still leaves items open or errors
-    (it is written all the same, so the caller can look at it).
+    The answer is ``yes`` when the best seed was written with nothing unconnected and no DRC error (with
+    ``place_only``: nothing refused and no lint error in its placement key); ``no`` when the write was refused, no
+    seed was placed legally, or the best seed still falls short (it is written all the same, so the caller can look
+    at it).
 
     Raises:
         InputError: ``board`` or the netlist is missing, or a fixed part is not on the board.
@@ -814,32 +918,28 @@ def place_board_auto(
     options = placer_options(request, fixed, board=geo, roles=roles)
     router = _SeedRouter(pcb, request, settings, grounds, frozenset(roles.grounds))
     judged: list[PlaceSeedData] = []
-    best: tuple[tuple[int, int, float], int, bytes] | None = None
+    best: tuple[tuple[float, ...], int, bytes] | None = None
     installation = provision(settings).installation
     typed = with_pin_types(text, roles.supply_pins)
     document = groups_document(groups, pcb.name)
-    again = _Replacer(installation, pcb, document, request, fixed)
+    judge = _SeedJudge(router, _Replacer(installation, pcb, document, request, fixed))
     with placed_seeds(installation, pcb, document, options, text=typed) as run:
         steps = [PlacerStepData(tool=s.tool, returncode=s.returncode, log=s.log) for s in run.steps]
         for seed in run.seeds:
             if (skipped := unrouted_seed(seed)) is not None:
                 judged.append(skipped)
                 continue
-            original = seed.board.read_text(encoding="utf-8")
-            placed = cool_seed(original, request, fixed)
-            if placed.moved:
-                placed = again.around(seed.seed, placed, original)
-            result, routed = ground_room(router, again, seed.seed, placed)
+            result, routed = judge.judged(seed)
             judged.append(result)
-            if routed is not None and (best is None or _rank(result) < best[0]):
-                best = (_rank(result), seed.seed, routed)
+            if routed is not None and (best is None or _seed_rank(result) < best[0]):
+                best = (_seed_rank(result), seed.seed, routed)
     data = PlaceData(
         board=str(pcb),
         groups={g.name: list(g.refs) for g in groups},
         fixed=list(fixed),
         traced_grounds=list(grounds),
         steps=steps,
-        seeds=sorted(judged, key=_rank),
+        seeds=sorted(judged, key=_seed_rank),
         chosen=None,
         labels=None,
         write=None,

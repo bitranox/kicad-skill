@@ -16,7 +16,8 @@ from role_fixtures import board, pad, part
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.settings import KrtSettings
-from kicad_skill.adapters.operations.board_judge import JudgeData, PlacementKeyData
+from kicad_skill.adapters.operations.board_judge import JudgeData
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_config import LlmSettings
 from kicad_skill.adapters.operations.llm_runner import RUNNER_RULES, JournalEnvelope

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
@@ -123,3 +124,47 @@ def test_the_cli_reads_the_cap_from_the_configuration_and_refuses_a_bad_one_befo
     assert result.exit_code == 2
     assert "llm.max_usd" in result.stdout
     assert board.read_bytes() == before
+
+
+def test_place_only_reaches_the_request_and_is_off_by_default() -> None:
+    assert place_request(PlaceAutoInput(), llm=LlmSettings()).place_only is False
+    request = place_request(PlaceAutoInput(place_only=True), llm=LlmSettings())
+    assert (request.place_only, request.llm, request.repair_search) == (True, None, RepairSearch.FIRST_CLEAN)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("repair_search", RepairSearch.NONE),
+        ("repair_llm", True),
+        ("llm_model", "claude-opus-5-5"),
+        ("llm_max_usd", 2.0),
+    ],
+)
+def test_place_only_refuses_each_routing_option_it_would_ignore(option: str, value: object) -> None:
+    args = PlaceAutoInput.model_validate({"place_only": True, option: value})
+    flag = "--" + option.replace("_", "-")
+    with pytest.raises(InputError, match=f"--place-only .* {flag} \\({option}\\)"):
+        place_request(args, llm=LlmSettings())
+    assert place_request(PlaceAutoInput.model_validate({option: value}), llm=LlmSettings()).place_only is False
+
+
+def test_place_only_takes_a_routing_option_given_at_its_default_value() -> None:
+    """Asking for the default asks for nothing a run without the option would not do."""
+    args = PlaceAutoInput(place_only=True, repair_search=RepairSearch.FIRST_CLEAN, repair_llm=False)
+    assert place_request(args, llm=LlmSettings()).place_only is True
+
+
+def test_the_cli_passes_place_only_on_and_refuses_it_with_the_llm_repair_before_reading_the_board() -> None:
+    args = ["board", "place-auto", "missing.kicad_pcb", "--place-only", "--repair-llm", "--json-bare"]
+    refused = CliRunner().invoke(cli, args, obj=build_testing)
+    assert refused.exit_code == 2
+    reply = json.loads(refused.stdout)
+    assert reply["type"] == "InputError"
+    assert "--place-only" in reply["message"] and "--repair-llm (repair_llm)" in reply["message"]
+
+
+def test_the_cli_help_warns_that_a_placement_only_pick_can_route_worse() -> None:
+    shown = CliRunner().invoke(cli, ["board", "place-auto", "--help"], obj=build_testing, terminal_width=400)
+    assert "--place-only" in shown.output
+    assert "549 to 1130" in shown.output

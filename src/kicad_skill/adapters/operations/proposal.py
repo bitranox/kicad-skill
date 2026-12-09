@@ -35,9 +35,8 @@ from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, model_validator
 
 from kicad_skill.adapters.kicad_cli.render import render_window
-from kicad_skill.adapters.operations.board_judge import PlacementKeyData
 from kicad_skill.adapters.operations.board_moves import validated
-from kicad_skill.adapters.operations.board_score import MoveScore
+from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import AgentRunData
 from kicad_skill.adapters.operations.routing import stage_board

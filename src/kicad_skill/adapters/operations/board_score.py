@@ -1,8 +1,9 @@
-"""How a board stands, as the repair commands and place-auto's LLM step judge it.
+"""How a board stands, routed or only placed, as the repair commands, the review and place-auto report it.
 
-The key ranks unconnected items first, then DRC errors, then ground nets the ground pass narrowed, then copper:
-an open connection is a broken board, an error a board that fails its rules, a narrowed ground a weaker one, and
-copper only a cost.
+A routed board's key (:class:`MoveScore`) ranks unconnected items first, then DRC errors, then ground nets the ground
+pass narrowed, then copper: an open connection is a broken board, an error a board that fails its rules, a narrowed
+ground a weaker one, and copper only a cost. An unrouted board's key (:class:`PlacementKeyData`) is the placement key
+of :func:`~kicad_skill.domain.pcb.placement_key.placement_key`, as reported.
 """
 
 from __future__ import annotations
@@ -18,7 +19,9 @@ from kicad_skill.domain.routing.judge import copper_cost
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["MoveScore", "board_score"]
+    from kicad_skill.domain.pcb.placement_key import PlacementKey
+
+__all__ = ["MoveScore", "PlacementKeyData", "board_score"]
 
 
 class MoveScore(BaseModel, frozen=True):
@@ -39,6 +42,38 @@ class MoveScore(BaseModel, frozen=True):
     def key(self) -> tuple[int, int, int, float]:
         """Lower is better: unconnected, then errors, then narrowed grounds, then cost."""
         return (self.unconnected, self.drc_errors, len(self.ground_necked), round(self.cost, 3))
+
+
+class PlacementKeyData(BaseModel, frozen=True):
+    """An unrouted board's placement key, as reported.
+
+    Attributes:
+        refused: courtyards off the board or on one spot.
+        lint_errors: the placement lint's other errors, the label rules left out.
+        lint_warnings: its warnings, the label rules left out.
+        crossings: pairs of airwires of different nets that cross, ground nets left out.
+        airwire_mm: the airwires' total length, mm, ground nets left out, to 0.01 mm.
+        key: the five fields in the order they are compared; lower is better.
+    """
+
+    refused: int
+    lint_errors: int
+    lint_warnings: int
+    crossings: int
+    airwire_mm: float
+    key: list[float]
+
+    @classmethod
+    def of(cls, key: PlacementKey) -> PlacementKeyData:
+        """``key`` as reported."""
+        return cls(
+            refused=key.refused,
+            lint_errors=key.lint_errors,
+            lint_warnings=key.lint_warnings,
+            crossings=key.crossings,
+            airwire_mm=key.airwire_mm,
+            key=list(key.key()),
+        )
 
 
 def board_score(pcb: Path, content: bytes, grounds: frozenset[str], *, necked: list[str]) -> MoveScore:

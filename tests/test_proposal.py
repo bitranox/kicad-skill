@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 from role_fixtures import board, pad, part
 
-from kicad_skill.adapters.operations.board_judge import PlacementKeyData
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import AgentCallData, AgentRunData
 from kicad_skill.adapters.operations.proposal import (

@@ -32,12 +32,13 @@ from pydantic import BaseModel
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import apply_moves, decoupling_of
-from kicad_skill.domain.pcb.placement_key import PlacementKey, is_routed, placement_key
+from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.placement import PlacementError
 
@@ -47,41 +48,9 @@ if TYPE_CHECKING:
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.domain.pcb.geometry import BoardGeometry
 
-__all__ = ["JudgeData", "PlacementKeyData", "judge_board_moves"]
+__all__ = ["JudgeData", "judge_board_moves"]
 
 _COMMAND = "board judge-moves"
-
-
-class PlacementKeyData(BaseModel, frozen=True):
-    """An unrouted board's placement key, as reported.
-
-    Attributes:
-        refused: courtyards off the board or on one spot.
-        lint_errors: the placement lint's other errors, the label rules left out.
-        lint_warnings: its warnings, the label rules left out.
-        crossings: pairs of airwires of different nets that cross, ground nets left out.
-        airwire_mm: the airwires' total length, mm, ground nets left out, to 0.01 mm.
-        key: the five fields in the order they are compared; lower is better.
-    """
-
-    refused: int
-    lint_errors: int
-    lint_warnings: int
-    crossings: int
-    airwire_mm: float
-    key: list[float]
-
-    @classmethod
-    def of(cls, key: PlacementKey) -> PlacementKeyData:
-        """``key`` as reported."""
-        return cls(
-            refused=key.refused,
-            lint_errors=key.lint_errors,
-            lint_warnings=key.lint_warnings,
-            crossings=key.crossings,
-            airwire_mm=key.airwire_mm,
-            key=list(key.key()),
-        )
 
 
 class JudgeData(BaseModel, frozen=True):

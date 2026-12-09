@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from board_fixtures import needs_cli_and_footprints, ring_board
 from png_pixels import RGBA, count_pixels, png_rows
 
-from kicad_skill.adapters.operations.board_judge import PlacementKeyData
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.llm_runner import AgentRunData
 from kicad_skill.adapters.operations.proposal import (
     RENDER_AFTER,

@@ -351,7 +351,10 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_sec
         leaves something open (it is written all the same). Twelve seeds take minutes each; place.seeds narrows.
         place.repair_llm lets Claude Code (the claude command, logged in) repair the chosen board when board_problems
         lists an error there, at most place.llm_max_usd (default: the configuration's llm.max_usd, 10); data.llm
-        reports it, and its board is kept only when better."""
+        reports it, and its board is kept only when better. place.place_only routes no seed: each is judged by its
+        placement key (data.seeds[].key) and the best written, for board_review_placement before routing; on the
+        pwm SMD board the seeds' routed scores ranged from 549 to 1130, so a placement-only pick can route worse.
+        It is refused with repair_search, repair_llm, llm_model or llm_max_usd set."""
         return _envelope(
             lambda: place_board_auto(
                 board,

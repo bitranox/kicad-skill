@@ -19,11 +19,13 @@ from kicad_skill.adapters.krt.placer import (
     reserve_areas,
     step_finished,
 )
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.place_auto import (
     PlaceRequest,
     cool_seed,
     locked_around,
     net_tie_ties,
+    placed_only_seed,
     placer_options,
     unrouted_seed,
     with_ground_outlines,
@@ -31,8 +33,10 @@ from kicad_skill.adapters.operations.place_auto import (
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, DECOUPLING_WARNING
+from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
+from kicad_skill.domain.pcb.thermal_window import CoolResult
 from kicad_skill.domain.routing.order import OrderRequest
 
 if TYPE_CHECKING:
@@ -219,6 +223,16 @@ def test_a_seed_with_illegal_parts_is_recorded_unrouted_and_a_legal_one_goes_on_
     assert unrouted_seed(PlacedSeed(3, board, {"illegal": []})) is None
 
 
+def test_a_seed_record_left_unrouted_holds_no_measure_only_routing_makes(tmp_path: Path) -> None:
+    """A zero would read as a routed result (no track, no via, nothing left out of a pour): absent is null."""
+    record = unrouted_seed(PlacedSeed(10, tmp_path / "s10.kicad_pcb", {"illegal": ["U1"]}))
+    assert record is not None
+    assert (record.track_mm, record.signal_vias, record.cost) == (None, None, None)
+    assert (record.outside_pour, record.pour_strips, record.pour_split, record.key) == (None, None, None, None)
+    dumped = record.model_dump(mode="json")
+    assert (dumped["track_mm"], dumped["cost"], dumped["pour_strips"]) == (None, None, None)
+
+
 def test_a_seed_record_left_unrouted_names_no_part_moved_into_its_window(tmp_path: Path) -> None:
     record = unrouted_seed(PlacedSeed(10, tmp_path / "s10.kicad_pcb", {"illegal": ["U1"]}))
     assert record is not None
@@ -274,6 +288,40 @@ def test_a_seeds_traced_ground_is_poured_in_one_piece_joined_by_a_strip() -> Non
     poured, summary = with_ground_outlines(text, ("GNDA",), frozenset({"GNDA", "GNDD"}))
     assert _gnda_zones(poured) == [(("F.Cu",), 1), (("B.Cu",), 1)]
     assert (summary.joined, summary.left_out, summary.split) == (1, (), False)
+
+
+def test_a_place_only_seed_carries_its_traced_pour_and_the_key_judge_moves_reports_for_it_as_written() -> None:
+    signal = part("R4", 30, 30, pad("1", 0, 0, "R1_IN"))
+    text = board(_gnda("R1", 10, 20), _gnda("R2", 40, 20), _gndd("R3", 25, 5), signal)
+    placed = CoolResult(text, ("R1",), ("R2",))
+    record, written = placed_only_seed(4, placed, traced=("GNDA",), grounds=frozenset({"GNDA", "GNDD"}), given=None)
+    poured = written.decode("utf-8")
+    assert _gnda_zones(poured) == [(("F.Cu",), 1), (("B.Cu",), 1)], "the outline route all pours through"
+    assert (record.outside_pour, record.pour_strips, record.pour_split) == ([], 1, False)
+    geo = read_board(poured)
+    assert record.key is not None
+    assert record.key == PlacementKeyData.of(placement_key(geo, roles=derive_roles(geo)))
+    assert record.key.airwire_mm > 0, "the premise: a key with something in it"
+    assert (record.seed, record.unconnected, record.drc_errors) == (4, None, None)
+    assert (record.track_mm, record.signal_vias, record.cost) == (None, None, None)
+    assert (record.moved_to_window, record.outside_window, record.illegal, record.ground_repairs) == (
+        ["R1"],
+        ["R2"],
+        [],
+        [],
+    )
+
+
+def test_a_place_only_seed_is_keyed_with_the_callers_roles() -> None:
+    """U1 named a heat part puts the electrolytic beside it in the key, as board judge-moves would count it."""
+    text = board(ic("U1", 25, 20), cap("C1", 30, 20, "47u", fp_id="Capacitor_SMD:CP_Elec_6.3x7.7", flip=True))
+    placed = CoolResult(text, (), ())
+    given = GivenRoles(heat_sources=frozenset({"U1"}))
+    plain, _ = placed_only_seed(0, placed, traced=(), grounds=frozenset({"GND"}), given=None)
+    hot, written = placed_only_seed(0, placed, traced=(), grounds=frozenset({"GND"}), given=given)
+    assert written.decode("utf-8") == text, "no ground traced, nothing added"
+    assert plain.key is not None and hot.key is not None
+    assert hot.key.lint_warnings == plain.key.lint_warnings + 1
 
 
 def test_a_part_no_strip_may_join_is_left_outside_the_pour_and_reported() -> None:

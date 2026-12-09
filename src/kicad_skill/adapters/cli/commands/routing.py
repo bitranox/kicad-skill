@@ -627,6 +627,16 @@ def cli_board_nearest_fit(*, board: str, reference: str, x: float, y: float, jso
     default=None,
     help="The most the LLM repair may spend, US dollars; default: llm.max_usd in the configuration (10).",
 )
+@option(
+    "--place-only",
+    is_flag=True,
+    default=False,
+    help="Place the seeds and route none: each is judged by its placement key (refused misfits, lint errors and "
+    "warnings, airwire crossings, airwire length) and the best is written, ground outlines traced. The routed judge "
+    "across all seeds matters: on the pwm SMD board the seeds' routed scores ranged from 549 to 1130, so a "
+    "placement-only pick can choose a seed that routes worse. Refused with --repair-search, --repair-llm, "
+    "--llm-model and --llm-max-usd.",
+)
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
 def cli_board_place_auto(
@@ -641,6 +651,7 @@ def cli_board_place_auto(
     repair_llm: bool,
     llm_model: str,
     llm_max_usd: float | None,
+    place_only: bool,
     force: bool,
     json_out: bool,
     json_bare: bool,
@@ -653,6 +664,9 @@ def cli_board_place_auto(
     pour) and judged by what is left unconnected, then DRC errors, then track length plus 10 mm per
     signal via; the best one is written. The answer is no when even the best leaves something open.
     With --repair-llm, Claude Code run headless repairs the chosen board first when it has an error.
+    With --place-only nothing is routed: the seed with the best placement key is written, for a review
+    (board review-placement) before routing; the answer is then no when its key still has a refused part
+    or a lint error.
 
     \f
     Example:
@@ -680,6 +694,7 @@ def cli_board_place_auto(
             repair_llm=repair_llm,
             llm_model=llm_model,
             llm_max_usd=llm_max_usd,
+            place_only=place_only,
         )
         request = place_request(args, llm=llm)
         return place_board_auto(board, request=request, settings=settings_from_config(section), force=force)

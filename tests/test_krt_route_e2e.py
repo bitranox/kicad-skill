@@ -45,8 +45,9 @@ from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteD
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
 from kicad_skill.domain.pcb.moves import PartMove, apply_moves, labels_to_place, nearest_fit
+from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.polygon import Box, Point
-from kicad_skill.domain.pcb.roles import GivenRoles
+from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
 from kicad_skill.domain.pcb.zones import insert_items
 from kicad_skill.domain.placement import FootprintMove, move_footprint
 from kicad_skill.domain.routing.order import OrderRequest
@@ -573,6 +574,36 @@ def test_place_auto_routes_every_seed_and_writes_the_best(krt: KrtSettings, tmp_
     assert after.tracks, "the written board is the routed seed"
     assert data.labels is not None
     assert (data.labels.returncode, data.labels.placed, data.labels.unchanged) == (0, 4, [])
+
+
+def test_place_only_places_every_seed_routes_none_and_writes_the_one_with_the_best_placement_key(
+    krt: KrtSettings, tmp_path: Path
+) -> None:
+    board = ring_board(tmp_path / "only" / "ring.kicad_pcb")
+    given = GivenRoles(blocks={"R1": "left", "R2": "left", "R3": "right", "R4": "right"})
+    request = PlaceRequest(order=OrderRequest(given=given), fixed=("R4",), seeds="0-3", jobs=2, place_only=True)
+    outcome = place_board_auto(board, request=request, settings=krt)
+    data = outcome.data
+    assert isinstance(data, PlaceData)
+    assert [step.returncode for step in data.steps] == [0] * len(data.steps)
+    legal = [seed for seed in data.seeds if not seed.illegal]
+    keys = [tuple(seed.key.key) for seed in legal if seed.key is not None]
+    assert len(keys) == len(legal) >= 2
+    assert len(set(keys)) > 1, "the premise: the seeds differ by key, so the pick is a choice"
+    assert keys == sorted(keys), "best first"
+    assert data.chosen == legal[0].seed
+    for seed in data.seeds:
+        assert (seed.unconnected, seed.drc_errors, seed.track_mm, seed.signal_vias, seed.cost) == (None,) * 5
+    written = read_board(board.read_text(encoding="utf-8"))
+    assert not written.tracks and not written.vias, "nothing was routed"
+    chosen = legal[0].key
+    assert chosen is not None
+    assert placement_key(written, roles=derive_roles(written, given=given)).key() == tuple(chosen.key)
+    assert data.llm is None
+    assert data.write is not None
+    assert data.labels is not None
+    assert data.labels.returncode == 0
+    assert outcome.answer.value == ("yes" if (chosen.refused, chosen.lint_errors) == (0, 0) else "no")
 
 
 def test_place_auto_asked_for_the_llm_repair_reports_it_and_starts_no_agent_on_a_clean_board(

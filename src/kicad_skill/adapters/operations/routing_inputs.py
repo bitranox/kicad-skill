@@ -192,6 +192,9 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
             there (needs the ``claude`` command, logged in).
         llm_model: the model it runs on.
         llm_max_usd: the most it may spend, US dollars; ``None`` takes the configured cap (``[llm] max_usd``).
+        place_only: place the seeds and route none of them: each is judged by its placement key and the best written;
+            the routing options (``repair_search``, ``repair_llm``, ``llm_model``, ``llm_max_usd``) are refused with
+            it rather than ignored.
     """
 
     netlist: str | None = Field(default=None, max_length=4096)
@@ -205,6 +208,7 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
     repair_llm: bool = False
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, max_length=64, pattern=_MODEL)
     llm_max_usd: float | None = Field(default=None, gt=0, le=1000)
+    place_only: bool = False
 
 
 class Keep(str, Enum):
