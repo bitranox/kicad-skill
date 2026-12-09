@@ -45,8 +45,9 @@ The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
 rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and
 `power_nets` (patterns); `footprint_move` takes `move: {reference, x, y, rotate, about}`;
-`board_apply_moves` takes `moves: {moves: [{reference, shift, rotate, caps_along}], roles, keep: better|always}`; `net_rename`
-takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, llm_model,
+`board_apply_moves` takes `moves: {moves: [{reference, shift, rotate, caps_along}], roles, netlist, keep: better|always}`;
+`board_problems` and `board_area` take `files: {roles, netlist}`; `net_rename`
+takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, netlist, llm_model,
 llm_max_usd}`; `board_apply_review` takes `proposal`, `accept` and `force`.
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no

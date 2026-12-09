@@ -1,9 +1,10 @@
 """``board review-placement``: Claude Code, run headless, reviews a board's placement and leaves a proposal beside it.
 
-The agent works on a copy of the board, staged with its project files, the roles file and the placement rules page
-in a folder of its own (:func:`~kicad_skill.adapters.operations.llm_runner.agent_workspace`); it never learns where
-the board is. It reads the copy with ``board problems``, ``board area`` and ``board nearest-fit`` and judges each
-list of part moves it proposes with ``board judge-moves``, which writes the copy only when the moves made it better.
+The agent works on a copy of the board, staged with its project files, the roles file, the netlist and the placement
+rules page in a folder of its own (:func:`~kicad_skill.adapters.operations.llm_runner.agent_workspace`); it never
+learns where the board is. It reads the copy with ``board problems``, ``board area`` and ``board nearest-fit`` and
+judges each list of part moves it proposes with ``board judge-moves``, which writes the copy only when the moves made
+it better. Its brief passes the roles file and the netlist to each of those commands, as the judge here reads them.
 Its fence (:func:`agent_rules`): Bash only for those four commands and ``--help``, writes only under ``proposals/``.
 
 What the agent says decides nothing. The change list is read from the journal the commands write, outside the
@@ -23,8 +24,12 @@ ground pour outlines a ``place-auto`` run drew stay as they were on an unrouted 
 ground as its outline is drawn, so the report names each ground whose ``place`` outline the proposal carries
 unchanged; a routed board's judge traces them again.
 
-A run stopped at its timeout or its cost cap is judged on what its journal holds by then. Everything that can
-refuse the review is checked before the agent starts: the board, the roles file, ``claude``, ``kicad-skill``,
+A run stopped at its timeout or its cost cap is judged on what its journal holds by then, and the run data says
+which stopped it (``timed_out``, ``stopped_at_cap``). A run that did not end normally (an error result, a non-zero
+exit, its timeout or its cap) with no ``board judge-moves`` call in its journal is an error
+(:class:`~kicad_skill.adapters.operations.llm_runner.AgentRunError`, naming its exit code, answer and stderr), never
+a ``no``: a ``claude`` that is not logged in reviewed nothing. Everything that can refuse the review is checked
+before the agent starts: the board, the roles file, the netlist, ``claude``, ``kicad-skill``,
 ``kicad-cli``, the router build (provisioned, so the label step and a routed judge find it), and the proposal
 folder, created first so no second review of the board can take its name.
 """

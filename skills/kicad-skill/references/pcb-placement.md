@@ -180,9 +180,11 @@ where parts go.
    for (decoupling distances, edge distance, hot-part distances) from the pad positions, and prove each check goes red
    on a part moved out of place.
    To let Claude Code look at the placement before you route, run
-   `kicad-skill board review-placement BOARD [--roles roles.toml]` (MCP `board_review_placement` with `board` and
-   `review: {roles, llm_model, llm_max_usd}`). It starts Claude Code headless (the `claude` command, installed and
-   logged in) on a copy of the board with this page and the roles file; the agent reads the copy with
+   `kicad-skill board review-placement BOARD [--roles roles.toml] [--netlist BOARD.net]` (MCP
+   `board_review_placement` with `board` and `review: {roles, netlist, llm_model, llm_max_usd}`). It starts Claude
+   Code headless (the `claude` command, installed and logged in) on a copy of the board with this page, the roles
+   file and the netlist, whose sheet paths name the blocks and which every board command the agent runs reads; the
+   agent reads the copy with
    `board problems`, `board area` and `board nearest-fit` (step 10) and judges each list of moves it proposes with
    `kicad-skill board judge-moves`, which writes the copy only when the list makes it better. On an unrouted board
    better means a smaller placement key: refused parts (off the board, on another part), then lint errors, lint
@@ -194,11 +196,18 @@ where parts go.
    each call, the agent's calls and cost), the judged board, and `before.png` and `after.png`. Look at the
    pictures and the keys, and delete from `changes.json` each call you reject. Then
    `kicad-skill board apply-review FOLDER` (MCP `board_apply_review` with `proposal`) writes the judged board
-   through the write guard. With calls removed, reordered or edited it writes nothing at first: it judges what is
-   left again on a fresh copy, stores the result and answers `no` with the new keys (`data.step` is `rejudged`);
+   through the write guard. With calls removed, reordered or edited it writes nothing at first: it applies every
+   call left, in order, on a fresh copy and judges the list as a whole. When the end result is better than the board
+   as it is, it stores it and answers `no` with its keys (`data.step` is `rejudged`); when it ends no better, it
+   shows the keys and stores nothing (`not-better`); on a routed board a call that leaves a part where it does not
+   fit cannot be routed, so nothing is stored and `data.unfit` names it (`unfit`).
    `kicad-skill board apply-review FOLDER --accept` (MCP `accept: true`) then writes that stored board. A board,
-   project file or roles file changed since the review is refused (`data.changed` names it). The review spends at
-   most `--llm-max-usd` US dollars (default: `llm.max_usd` in the configuration, 10). To have the parts placed for
+   project file, roles file or netlist changed since the review is refused (`data.changed` names it). The review
+   spends at most `--llm-max-usd` US dollars (default: `[llm] max_usd` in the configuration) and stops at its
+   timeout (an hour) or at that cap, proposing what it reached (`data.run.timed_out`, `data.run.stopped_at_cap`);
+   an agent that ends with an error before any judged call (a `claude` not logged in) is an error, never a `no`. On
+   a routed board the review judges each kept call again by routing its moved parts: up to 32 calls, each router
+   run up to 1800 s, so it can take far longer than the agent. To have the parts placed for
    such a review, `kicad-skill board place-auto BOARD --place-only` (MCP `place.place_only`) lets KRT place every
    seed, routes none, and writes the seed with the best placement key (`data.seeds[].key`). A placement key does
    not foretell the routed result, so route the reviewed board and judge it as step 9 says.
@@ -209,10 +218,12 @@ where parts go.
    Then judge the routed board and the rendered board (`kicad-skill board move` and re-route only the nets a fix
    touches, see SKILL.md).
 10. Repair what is still open by proposing moves and letting the tool judge them. Start from
-    `kicad-skill board problems BOARD [--roles roles.toml]` (MCP `board_problems`; it never writes): every open problem,
+    `kicad-skill board problems BOARD [--roles roles.toml] [--netlist BOARD.net]` (MCP `board_problems`, with
+    `files: {roles, netlist}`; it never writes; the netlist's sheet paths name the blocks): every open problem,
     errors first, from KiCad's DRC, the lint above, the ground pads the fill leaves cut off and the parts outside their
     ground's pour, each with its place (`at`, mm) and the parts and pads there (`items`). To see what surrounds one
-    problem, `kicad-skill board area BOARD --x X --y Y [--radius R] [--roles roles.toml]` (MCP `board_area`; R in mm,
+    problem, `kicad-skill board area BOARD --x X --y Y [--radius R] [--roles roles.toml] [--netlist BOARD.net]` (MCP
+    `board_area` with `files: {roles, netlist}`; R in mm,
     default 8; it never writes) lists the parts whose courtyard reaches into the square of side 2R around it (courtyard
     centre and box, angle, locked, block, roles), the nets there with their pads, track segments, vias and zones, the
     board area no courtyard covers (`free_mm2`) and the lint findings in it. With `--render FILE.png` (MCP
@@ -221,8 +232,8 @@ where parts go.
     small magenta cross at (X, Y) in the middle. Then write the moves as a JSON list
     (`[{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4]}]`; `rotate` turns the part
     counter-clockwise about its courtyard centre, then `shift` moves it in mm, y pointing down) and run
-    `kicad-skill board apply-moves BOARD --moves FILE [--roles roles.toml]` (MCP `board_apply_moves` with `board` and
-    `moves: {moves: [...], roles, keep}`). On the board it writes it places again the reference labels of the moved
+    `kicad-skill board apply-moves BOARD --moves FILE [--roles roles.toml] [--netlist BOARD.net]` (MCP
+    `board_apply_moves` with `board` and `moves: {moves: [...], roles, netlist, keep}`). On the board it writes it places again the reference labels of the moved
     parts and of every part whose silkscreen label a moved part now covers (`data.labels`); the other labels stay
     where they are. A label it finds no legal spot for stays where it was and is named in `data.labels.unchanged`:
     move it yourself or move the part that covers it. To find where one part fits,
@@ -264,13 +275,15 @@ where parts go.
     `claude` command, installed and logged in; place-auto refuses before placing anything when it is missing) in a
     folder holding a copy of the board, the roles file and this page, with this step's tools and a budget of 6 writing
     calls; Bash is fenced to the six board commands and their `--help`, and writing to the folder's `proposals/`. `--llm-model` names the
-    model (default `opus`), `--llm-max-usd 3` caps what the run may spend in US dollars (default: `llm.max_usd` in the configuration,
-    10). The run stops at
-    that cap or after an hour; what its commands kept by then is judged all the same. The agent's board is taken only
+    model (default `opus`), `--llm-max-usd 3` caps what the run may spend in US dollars (default: `[llm] max_usd` in the
+    configuration). The run stops at that cap or after an hour; what its commands kept by then is judged all the
+    same. An agent that ends with an error and made no writing call (a `claude` not logged in) fails the repair:
+    `data.llm.failed` says why, and place-auto ends with an error after writing the chosen seed without the repair. The agent's board is taken only
     when it scores better than the chosen seed by the key above and every pad keeps its net; `data.llm` reports
     whether it ran (`ran`, and `errors_before` when it did not), each writing call with its verdict (`writes`),
     `before` and `after`, whether its board was taken (`kept`), in `refused` the pads whose net changed when a better
     board was not taken, and under `run` how the agent's run went: every call it made (`calls`, each with its `tool`,
-    `target` and whether it `failed`), the denied calls (`denials`), `cost_usd`, `turns` and `timed_out`.
+    `target` and whether it `failed`), the denied calls (`denials`), `cost_usd`, `turns`, `timed_out`, and what
+    stopped it (`subtype`, `is_error`, `stopped_at_cap`, `max_usd`).
     `kicad-skill board review-placement` (step 8) takes a routed board too: each list of moves is then judged as
     `board apply-moves` judges it, and `board apply-review` writes the result once you have looked.

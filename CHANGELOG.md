@@ -8,10 +8,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
-- `board review-placement BOARD [--roles FILE] [--llm-model M] [--llm-max-usd USD]` (MCP `board_review_placement`
-  with `board` and `review: {roles, llm_model, llm_max_usd}`): Claude Code, run headless, reviews a board's
-  placement on a copy in a folder of its own, with the roles file and the placement rules page, and proposes part
-  moves; the board itself is never written. Bash is fenced to `board problems`, `board area`, `board nearest-fit`,
+- `board review-placement BOARD [--roles FILE] [--netlist FILE] [--llm-model M] [--llm-max-usd USD]` (MCP
+  `board_review_placement` with `board` and `review: {roles, netlist, llm_model, llm_max_usd}`): Claude Code, run
+  headless, reviews a board's placement on a copy in a folder of its own, with the roles file, the netlist (staged as
+  `board.net`, passed with `--netlist` to every board command the agent runs, so blocks come from the schematic's
+  sheet paths) and the placement rules page, and proposes part moves; the board itself is never written. Bash is fenced to `board problems`, `board area`, `board nearest-fit`,
   `board judge-moves` and `--help`, and writing to the folder's `proposals/`. What the agent says decides nothing:
   the change list is read from the command journal (each `board judge-moves` call on the copy that its judge kept,
   in order, with the moves it judged) and judged again, call by call, on a fresh copy of the board, up to the first
@@ -19,24 +20,37 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   is written beside the board and the answer is `yes` with its path (`data.proposal`): `changes.json` (one list of
   moves per judged call; delete a call to reject it), the judged board under the board's own file name (on an
   unrouted board the moved parts' reference labels placed again), `before.png` and `after.png` (the whole board as
-  given and as judged), and `report.json` (the sha256 of the board, its project files and the roles file; the key
-  before, after and after each call; the agent's run, the model and the time; the sha256 of the judged board and of
-  `changes.json`). Otherwise the answer is `no` and nothing is written. On an unrouted board `data.stale_outlines`
+  given and as judged), and `report.json` (the sha256 of the board, its project files, the roles file and the
+  netlist, and their names (`roles`, `netlist`); the key before, after and after each call; the agent's run, the
+  model and the time; the sha256 of the judged board and of `changes.json`). The run is bounded so `report.json`
+  stays under the 16 MiB it is read with (at most 500 calls and 500 denials kept, the rest counted in `calls_cut`
+  and `denials_cut`, each target cut to 1000 characters), and a report over that size is refused before anything is
+  written. Otherwise the answer is `no` and nothing is written. On an unrouted board `data.stale_outlines`
   names each ground whose traced pour outline the proposal carries unchanged (`route all` pours a ground as its
-  outline is drawn). The board, the roles file, `claude`, `kicad-skill`, `kicad-cli`, the router build and the
-  folder's name are checked before the agent starts. The run spends at most `--llm-max-usd` US dollars (default:
-  `llm.max_usd` in the configuration, 10) and stops after an hour; what its journal holds by then is judged.
+  outline is drawn). The board, the roles file, the netlist, `claude`, `kicad-skill`, `kicad-cli`, the router build
+  and the folder's name are checked before the agent starts. The run spends at most `--llm-max-usd` US dollars
+  (default: `[llm] max_usd` in the configuration) and stops at its timeout (an hour, 3600 s); what its journal holds
+  by then is judged, and `data.run` says what stopped it: `timed_out`, `stopped_at_cap` with the cap (`max_usd`),
+  and the stream's result `subtype` and `is_error` as Claude Code reported them (`stopped_at_cap` is read from the
+  documented subtype `error_max_budget_usd`). An agent that did not end normally (an error result, a non-zero exit,
+  its timeout or its cap) and judged no call on its copy is an error, `AgentRunError` (exit 2), naming its exit code,
+  its answer and its stderr: a `claude` that is not logged in reviewed nothing, so it never answers `no`. On a routed
+  board the re-judge routes each kept call's moved parts again: up to 32 calls, each router run up to 1800 s.
 - `board apply-review PROPOSAL [--accept] [--force]` (MCP `board_apply_review` with `proposal`, `accept` and
   `force`): writes the board a placement review proposed, through the write guard. Refused when the board, its
-  project files or the roles file changed since the review (`data.changed` names them). With `changes.json` as the
-  review wrote it, the judged board stored in the folder is written as it is (a routed board is not routed again).
-  With calls removed, reordered or edited it takes two calls: the first judges what is left again, call by call, on
-  a fresh copy of the board, stores the result in the folder (`rejudged/`), writes nothing and answers `no` with the
-  new keys; the second, with `--accept` (MCP `accept: true`), writes exactly that stored board, refused when
-  `changes.json` changed again since. A call that writes nothing answers `no`, and `data.step` says what it did:
-  `rejudged`, `inputs-changed`, `stored-changed`, `empty`, `not-better`, `nothing-to-accept` or `changed-again`
-  (`written` when it wrote the board).
-- `board judge-moves COPY --moves FILE [--roles FILE]` (CLI only: the placement review's judging command): judges a
+  project files, the roles file or the netlist changed since the review (`data.changed` names them). With
+  `changes.json` as the review wrote it, the judged board stored in the folder is written as it is (a routed board
+  is not routed again). With calls removed, reordered or edited it takes two calls. The first applies every call
+  left, in order, on a fresh copy of the board with no gate per call, and judges the list as a whole: when the end
+  result is better than the board as it is, it is stored in the folder (`rejudged/`) and the answer is `no` with its
+  keys (step `rejudged`); when it ends no better (an equal key included), the keys are shown and nothing is stored
+  (step `not-better`). An unrouted copy counts a part a call leaves where it does not fit in its key; on a routed
+  copy such a call cannot be routed, so nothing is stored and `data.unfit` names it (step `unfit`). The second call,
+  with `--accept` (MCP `accept: true`), writes exactly that stored board, refused when `changes.json` changed again
+  since. A call that writes nothing answers `no`, and `data.step` says what it did: `rejudged`, `inputs-changed`,
+  `stored-changed`, `empty`, `not-better`, `unfit`, `nothing-to-accept` or `changed-again` (`written` when it wrote
+  the board).
+- `board judge-moves COPY --moves FILE [--roles FILE] [--netlist FILE]` (CLI only: the placement review's judging command): judges a
   list of part moves on a review's copy of a board and writes the copy only when it got better. An unrouted copy (no
   track, no via) is judged without KiCad by its placement key (`domain.pcb.placement_key`): parts refused (off the
   board, on another part), then lint errors, lint warnings without the `reference-*` rules, airwire crossings and
@@ -61,7 +75,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   (unconnected, DRC errors, narrowed grounds, copper) with every pad on the same net; `data.llm` reports each
   writing call with the verdict the command itself journaled (`writes`), before and after, kept or why not
   (`refused`), and under `run` how the agent's run went (`calls`, each with its `tool`, `target` and whether it
-  `failed`; `denials`, `cost_usd`, `turns`, `timed_out`). Measured on the pwm SMD board's seed 8: three runs
+  `failed`; `denials`, `cost_usd`, `turns`, `timed_out`, `subtype`, `is_error`, `stopped_at_cap`, `max_usd`). An agent
+  that did not end normally and made no writing call is a failed repair: `data.llm.failed` says why, its board is not
+  taken, and place-auto ends with `AgentRunError` (exit 2) after it has written the chosen seed without the repair. Measured on the pwm SMD board's seed 8: three runs
   each joined the open
   connection, at 0.33 to 0.61 USD and 73 to 142 s (`docs/research/2026-12-07-llm-repair-step-design.md`). Needs the
   `claude` command, logged in. The run is stopped at the cap or after an hour, and what its commands kept by then is
@@ -192,7 +208,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   kept like `board draw-routes`. A ground net cannot be undone by a pass (that would take its pour connections, stitch and
   cooling vias with it): its pass must say `"reroute": false`. The MCP server's instructions now name the repair
   tools.
-- `board area BOARD --x X --y Y [--radius R] [--roles FILE]` (MCP `board_area`, read-only): what surrounds one
+- `board area BOARD --x X --y Y [--radius R] [--roles FILE] [--netlist FILE]` (MCP `board_area` with
+  `files: {roles, netlist}`, read-only; the netlist's sheet paths name each part's block): what surrounds one
   place, for whoever proposes a move there (`domain.pcb.area.board_area`). In the square of side 2R it lists each
   part whose courtyard reaches in (courtyard centre and box, angle, locked, block, roles such as heat source,
   power entry or decoupling for U1.8), each net with its pads there and how many track segments, vias and zones of
@@ -209,14 +226,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   (`domain.pcb.moves.nearest_fit`, `Placer.nearest_free`). The answer's `data.move` has the shape a moves file
   takes, so it goes to `board apply-moves` as it is; only the part is fitted, its caps are judged when the move is
   applied. The answer is no when no spot on the board is free for it.
-- `board problems BOARD [--roles FILE]` (MCP `board_problems`, read-only): every open problem of a routed board,
+- `board problems BOARD [--roles FILE] [--netlist FILE]` (MCP `board_problems` with `files: {roles, netlist}`,
+  read-only; the netlist's sheet paths name each part's block for the lint): every open problem of a routed board,
   errors first. KiCad refills and checks a copy; the list joins its DRC (violations and unconnected items), the
   placement lint, the ground pads the fill leaves cut off and the parts outside their ground's traced pour
   (`domain.pcb.problems.board_problems`). Each problem names its place and the parts and pads there, found by
   position (a pad's centre, else the courtyards holding it), never by KiCad's localised description. An unconnected
   item at a cut-off ground pad is that pad's problem, and a violation KiCad reports twice is one problem, so the
   list can be counted. The answer is yes when no error is open.
-- `board apply-moves BOARD --moves FILE [--roles FILE] [--keep better|always]` (MCP `board_apply_moves`): applies a
+- `board apply-moves BOARD --moves FILE [--roles FILE] [--netlist FILE] [--keep better|always]` (MCP
+  `board_apply_moves`, `moves.netlist`): applies a
   proposed list of part moves to a routed board and judges it. Each move turns a part about its courtyard centre and
   then shifts it, its decoupling and bulk caps along unless `caps_along` is false (`domain.pcb.moves.apply_moves`,
   `domain.placement.shift_group`); the fit of every moved part is judged after all moves, and a misfit is refused
