@@ -60,6 +60,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     agent_ready,
     agent_workspace,
     fence,
+    never_worked,
     review_with_llm,
 )
 from kicad_skill.adapters.operations.place_auto import LabelData
@@ -329,6 +330,8 @@ def review_placement(
             missing; or a tool the router build needs.
         KicadCliError: kicad-cli is missing, or failed drawing the board or judging a routed one.
         KrtSourceError, KrtBuildError, ToolError, ReportError: the router could not be built or run.
+        AgentRunError: the agent did not end normally (an error result, a non-zero exit, its timeout or cost cap)
+            and journaled no ``board judge-moves`` call: a logged-out ``claude`` is an error, never a ``no``.
     """
     started = time.monotonic()
     given = read_inputs(board, request.roles_file)
@@ -401,8 +404,14 @@ def _decoded(content: bytes) -> str:
 def _review(
     given: ReviewInputs, request: ReviewRequest, *, settings: KrtSettings, installation: KrtInstallation
 ) -> _Review:
-    """Run the agent, judge its kept calls again on a fresh copy, and place an unrouted board's moved labels."""
+    """Run the agent, judge its kept calls again on a fresh copy, and place an unrouted board's moved labels.
+
+    Raises:
+        AgentRunError: the agent did not end normally and journaled no ``board judge-moves`` call on its copy.
+    """
     run, calls = _run_agent(given, request)
+    if (failed := never_worked(run, journaled=calls.judged, work=f"{JUDGE_COMMAND} call")) is not None:
+        raise failed
     judged = judge_again(given, calls.kept[:MAX_CHANGE_CALLS], settings=settings)
     routed = is_routed(read_board(given.text))
     labels, stored = labelled_board(installation, judged, routed=routed)

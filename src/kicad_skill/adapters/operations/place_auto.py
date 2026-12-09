@@ -66,7 +66,7 @@ from kicad_skill.adapters.operations.llm_repair import (
     llm_ready,
     repair_with_llm,
 )
-from kicad_skill.adapters.operations.llm_runner import AgentSettings
+from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSettings
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import stage_board
@@ -120,6 +120,7 @@ __all__ = [
     "place_request",
     "placed_only_seed",
     "placer_options",
+    "repair_failure",
     "turned_board",
     "unrouted_seed",
     "with_ground_outlines",
@@ -902,6 +903,8 @@ def place_board_auto(
         KrtSourceError, ToolMissingError, KrtBuildError: KRT could not be built.
         ToolError: a placer or router step could not start or ran past its timeout.
         KicadCliError, ReportError: a refill or the DRC could not run or be read.
+        AgentRunError: the LLM repair's agent never worked (see :func:`repair_failure`); the chosen seed was
+            written all the same.
     """
     started = time.monotonic()
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
@@ -967,6 +970,8 @@ def place_board_auto(
         done = guarded_write(pcb, board_bytes, force=force)
     except WriteRefusedError as refused:
         return _refused(refused.decision)
+    if (failed := repair_failure(llm, seed=best[1], pcb=pcb)) is not None:
+        raise failed
     data = data.model_copy(
         update={
             "chosen": best[1],
@@ -991,6 +996,18 @@ def llm_step(
     if repaired is None or data.after is None:
         return data, given.text, clean
     return data, repaired, (data.after.unconnected, data.after.drc_errors) == (0, 0)
+
+
+def repair_failure(llm: LlmRepairData | None, *, seed: int, pcb: Path) -> AgentRunError | None:
+    """The error to raise once ``pcb`` holds ``seed`` when the LLM repair's agent never worked; else ``None``.
+
+    It is raised only after the write, so the placement (minutes per seed) is not lost to an agent that could not
+    work; the error still says the repair asked for did not happen, rather than the answer reading as a repair
+    that found nothing.
+    """
+    if llm is None or not llm.failed:
+        return None
+    return AgentRunError(f"{llm.failed}; the chosen seed {seed} was written to {pcb} without the LLM repair")
 
 
 def _since(started: float) -> float:

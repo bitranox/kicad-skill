@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 from board_fixtures import needs_cli_and_footprints, ring_board
 
 from kicad_skill.adapters.operations.llm_repair import GivenBoard, LlmRepairRequest, agent_rules, repair_with_llm
-from kicad_skill.adapters.operations.llm_runner import AgentCallData, AgentSettings
-from kicad_skill.adapters.operations.place_auto import llm_step
+from kicad_skill.adapters.operations.llm_runner import AgentCallData, AgentRunError, AgentSettings
+from kicad_skill.adapters.operations.place_auto import llm_step, repair_failure
 from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
 
 if TYPE_CHECKING:
@@ -176,3 +176,32 @@ def test_a_better_board_left_by_an_agent_stopped_at_its_timeout_is_judged_and_ke
     assert (data.run.timed_out, data.run.finished) == (True, False)
     assert data.kept
     assert text == better.read_text(encoding="utf-8")
+
+
+def _failing(tmp_path: Path) -> LlmRepairRequest:
+    """A request whose agent says it is not logged in, prints that as its result, and exits 1."""
+    script = tmp_path / "failing.py"
+    result = {"type": "result", "subtype": "success", "is_error": True, "result": "Invalid API key"}
+    script.write_text(
+        f"import json, sys\nsys.stderr.write('Not logged in')\nprint(json.dumps({result!r}))\nsys.exit(1)\n",
+        encoding="utf-8",
+    )
+    settings = AgentSettings(agent=(sys.executable, str(script)))
+    return LlmRepairRequest(roles_file=None, settings=settings)
+
+
+def test_an_agent_that_never_worked_is_reported_as_failed_and_its_board_not_taken(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
+    data, text, clean = llm_step(board, _given(board), request=_failing(tmp_path), clean=False)
+    assert (text, clean, data.kept) == (board.read_text(encoding="utf-8"), False, False)
+    assert "exit code 1" in data.failed and "Not logged in" in data.failed
+
+
+def test_a_failed_repair_is_an_error_naming_the_seed_written_without_it(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
+    data, _, _ = llm_step(board, _given(board), request=_failing(tmp_path), clean=False)
+    error = repair_failure(data, seed=3, pcb=board)
+    assert isinstance(error, AgentRunError)
+    assert f"seed 3 was written to {board}" in str(error) and "Not logged in" in str(error)
+    worked, _, _ = llm_step(board, _given(board), request=_request(tmp_path, writes=None), clean=False)
+    assert (repair_failure(worked, seed=3, pcb=board), repair_failure(None, seed=3, pcb=board)) == (None, None)

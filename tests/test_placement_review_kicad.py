@@ -26,7 +26,7 @@ from role_fixtures import filled
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import ToolError
 from kicad_skill.adapters.operations.inputs import InputError
-from kicad_skill.adapters.operations.llm_runner import AgentSettings
+from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSettings
 from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
 from kicad_skill.adapters.operations.proposal import (
     MAX_CHANGE_CALLS,
@@ -240,6 +240,44 @@ def test_no_more_kept_calls_than_a_change_list_holds_are_judged_again_or_propose
     assert (outcome.answer.value, data.kept, data.proposed) == ("yes", MAX_CHANGE_CALLS + 1, MAX_CHANGE_CALLS)
 
 
+def _failing(tmp_path: Path, *, result: dict[str, object] | None) -> tuple[str, ...]:
+    """An agent that says why it cannot work on stderr, prints ``result`` (or no result at all) and exits 1."""
+    script = tmp_path / "failing.py"
+    printed = "" if result is None else f"print(json.dumps({result!r}))"
+    script.write_text(
+        f"import json, sys\nsys.stderr.write('Invalid API key - run /login\\n')\n{printed}\nsys.exit(1)\n",
+        encoding="utf-8",
+    )
+    return (sys.executable, str(script))
+
+
+#: What a logged-out run prints: its failure as the result, on stdout.
+LOGGED_OUT = {"type": "result", "subtype": "success", "is_error": True, "result": "Invalid API key", "num_turns": 0}
+
+
+@pytest.mark.parametrize("result", [LOGGED_OUT, None], ids=["error-result", "no-result"])
+def test_an_agent_that_ended_in_an_error_without_judging_a_call_is_an_error_not_a_no(
+    tmp_path: Path, result: dict[str, object] | None
+) -> None:
+    with pytest.raises(AgentRunError, match=r"exit code 1.*Invalid API key - run /login"):
+        _review(tmp_path, [], agent=_failing(tmp_path, result=result))
+    assert sorted(p.name for p in (tmp_path / "board").iterdir()) == ["p.kicad_pcb", "roles.toml"]
+
+
+def test_an_agent_cut_off_before_judging_a_call_is_an_error_naming_its_timeout(tmp_path: Path) -> None:
+    with pytest.raises(AgentRunError, match="timeout"):
+        _review(tmp_path, ["time.sleep(600)"], timeout=5.0)
+
+
+def test_an_agent_stopped_at_its_cost_cap_after_a_kept_call_proposes_it_and_says_it_was_cut(tmp_path: Path) -> None:
+    capped = {"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "errors": ["cap"]}
+    stop = f"print(json.dumps({capped!r})); sys.exit(1)"
+    board, outcome = _review(tmp_path, [_judge(R4_IN, "a.json"), stop])
+    data = _data(outcome)
+    assert (outcome.answer.value, data.proposed, data.run.stopped_at_cap, data.run.max_usd) == ("yes", 1, True, 10.0)
+    assert read_proposal(board.parent / FOLDER).report.run.stopped_at_cap is True
+
+
 def test_a_review_that_fails_after_claiming_its_folder_leaves_no_folder_behind(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="cannot start"):
         _review(tmp_path, [], agent=(str(tmp_path / "no-such-agent"),))
@@ -261,6 +299,23 @@ def claude_on_path(folder: Path) -> str:
     claude.write_text(f"#!{sys.executable}\nprint({json.dumps(json.dumps(RESULT))})\n", encoding="utf-8")
     claude.chmod(0o755)
     return os.pathsep.join([str(folder), os.environ.get("PATH", "")])
+
+
+def test_the_cli_exits_2_with_a_typed_error_when_the_agent_never_worked(tmp_path: Path) -> None:
+    pcb = ring_board(tmp_path / "board" / "p.kicad_pcb")
+    fake_build(tmp_path / "cache")
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    claude = folder / "claude"
+    claude.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('Not logged in')\nsys.exit(1)\n")
+    claude.chmod(0o755)
+    path = os.pathsep.join([str(folder), os.environ.get("PATH", "")])
+    env = {"PATH": path, "KICAD_SKILL___KRT__CACHE_DIR": str(tmp_path / "cache")}
+    result = CliRunner(env=env).invoke(cli, ["board", "review-placement", str(pcb), "--json"], obj=build_testing)
+    assert result.exit_code == 2, result.output
+    envelope = json.loads(result.stdout)
+    error = envelope["error"]
+    assert (error["type"], "Not logged in" in error["message"]) == ("AgentRunError", True)
 
 
 def test_the_cli_exits_1_with_answer_no_when_the_agent_finds_nothing_better(tmp_path: Path) -> None:

@@ -42,6 +42,7 @@ __all__ = [
     "TARGET_CHARS",
     "AgentCallData",
     "AgentRunData",
+    "AgentRunError",
     "AgentSettings",
     "JournalEnvelope",
     "JournalError",
@@ -49,7 +50,9 @@ __all__ = [
     "Workspace",
     "agent_ready",
     "agent_workspace",
+    "ended_normally",
     "fence",
+    "never_worked",
     "read_journal",
     "review_with_llm",
     "run_data",
@@ -81,6 +84,10 @@ PROPOSALS = "proposals"
 
 #: The rules every agent gets on top of its step's: the top-level help, and writing under ``proposals/``.
 RUNNER_RULES = ("Bash(kicad-skill --help)", f"Edit(./{PROPOSALS}/**)")
+
+
+class AgentRunError(RuntimeError):
+    """The agent ended without doing any of the work its step judges."""
 
 
 class JournalError(BaseModel, frozen=True):
@@ -206,6 +213,43 @@ class AgentRunData(BaseModel, frozen=True):
     denials_cut: int = Field(ge=0)
     result: str = Field(max_length=RESULT_CHARS)
     log: str = Field(max_length=LOG_CHARS)
+
+
+def ended_normally(data: AgentRunData) -> bool:
+    """Whether the run ended as a finished one: its result reached, no error in it, exit code 0, no stop.
+
+    A logged-out or rate-limited ``claude`` still prints a result (its failure, on stdout) and exits non-zero, so
+    the result alone does not say the run worked.
+    """
+    success = data.subtype in (None, "success")
+    return data.finished and success and not (data.timed_out or data.is_error) and data.returncode == 0
+
+
+def never_worked(data: AgentRunData, *, journaled: int, work: str) -> AgentRunError | None:
+    """The error for a run that did not end normally and journaled none of ``work``; ``None`` for any other run.
+
+    Such a run says nothing about the design: an answer of ``no`` would read as "the agent found nothing", so the
+    step raises this instead, with what the run left to say why (its exit code, its answer, its stderr's tail).
+
+    Args:
+        data: how the run went.
+        journaled: how many of the calls the step judges the journal holds.
+        work: those calls, named for the message (``board judge-moves call``).
+    """
+    if journaled or ended_normally(data):
+        return None
+    if data.timed_out:
+        why = "stopped at its timeout"
+    elif data.stopped_at_cap:
+        why = f"stopped at its cost cap of {data.max_usd:g} USD"
+    elif not data.finished:
+        why = "its stream ended without a result"
+    else:
+        why = f"its result was an error ({data.subtype or 'no subtype'})"
+    parts = [f"the agent ended without any {work} ({why}); exit code {data.returncode}"]
+    parts += [f"its answer: {data.result}"] if data.result else []
+    parts += [f"its stderr: {data.log}"] if data.log else []
+    return AgentRunError("; ".join(parts))
 
 
 @dataclass(frozen=True)

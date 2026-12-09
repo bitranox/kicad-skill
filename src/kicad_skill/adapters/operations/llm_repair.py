@@ -39,6 +39,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     agent_ready,
     agent_workspace,
     fence,
+    never_worked,
     review_with_llm,
 )
 from kicad_skill.adapters.operations.results import Answer
@@ -169,6 +170,8 @@ class LlmRepairData(BaseModel, frozen=True):
         after: the board the agent left; ``None`` when it left it as it was or was not started.
         kept: whether the agent's board is the one place-auto goes on with.
         refused: why a better board was not taken (a pad whose net changed); empty otherwise.
+        failed: why the agent did no work at all (it did not end normally and journaled no writing call: logged
+            out, rate-limited, a model it may not use), its exit code and stderr's tail; empty when it worked.
         run: how the agent's run went (its calls, denials, cost, turns, whether it timed out; what its commands kept
             by then is judged all the same); ``None`` when it was not started.
         seconds: wall time of the step.
@@ -182,6 +185,7 @@ class LlmRepairData(BaseModel, frozen=True):
     after: MoveScore | None = None
     kept: bool = False
     refused: str = ""
+    failed: str = ""
     run: AgentRunData | None = None
     seconds: float = 0.0
 
@@ -282,8 +286,15 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         )
         final = staged.read_text(encoding="utf-8")
     writes = [LlmWriteData.from_envelope(envelope) for envelope in run.envelopes]
+    failed = never_worked(run.data, journaled=len(writes), work="writing call")
     data = LlmRepairData(
-        ran=True, errors_before=errors, model=request.settings.model, writes=writes, before=before, run=run.data
+        ran=True,
+        errors_before=errors,
+        model=request.settings.model,
+        writes=writes,
+        before=before,
+        failed="" if failed is None else str(failed),
+        run=run.data,
     )
     if final == given.text:
         return data.model_copy(update={"seconds": round(time.monotonic() - started, 1)}), None
