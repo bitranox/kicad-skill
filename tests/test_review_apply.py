@@ -14,12 +14,14 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from click.testing import CliRunner
+from kicad_fixtures import HAVE_KICAD_CLI
 from krt_fixtures import fake_build
-from proposal_fixtures import R2_IN, R4_IN, R4_OUT, four_board, proposal_beside
+from proposal_fixtures import NOW, R2_IN, R2_OUT, R4_IN, R4_OUT, RUN, four_board, proposal_beside, render_stub
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import run_git
 from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
 from kicad_skill.adapters.operations.proposal import (
@@ -27,12 +29,18 @@ from kicad_skill.adapters.operations.proposal import (
     PROPOSAL_REPORT,
     REJUDGED_FOLDER,
     REJUDGED_RECORD,
+    BoardKey,
     ChangeCall,
     InputFile,
     Proposal,
+    ProposalReport,
     RejudgedRecord,
+    ReviewedBoard,
+    changes_digest,
     encode_changes,
+    proposal_folder,
     read_rejudged,
+    write_proposal,
 )
 from kicad_skill.adapters.operations.results import RefusedData
 from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
@@ -79,7 +87,7 @@ def test_an_untrimmed_list_writes_the_stored_judged_board_byte_for_byte(tmp_path
     before = pcb.read_bytes()
     proposal = proposal_beside(pcb)
     data = _apply(proposal, _no_router(tmp_path))
-    assert (data.step, data.trimmed, data.calls, data.changed, data.not_better) == (
+    assert (data.step, data.trimmed, data.calls, data.changed, data.unfit) == (
         ApplyStep.WRITTEN,
         False,
         2,
@@ -333,20 +341,94 @@ def test_a_reordered_list_is_judged_again_in_its_new_order(tmp_path: Path) -> No
     assert data.after == proposal.report.after
 
 
+def _airwires(keys: Sequence[BoardKey | None]) -> list[float]:
+    """Each placement key's airwire length, mm."""
+    lengths: list[float] = []
+    for key in keys:
+        assert isinstance(key, PlacementKeyData), key
+        lengths.append(key.airwire_mm)
+    return lengths
+
+
 @pytest.mark.os_posix
-def test_an_edited_call_not_judged_better_names_it_and_stores_nothing(tmp_path: Path) -> None:
-    """The second call edited to move R4 away: it is not better, so the list is not stored, partly or whole."""
+def test_a_list_better_as_a_whole_is_stored_though_one_of_its_calls_made_it_worse(tmp_path: Path) -> None:
+    """User decision: the list is judged as a whole, with no gate per call. R2 in takes 20 mm of airwire off,
+    R4 out puts 5 mm back: 60 -> 40 -> 45 mm, better than the board as it is, so it is stored."""
     pcb = four_board(tmp_path / "b")
     before = pcb.read_bytes()
     proposal = proposal_beside(pcb)
     _trim(proposal, [R2_IN, R4_OUT])
     data = _apply(proposal, _settings(tmp_path))
-    assert (data.step, data.not_better, data.calls) == (ApplyStep.NOT_BETTER, 2, 2)
-    assert (data.before, data.after, data.rejudged) == (None, None, None)
+    assert (data.step, data.calls) == (ApplyStep.REJUDGED, 2)
+    assert _airwires([data.before, *data.cumulative]) == [60.0, 40.0, 45.0]
+    assert data.after == data.cumulative[-1]
+    assert read_rejudged(proposal) is not None
+    assert pcb.read_bytes() == before
+
+
+@pytest.mark.os_posix
+@pytest.mark.parametrize(
+    ("calls", "lengths"),
+    [((R4_OUT,), [60.0, 65.0]), ((R2_IN, R2_OUT), [60.0, 40.0, 60.0])],
+    ids=["ends-worse", "ends-equal"],
+)
+def test_a_list_that_ends_no_better_shows_its_keys_and_stores_nothing(
+    tmp_path: Path, calls: tuple[ChangeCall, ...], lengths: list[float]
+) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    _trim(proposal, calls)
+    data = _apply(proposal, _settings(tmp_path))
+    assert (data.step, data.calls, data.rejudged, data.labels) == (ApplyStep.NOT_BETTER, len(calls), None, None)
+    assert _airwires([data.before, *data.cumulative]) == lengths
+    assert data.after == data.cumulative[-1]
     assert not (proposal.folder / REJUDGED_FOLDER).exists()
     assert pcb.read_bytes() == before
-    _trim(proposal, [R4_OUT])
-    assert _apply(proposal, _settings(tmp_path)).not_better == 1
+
+
+def _routed_proposal(pcb: Path, calls: Sequence[ChangeCall]) -> Proposal:
+    """A proposal of the four-part board with one track drawn, so routed, as a review of it would record one."""
+    pcb.write_text(pcb.read_text(encoding="utf-8").rsplit(")", 1)[0] + TRACK + ")\n", encoding="utf-8")
+    given = read_inputs(pcb, None)
+    key = MoveScore(unconnected=1, drc_errors=0, ground_necked=[], cost=10.0)
+    report = ProposalReport(
+        board=pcb.name,
+        inputs=given.inputs,
+        routed=True,
+        before=key,
+        after=key,
+        cumulative=(key,) * len(calls),
+        judged_sha256=hashlib.sha256(given.text.encode("utf-8")).hexdigest(),
+        changes_sha256=changes_digest(calls),
+        run=RUN,
+        model="opus",
+        created=NOW,
+    )
+    reviewed = ReviewedBoard(path=pcb, before=given.text, judged=given.text)
+    return write_proposal(proposal_folder(pcb, NOW), report=report, changes=calls, board=reviewed, render=render_stub)
+
+
+TRACK = '\t(segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net "A"))\n'
+
+#: R2 onto R1: a part that does not fit, which a routed board's move refuses before routing anything.
+R2_ON_R1 = ChangeCall(moves=(PartMoveInput(reference="R2", shift=(-30.0, 0.0)),))
+
+
+@pytest.mark.os_posix
+@pytest.mark.kicad
+@pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing")
+def test_a_routed_list_whose_call_leaves_a_part_that_does_not_fit_names_it_and_stores_nothing(
+    tmp_path: Path,
+) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = _routed_proposal(pcb, (R2_IN,))
+    before = pcb.read_bytes()
+    _trim(proposal, [R4_IN, R2_ON_R1])
+    data = _apply(proposal, _settings(tmp_path))
+    assert (data.step, data.unfit, data.calls, data.rejudged) == (ApplyStep.UNFIT, 2, 2, None)
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+    assert pcb.read_bytes() == before
 
 
 @pytest.mark.os_posix

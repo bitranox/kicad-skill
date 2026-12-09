@@ -10,13 +10,16 @@ changed since (routed, edited, another board put in its place) they would put pa
   routed board is not routed again. A stored board that is not the one the review judged (its sha256 differs) is
   refused.
 * **Trimmed** (``changes.json`` changed: calls removed, reordered or edited): two calls (user decision D3). The
-  first judges what is left again, call by call, on a fresh copy of the board, exactly as the review judged its
-  calls (:func:`~kicad_skill.adapters.operations.placement_review.judge_again`), places an unrouted board's moved
-  labels again, stores the result in the folder (:func:`~kicad_skill.adapters.operations.proposal.write_rejudged`),
-  writes nothing to the board and answers ``no`` with the new keys. Every call must be judged better again; when
-  one is not, nothing is stored and the answer names it. An empty list has nothing to judge. Then ``--accept``
-  writes exactly the stored board, refused when ``changes.json`` changed again since, when the stored board or the
-  inputs it was judged from are not the ones recorded, or when nothing is stored.
+  first applies what is left, every call in order on a fresh copy of the board with no gate per call, and judges
+  the list as a whole (user decision on lens finding F4): when the end result is better than the board as it is,
+  an unrouted board's moved labels are placed again, the result is stored in the folder
+  (:func:`~kicad_skill.adapters.operations.proposal.write_rejudged`) and the answer is ``no`` with its keys
+  (``rejudged``); when it ends no better (an equal key included), its keys are shown and nothing is stored
+  (``not-better``). An unrouted copy is judged by its placement key, a misfit counted in it; a routed copy routes
+  each call's moved parts again, and a call leaving a part that does not fit cannot be routed, so nothing is stored
+  and the call is named (``unfit``). An empty list has nothing to judge. Then ``--accept`` writes exactly the stored
+  board, refused when ``changes.json`` changed again since, when the stored board or the inputs it was judged from
+  are not the ones recorded, or when nothing is stored.
 
 Every write goes through the write guard: a KiCad lock refuses it, and a tracked board with uncommitted changes is
 refused unless ``force``.
@@ -26,7 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -34,9 +37,14 @@ from pydantic import BaseModel
 
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves, moves_request
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_runner import agent_workspace
 from kicad_skill.adapters.operations.place_auto import LabelData
-from kicad_skill.adapters.operations.placement_review import judge_again, labelled_board, read_inputs
+from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
 from kicad_skill.adapters.operations.proposal import (
     BoardKey,
     RejudgedRecord,
@@ -48,14 +56,25 @@ from kicad_skill.adapters.operations.proposal import (
     write_rejudged,
 )
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
+from kicad_skill.adapters.operations.routing import stage_board
+from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.moves import apply_moves, decoupling_of
+from kicad_skill.domain.pcb.placement_key import placement_key
+from kicad_skill.domain.pcb.roles import derive_roles
+from kicad_skill.domain.placement import PlacementError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from kicad_skill.adapters.krt.settings import KrtSettings
-    from kicad_skill.adapters.operations.proposal import Proposal
+    from kicad_skill.adapters.operations.placement_review import ReviewInputs
+    from kicad_skill.adapters.operations.proposal import ChangeCall, Proposal
+    from kicad_skill.domain.pcb.geometry import BoardGeometry
+    from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["ApplyReviewData", "ApplyStep", "apply_review"]
+__all__ = ["AppliedCalls", "ApplyReviewData", "ApplyStep", "Unfit", "apply_all", "apply_review"]
 
 _COMMAND = "board apply-review"
 
@@ -69,6 +88,7 @@ class ApplyStep(str, Enum):
     STORED_CHANGED = "stored-changed"
     EMPTY = "empty"
     NOT_BETTER = "not-better"
+    UNFIT = "unfit"
     NOTHING_TO_ACCEPT = "nothing-to-accept"
     CHANGED_AGAIN = "changed-again"
 
@@ -83,9 +103,11 @@ class ApplyReviewData(BaseModel, frozen=True):
         trimmed: whether ``changes.json`` changed since the review wrote it.
         calls: the calls ``changes.json`` holds now.
         changed: the inputs whose sha256 differs from the report's, or that are missing (``inputs-changed``).
-        not_better: the first call, counted from 1, that was not judged better again (``not-better``); else ``None``.
+        unfit: the call, counted from 1, that left a part that does not fit on a routed board (``unfit``); else
+            ``None``.
         routed: whether the board was judged routed.
-        before: the board's key before the calls written or stored; ``None`` when none were.
+        before: the board's key before the calls written, stored, or judged no better (``not-better``); ``None``
+            when none were.
         after: the key after them; ``None`` when none were.
         cumulative: the key after each of them.
         labels: the label run on the stored re-judged board (``rejudged``, unrouted); else ``None``.
@@ -100,7 +122,7 @@ class ApplyReviewData(BaseModel, frozen=True):
     trimmed: bool
     calls: int
     changed: list[str]
-    not_better: int | None
+    unfit: int | None
     routed: bool
     before: BoardKey | None
     after: BoardKey | None
@@ -214,28 +236,33 @@ def _write(call: _Call, stored: _Stored, *, force: bool) -> Outcome:
 
 
 def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
-    """Judge the trimmed list again on a fresh copy of the board, every call better again, and store the result."""
+    """Apply the trimmed list whole on a fresh copy of the board, and store the result when it ends better."""
     read = call.read
     drop_rejudged(read)
     if not read.changes:
         return _answer(call, ApplyStep.EMPTY)
-    if read.report.routed:
+    routed = read.report.routed
+    if routed:
         find_kicad_cli()
     installation = provision(settings).installation
     roles = None if read.report.roles is None else str(read.folder.parent / read.report.roles)
     given = read_inputs(call.target, roles)
-    judged = judge_again(given, read.changes, settings=settings)
-    if len(judged.calls) < len(read.changes) or judged.before is None:
-        return _answer(call, ApplyStep.NOT_BETTER, not_better=len(judged.calls) + 1)
-    labels, board = labelled_board(installation, judged, routed=read.report.routed)
+    applied = apply_all(given, read.changes, routed=routed, settings=settings)
+    if isinstance(applied, Unfit):
+        return _answer(call, ApplyStep.UNFIT, unfit=applied.call)
+    keys = _Keys(applied.before, applied.cumulative[-1], applied.cumulative)
+    if _rank(keys.after) >= _rank(keys.before):
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=_data(call, ApplyStep.NOT_BETTER, keys=keys))
+    judged = JudgedCalls(read.changes, applied.before, applied.cumulative, applied.moved, applied.text)
+    labels, board = labelled_board(installation, judged, routed=routed)
     record = RejudgedRecord(
         changes_sha256=read.changes_sha256,
         inputs=given.inputs,
         board_sha256=hashlib.sha256(board.encode("utf-8")).hexdigest(),
-        routed=read.report.routed,
-        before=judged.before,
-        after=judged.cumulative[-1],
-        cumulative=judged.cumulative,
+        routed=routed,
+        before=keys.before,
+        after=keys.after,
+        cumulative=keys.cumulative,
     )
     stored = write_rejudged(read, record, board)
     keys = _Keys(record.before, record.after, record.cumulative)
@@ -244,13 +271,111 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update=update))
 
 
-def _answer(
-    call: _Call, step: ApplyStep, *, changed: list[str] | None = None, not_better: int | None = None
-) -> Outcome:
+def _answer(call: _Call, step: ApplyStep, *, changed: list[str] | None = None, unfit: int | None = None) -> Outcome:
     """A ``no`` for ``step``: nothing written and nothing stored."""
     data = _data(call, step, keys=None)
-    update = {"changed": changed or [], "not_better": not_better}
+    update = {"changed": changed or [], "unfit": unfit}
     return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update=update))
+
+
+@dataclass(frozen=True)
+class AppliedCalls:
+    """A change list applied whole: the key before it and after each call, the parts it moved, the board after it.
+
+    Attributes:
+        before: the board's key as given.
+        cumulative: the key after each call, in order.
+        moved: every part the calls moved, each once.
+        text: the board after them.
+    """
+
+    before: BoardKey
+    cumulative: tuple[BoardKey, ...]
+    moved: tuple[str, ...]
+    text: str
+
+
+@dataclass(frozen=True)
+class Unfit:
+    """A routed board that could not take a call of the list: a part it moves does not fit, so it was not routed.
+
+    Attributes:
+        call: the call, counted from 1; the calls after it were not applied.
+    """
+
+    call: int
+
+
+def apply_all(
+    given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool, settings: KrtSettings
+) -> AppliedCalls | Unfit:
+    """Apply ``calls`` (at least one) in order to a fresh copy of the board as ``given``, with no gate per call.
+
+    An unrouted board is judged by its placement key after each call, with the roles derived from the board as that
+    call left it (as ``board judge-moves`` derives them): a part a call leaves where it does not fit is counted in
+    the key, and a later call may move it clear. A routed copy routes each call's moved parts again
+    (:func:`~kicad_skill.adapters.operations.board_moves.apply_board_moves`, keeping its result whatever it scores);
+    a call leaving a part that does not fit is refused before routing, so the list stops there (``unfit``).
+
+    Raises:
+        InputError: a move names a part the board lacks or cannot move.
+        KrtSourceError, ToolMissingError, KrtBuildError, ToolError, KicadCliError, ReportError: a routed copy could
+            not be routed or checked.
+        ValueError: ``board apply-moves`` on the staged copy answered without a key after the call.
+    """
+    if routed:
+        return _apply_routed(given, calls, settings=settings)
+    text = given.text
+    board = read_board(text)
+    before = PlacementKeyData.of(placement_key(board, roles=_roles(board, given)))
+    keys: list[BoardKey] = []
+    moved: dict[str, None] = {}
+    for call in calls:
+        roles = _roles(board, given)
+        try:
+            applied = apply_moves(text, _moves(call, given).moves, caps=decoupling_of(roles))
+        except PlacementError as error:
+            raise InputError(str(error)) from error
+        text, board = applied.text, read_board(applied.text)
+        keys.append(PlacementKeyData.of(placement_key(board, roles=_roles(board, given))))
+        moved.update(dict.fromkeys(applied.moved))
+    return AppliedCalls(before=before, cumulative=tuple(keys), moved=tuple(moved), text=text)
+
+
+def _apply_routed(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: KrtSettings) -> AppliedCalls | Unfit:
+    """:func:`apply_all` on a routed board: each call through ``board apply-moves`` on a staged copy."""
+    keys: list[BoardKey] = []
+    befores: list[BoardKey] = []
+    moved: dict[str, None] = {}
+    with agent_workspace() as workspace:
+        staged = stage_board(given.pcb, workspace.folder, given.text)
+        for number, call in enumerate(calls, start=1):
+            request = replace(_moves(call, given), keep=Keep.ALWAYS)
+            data = apply_board_moves(staged, request, settings=settings, force=True).data
+            if isinstance(data, MovesData) and data.misfits:
+                return Unfit(call=number)
+            if not isinstance(data, MovesData) or data.after is None:
+                raise ValueError(f"board apply-moves gave no key after call {number} on the staged copy")
+            befores.append(data.before)
+            keys.append(data.after)
+            moved.update(dict.fromkeys(data.moved))
+        text = read_text(staged)
+    return AppliedCalls(before=befores[0], cumulative=tuple(keys), moved=tuple(moved), text=text)
+
+
+def _moves(call: ChangeCall, given: ReviewInputs) -> MovesRequest:
+    """``call``'s moves as a request, with the roles ``given`` read."""
+    return replace(moves_request(MovesInput(moves=call.moves)), order=given.order)
+
+
+def _roles(board: BoardGeometry, given: ReviewInputs) -> Roles:
+    """``board``'s roles as ``board judge-moves`` derives them, with the roles ``given`` read."""
+    return derive_roles(board, given=given.order.given)
+
+
+def _rank(key: BoardKey) -> tuple[float, ...]:
+    """A key's order, lower better: a placement key's five fields, or a routed key's."""
+    return tuple(key.key) if isinstance(key, PlacementKeyData) else key.key()
 
 
 def _data(call: _Call, step: ApplyStep, *, keys: _Keys | None) -> ApplyReviewData:
@@ -263,7 +388,7 @@ def _data(call: _Call, step: ApplyStep, *, keys: _Keys | None) -> ApplyReviewDat
         trimmed=read.trimmed,
         calls=len(read.changes),
         changed=[],
-        not_better=None,
+        unfit=None,
         routed=read.report.routed,
         before=None if keys is None else keys.before,
         after=None if keys is None else keys.after,

@@ -391,10 +391,12 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
         """Write the board a placement review proposed in the folder proposal (from board_review_placement), through
         the write guard. Refused when the board, its project files or the roles file changed since the review
         (data.changed names them). With changes.json as the review wrote it, the judged board stored in the folder is
-        written as it is (answer yes). With calls removed, reordered or edited, a call without accept judges what is
-        left again on a fresh copy, stores the result in the folder and answers no with data.step "rejudged" and
-        the new keys, writing nothing; a call with accept=true then writes that stored board (refused when
-        changes.json changed again). data.step says what the call did."""
+        written as it is (answer yes). With calls removed, reordered or edited, a call without accept applies what is
+        left, every call in order on a fresh copy, and judges the list as a whole: when it ends better than the
+        board as it is, the result is stored in the folder and the answer is no with data.step "rejudged" and its
+        keys, writing nothing; when it ends no better, data.step is "not-better" with its keys and nothing is
+        stored. A call with accept=true then writes the stored board (refused when changes.json changed again).
+        data.step says what the call did."""
         return _envelope(
             lambda: apply_review(proposal, settings=settings_from_config(krt_section), accept=accept, force=force)
         )

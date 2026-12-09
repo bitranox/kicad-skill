@@ -47,6 +47,8 @@ FOUR = board(
 R2_IN = ChangeCall(moves=(PartMoveInput(reference="R2", shift=(-20.0, 0.0)),))
 R4_IN = ChangeCall(moves=(PartMoveInput(reference="R4", shift=(-25.0, 0.0)),))
 R4_OUT = ChangeCall(moves=(PartMoveInput(reference="R4", shift=(5.0, 0.0)),))
+#: R2 back where it was: undoes :data:`R2_IN`.
+R2_OUT = ChangeCall(moves=(PartMoveInput(reference="R2", shift=(20.0, 0.0)),))
 
 RUN = AgentRunData(
     finished=True,
@@ -78,7 +80,8 @@ def four_board(folder: Path, *, roles: str | None = None) -> Path:
     return pcb
 
 
-def _render(_board: Path, _box: tuple[float, float, float, float], out: Path, /, *, mark_centre: bool) -> Path:
+def render_stub(_board: Path, _box: tuple[float, float, float, float], out: Path, /, *, mark_centre: bool) -> Path:
+    """A drawer for ``write_proposal`` that needs no kicad-cli: a few bytes for each picture."""
     out.write_bytes(b"PNG" if not mark_centre else b"")
     return out
 
@@ -105,4 +108,4 @@ def proposal_beside(
         created=now,
     )
     reviewed = ReviewedBoard(path=pcb, before=given.text, judged=judged.text)
-    return write_proposal(proposal_folder(pcb, now), report=report, changes=calls, board=reviewed, render=_render)
+    return write_proposal(proposal_folder(pcb, now), report=report, changes=calls, board=reviewed, render=render_stub)

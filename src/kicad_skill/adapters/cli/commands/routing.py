@@ -854,9 +854,11 @@ def cli_board_apply_review(*, proposal: str, accept: bool, force: bool, json_out
 
     Refused when the board, its project files or the roles file changed since the review (they are named). With
     changes.json as the review wrote it, the judged board stored in PROPOSAL is written as it is. With calls removed,
-    reordered or edited, the first call judges what is left again on a fresh copy of the board, stores the result in
-    PROPOSAL and answers no with the new keys, writing nothing; run it again with --accept to write that stored board
-    (refused if changes.json changed again). The answer is yes when the board was written.
+    reordered or edited, the first call applies what is left, every call in order on a fresh copy of the board, and
+    judges the list as a whole: when it ends better than the board as it is, the result is stored in PROPOSAL and the
+    answer is no with its keys (step rejudged), writing nothing; when it ends no better, the keys are shown and
+    nothing is stored (step not-better). Run it again with --accept to write the stored board (refused if
+    changes.json changed again). The answer is yes when the board was written.
 
     \f
     Example:
