@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING
 
 from board_fixtures import needs_cli_and_footprints, ring_board
 from png_pixels import RGBA, count_pixels, png_rows
+from proposal_fixtures import RUN
 
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
-from kicad_skill.adapters.operations.llm_runner import AgentRunData
 from kicad_skill.adapters.operations.proposal import (
     RENDER_AFTER,
     RENDER_BEFORE,
@@ -46,9 +46,6 @@ def test_both_renders_are_pngs_of_the_whole_board_as_given_and_as_judged(tmp_pat
     judged = apply_moves(before, (PartMove("R4", shift=(-10.0, 0.0)),), caps={}).text
     calls = (ChangeCall(moves=(PartMoveInput(reference="R4", shift=(-10.0, 0.0)),)),)
     key = PlacementKeyData.of(PlacementKey(0, 0, 0, 0, 10.0))
-    run = AgentRunData(
-        finished=True, timed_out=False, returncode=0, cost_usd=0.1, turns=1, calls=[], denials=[], result="", log=""
-    )
     report = ProposalReport(
         board=pcb.name,
         inputs=(InputFile(name=pcb.name, sha256="0" * 64),),
@@ -58,7 +55,7 @@ def test_both_renders_are_pngs_of_the_whole_board_as_given_and_as_judged(tmp_pat
         cumulative=(key,),
         judged_sha256=hashlib.sha256(judged.encode("utf-8")).hexdigest(),
         changes_sha256=changes_digest(calls),
-        run=run,
+        run=RUN,
         model="opus",
         created=datetime(2026, 12, 8, 11, 0, 0, tzinfo=timezone(timedelta(hours=1))),
     )
