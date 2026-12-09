@@ -137,3 +137,24 @@ and after.
 
 **Order of building.** The shared runner and the `[llm]` rename first; then placement (smaller, its tools mostly
 exist); then the drag pass and the schematic side.
+
+## Measured: the placement review on pwm's SMD board
+
+One run, 2026-12-10, kicad-skill at 0b8d0c5, on a copy of pwm's SMD board with its tracks removed (the board
+`board place-auto` starts from), the netlist and roles file pwm's earlier runs used, the connectors, the pot and the
+mounting holes fixed. One seed, one review: a single observation, not a distribution.
+
+| Step                                       | Result                                                               |
+| ------------------------------------------ | -------------------------------------------------------------------- |
+| `place-auto --place-only --seeds 8`        | 17 s; legal; key 0 refused, 0 lint errors, 5 warnings, 20 crossings, 375.1 mm airwire |
+| `review-placement` (cap 10 USD, 1 h)       | 180 s, 47 turns, 0.995 USD, ended normally (`success`); 2 calls kept |
+| Key before and after the review            | 0/0/7/20/375.13 to 0/0/5/20/365.73 (two warnings and 9.4 mm of airwire fewer) |
+| `apply-review` (list untrimmed)            | written; `stale_outlines`: GNDA                                      |
+| `route all`, reviewed board                | 1 unconnected, 0 DRC errors, 459.1 mm of track, 54 vias              |
+| `route all`, the same seed unreviewed      | 1 unconnected, 0 DRC errors, 465.9 mm of track, 54 vias              |
+
+Both routes used `route all`'s defaults (no power-net widths) and were kept with `--keep-partial`, since neither
+joined its last link. The review shortened the routed copper by 6.8 mm (1.5 percent) and changed nothing else this
+run measures; risk 2 of the plan's HIGH (a better unrouted key that routes worse) did not show here. The review's
+"before" key counts 7 warnings where `place-auto` reported 5 for the same board: an open question for the end
+reviews (place-auto may measure before it places the reference labels).
