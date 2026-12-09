@@ -8,7 +8,8 @@ live in tmp_path, outside git, so every design-file write leaves a ``.bak``.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 from board_fixtures import (
@@ -25,13 +26,11 @@ from cli_helpers import kicad_report, violation_keys, violation_kinds
 from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
 from krt_fixtures import fake_build
 from mcp_helpers import ToolCall, ToolReply, mcp_session
+from proposal_fixtures import four_board, proposal_beside
 from test_placement_review_kicad import claude_on_path
 from test_route_operation import routed_board_file
 
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 pytestmark = [
     pytest.mark.kicad,
@@ -104,6 +103,7 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("board_area_render", {"board": str(real), "x": 40, "y": 20, "output": str(tmp_path / "area.png")}),
         ToolCall("board_nearest_fit", {"board": str(small), "reference": "R2", "x": 30, "y": 30}),
         ToolCall("board_review_placement", {"board": str(small)}),
+        ToolCall("board_apply_review", {"proposal": str(proposal_beside(four_board(tmp_path / "apply")).folder)}),
     ]
 
 
@@ -195,6 +195,14 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     reviewed = by_call["board_review_placement"].envelope
     assert (reviewed["answer"], reviewed["data"]["judged"], reviewed["data"]["proposal"]) == ("no", 0, None)
     assert not any(path.name.startswith("p.review-") for path in small.parent.iterdir())
+    applied = by_call["board_apply_review"].envelope
+    assert (applied["answer"], applied["data"]["step"], applied["data"]["write"]["verdict"]) == (
+        "yes",
+        "written",
+        "allow_with_backup",
+    )
+    apply_folder = Path(applied["data"]["proposal"])
+    assert (tmp_path / "apply" / "p.kicad_pcb").read_bytes() == (apply_folder / "p.kicad_pcb").read_bytes()
     refill = by_call["drc_refill"].envelope["data"]["refill"]
     assert refill["verdict"] == "allow_with_backup"
     assert (small.parent / "p.kicad_pcb.bak").is_file()

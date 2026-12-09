@@ -7,6 +7,7 @@ seam, which records what it was asked to draw. The real drawer, which needs kica
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -27,23 +28,30 @@ from kicad_skill.adapters.operations.proposal import (
     MAX_CHANGE_CALLS,
     MAX_CHANGES_BYTES,
     MAX_MOVES_PER_CALL,
+    MAX_REJUDGED_BYTES,
     PROPOSAL_CHANGES,
     PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
     RENDER_AFTER,
     RENDER_BEFORE,
     ChangeCall,
     InputFile,
     Proposal,
     ProposalReport,
+    RejudgedRecord,
     ReviewedBoard,
     changed_inputs,
     changes_digest,
+    drop_rejudged,
     encode_changes,
     file_sha256,
     input_name,
     proposal_folder,
     read_proposal,
+    read_rejudged,
     write_proposal,
+    write_rejudged,
 )
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, PartMoveInput
 from kicad_skill.domain.pcb.placement_key import PlacementKey
@@ -77,6 +85,10 @@ def _key(crossings: int, length: float) -> PlacementKeyData:
     return PlacementKeyData.of(PlacementKey(0, 0, 0, crossings, length))
 
 
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def _report(changes: Sequence[ChangeCall] = CALLS, **update: object) -> ProposalReport:
     fields: dict[str, object] = {
         "board": "p.kicad_pcb",
@@ -85,6 +97,7 @@ def _report(changes: Sequence[ChangeCall] = CALLS, **update: object) -> Proposal
         "before": _key(1, 40.0),
         "after": _key(0, 10.0),
         "cumulative": (_key(0, 20.0), _key(0, 10.0)),
+        "judged_sha256": _sha(JUDGED),
         "changes_sha256": changes_digest(changes),
         "run": RUN,
         "model": "opus",
@@ -177,7 +190,7 @@ def test_a_board_without_an_outline_is_drawn_around_its_courtyards_and_one_with_
     parts = bare(part("R1", 10, 10, pad("1", 0, 0, "A")), part("R2", 20, 30, pad("1", 0, 0, "A")))
     write_proposal(
         proposal_folder(pcb, NOW),
-        report=_report(),
+        report=_report(judged_sha256=_sha(parts)),
         changes=CALLS,
         board=ReviewedBoard(pcb, parts, parts),
         render=drawer,
@@ -185,7 +198,8 @@ def test_a_board_without_an_outline_is_drawn_around_its_courtyards_and_one_with_
     assert {box for _, _, box in drawer.drawn} == {(6.0, 7.0, 24.0, 33.0)}, "R1 and R2's courtyards, 2 mm around"
     folder = proposal_folder(pcb, NOW + timedelta(seconds=1))
     with pytest.raises(RenderError, match="no outline and no part"):
-        write_proposal(folder, report=_report(), changes=CALLS, board=ReviewedBoard(pcb, bare(), bare()), render=drawer)
+        empty = ReviewedBoard(pcb, bare(), bare())
+        write_proposal(folder, report=_report(judged_sha256=_sha(bare())), changes=CALLS, board=empty, render=drawer)
     assert not (folder / PROPOSAL_REPORT).exists()
 
 
@@ -208,6 +222,23 @@ def test_a_report_naming_another_change_list_is_refused_before_anything_is_writt
     with pytest.raises(ValueError, match="changes_sha256"):
         write_proposal(folder, report=report, changes=CALLS, board=ReviewedBoard(pcb, BEFORE, JUDGED), render=_Drawer())
     assert list(folder.iterdir()) == []
+
+
+def test_a_report_naming_another_judged_board_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    pcb = tmp_path / "p.kicad_pcb"
+    folder = proposal_folder(pcb, NOW)
+    with pytest.raises(ValueError, match="judged_sha256"):
+        write_proposal(
+            folder, report=_report(), changes=CALLS, board=ReviewedBoard(pcb, BEFORE, BEFORE), render=_Drawer()
+        )
+    assert list(folder.iterdir()) == []
+
+
+def test_the_report_records_the_judged_board_and_the_roles_file_among_its_inputs() -> None:
+    inputs = (InputFile(name="p.kicad_pcb", sha256="0" * 64), InputFile(name="../roles.toml", sha256="1" * 64))
+    report = _report(inputs=inputs, roles="../roles.toml")
+    assert (report.judged_sha256, report.roles) == (_sha(JUDGED), "../roles.toml")
+    assert _report().roles is None
 
 
 def test_a_render_that_fails_leaves_no_report_so_the_folder_never_reads_as_a_proposal(tmp_path: Path) -> None:
@@ -250,6 +281,12 @@ DAMAGES: list[tuple[Callable[[Path], object], str]] = [
     (lambda f: _edit_report(f, routed=True), "every key must be a MoveScore"),
     (lambda f: _edit_report(f, inputs=[{"name": "p.kicad_pcb", "sha256": "x"}]), "inputs.0.sha256"),
     (lambda f: _edit_report(f, extra=1), "extra: Extra inputs are not permitted"),
+    (lambda f: _edit_report(f, judged_sha256="x"), "judged_sha256: String should match pattern"),
+    (
+        lambda f: _edit_report(f, inputs=[{"name": "p.kicad_pro", "sha256": "0" * 64}]),
+        "p.kicad_pcb must be among the inputs",
+    ),
+    (lambda f: _edit_report(f, roles="roles.toml"), "roles.toml must be among the inputs"),
     (lambda f: (f / PROPOSAL_CHANGES).unlink(), "changes.json is missing"),
     (lambda f: _replace(f, PROPOSAL_CHANGES, "[{"), "changes.json is not JSON"),
     (lambda f: _replace(f, PROPOSAL_CHANGES, '[{"moves": []}]'), "calls.0.moves: Tuple should have at least 1"),
@@ -395,3 +432,85 @@ def test_a_file_is_hashed_a_piece_at_a_time_whatever_its_size(tmp_path: Path) ->
         big.unlink()
     assert peaks[1] < peaks[0] * 1.1 + (1 << 20), peaks
     assert peaks[1] < 4 << 20, peaks
+
+
+# -- the stored re-judge of a trimmed list ------------------------------------------------------------------------
+
+REJUDGED = board(part("R1", 10, 10, pad("1", 0, 0, "A")), part("R2", 25, 10, pad("1", 0, 0, "A")))
+
+
+def _record(text: str = REJUDGED, **update: object) -> RejudgedRecord:
+    fields: dict[str, object] = {
+        "changes_sha256": changes_digest(CALLS[1:]),
+        "inputs": (InputFile(name="p.kicad_pcb", sha256="0" * 64),),
+        "board_sha256": _sha(text),
+        "routed": False,
+        "before": _key(1, 40.0),
+        "after": _key(0, 15.0),
+        "cumulative": (_key(0, 15.0),),
+    }
+    return RejudgedRecord.model_validate({**fields, **update})
+
+
+def test_a_stored_re_judge_reads_back_as_stored_and_none_is_read_where_none_is_stored(tmp_path: Path) -> None:
+    proposal = _written(tmp_path)
+    assert read_rejudged(proposal) is None
+    stored = write_rejudged(proposal, _record(), REJUDGED)
+    assert stored.board == proposal.folder / REJUDGED_FOLDER / "p.kicad_pcb"
+    assert stored.board.read_bytes() == REJUDGED.encode("utf-8")
+    assert sorted(p.name for p in stored.board.parent.iterdir()) == ["p.kicad_pcb", REJUDGED_RECORD]
+    assert read_rejudged(proposal) == stored
+    assert read_proposal(proposal.folder) == proposal, "the subfolder is no part of the proposal as reviewed"
+
+
+def test_a_second_re_judge_replaces_the_first_and_dropping_it_leaves_none(tmp_path: Path) -> None:
+    proposal = _written(tmp_path)
+    write_rejudged(proposal, _record(), REJUDGED)
+    (proposal.folder / REJUDGED_FOLDER / "left.txt").write_text("x", encoding="utf-8")
+    again = write_rejudged(proposal, _record(JUDGED, after=_key(0, 10.0), cumulative=(_key(0, 10.0),)), JUDGED)
+    assert sorted(p.name for p in again.board.parent.iterdir()) == ["p.kicad_pcb", REJUDGED_RECORD]
+    assert read_rejudged(proposal) == again
+    drop_rejudged(proposal)
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+    drop_rejudged(proposal)
+
+
+def test_a_record_naming_another_board_is_refused_and_the_stored_re_judge_kept(tmp_path: Path) -> None:
+    proposal = _written(tmp_path)
+    stored = write_rejudged(proposal, _record(), REJUDGED)
+    with pytest.raises(ValueError, match="board_sha256"):
+        write_rejudged(proposal, _record(), JUDGED)
+    assert read_rejudged(proposal) == stored
+
+
+def test_a_subfolder_without_its_record_holds_nothing_stored(tmp_path: Path) -> None:
+    """The record is written last: a store cut off before it is no re-judge, so nothing can be accepted from it."""
+    proposal = _written(tmp_path)
+    (proposal.folder / REJUDGED_FOLDER).mkdir()
+    (proposal.folder / REJUDGED_FOLDER / "p.kicad_pcb").write_text(REJUDGED, encoding="utf-8")
+    assert read_rejudged(proposal) is None
+
+
+REJUDGE_DAMAGES: list[tuple[Callable[[Path], object], str]] = [
+    (lambda f: (f / "p.kicad_pcb").unlink(), "holds no re-judged board p.kicad_pcb"),
+    (lambda f: _replace(f, REJUDGED_RECORD, "{"), "rejudged.json is not JSON"),
+    (
+        lambda f: _replace(
+            f, REJUDGED_RECORD, _record(routed=False).model_dump_json().replace('"routed":false', '"routed":true')
+        ),
+        "every key must be a MoveScore",
+    ),
+    (lambda f: _replace(f, REJUDGED_RECORD, _record().model_dump_json()[:-1] + ',"extra":1}'), "extra: Extra inputs"),
+    (lambda f: _replace(f, REJUDGED_RECORD, " " * (MAX_REJUDGED_BYTES + 1)), "larger than"),
+]
+
+
+@pytest.mark.parametrize(("damage", "message"), REJUDGE_DAMAGES)
+def test_a_damaged_re_judge_is_refused_naming_what_is_wrong(
+    tmp_path: Path, damage: Callable[[Path], object], message: str
+) -> None:
+    proposal = _written(tmp_path)
+    write_rejudged(proposal, _record(), REJUDGED)
+    damage(proposal.folder / REJUDGED_FOLDER)
+    with pytest.raises(InputError, match=re.escape(message)):
+        read_rejudged(proposal)

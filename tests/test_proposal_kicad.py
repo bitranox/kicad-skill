@@ -7,6 +7,7 @@ marks the place a window asks about and on a whole board would mark nothing and 
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
@@ -55,6 +56,7 @@ def test_both_renders_are_pngs_of_the_whole_board_as_given_and_as_judged(tmp_pat
         before=PlacementKeyData.of(PlacementKey(0, 0, 0, 0, 28.28)),
         after=key,
         cumulative=(key,),
+        judged_sha256=hashlib.sha256(judged.encode("utf-8")).hexdigest(),
         changes_sha256=changes_digest(calls),
         run=run,
         model="opus",

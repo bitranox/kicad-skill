@@ -9,19 +9,24 @@ board, ``<stem>.review-<YYYYmmdd-HHMMSS>/`` (:func:`proposal_folder`), holding:
 * the judged board under the board's own file name: what ``board apply-review`` writes when the list is untouched;
 * ``before.png`` and ``after.png``: the whole board as given and as judged;
 * ``report.json`` (:data:`PROPOSAL_REPORT`), written last: the sha256 of every input file, the key before and after,
-  the cumulative key after each call, the agent's run, the model, the time, and the sha256 of ``changes.json`` as
-  written, so a reader can tell a list the user has trimmed since.
+  the cumulative key after each call, the agent's run, the model, the time, the sha256 of the judged board, and the
+  sha256 of ``changes.json`` as written, so a reader can tell a list the user has trimmed since.
+
+When the user trims the list, ``board apply-review`` judges what is left again and stores the result in the
+subfolder :data:`REJUDGED_FOLDER`: the re-judged board under the board's file name and its record
+(:data:`REJUDGED_RECORD`, :class:`RejudgedRecord`), written last, which ``--accept`` writes from.
 
 The user may edit ``changes.json`` (that is how a change is rejected) and anyone may edit the rest, so
-:func:`read_proposal` reads both JSON files as untrusted input: each behind a byte cap checked as it is read, every
-count capped, every file name checked to stay inside the folder, and every problem a typed
-:class:`~kicad_skill.adapters.operations.inputs.InputError`.
+:func:`read_proposal` and :func:`read_rejudged` read the JSON files as untrusted input: each behind a byte cap
+checked as it is read, every count capped, every file name checked to stay inside the folder, and every problem a
+typed :class:`~kicad_skill.adapters.operations.inputs.InputError`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePath
@@ -49,25 +54,34 @@ __all__ = [
     "MAX_CHANGES_BYTES",
     "MAX_CHANGE_CALLS",
     "MAX_MOVES_PER_CALL",
+    "MAX_REJUDGED_BYTES",
     "MAX_REPORT_BYTES",
     "PROPOSAL_CHANGES",
     "PROPOSAL_REPORT",
+    "REJUDGED_FOLDER",
+    "REJUDGED_RECORD",
     "RENDER_AFTER",
     "RENDER_BEFORE",
+    "BoardKey",
     "BoardRender",
     "ChangeCall",
     "InputFile",
     "Proposal",
     "ProposalReport",
+    "Rejudged",
+    "RejudgedRecord",
     "ReviewedBoard",
     "changed_inputs",
     "changes_digest",
+    "drop_rejudged",
     "encode_changes",
     "file_sha256",
     "input_name",
     "proposal_folder",
     "read_proposal",
+    "read_rejudged",
     "write_proposal",
+    "write_rejudged",
 ]
 
 #: The change list's file name in a proposal folder.
@@ -96,6 +110,16 @@ MAX_CHANGES_BYTES = 4 << 20
 #: run's turns; a cap far above any run, so a report is never refused for a long run, while a file grown by hand to
 #: gigabytes is.
 MAX_REPORT_BYTES = 16 << 20
+
+#: The subfolder holding a trimmed list's re-judged board and its record.
+REJUDGED_FOLDER = "rejudged"
+
+#: The re-judge's record in :data:`REJUDGED_FOLDER`; written last, so a subfolder without it holds nothing stored.
+REJUDGED_RECORD = "rejudged.json"
+
+#: The largest re-judge record read, in bytes: its bulk is the keys after each call (at most 32, each a few hundred
+#: bytes), so a cap far above that refuses only a file grown by hand.
+MAX_REJUDGED_BYTES = 1 << 20
 
 #: The most input files a report names: the board, its project files and the roles file.
 _MAX_INPUTS = 8
@@ -159,6 +183,8 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
         cumulative: the key after each call of the change list, in order; the last is ``after``.
         stale_outlines: ground nets whose ``place`` pour outline was drawn for the parts' old positions and is
             carried unchanged (``route all`` pours a ground as its outline is drawn).
+        roles: the roles file's name among ``inputs``; ``None`` when the review read none.
+        judged_sha256: the SHA-256 of the judged board as the review stored it.
         changes_sha256: the SHA-256 of ``changes.json`` as the review wrote it.
         run: how the agent's run went: its calls, denials, cost, turns, and whether it was cut off.
         model: the model the agent ran on.
@@ -173,6 +199,8 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
     after: BoardKey
     cumulative: tuple[BoardKey, ...] = Field(min_length=1, max_length=MAX_CHANGE_CALLS)
     stale_outlines: tuple[Annotated[str, Field(max_length=256)], ...] = Field(default=(), max_length=64)
+    roles: str | None = Field(default=None, max_length=4096)
+    judged_sha256: str = Field(pattern=_SHA256)
     changes_sha256: str = Field(pattern=_SHA256)
     run: AgentRunData
     model: str = Field(max_length=64)
@@ -181,10 +209,28 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
     @model_validator(mode="after")
     def _one_kind_of_key(self) -> ProposalReport:
         """Every key is of the kind ``routed`` says: a routed board's keys and a placement key never compare."""
-        kind = MoveScore if self.routed else PlacementKeyData
-        if any(type(key) is not kind for key in (self.before, self.after, *self.cumulative)):
-            raise ValueError(f"routed is {str(self.routed).lower()}, so every key must be a {kind.__name__}")
+        _check_key_kinds((self.before, self.after, *self.cumulative), routed=self.routed)
         return self
+
+    @model_validator(mode="after")
+    def _board_and_roles_are_inputs(self) -> ProposalReport:
+        """The board and the roles file are among the inputs, so their sha256 is checked before anything is applied."""
+        names = {entry.name for entry in self.inputs}
+        missing = [name for name in (self.board, self.roles) if name is not None and name not in names]
+        if missing:
+            raise ValueError(f"{', '.join(missing)} must be among the inputs")
+        return self
+
+
+def _check_key_kinds(keys: Sequence[BoardKey], *, routed: bool) -> None:
+    """Refuse ``keys`` unless every one is of the kind ``routed`` says.
+
+    Raises:
+        ValueError: a key of the other kind.
+    """
+    kind = MoveScore if routed else PlacementKeyData
+    if any(type(key) is not kind for key in keys):
+        raise ValueError(f"routed is {str(routed).lower()}, so every key must be a {kind.__name__}")
 
 
 @dataclass(frozen=True)
@@ -331,15 +377,19 @@ def write_proposal(
             asked to leave the centre cross out: a whole board has no one place to mark.
 
     Raises:
-        ValueError: ``report`` names another change list than ``changes``.
+        ValueError: ``report`` names another change list than ``changes``, or another judged board than
+            ``board.judged``.
         KicadCliError, RenderError: a board could not be drawn.
         OSError: a file could not be written.
     """
     encoded = encode_changes(changes)
     if hashlib.sha256(encoded).hexdigest() != report.changes_sha256:
         raise ValueError("the report's changes_sha256 is not the digest of the change list it is written with")
+    judged = board.judged.encode("utf-8")
+    if hashlib.sha256(judged).hexdigest() != report.judged_sha256:
+        raise ValueError("the report's judged_sha256 is not the digest of the judged board it is written with")
     (folder / PROPOSAL_CHANGES).write_bytes(encoded)
-    (folder / report.board).write_bytes(board.judged.encode("utf-8"))
+    (folder / report.board).write_bytes(judged)
     with tempfile.TemporaryDirectory(prefix="kicad_skill_proposal_") as tmp:
         for name, text in ((RENDER_BEFORE, board.before), (RENDER_AFTER, board.judged)):
             staged = Path(tmp) / name
@@ -384,6 +434,103 @@ def read_proposal(folder: str | Path) -> Proposal:
     if not proposal.board.is_file():
         raise InputError(f"proposal {resolved} holds no judged board {report.board}")
     return proposal
+
+
+class RejudgedRecord(BaseModel, frozen=True, extra="forbid"):
+    """``rejudged/rejudged.json``: a trimmed change list judged again, kept for ``board apply-review --accept``.
+
+    Attributes:
+        changes_sha256: the SHA-256 of ``changes.json`` as it was judged.
+        inputs: the input files as the re-judge read them.
+        board_sha256: the SHA-256 of the re-judged board stored beside the record.
+        routed: whether the board held a track or a via, which decides the kind of every key.
+        before: the board's key before the first call.
+        after: the key after the last call.
+        cumulative: the key after each call, in order; the last is ``after``.
+    """
+
+    changes_sha256: str = Field(pattern=_SHA256)
+    inputs: tuple[InputFile, ...] = Field(min_length=1, max_length=_MAX_INPUTS)
+    board_sha256: str = Field(pattern=_SHA256)
+    routed: bool
+    before: BoardKey
+    after: BoardKey
+    cumulative: tuple[BoardKey, ...] = Field(min_length=1, max_length=MAX_CHANGE_CALLS)
+
+    @model_validator(mode="after")
+    def _one_kind_of_key(self) -> RejudgedRecord:
+        """Every key is of the kind ``routed`` says."""
+        _check_key_kinds((self.before, self.after, *self.cumulative), routed=self.routed)
+        return self
+
+
+@dataclass(frozen=True)
+class Rejudged:
+    """A stored re-judge as read.
+
+    Attributes:
+        record: its record.
+        board: the re-judged board file.
+    """
+
+    record: RejudgedRecord
+    board: Path
+
+
+def write_rejudged(proposal: Proposal, record: RejudgedRecord, board: str) -> Rejudged:
+    """Store ``board``, a trimmed list's re-judged board, and its ``record`` in the proposal, the record last.
+
+    A re-judge stored before is removed first: only the last one can be accepted.
+
+    Raises:
+        ValueError: ``record`` names another board than ``board``.
+        OSError: a file could not be written.
+    """
+    encoded = board.encode("utf-8")
+    if hashlib.sha256(encoded).hexdigest() != record.board_sha256:
+        raise ValueError("the record's board_sha256 is not the digest of the board it is stored with")
+    drop_rejudged(proposal)
+    folder = proposal.folder / REJUDGED_FOLDER
+    folder.mkdir()
+    (folder / proposal.report.board).write_bytes(encoded)
+    (folder / REJUDGED_RECORD).write_bytes(record.model_dump_json(indent=2).encode("utf-8") + b"\n")
+    return Rejudged(record=record, board=folder / proposal.report.board)
+
+
+def read_rejudged(proposal: Proposal) -> Rejudged | None:
+    """The re-judge stored in ``proposal``, read as untrusted input; ``None`` when none is stored.
+
+    A subfolder without its record holds nothing stored: the record is written last.
+
+    Raises:
+        InputError: the record cannot be read, is larger than its cap, is not JSON or does not fit its shape; or the
+            re-judged board is missing.
+    """
+    folder = proposal.folder / REJUDGED_FOLDER
+    record_file = folder / REJUDGED_RECORD
+    try:
+        record_file.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise InputError(f"cannot read {record_file}: {error.strerror}") from None
+    record = validated(RejudgedRecord, _capped_json(record_file, MAX_REJUDGED_BYTES)[1], source=record_file)
+    board = folder / proposal.report.board
+    if not board.is_file():
+        raise InputError(f"{folder} holds no re-judged board {proposal.report.board}")
+    return Rejudged(record=record, board=board)
+
+
+def drop_rejudged(proposal: Proposal) -> None:
+    """Remove the re-judge stored in ``proposal``, if one is.
+
+    Raises:
+        OSError: it could not be removed.
+    """
+    try:
+        shutil.rmtree(proposal.folder / REJUDGED_FOLDER)
+    except FileNotFoundError:
+        return
 
 
 def _capped_json(path: Path, cap: int) -> tuple[bytes, object]:

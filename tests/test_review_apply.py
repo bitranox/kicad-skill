@@ -1,0 +1,421 @@
+"""``board apply-review``: what each state of a proposal folder answers, and what it writes or stores.
+
+Every proposal is made as a review makes one (tests/proposal_fixtures.py), beside the four-part board outside git,
+so a write leaves a ``.bak``. The untrimmed path and every refusal judge nothing and need no router. A trimmed list
+is judged again and its moved labels placed again: the stand-in router build (POSIX only: it links this
+interpreter) has no label tool, so the label run does not finish and the stored board is the judged one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from click.testing import CliRunner
+from krt_fixtures import fake_build
+from proposal_fixtures import R2_IN, R4_IN, R4_OUT, four_board, proposal_beside
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import run_git
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
+    ChangeCall,
+    InputFile,
+    Proposal,
+    RejudgedRecord,
+    encode_changes,
+    read_rejudged,
+)
+from kicad_skill.adapters.operations.results import RefusedData
+from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
+from kicad_skill.composition import build_testing
+from kicad_skill.domain.routing.krt import KrtSourceError
+from kicad_skill.domain.write_guard import lock_name
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+
+def _apply(proposal: Proposal, settings: KrtSettings, *, accept: bool = False, force: bool = False) -> ApplyReviewData:
+    outcome = apply_review(proposal.folder, settings=settings, accept=accept, force=force)
+    assert outcome.command == "board apply-review"
+    data = outcome.data
+    assert isinstance(data, ApplyReviewData), data
+    assert outcome.answer.value == ("yes" if data.step is ApplyStep.WRITTEN else "no")
+    return data
+
+
+def _trim(proposal: Proposal, calls: Sequence[ChangeCall]) -> None:
+    """Write ``calls`` to the proposal's ``changes.json`` as the user would by editing it."""
+    (proposal.folder / PROPOSAL_CHANGES).write_bytes(encode_changes(calls))
+
+
+def _settings(tmp_path: Path) -> KrtSettings:
+    """The stand-in router build, laid into the test's cache once."""
+    cache = tmp_path / "krt-cache"
+    return KrtSettings(cache_dir=str(cache)) if cache.exists() else fake_build(cache)
+
+
+def _no_router(tmp_path: Path) -> KrtSettings:
+    """Settings no router build can come from: a path that reaches the router fails at once, offline."""
+    return KrtSettings(patches=str(tmp_path / "no-patches"), cache_dir=str(tmp_path / "empty-cache"))
+
+
+# -- untrimmed: the judged board is written as stored ------------------------------------------------------------
+
+
+def test_an_untrimmed_list_writes_the_stored_judged_board_byte_for_byte(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    data = _apply(proposal, _no_router(tmp_path))
+    assert (data.step, data.trimmed, data.calls, data.changed, data.not_better) == (
+        ApplyStep.WRITTEN,
+        False,
+        2,
+        [],
+        None,
+    )
+    assert pcb.read_bytes() == proposal.board.read_bytes() != before
+    assert (data.before, data.after, data.cumulative) == (
+        proposal.report.before,
+        proposal.report.after,
+        list(proposal.report.cumulative),
+    )
+    assert data.write is not None and data.write.verdict == "allow_with_backup"
+    assert pcb.with_name(pcb.name + ".bak").read_bytes() == before
+    assert (data.rejudged, data.labels, data.board) == (None, None, str(pcb))
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+
+
+def test_a_stored_judged_board_changed_since_the_review_is_not_written(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    proposal.board.write_bytes(proposal.board.read_bytes() + b"\n")
+    assert _apply(proposal, _no_router(tmp_path)).step is ApplyStep.STORED_CHANGED
+    assert pcb.read_bytes() == before
+
+
+def test_a_kicad_lock_refuses_the_write_whatever_force_says(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    (pcb.parent / lock_name(pcb)).write_text('{"hostname": "h", "username": "u"}', encoding="utf-8")
+    outcome = apply_review(proposal.folder, settings=_no_router(tmp_path), force=True)
+    assert outcome.answer.value == "no"
+    assert isinstance(outcome.data, RefusedData)
+    assert outcome.data.write.verdict == "refuse_locked"
+    assert pcb.read_bytes() == before
+
+
+def _git(repo: Path, *args: str) -> None:
+    config = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    assert run_git([*config, "-c", "core.hooksPath=/dev/null", *args], cwd=repo).returncode == 0
+
+
+def test_a_tracked_board_with_uncommitted_changes_is_written_only_with_force(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    _git(pcb.parent, "init", "-q")
+    _git(pcb.parent, "add", "--", pcb.name)
+    _git(pcb.parent, "commit", "-q", "-m", "init")
+    pcb.write_text(pcb.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    refused = apply_review(proposal.folder, settings=_no_router(tmp_path))
+    assert isinstance(refused.data, RefusedData)
+    assert pcb.read_bytes() == before
+    data = _apply(proposal, _no_router(tmp_path), force=True)
+    assert data.step is ApplyStep.WRITTEN
+    assert pcb.read_bytes() == proposal.board.read_bytes()
+
+
+# -- inputs changed: nothing is applied to a board the review did not judge --------------------------------------
+
+
+def test_a_board_changed_since_the_review_is_refused_and_named(tmp_path: Path) -> None:
+    """Routing the board after the review changes its sha256; so does any edit."""
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    pcb.write_text(pcb.read_text(encoding="utf-8").replace(")\n", ' (segment (start 1 1) (end 2 1) (net "A")))\n'))
+    changed = pcb.read_bytes()
+    data = _apply(proposal, _no_router(tmp_path))
+    assert (data.step, data.changed) == (ApplyStep.INPUTS_CHANGED, ["p.kicad_pcb"])
+    assert (data.before, data.after, data.cumulative, data.write) == (None, None, [], None)
+    assert pcb.read_bytes() == changed
+
+
+def test_a_missing_project_file_and_a_changed_roles_file_are_named(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b", roles='[blocks]\nR1 = "one"\n')
+    proposal = proposal_beside(pcb, roles=pcb.parent / "roles.toml")
+    assert proposal.report.roles == "roles.toml"
+    pcb.with_suffix(".kicad_pro").unlink()
+    (pcb.parent / "roles.toml").write_text('[blocks]\nR1 = "two"\n', encoding="utf-8")
+    data = _apply(proposal, _no_router(tmp_path))
+    assert (data.step, sorted(data.changed)) == (ApplyStep.INPUTS_CHANGED, ["p.kicad_pro", "roles.toml"])
+
+
+def test_a_proposal_folder_put_beside_another_board_is_refused(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "p.kicad_pcb").write_text(pcb.read_text(encoding="utf-8").replace("(at 10 10)", "(at 11 10)"))
+    moved = proposal.folder.rename(other / proposal.folder.name)
+    outcome = apply_review(moved, settings=_no_router(tmp_path))
+    data = outcome.data
+    assert isinstance(data, ApplyReviewData)
+    assert (data.step, sorted(data.changed)) == (ApplyStep.INPUTS_CHANGED, ["p.kicad_pcb", "p.kicad_pro"])
+    assert (other / "p.kicad_pcb").read_text(encoding="utf-8").count("(at 11 10)") == 1
+
+
+def test_inputs_are_checked_before_accept_and_before_a_trimmed_list_is_judged(tmp_path: Path) -> None:
+    """A changed board refuses every path: no re-judge is stored for it and nothing is accepted on it."""
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    pcb.write_bytes(pcb.read_bytes() + b"\n")
+    assert _apply(proposal, _no_router(tmp_path)).step is ApplyStep.INPUTS_CHANGED
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.INPUTS_CHANGED
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+
+
+def test_a_damaged_proposal_is_an_input_error(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    (proposal.folder / PROPOSAL_REPORT).write_text("{", encoding="utf-8")
+    with pytest.raises(InputError):
+        apply_review(proposal.folder, settings=_no_router(tmp_path))
+
+
+# -- trimmed: judged again and stored first, written only by --accept ---------------------------------------------
+
+
+@pytest.mark.os_posix
+def test_a_trimmed_list_is_judged_again_and_stored_and_the_board_is_not_written(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    data = _apply(proposal, _settings(tmp_path))
+    assert (data.step, data.trimmed, data.calls, data.write) == (ApplyStep.REJUDGED, True, 1, None)
+    assert pcb.read_bytes() == before
+    expected = judge_again(read_inputs(pcb, None), [R2_IN], settings=_settings(tmp_path))
+    assert (data.before, data.cumulative) == (expected.before, list(expected.cumulative))
+    assert data.after == expected.cumulative[-1] != proposal.report.after
+    stored = read_rejudged(proposal)
+    assert stored is not None
+    assert data.rejudged == str(stored.board) == str(proposal.folder / REJUDGED_FOLDER / pcb.name)
+    assert stored.board.read_text(encoding="utf-8") == expected.text
+    assert stored.record.changes_sha256 == hashlib.sha256(encode_changes([R2_IN])).hexdigest()
+    assert stored.record.board_sha256 == hashlib.sha256(stored.board.read_bytes()).hexdigest()
+    assert stored.record.inputs == proposal.report.inputs
+    assert (stored.record.before, stored.record.after) == (data.before, data.after)
+    assert data.labels is not None and data.labels.returncode != 0, "the stand-in build has no label tool"
+
+
+@pytest.mark.os_posix
+def test_a_trimmed_list_is_judged_with_the_roles_file_the_review_read_and_records_it(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b", roles='[blocks]\nR1 = "one"\n')
+    proposal = proposal_beside(pcb, roles=pcb.parent / "roles.toml")
+    _trim(proposal, [R2_IN])
+    assert _apply(proposal, _settings(tmp_path)).step is ApplyStep.REJUDGED
+    stored = read_rejudged(proposal)
+    assert stored is not None
+    assert stored.record.inputs == proposal.report.inputs
+    assert [entry.name for entry in stored.record.inputs] == ["p.kicad_pcb", "p.kicad_pro", "roles.toml"]
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.WRITTEN
+
+
+@pytest.mark.os_posix
+def test_accept_writes_exactly_the_stored_re_judged_board(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R4_IN])
+    judged = _apply(proposal, _settings(tmp_path))
+    stored = (proposal.folder / REJUDGED_FOLDER / pcb.name).read_bytes()
+    data = _apply(proposal, _no_router(tmp_path), accept=True)
+    assert (data.step, data.trimmed, data.rejudged) == (ApplyStep.WRITTEN, True, judged.rejudged)
+    assert pcb.read_bytes() == stored != before
+    assert (data.before, data.after, data.cumulative) == (judged.before, judged.after, judged.cumulative)
+    assert data.write is not None and data.write.verdict == "allow_with_backup"
+
+
+@pytest.mark.os_posix
+def test_accept_twice_is_refused_the_second_time_as_the_board_changed(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    _apply(proposal, _settings(tmp_path))
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.WRITTEN
+    written = pcb.read_bytes()
+    second = _apply(proposal, _no_router(tmp_path), accept=True)
+    assert (second.step, second.changed) == (ApplyStep.INPUTS_CHANGED, ["p.kicad_pcb"])
+    assert pcb.read_bytes() == written
+
+
+def test_accept_with_no_re_judge_stored_is_refused(tmp_path: Path) -> None:
+    """Untrimmed or trimmed, ``--accept`` writes only a stored re-judge: without one it writes nothing."""
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.NOTHING_TO_ACCEPT
+    _trim(proposal, [R2_IN])
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.NOTHING_TO_ACCEPT
+    assert pcb.read_bytes() == before
+
+
+@pytest.mark.os_posix
+def test_accept_after_changes_json_changed_again_is_refused(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    _apply(proposal, _settings(tmp_path))
+    _trim(proposal, [R4_IN])
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.CHANGED_AGAIN
+    assert pcb.read_bytes() == before
+    _trim(proposal, [R2_IN])
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.WRITTEN
+
+
+@pytest.mark.os_posix
+def test_a_stored_re_judge_changed_since_is_not_accepted(tmp_path: Path) -> None:
+    """Its board edited, or its record naming other inputs than the review's: neither is what was judged."""
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    _apply(proposal, _settings(tmp_path))
+    board = proposal.folder / REJUDGED_FOLDER / pcb.name
+    stored = board.read_bytes()
+    board.write_bytes(stored + b"\n")
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.STORED_CHANGED
+    board.write_bytes(stored)
+    record_file = proposal.folder / REJUDGED_FOLDER / REJUDGED_RECORD
+    record = RejudgedRecord.model_validate_json(record_file.read_bytes())
+    other = (*record.inputs, InputFile(name="extra.toml", sha256="0" * 64))
+    record_file.write_text(record.model_copy(update={"inputs": other}).model_dump_json(), encoding="utf-8")
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.STORED_CHANGED
+    assert pcb.read_bytes() == before
+
+
+@pytest.mark.os_posix
+def test_a_damaged_re_judge_record_is_an_input_error(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    _apply(proposal, _settings(tmp_path))
+    (proposal.folder / REJUDGED_FOLDER / REJUDGED_RECORD).write_text('{"routed": "no"}', encoding="utf-8")
+    with pytest.raises(InputError):
+        apply_review(proposal.folder, settings=_no_router(tmp_path), accept=True)
+
+
+@pytest.mark.os_posix
+def test_a_reordered_list_is_judged_again_in_its_new_order(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R4_IN, R2_IN])
+    data = _apply(proposal, _settings(tmp_path))
+    assert (data.step, data.trimmed, data.calls) == (ApplyStep.REJUDGED, True, 2)
+    assert data.cumulative[0] != proposal.report.cumulative[0]
+    assert data.after == proposal.report.after
+
+
+@pytest.mark.os_posix
+def test_an_edited_call_not_judged_better_names_it_and_stores_nothing(tmp_path: Path) -> None:
+    """The second call edited to move R4 away: it is not better, so the list is not stored, partly or whole."""
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN, R4_OUT])
+    data = _apply(proposal, _settings(tmp_path))
+    assert (data.step, data.not_better, data.calls) == (ApplyStep.NOT_BETTER, 2, 2)
+    assert (data.before, data.after, data.rejudged) == (None, None, None)
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+    assert pcb.read_bytes() == before
+    _trim(proposal, [R4_OUT])
+    assert _apply(proposal, _settings(tmp_path)).not_better == 1
+
+
+@pytest.mark.os_posix
+def test_an_emptied_list_is_answered_empty_and_drops_a_stored_re_judge(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    _apply(proposal, _settings(tmp_path))
+    _trim(proposal, [])
+    data = _apply(proposal, _no_router(tmp_path))
+    assert (data.step, data.trimmed, data.calls) == (ApplyStep.EMPTY, True, 0)
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+    assert _apply(proposal, _no_router(tmp_path), accept=True).step is ApplyStep.NOTHING_TO_ACCEPT
+    assert pcb.read_bytes() == before
+
+
+@pytest.mark.os_posix
+def test_a_list_judged_not_better_drops_the_re_judge_an_earlier_call_stored(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    _apply(proposal, _settings(tmp_path))
+    _trim(proposal, [R4_OUT])
+    assert _apply(proposal, _settings(tmp_path)).step is ApplyStep.NOT_BETTER
+    assert read_rejudged(proposal) is None
+
+
+@pytest.mark.os_posix
+def test_a_call_edited_to_name_a_part_the_board_lacks_is_an_input_error_and_stores_nothing(tmp_path: Path) -> None:
+    """changes.json is the user's to edit: a reference typed wrong is refused by the judge, never applied in part."""
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN, ChangeCall(moves=(PartMoveInput(reference="R9", shift=(1.0, 0.0)),))])
+    with pytest.raises(InputError, match="R9"):
+        apply_review(proposal.folder, settings=_settings(tmp_path))
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+    assert pcb.read_bytes() == before
+
+
+def test_a_trimmed_list_needs_the_router_build(tmp_path: Path) -> None:
+    """The re-judge places moved labels with the router's label tool, so a missing build is an error, not a no."""
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    with pytest.raises(KrtSourceError, match="no-patches"):
+        apply_review(proposal.folder, settings=_no_router(tmp_path))
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+
+
+# -- the command line ---------------------------------------------------------------------------------------------
+
+
+def _cli(*args: str) -> tuple[int, dict[str, Any]]:
+    result = CliRunner().invoke(cli, ["board", "apply-review", *args, "--json-bare"], obj=build_testing)
+    reply: dict[str, Any] = json.loads(result.stdout)
+    return result.exit_code, reply
+
+
+def test_the_cli_exits_0_when_written_1_for_every_other_answer_and_2_for_a_damaged_proposal(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    code, reply = _cli(str(proposal.folder), "--accept")
+    assert (code, reply["step"]) == (1, "nothing-to-accept")
+    code, reply = _cli(str(proposal.folder))
+    assert (code, reply["step"]) == (0, "written")
+    code, reply = _cli(str(proposal.folder))
+    assert (code, reply["step"], reply["changed"]) == (1, "inputs-changed", ["p.kicad_pcb"])
+    (proposal.folder / PROPOSAL_CHANGES).write_text("[", encoding="utf-8")
+    code, reply = _cli(str(proposal.folder))
+    assert (code, reply["type"]) == (2, "InputError")

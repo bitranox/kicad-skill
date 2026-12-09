@@ -98,10 +98,15 @@ __all__ = [
     "JUDGE_COMMAND",
     "READING_VERBS",
     "JournalCalls",
+    "JudgedCalls",
     "ReviewData",
+    "ReviewInputs",
     "ReviewRequest",
     "agent_rules",
     "journal_calls",
+    "judge_again",
+    "labelled_board",
+    "read_inputs",
     "review_brief",
     "review_placement",
     "review_request",
@@ -243,19 +248,37 @@ def journal_calls(envelopes: Sequence[JournalEnvelope], copy: Path) -> JournalCa
 
 
 @dataclass(frozen=True)
-class _Given:
-    """The board and the roles file as the review read them once, and every input file hashed as read."""
+class ReviewInputs:
+    """The board and the roles file as a review (or ``board apply-review``) read them once, every input hashed as read.
+
+    Attributes:
+        pcb: the board file.
+        text: the board as read.
+        roles: the roles file as read; ``None`` when none was given.
+        roles_name: the roles file's name among ``inputs``; ``None`` when none was given.
+        order: the roles the judge reads, from the roles file.
+        inputs: the board, its project files that exist, and the roles file, each with its sha256.
+    """
 
     pcb: Path
     text: str
     roles: bytes | None
+    roles_name: str | None
     order: OrderRequest
     inputs: tuple[InputFile, ...]
 
 
 @dataclass(frozen=True)
-class _Judged:
-    """The proposed calls judged again, the key before them and after each, the parts moved and the board left."""
+class JudgedCalls:
+    """Calls judged again in order: those judged better, the key before them and after each, the parts moved, the board.
+
+    Attributes:
+        calls: the calls judged better, in order, up to the first that was not.
+        before: the key before the first call; ``None`` when none was judged better.
+        cumulative: the key after each call judged better.
+        moved: every part those calls moved, each once.
+        text: the board after them.
+    """
 
     calls: tuple[ChangeCall, ...] = ()
     before: PlacementKeyData | MoveScore | None = None
@@ -270,7 +293,7 @@ class _Review:
 
     run: AgentRunData
     calls: JournalCalls
-    judged: _Judged
+    judged: JudgedCalls
     routed: bool
     labels: LabelData | None
     stored: str
@@ -308,7 +331,7 @@ def review_placement(
         KrtSourceError, KrtBuildError, ToolError, ReportError: the router could not be built or run.
     """
     started = time.monotonic()
-    given = _given(board, request.roles_file)
+    given = read_inputs(board, request.roles_file)
     agent_ready(request.settings)
     find_kicad_cli()
     installation = provision(settings).installation
@@ -328,6 +351,8 @@ def review_placement(
             after=review.judged.cumulative[-1],
             cumulative=review.judged.cumulative,
             stale_outlines=tuple(_stale_outlines(review)),
+            roles=given.roles_name,
+            judged_sha256=hashlib.sha256(review.stored.encode("utf-8")).hexdigest(),
             changes_sha256=changes_digest(review.judged.calls),
             run=review.run,
             model=request.settings.model,
@@ -342,8 +367,12 @@ def review_placement(
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data)
 
 
-def _given(board: str | Path, roles_file: str | None) -> _Given:
+def read_inputs(board: str | Path, roles_file: str | None) -> ReviewInputs:
     """The board and the roles file read once and checked, every input file hashed as it was read.
+
+    Args:
+        board: the board.
+        roles_file: its roles file; ``None`` for none.
 
     Raises:
         InputError: the board or the roles file is missing or of the wrong kind.
@@ -354,14 +383,14 @@ def _given(board: str | Path, roles_file: str | None) -> _Given:
     projects = [pcb.with_suffix(suffix) for suffix in PROJECT_SUFFIXES if suffix != pcb.suffix]
     inputs = [InputFile(name=pcb.name, sha256=hashlib.sha256(content).hexdigest())]
     inputs += [InputFile(name=p.name, sha256=file_sha256(p)) for p in projects if p.is_file()]
-    roles = None
-    order = OrderRequest()
-    if roles_file is not None:
-        path = existing_file(roles_file, suffixes=(".toml",), role="roles file")
-        roles = path.read_bytes()
-        order = OrderRequest(given=given_roles_from_toml(_decoded(roles)))
-        inputs.append(InputFile(name=input_name(path, pcb.parent), sha256=hashlib.sha256(roles).hexdigest()))
-    return _Given(pcb=pcb, text=_decoded(content), roles=roles, order=order, inputs=tuple(inputs))
+    if roles_file is None:
+        return ReviewInputs(pcb, _decoded(content), None, None, OrderRequest(), tuple(inputs))
+    path = existing_file(roles_file, suffixes=(".toml",), role="roles file")
+    roles = path.read_bytes()
+    order = OrderRequest(given=given_roles_from_toml(_decoded(roles)))
+    name = input_name(path, pcb.parent)
+    inputs.append(InputFile(name=name, sha256=hashlib.sha256(roles).hexdigest()))
+    return ReviewInputs(pcb, _decoded(content), roles, name, order, tuple(inputs))
 
 
 def _decoded(content: bytes) -> str:
@@ -369,16 +398,18 @@ def _decoded(content: bytes) -> str:
     return io.TextIOWrapper(io.BytesIO(content), encoding="utf-8").read()
 
 
-def _review(given: _Given, request: ReviewRequest, *, settings: KrtSettings, installation: KrtInstallation) -> _Review:
+def _review(
+    given: ReviewInputs, request: ReviewRequest, *, settings: KrtSettings, installation: KrtInstallation
+) -> _Review:
     """Run the agent, judge its kept calls again on a fresh copy, and place an unrouted board's moved labels."""
     run, calls = _run_agent(given, request)
-    judged = _judge_again(given, calls.kept[:MAX_CHANGE_CALLS], settings=settings)
+    judged = judge_again(given, calls.kept[:MAX_CHANGE_CALLS], settings=settings)
     routed = is_routed(read_board(given.text))
-    labels, stored = (None, judged.text) if routed else _labelled(installation, judged)
+    labels, stored = labelled_board(installation, judged, routed=routed)
     return _Review(run=run, calls=calls, judged=judged, routed=routed, labels=labels, stored=stored)
 
 
-def _run_agent(given: _Given, request: ReviewRequest) -> tuple[AgentRunData, JournalCalls]:
+def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunData, JournalCalls]:
     """Stage the copy, the roles file and the rules page, run the agent on them, and read its calls back."""
     with agent_workspace() as workspace:
         staged = stage_board(given.pcb, workspace.folder, given.text)
@@ -397,10 +428,25 @@ def _run_agent(given: _Given, request: ReviewRequest) -> tuple[AgentRunData, Jou
         return run.data, journal_calls(run.envelopes, staged.resolve())
 
 
-def _judge_again(given: _Given, calls: Sequence[ChangeCall], *, settings: KrtSettings) -> _Judged:
-    """Judge ``calls`` again in order on a fresh copy of the board as given, up to the first not judged better."""
+def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: KrtSettings) -> JudgedCalls:
+    """Judge ``calls`` again in order on a fresh copy of the board as given, up to the first not judged better.
+
+    Each call is judged by :func:`~kicad_skill.adapters.operations.board_judge.judge_board_moves` on the copy the
+    call before left, with the roles ``given`` read; so every call returned made the board better than the call
+    before it did, and fewer calls than ``calls`` means one was not judged better.
+
+    Args:
+        given: the board and the roles as read.
+        calls: the calls, in order.
+        settings: the router build, which judges a routed board.
+
+    Raises:
+        InputError: a move names a part the board lacks or cannot move.
+        KrtSourceError, ToolMissingError, KrtBuildError, ToolError, KicadCliError, ReportError: a routed copy could
+            not be routed or checked.
+    """
     if not calls:
-        return _Judged(text=given.text)
+        return JudgedCalls(text=given.text)
     kept: list[ChangeCall] = []
     keys: list[PlacementKeyData | MoveScore] = []
     before: PlacementKeyData | MoveScore | None = None
@@ -418,7 +464,7 @@ def _judge_again(given: _Given, calls: Sequence[ChangeCall], *, settings: KrtSet
             kept.append(call)
             moved.update(dict.fromkeys(data.moved))
         text = read_text(staged)
-    return _Judged(calls=tuple(kept), before=before, cumulative=tuple(keys), moved=tuple(moved), text=text)
+    return JudgedCalls(calls=tuple(kept), before=before, cumulative=tuple(keys), moved=tuple(moved), text=text)
 
 
 def _keys(data: JudgeData) -> tuple[PlacementKeyData | MoveScore, PlacementKeyData | MoveScore]:
@@ -430,13 +476,19 @@ def _keys(data: JudgeData) -> tuple[PlacementKeyData | MoveScore, PlacementKeyDa
     return data.before, data.after
 
 
-def _labelled(installation: KrtInstallation, judged: _Judged) -> tuple[LabelData | None, str]:
-    """The unrouted judged board with its moved parts' labels placed again, and the label run.
+def labelled_board(installation: KrtInstallation, judged: JudgedCalls, *, routed: bool) -> tuple[LabelData | None, str]:
+    """The judged board as it is stored, an unrouted one with its moved parts' labels placed again, and the label run.
 
-    With no call proposed nothing moved and the board is as given. A label run that did not finish leaves the board
-    as judged and says so in its ``log``.
+    A routed board's labels were placed by each judged call (``board apply-moves`` places them), so it is stored as
+    judged. With no call proposed nothing moved and the board is as given. A label run that did not finish leaves
+    the board as judged and says so in its ``log``.
+
+    Args:
+        installation: the router build, whose label tool places the labels.
+        judged: the calls judged again and the board they left.
+        routed: whether the board held a track or a via.
     """
-    if not judged.calls:
+    if routed or not judged.calls:
         return None, judged.text
     run = place_labels(installation, judged.text, refs=labels_to_place(judged.text, judged.moved))
     labels = LabelData(
@@ -459,10 +511,10 @@ def _stale_outlines(review: _Review) -> list[str]:
 
 
 def _data(
-    given: _Given, request: ReviewRequest, review: _Review, *, proposal: Path | None, started: float
+    given: ReviewInputs, request: ReviewRequest, review: _Review, *, proposal: Path | None, started: float
 ) -> ReviewData:
     """The review's data; without a proposal no key, label or outline is reported."""
-    judged = review.judged if proposal is not None else _Judged()
+    judged = review.judged if proposal is not None else JudgedCalls()
     return ReviewData(
         board=str(given.pcb),
         routed=review.routed,

@@ -48,6 +48,7 @@ from kicad_skill.adapters.operations.place_auto import place_board_auto, place_r
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.placement_review import review_placement, review_request
 from kicad_skill.adapters.operations.pour_check import check_pours
+from kicad_skill.adapters.operations.review_apply import apply_review
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import (
@@ -98,6 +99,7 @@ WRITE_TOOLS = (
     "net_rename",
     "board_place_auto",
     "board_review_placement",
+    "board_apply_review",
     "board_apply_moves",
     "board_draw_routes",
     "board_steer_routes",
@@ -107,6 +109,7 @@ INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison
 routing with KiCadRoutingTools (route_setup builds it once; route, route_undo), footprint_move and net_rename;
 board_place_auto places a whole board with KRT's placer, routes every seed and writes the best;
 board_review_placement lets Claude Code propose part moves in a folder beside the board, never writing the board;
+board_apply_review writes what such a folder proposes (trimmed: judged again first, then accept=true writes it);
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_apply_moves (part moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
 layers, widths, keep-outs) change it and keep the result only when it is better.
@@ -378,6 +381,19 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_sec
 
 
 def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
+    @server.tool(annotations=_WRITE_DESIGN)
+    def board_apply_review(*, proposal: str, accept: bool = False, force: bool = False) -> dict[str, Any]:
+        """Write the board a placement review proposed in the folder proposal (from board_review_placement), through
+        the write guard. Refused when the board, its project files or the roles file changed since the review
+        (data.changed names them). With changes.json as the review wrote it, the judged board stored in the folder is
+        written as it is (answer yes). With calls removed, reordered or edited, a call without accept judges what is
+        left again on a fresh copy, stores the result in the folder and answers no with data.step "rejudged" and
+        the new keys, writing nothing; a call with accept=true then writes that stored board (refused when
+        changes.json changed again). data.step says what the call did."""
+        return _envelope(
+            lambda: apply_review(proposal, settings=settings_from_config(krt_section), accept=accept, force=force)
+        )
+
     @server.tool(annotations=_WRITE_DESIGN)
     def board_apply_moves(*, board: str, moves: MovesArgs, force: bool = False) -> dict[str, Any]:
         """Apply proposed part moves to a routed board and judge them. Each of moves.moves turns a part about its

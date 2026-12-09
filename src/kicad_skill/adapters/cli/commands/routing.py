@@ -34,6 +34,7 @@ from kicad_skill.adapters.operations.place_auto import place_board_auto, place_r
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.placement_review import review_placement, review_request
 from kicad_skill.adapters.operations.pour_check import check_pours
+from kicad_skill.adapters.operations.review_apply import apply_review
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_inputs import (
@@ -821,6 +822,44 @@ def cli_board_review_placement(
         return review_placement(board, request, settings=settings_from_config(section))
 
     run_operation("board review-placement", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_board.command("apply-review", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("proposal")
+@option(
+    "--accept",
+    is_flag=True,
+    default=False,
+    help="Write the board an earlier call judged and stored for the trimmed changes.json as it is now.",
+)
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_apply_review(*, proposal: str, accept: bool, force: bool, json_out: bool, json_bare: bool) -> None:
+    """Write the board a placement review proposed in the folder PROPOSAL (from board review-placement).
+
+    Refused when the board, its project files or the roles file changed since the review (they are named). With
+    changes.json as the review wrote it, the judged board stored in PROPOSAL is written as it is. With calls removed,
+    reordered or edited, the first call judges what is left again on a fresh copy of the board, stores the result in
+    PROPOSAL and answers no with the new keys, writing nothing; run it again with --accept to write that stored board
+    (refused if changes.json changed again). The answer is yes when the board was written.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["board", "apply-review", "notes.txt", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    section = _config_section()
+
+    def action() -> Outcome:
+        return apply_review(proposal, settings=settings_from_config(section), accept=accept, force=force)
+
+    run_operation("board apply-review", output_mode(json_out=json_out, json_bare=json_bare), action)
 
 
 @cli_board.command("draw-routes", context_settings=CLICK_CONTEXT_SETTINGS)
