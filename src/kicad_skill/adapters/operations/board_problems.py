@@ -21,6 +21,7 @@ from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome
 from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
 from kicad_skill.domain.pcb.geometry import BoardGeometry, read_board
 from kicad_skill.domain.pcb.ground_split import Joining, ground_outline
 from kicad_skill.domain.pcb.lint import lint_board
@@ -37,6 +38,9 @@ if TYPE_CHECKING:
 __all__ = ["ProblemData", "ProblemsData", "list_board_problems"]
 
 _COMMAND = "board problems"
+
+#: No roles file and no netlist: the roles come from the board alone.
+_NO_FILES = RoleFilesInput()
 
 
 class ProblemData(BaseModel, frozen=True):
@@ -99,23 +103,23 @@ def _data(problem: Problem) -> ProblemData:
     )
 
 
-def list_board_problems(board: str | Path, *, roles_file: str | None = None) -> Outcome:
+def list_board_problems(board: str | Path, *, files: RoleFilesInput = _NO_FILES) -> Outcome:
     """Every open problem of ``board``; the board is not written.
 
     Args:
         board: the routed ``.kicad_pcb``.
-        roles_file: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        files: the roles file and the netlist naming what the board alone does not show; none by default.
 
     Raises:
-        InputError: ``board`` or ``roles_file`` is missing or not the expected file.
+        InputError: ``board``, the roles file or the netlist is missing or not the expected file.
         KicadCliError, ReportError: the refill or the DRC could not run or be read.
     """
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
-    given = order_request(RouteRules(), roles_file=roles_file).given
+    order = order_request(RouteRules(), roles_file=files.roles, netlist_file=files.netlist)
     with tempfile.TemporaryDirectory(prefix="kicad_skill_problems_") as tmp:
         text, report = _filled(pcb, Path(tmp))
     geo = read_board(text)
-    roles = derive_roles(geo, given=given)
+    roles = derive_roles(geo, netlist=order.netlist, given=order.given)
     found = board_problems(geo, report, findings=lint_board(geo, roles=roles), ground=_ground_gaps(geo, text, roles))
     data = ProblemsData(
         board=str(pcb),

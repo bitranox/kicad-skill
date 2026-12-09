@@ -21,7 +21,7 @@ import pytest
 from board_fixtures import needs_cli_and_footprints, ring_board
 from click.testing import CliRunner
 from krt_fixtures import fake_build
-from role_fixtures import filled
+from role_fixtures import filled, netlist_file
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import ToolError
@@ -69,6 +69,7 @@ RESULT = {"type": "result", "result": "done", "num_turns": 2, "total_cost_usd": 
 _PRELUDE = [
     "import json, os, pathlib, shutil, subprocess, sys, time",
     "roles = ['--roles', 'roles.toml'] if pathlib.Path('roles.toml').exists() else []",
+    "roles += ['--netlist', 'board.net'] if pathlib.Path('board.net').exists() else []",
     "def judge(board, moves, name):",
     "    pathlib.Path('proposals', name).write_text(json.dumps(moves))",
     "    args = ['kicad-skill', 'board', 'judge-moves', board, '--moves', f'proposals/{name}', *roles, '--json']",
@@ -195,6 +196,23 @@ def test_the_kept_calls_judged_better_again_are_proposed_beside_the_board_and_th
     assert changed_inputs(proposal, board.parent) == []
     (board.parent / "roles.toml").write_text(ROLES + "\n", encoding="utf-8")
     assert changed_inputs(proposal, board.parent) == ["roles.toml"]
+
+
+def test_a_netlist_reaches_every_judge_and_is_recorded_as_an_input(tmp_path: Path) -> None:
+    """The netlist puts the four parts in one block as the roles file does elsewhere: the same lint warning."""
+    pcb = ring_board(tmp_path / "board" / "p.kicad_pcb")
+    net = netlist_file(pcb.with_suffix(".net"), dict.fromkeys(("R1", "R2", "R3", "R4"), "ring"))
+    seen = tmp_path / "seen.net"
+    lines = [f"shutil.copyfile('board.net', {str(seen)!r})", _judge(R4_IN, "a.json")]
+    settings = AgentSettings(agent=_stand_in(tmp_path, lines), timeout=600.0)
+    request = ReviewRequest(roles_file=None, netlist_file=str(net), settings=settings)
+    outcome = review_placement(pcb, request, settings=fake_build(tmp_path / "cache"), now=lambda: NOW)
+    data = _data(outcome)
+    assert data.before is not None
+    assert [key.key for key in (data.before, *data.cumulative)] == [[0, 0, 1, 2, 111.67], [0, 0, 1, 2, 87.63]]
+    report = read_proposal(pcb.parent / FOLDER).report
+    assert (report.netlist, [entry.name for entry in report.inputs]) == ("p.net", ["p.kicad_pcb", "p.net"])
+    assert seen.read_bytes() == net.read_bytes(), "the agent's folder holds the netlist its commands are told to read"
 
 
 def test_with_no_kept_call_the_answer_is_no_nothing_is_written_and_a_copy_changed_otherwise_counts_for_nothing(

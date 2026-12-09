@@ -44,6 +44,7 @@ from kicad_skill.adapters.operations.llm_runner import (
 )
 from kicad_skill.adapters.operations.results import Answer
 from kicad_skill.adapters.operations.routing import stage_board
+from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
 
 if TYPE_CHECKING:
@@ -245,7 +246,7 @@ def _stage(folder: Path, pcb: Path, text: str, roles_file: str | None) -> Path:
 
 
 def _errors(staged: Path, roles_file: str | None) -> int:
-    data = list_board_problems(staged, roles_file=roles_file).data
+    data = list_board_problems(staged, files=RoleFilesInput(roles=roles_file)).data
     return data.errors if isinstance(data, ProblemsData) else 0
 
 

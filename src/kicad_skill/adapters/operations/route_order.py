@@ -73,6 +73,7 @@ from kicad_skill.domain.routing.order import (
     order_runs,
 )
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind, krt_name
+from kicad_skill.domain.schematic.netlist import parse_netlist
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -232,17 +233,26 @@ def cooling_data(text: str, coolings: Sequence[Cooling]) -> list[CoolingData]:
 
 
 def order_request(
-    rules: RouteRules, *, supply_width: float = SUPPLY_WIDTH, roles_file: str | None = None
+    rules: RouteRules,
+    *,
+    supply_width: float = SUPPLY_WIDTH,
+    roles_file: str | None = None,
+    netlist_file: str | None = None,
 ) -> OrderRequest:
-    """The ordered route's request, with the roles read from ``roles_file`` (a ``roles.toml``) when one is given.
+    """The ordered route's request, with the roles read from ``roles_file`` (a ``roles.toml``) and the netlist from
+    ``netlist_file`` (a ``.net``) when they are given.
 
     Raises:
-        InputError: ``roles_file`` is not an existing ``.toml`` file.
+        InputError: ``roles_file`` is not an existing ``.toml`` file, or ``netlist_file`` not an existing ``.net``.
+        RolesFileError: the roles file does not read as roles.
     """
     given = None
     if roles_file is not None:
         given = given_roles_from_toml(read_text(existing_file(roles_file, suffixes=(".toml",), role="roles file")))
-    return OrderRequest(rules=rules, supply_width=supply_width, given=given)
+    netlist = None
+    if netlist_file is not None:
+        netlist = parse_netlist(read_text(existing_file(netlist_file, suffixes=(".net",), role="netlist")))
+    return OrderRequest(rules=rules, supply_width=supply_width, given=given, netlist=netlist)
 
 
 def route_board_ordered(

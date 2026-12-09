@@ -57,7 +57,7 @@ from kicad_skill.adapters.operations.proposal import (
 )
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.routing import stage_board
-from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput
+from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput, RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import apply_moves, decoupling_of
 from kicad_skill.domain.pcb.placement_key import placement_key
@@ -245,8 +245,7 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     if routed:
         find_kicad_cli()
     installation = provision(settings).installation
-    roles = None if read.report.roles is None else str(read.folder.parent / read.report.roles)
-    given = read_inputs(call.target, roles)
+    given = read_inputs(call.target, _files(read))
     applied = apply_all(given, read.changes, routed=routed, settings=settings)
     if isinstance(applied, Unfit):
         return _answer(call, ApplyStep.UNFIT, unfit=applied.call)
@@ -363,6 +362,16 @@ def _apply_routed(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings:
     return AppliedCalls(before=befores[0], cumulative=tuple(keys), moved=tuple(moved), text=text)
 
 
+def _files(read: Proposal) -> RoleFilesInput:
+    """The roles file and the netlist the review read, named relative to the board's folder as its report records."""
+    folder = read.folder.parent
+    report = read.report
+    return RoleFilesInput(
+        roles=None if report.roles is None else str(folder / report.roles),
+        netlist=None if report.netlist is None else str(folder / report.netlist),
+    )
+
+
 def _moves(call: ChangeCall, given: ReviewInputs) -> MovesRequest:
     """``call``'s moves as a request, with the roles ``given`` read."""
     return replace(moves_request(MovesInput(moves=call.moves)), order=given.order)
@@ -370,7 +379,7 @@ def _moves(call: ChangeCall, given: ReviewInputs) -> MovesRequest:
 
 def _roles(board: BoardGeometry, given: ReviewInputs) -> Roles:
     """``board``'s roles as ``board judge-moves`` derives them, with the roles ``given`` read."""
-    return derive_roles(board, given=given.order.given)
+    return derive_roles(board, netlist=given.order.netlist, given=given.order.given)
 
 
 def _rank(key: BoardKey) -> tuple[float, ...]:

@@ -39,6 +39,7 @@ __all__ = [
     "PlaceAutoInput",
     "RepairSearch",
     "ReviewPlacementInput",
+    "RoleFilesInput",
     "RouteRequestInput",
     "RouteRulesInput",
     "SteerInput",
@@ -240,17 +241,31 @@ class PartMoveInput(BaseModel, frozen=True, extra="forbid"):
     caps_along: bool = True
 
 
+class RoleFilesInput(BaseModel, frozen=True, extra="forbid"):
+    """The files a board command reads part roles from beside the board.
+
+    Attributes:
+        roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        netlist: the board's ``.net``, whose sheet paths name each part's block.
+    """
+
+    roles: str | None = Field(default=None, max_length=4096)
+    netlist: str | None = Field(default=None, max_length=4096)
+
+
 class MovesInput(BaseModel, frozen=True, extra="forbid"):
     """A set of part moves to apply to a routed board and judge.
 
     Attributes:
         moves: the moves, applied in order; the fit is judged after all of them.
         roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        netlist: the board's ``.net``, whose sheet paths name each part's block.
         keep: write only a better result, or any.
     """
 
     moves: tuple[PartMoveInput, ...] = Field(min_length=1, max_length=256)
     roles: str | None = Field(default=None, max_length=4096)
+    netlist: str | None = Field(default=None, max_length=4096)
     keep: Keep = Keep.BETTER
 
 
@@ -259,11 +274,14 @@ class ReviewPlacementInput(BaseModel, frozen=True, extra="forbid"):
 
     Attributes:
         roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        netlist: the board's ``.net``, whose sheet paths name each part's block; every board command the agent runs
+            reads it.
         llm_model: the model the agent runs on.
         llm_max_usd: the most the run may spend, US dollars; ``None`` takes the configured cap (``[llm] max_usd``).
     """
 
     roles: str | None = Field(default=None, max_length=4096)
+    netlist: str | None = Field(default=None, max_length=4096)
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, max_length=64, pattern=_MODEL)
     llm_max_usd: float | None = Field(default=None, gt=0, le=1000)
 

@@ -130,15 +130,15 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
     decision = check_write(pcb, force=True)
     if not decision.allowed:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
-    given = request.order.given
-    roles = derive_roles(geo, given=given)
+    given, netlist = request.order.given, request.order.netlist
+    roles = derive_roles(geo, netlist=netlist, given=given)
     try:
         applied = apply_moves(text, request.moves, caps=decoupling_of(roles))
     except PlacementError as error:
         raise InputError(str(error)) from error
     moved = read_board(applied.text)
     before = placement_key(geo, roles=roles)
-    after = placement_key(moved, roles=derive_roles(moved, given=given))
+    after = placement_key(moved, roles=derive_roles(moved, netlist=netlist, given=given))
     data = JudgeData(
         board=str(pcb),
         routed=False,

@@ -18,6 +18,7 @@ from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.inputs import InputError, existing_file, output_file
 from kicad_skill.adapters.operations.results import Answer, Outcome
 from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
 from kicad_skill.domain.pcb.area import Area, AreaNet, AreaPart, board_area
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint import lint_board
@@ -30,6 +31,9 @@ if TYPE_CHECKING:
 __all__ = ["MAX_RADIUS", "AreaData", "AreaFindingData", "AreaNetData", "AreaPartData", "report_board_area"]
 
 _COMMAND = "board area"
+
+#: No roles file and no netlist: the roles come from the board alone.
+_NO_FILES = RoleFilesInput()
 
 #: The largest window half-side a caller may ask for, mm: a report is about one spot; a bigger window is a board
 #: listing, which `board problems` and the lint already give.
@@ -99,7 +103,7 @@ def report_board_area(
     centre: tuple[float, float],
     *,
     radius: float = 8.0,
-    roles_file: str | None = None,
+    files: RoleFilesInput = _NO_FILES,
     render: str | Path | None = None,
 ) -> Outcome:
     """What lies in the square of side ``2 * radius`` around ``centre`` on ``board``; the board is not written.
@@ -108,21 +112,21 @@ def report_board_area(
         board: the ``.kicad_pcb``.
         centre: the place, mm.
         radius: half the window's side, mm; above 0 and at most :data:`MAX_RADIUS`.
-        roles_file: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        files: the roles file and the netlist naming what the board alone does not show; none by default.
         render: a ``.png`` to draw the window into (overwritten); its folder must exist.
 
     Raises:
-        InputError: ``board`` or ``roles_file`` is missing or not the expected file, ``radius`` is out of range, or
-            ``render`` is not a ``.png`` in an existing folder.
+        InputError: ``board``, the roles file or the netlist is missing or not the expected file, ``radius`` is out
+            of range, or ``render`` is not a ``.png`` in an existing folder.
         KicadCliError, RenderError: the picture could not be drawn.
     """
     if not 0 < radius <= MAX_RADIUS:
         raise InputError(f"radius {radius:g} mm is outside 0 to {MAX_RADIUS:g} mm")
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
     picture = _picture(render)
-    given = order_request(RouteRules(), roles_file=roles_file).given
+    order = order_request(RouteRules(), roles_file=files.roles, netlist_file=files.netlist)
     geo = read_board(read_text(pcb))
-    roles = derive_roles(geo, given=given)
+    roles = derive_roles(geo, netlist=order.netlist, given=order.given)
     area = board_area(geo, centre, radius, roles=roles, findings=lint_board(geo, roles=roles))
     data = _data(str(pcb), area)
     if picture is not None:

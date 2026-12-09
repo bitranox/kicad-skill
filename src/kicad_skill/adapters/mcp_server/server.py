@@ -57,6 +57,7 @@ from kicad_skill.adapters.operations.routing_inputs import (
     MovesInput,
     PlaceAutoInput,
     ReviewPlacementInput,
+    RoleFilesInput,
     RouteRequestInput,
     SteerInput,
 )
@@ -135,6 +136,7 @@ RouteArgs = RouteRequestInput
 MoveArgs = FootprintMoveInput
 PlaceArgs = PlaceAutoInput
 ReviewArgs = ReviewPlacementInput
+RoleFilesArgs = RoleFilesInput
 MovesArgs = MovesInput
 DrawArgs = DrawInput
 SteerArgs = SteerInput
@@ -184,13 +186,14 @@ def _register_read_tools(server: MCPServer[Any]) -> None:
         return _envelope(lambda: check_pours(board, nets=tuple(nets or ())))
 
     @server.tool(annotations=_READ)
-    def board_problems(*, board: str, roles: str | None = None) -> dict[str, Any]:
+    def board_problems(*, board: str, files: RoleFilesArgs | None = None) -> dict[str, Any]:
         """Every open problem of a routed .kicad_pcb, errors first; never writes. KiCad refills and checks a copy;
         the list joins its DRC (violations, unconnected items), the placement lint, ground pads the fill leaves cut
         off and parts outside their ground's pour. Each of data.problems has source, kind, severity, message, at
-        (mm) and items (parts and pads, U1 and U1.4). roles: a roles.toml. Answer yes when no error is open; read it
-        before proposing moves for board_apply_moves."""
-        return _envelope(lambda: list_board_problems(board, roles_file=roles))
+        (mm) and items (parts and pads, U1 and U1.4). files.roles: a roles.toml; files.netlist: the board's .net,
+        whose sheet paths name each part's block. Answer yes when no error is open; read it before proposing moves
+        for board_apply_moves."""
+        return _envelope(lambda: list_board_problems(board, files=files or RoleFilesInput()))
 
     @server.tool(annotations=_READ)
     def board_nearest_fit(*, board: str, reference: str, x: float, y: float) -> dict[str, Any]:
@@ -200,13 +203,17 @@ def _register_read_tools(server: MCPServer[Any]) -> None:
         return _envelope(lambda: nearest_board_fit(board, reference, (x, y)))
 
     @server.tool(annotations=_READ)
-    def board_area(*, board: str, x: float, y: float, radius: float = 8.0, roles: str | None = None) -> dict[str, Any]:
+    def board_area(
+        *, board: str, x: float, y: float, radius: float = 8.0, files: RoleFilesArgs | None = None
+    ) -> dict[str, Any]:
         """What surrounds (x, y) mm on a .kicad_pcb, in the square of side 2 x radius (at most 50); never writes.
         data.parts: each part whose courtyard reaches in (courtyard centre and box, angle, locked, block, roles such
         as heat source or decoupling for U1.8); data.nets: pads there and counts of tracks, vias and zones; free_mm2:
-        the board area no courtyard covers; findings: lint findings there. roles: a roles.toml. Read it before
-        proposing moves at a problem's place; answer no when the window lies off the board."""
-        return _envelope(lambda: report_board_area(board, (x, y), radius=radius, roles_file=roles))
+        the board area no courtyard covers; findings: lint findings there. files.roles: a roles.toml; files.netlist:
+        the board's .net, whose sheet paths name each part's block. Read it before proposing moves at a problem's
+        place; answer no when the window lies off the board."""
+        given = files or RoleFilesInput()
+        return _envelope(lambda: report_board_area(board, (x, y), radius=radius, files=given))
 
 
 def _register_output_tools(server: MCPServer[Any]) -> None:
@@ -352,7 +359,7 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_sec
         signal via; data.seeds lists every seed, data.chosen the one written. The answer is no when even the best
         leaves something open (it is written all the same). Twelve seeds take minutes each; place.seeds narrows.
         place.repair_llm lets Claude Code (the claude command, logged in) repair the chosen board when board_problems
-        lists an error there, at most place.llm_max_usd (default: the configuration's llm.max_usd, 10); data.llm
+        lists an error there, at most place.llm_max_usd (default: [llm] max_usd in the configuration); data.llm
         reports it, and its board is kept only when better. place.place_only routes no seed: each is judged by its
         placement key (data.seeds[].key) and the best written, for board_review_placement before routing; on the
         pwm SMD board the seeds' routed scores ranged from 549 to 1130, so a placement-only pick can route worse.
@@ -373,8 +380,11 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_sec
         make the placement better a folder <name>.review-<YYYYmmdd-HHMMSS> is written beside the board with
         changes.json (one list of moves per judged call), report.json, the judged board and before/after pictures.
         The board is never written; data.proposal names the folder (answer yes), or no move made it better (answer
-        no, nothing written). review.roles names a roles.toml; the run spends at most review.llm_max_usd (default:
-        the configuration's llm.max_usd, 10)."""
+        no, nothing written). review.roles names a roles.toml and review.netlist the board's .net, which every
+        board command the agent runs reads; the run spends at most review.llm_max_usd (default: [llm] max_usd in
+        the configuration). The agent stops at its timeout (3600 s) or at that cap and proposes what it reached; one
+        that ends with an error before any judged call is an error. On a routed board the re-judge routes each kept
+        call's moved parts again: up to 32 kept calls, each router run up to 1800 s."""
         args = ReviewArgs() if review is None else review
         return _envelope(
             lambda: review_placement(

@@ -15,7 +15,10 @@ import pytest
 from mcp_helpers import ToolCall, mcp_session
 
 from kicad_skill.adapters.kicad_cli.runner import run_git
+from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
+from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,6 +40,17 @@ def test_the_server_lists_exactly_the_read_and_write_tools_with_their_hints(tmp_
     tools, _ = mcp_session([], errlog=tmp_path / "server.err")
     hints = {tool.name: tool.annotations.read_only_hint if tool.annotations else None for tool in tools}
     assert hints == {**dict.fromkeys(READ_TOOLS, True), **dict.fromkeys(WRITE_TOOLS, False)}
+
+
+def test_the_llm_tools_state_their_bounds_from_the_constants_and_name_the_configured_cap(tmp_path: Path) -> None:
+    tools, _ = mcp_session([], errlog=tmp_path / "server.err")
+    text = {tool.name: " ".join((tool.description or "").split()) for tool in tools}
+    review = text["board_review_placement"]
+    assert f"stops at its timeout ({AGENT_TIMEOUT:.0f} s)" in review
+    assert f"up to {MAX_CHANGE_CALLS} kept calls, each router run up to {ROUTE_TIMEOUT:.0f} s" in review
+    for name in ("board_review_placement", "board_place_auto"):
+        assert "default: [llm] max_usd in the configuration" in text[name]
+        assert ", 10)" not in text[name]
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git missing")

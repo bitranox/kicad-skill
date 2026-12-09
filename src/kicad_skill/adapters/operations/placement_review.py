@@ -78,13 +78,14 @@ from kicad_skill.adapters.operations.proposal import (
 )
 from kicad_skill.adapters.operations.results import Answer, Outcome
 from kicad_skill.adapters.operations.routing import stage_board
-from kicad_skill.adapters.operations.routing_inputs import MovesInput
+from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import labels_to_place
 from kicad_skill.domain.pcb.placement_key import is_routed
 from kicad_skill.domain.pcb.roles import given_roles_from_toml
 from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.routing.order import OrderRequest
+from kicad_skill.domain.schematic.netlist import parse_netlist
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -115,6 +116,9 @@ __all__ = [
 
 _COMMAND = "board review-placement"
 
+#: No roles file and no netlist: the roles come from the board alone.
+_NO_FILES = RoleFilesInput()
+
 #: The agent's judging command, as its envelope names it.
 JUDGE_COMMAND = "board judge-moves"
 
@@ -123,6 +127,9 @@ READING_VERBS = ("problems", "area", "nearest-fit")
 
 #: The roles file's name in the agent's folder.
 ROLES_NAME = "roles.toml"
+
+#: The netlist's name in the agent's folder.
+NETLIST_NAME = "board.net"
 
 _BRIEF = """You review the placement of a KiCad board with the `kicad-skill` command line. You work in the current \
 folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
@@ -146,10 +153,18 @@ class ReviewRequest:
     Attributes:
         roles_file: a ``roles.toml`` naming grounds, heat parts and blocks the board alone does not show.
         settings: how the agent runs: model, cost cap, timeout and agent program.
+        netlist_file: the board's ``.net``, whose sheet paths name each part's block; passed to every board command
+            the agent runs and to the judge here.
     """
 
     roles_file: str | None
     settings: AgentSettings = field(default_factory=AgentSettings)
+    netlist_file: str | None = None
+
+    @property
+    def files(self) -> RoleFilesInput:
+        """The roles file and the netlist the review reads."""
+        return RoleFilesInput(roles=self.roles_file, netlist=self.netlist_file)
 
 
 @dataclass(frozen=True)
@@ -205,15 +220,19 @@ class ReviewData(BaseModel, frozen=True):
 def review_request(args: ReviewPlacementInput, *, llm: LlmSettings) -> ReviewRequest:
     """The request from the CLI's or the MCP tool's arguments; ``llm``'s cap applies unless ``args`` names one."""
     cap = llm.max_usd if args.llm_max_usd is None else args.llm_max_usd
-    return ReviewRequest(roles_file=args.roles, settings=AgentSettings(model=args.llm_model, max_usd=cap))
+    settings = AgentSettings(model=args.llm_model, max_usd=cap)
+    return ReviewRequest(roles_file=args.roles, settings=settings, netlist_file=args.netlist)
 
 
-def review_brief(board: str, *, roles: str | None, rules: str) -> str:
-    """The agent's brief with its own paths: the board copy, its roles file, the rules page."""
+def review_brief(board: str, *, roles: str | None, netlist: str | None, rules: str) -> str:
+    """The agent's brief with its own paths: the board copy, its roles file and netlist, the rules page."""
+    named = [f"its roles file `{roles}`"] if roles is not None else []
+    named += [f"its netlist `{netlist}`"] if netlist is not None else []
+    options = ("" if roles is None else f" --roles {roles}") + ("" if netlist is None else f" --netlist {netlist}")
     return _BRIEF.format(
         board=board,
-        roles="" if roles is None else f" --roles {roles}",
-        roles_clause="" if roles is None else f", with its roles file `{roles}`",
+        roles=options,
+        roles_clause=f", with {' and '.join(named)}" if named else "",
         rules=rules,
         proposals=PROPOSALS,
     )
@@ -257,8 +276,10 @@ class ReviewInputs:
         text: the board as read.
         roles: the roles file as read; ``None`` when none was given.
         roles_name: the roles file's name among ``inputs``; ``None`` when none was given.
-        order: the roles the judge reads, from the roles file.
-        inputs: the board, its project files that exist, and the roles file, each with its sha256.
+        order: the roles the judge reads, from the roles file and the netlist.
+        inputs: the board, its project files that exist, the roles file and the netlist, each with its sha256.
+        netlist: the netlist as read; ``None`` when none was given.
+        netlist_name: the netlist's name among ``inputs``; ``None`` when none was given.
     """
 
     pcb: Path
@@ -267,6 +288,8 @@ class ReviewInputs:
     roles_name: str | None
     order: OrderRequest
     inputs: tuple[InputFile, ...]
+    netlist: bytes | None = None
+    netlist_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -334,7 +357,7 @@ def review_placement(
             and journaled no ``board judge-moves`` call: a logged-out ``claude`` is an error, never a ``no``.
     """
     started = time.monotonic()
-    given = read_inputs(board, request.roles_file)
+    given = read_inputs(board, request.files)
     agent_ready(request.settings)
     find_kicad_cli()
     installation = provision(settings).installation
@@ -355,6 +378,7 @@ def review_placement(
             cumulative=review.judged.cumulative,
             stale_outlines=tuple(_stale_outlines(review)),
             roles=given.roles_name,
+            netlist=given.netlist_name,
             judged_sha256=hashlib.sha256(review.stored.encode("utf-8")).hexdigest(),
             changes_sha256=changes_digest(review.judged.calls),
             run=review.run,
@@ -370,15 +394,15 @@ def review_placement(
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data)
 
 
-def read_inputs(board: str | Path, roles_file: str | None) -> ReviewInputs:
-    """The board and the roles file read once and checked, every input file hashed as it was read.
+def read_inputs(board: str | Path, files: RoleFilesInput = _NO_FILES) -> ReviewInputs:
+    """The board, its roles file and its netlist read once and checked, every input file hashed as it was read.
 
     Args:
         board: the board.
-        roles_file: its roles file; ``None`` for none.
+        files: its roles file and its netlist; none by default.
 
     Raises:
-        InputError: the board or the roles file is missing or of the wrong kind.
+        InputError: the board, the roles file or the netlist is missing or of the wrong kind.
         RolesFileError: the roles file does not read as roles.
     """
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
@@ -386,14 +410,44 @@ def read_inputs(board: str | Path, roles_file: str | None) -> ReviewInputs:
     projects = [pcb.with_suffix(suffix) for suffix in PROJECT_SUFFIXES if suffix != pcb.suffix]
     inputs = [InputFile(name=pcb.name, sha256=hashlib.sha256(content).hexdigest())]
     inputs += [InputFile(name=p.name, sha256=file_sha256(p)) for p in projects if p.is_file()]
-    if roles_file is None:
-        return ReviewInputs(pcb, _decoded(content), None, None, OrderRequest(), tuple(inputs))
-    path = existing_file(roles_file, suffixes=(".toml",), role="roles file")
-    roles = path.read_bytes()
-    order = OrderRequest(given=given_roles_from_toml(_decoded(roles)))
-    name = input_name(path, pcb.parent)
-    inputs.append(InputFile(name=name, sha256=hashlib.sha256(roles).hexdigest()))
-    return ReviewInputs(pcb, _decoded(content), roles, name, order, tuple(inputs))
+    roles = _side_file(files.roles, pcb, suffix=".toml", role="roles file")
+    netlist = _side_file(files.netlist, pcb, suffix=".net", role="netlist")
+    order = OrderRequest(
+        given=None if roles is None else given_roles_from_toml(_decoded(roles.content)),
+        netlist=None if netlist is None else parse_netlist(_decoded(netlist.content)),
+    )
+    inputs += [side.input for side in (roles, netlist) if side is not None]
+    return ReviewInputs(
+        pcb,
+        _decoded(content),
+        None if roles is None else roles.content,
+        None if roles is None else roles.input.name,
+        order,
+        tuple(inputs),
+        netlist=None if netlist is None else netlist.content,
+        netlist_name=None if netlist is None else netlist.input.name,
+    )
+
+
+@dataclass(frozen=True)
+class _SideFile:
+    """A file read beside the board: its bytes, and its name and sha256 among the inputs."""
+
+    content: bytes
+    input: InputFile
+
+
+def _side_file(path: str | None, pcb: Path, *, suffix: str, role: str) -> _SideFile | None:
+    """The file at ``path`` read once and hashed, named relative to the board's folder; ``None`` for no path.
+
+    Raises:
+        InputError: ``path`` is missing or does not end in ``suffix``.
+    """
+    if path is None:
+        return None
+    found = existing_file(path, suffixes=(suffix,), role=role)
+    content = found.read_bytes()
+    return _SideFile(content, InputFile(name=input_name(found, pcb.parent), sha256=hashlib.sha256(content).hexdigest()))
 
 
 def _decoded(content: bytes) -> str:
@@ -422,19 +476,25 @@ def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunDat
     """Stage the copy, the roles file and the rules page, run the agent on them, and read its calls back."""
     with agent_workspace() as workspace:
         staged = stage_board(given.pcb, workspace.folder, given.text)
-        roles = None
-        if given.roles is not None:
-            (workspace.folder / ROLES_NAME).write_bytes(given.roles)
-            roles = ROLES_NAME
+        roles = _stage_side(workspace.folder, ROLES_NAME, given.roles)
+        netlist = _stage_side(workspace.folder, NETLIST_NAME, given.netlist)
         (workspace.folder / RULES_PAGE).write_text(placement_rules(), encoding="utf-8")
         run = review_with_llm(
             workspace,
-            prompt=review_brief(staged.name, roles=roles, rules=RULES_PAGE),
+            prompt=review_brief(staged.name, roles=roles, netlist=netlist, rules=RULES_PAGE),
             allowed=agent_rules(),
             settings=request.settings,
             commands=(JUDGE_COMMAND,),
         )
         return run.data, journal_calls(run.envelopes, staged.resolve())
+
+
+def _stage_side(folder: Path, name: str, content: bytes | None) -> str | None:
+    """``content`` written as ``name`` in the agent's ``folder``; the name the agent passes, or ``None`` for none."""
+    if content is None:
+        return None
+    (folder / name).write_bytes(content)
+    return name
 
 
 def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: KrtSettings) -> JudgedCalls:

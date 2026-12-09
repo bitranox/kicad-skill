@@ -27,10 +27,12 @@ from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
 from krt_fixtures import fake_build
 from mcp_helpers import ToolCall, ToolReply, mcp_session
 from proposal_fixtures import four_board, proposal_beside
+from role_fixtures import netlist_file
 from test_placement_review_kicad import claude_on_path
 from test_route_operation import routed_board_file
 
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
+from kicad_skill.domain.pcb.geometry import read_board
 
 pytestmark = [
     pytest.mark.kicad,
@@ -99,12 +101,19 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("drc_refill", {"board": str(small), "schematic_parity": False}),
         ToolCall("board_pour_check", {"board": str(real)}),
         ToolCall("board_problems", {"board": str(real)}),
-        ToolCall("board_area", {"board": str(real), "x": 40, "y": 20, "radius": 10}),
+        ToolCall("board_area", {"board": str(real), "x": 40, "y": 20, "radius": 10, "files": _one_block(real)}),
         ToolCall("board_area_render", {"board": str(real), "x": 40, "y": 20, "output": str(tmp_path / "area.png")}),
         ToolCall("board_nearest_fit", {"board": str(small), "reference": "R2", "x": 30, "y": 30}),
         ToolCall("board_review_placement", {"board": str(small)}),
         ToolCall("board_apply_review", {"proposal": str(proposal_beside(four_board(tmp_path / "apply")).folder)}),
     ]
+
+
+def _one_block(board: Path) -> dict[str, str]:
+    """The files argument of a board read tool: a netlist putting every part of ``board`` in the block ``probe``."""
+    references = [part.reference for part in read_board(board.read_text(encoding="utf-8")).footprints]
+    net = netlist_file(board.parent / "probe.net", dict.fromkeys(references, "probe"))
+    return {"netlist": str(net)}
 
 
 def _assert_placer_stopped(placed: dict[str, Any]) -> None:
@@ -140,6 +149,7 @@ def _assert_repair_reads(by_call: dict[str, ToolReply], tmp_path: Path) -> None:
     """The tools an LLM reads before it repairs a board: the area, its picture, the nearest fit, the problems."""
     area = by_call["board_area"].envelope
     assert area["answer"] == "yes" and area["data"]["parts"]
+    assert {part["block"] for part in area["data"]["parts"]} == {"probe"}, "the netlist given puts every part there"
     drawn_area = by_call["board_area_render"].envelope["data"]
     assert drawn_area["render"] == str(tmp_path / "area.png")
     assert (tmp_path / "area.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

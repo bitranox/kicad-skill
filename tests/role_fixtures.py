@@ -5,6 +5,11 @@ Pad positions are relative to the part, as the file writes them; every part has 
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
 OUTLINE = '\t(gr_rect (start 0 0) (end 50 40) (layer "Edge.Cuts"))'
 
 
@@ -99,3 +104,14 @@ WALLS = (
     wall("W3", 0, 9.5, 12.5, 30.5),
     wall("W4", 37.5, 9.5, 50, 30.5),
 )
+
+
+def netlist_file(path: Path, blocks: dict[str, str]) -> Path:
+    """A SKiDL netlist at ``path`` putting each reference on the sheet path ``/<block>1/`` (block ``<block>``)."""
+    comps = "".join(
+        f'(comp (ref "{ref}") (value "x") (sheetpath (names "/{block}1/")))' for ref, block in blocks.items()
+    )
+    path.write_text(
+        f'(export (version E) (design (tool "SKiDL (3.0.0)")) (components {comps}) (nets))\n', encoding="utf-8"
+    )
+    return path

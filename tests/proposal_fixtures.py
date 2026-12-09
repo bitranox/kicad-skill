@@ -29,7 +29,7 @@ from kicad_skill.adapters.operations.proposal import (
     proposal_folder,
     write_proposal,
 )
-from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput, RoleFilesInput
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -87,10 +87,18 @@ def render_stub(_board: Path, _box: tuple[float, float, float, float], out: Path
 
 
 def proposal_beside(
-    pcb: Path, calls: Sequence[ChangeCall] = (R2_IN, R4_IN), *, roles: Path | None = None, now: datetime = NOW
+    pcb: Path,
+    calls: Sequence[ChangeCall] = (R2_IN, R4_IN),
+    *,
+    roles: Path | None = None,
+    netlist: Path | None = None,
+    now: datetime = NOW,
 ) -> Proposal:
     """The proposal a review of ``pcb`` whose agent kept ``calls`` writes beside it; every call must be better."""
-    given = read_inputs(pcb, None if roles is None else str(roles))
+    files = RoleFilesInput(
+        roles=None if roles is None else str(roles), netlist=None if netlist is None else str(netlist)
+    )
+    given = read_inputs(pcb, files)
     judged = judge_again(given, calls, settings=KrtSettings(cache_dir=str(pcb.parent / "no-router")))
     assert judged.calls == tuple(calls) and judged.before is not None, "the fixture's premise: every call is better"
     report = ProposalReport(
@@ -101,6 +109,7 @@ def proposal_beside(
         after=judged.cumulative[-1],
         cumulative=judged.cumulative,
         roles=given.roles_name,
+        netlist=given.netlist_name,
         judged_sha256=hashlib.sha256(judged.text.encode("utf-8")).hexdigest(),
         changes_sha256=changes_digest(calls),
         run=RUN,

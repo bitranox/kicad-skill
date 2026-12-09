@@ -17,6 +17,7 @@ from click.testing import CliRunner
 from kicad_fixtures import HAVE_KICAD_CLI
 from krt_fixtures import fake_build
 from proposal_fixtures import NOW, R2_IN, R2_OUT, R4_IN, R4_OUT, RUN, four_board, proposal_beside, render_stub
+from role_fixtures import netlist_file
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import run_git
@@ -77,6 +78,11 @@ def _settings(tmp_path: Path) -> KrtSettings:
 def _no_router(tmp_path: Path) -> KrtSettings:
     """Settings no router build can come from: a path that reaches the router fails at once, offline."""
     return KrtSettings(patches=str(tmp_path / "no-patches"), cache_dir=str(tmp_path / "empty-cache"))
+
+
+def _one_block(pcb: Path) -> Path:
+    """A netlist beside ``pcb`` putting all four parts in one block, spread over the board: one lint warning."""
+    return netlist_file(pcb.with_suffix(".net"), dict.fromkeys(("R1", "R2", "R3", "R4"), "all"))
 
 
 # -- untrimmed: the judged board is written as stored ------------------------------------------------------------
@@ -163,6 +169,29 @@ def test_a_board_changed_since_the_review_is_refused_and_named(tmp_path: Path) -
     assert pcb.read_bytes() == changed
 
 
+def test_the_netlist_the_review_read_is_an_input_and_a_changed_one_is_named(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    net = _one_block(pcb)
+    proposal = proposal_beside(pcb, netlist=net)
+    assert isinstance(proposal.report.before, PlacementKeyData)
+    assert (proposal.report.netlist, proposal.report.before.lint_warnings) == ("p.net", 1)
+    assert "p.net" in [entry.name for entry in proposal.report.inputs]
+    net.write_text(net.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    data = _apply(proposal, _no_router(tmp_path))
+    assert (data.step, data.changed) == (ApplyStep.INPUTS_CHANGED, ["p.net"])
+
+
+@pytest.mark.os_posix
+def test_a_trimmed_list_is_judged_with_the_netlist_the_review_read(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb, netlist=_one_block(pcb))
+    _trim(proposal, [R2_IN])
+    data = _apply(proposal, _settings(tmp_path))
+    assert data.step is ApplyStep.REJUDGED
+    assert isinstance(data.before, PlacementKeyData)
+    assert data.before.lint_warnings == 1
+
+
 def test_a_missing_project_file_and_a_changed_roles_file_are_named(tmp_path: Path) -> None:
     pcb = four_board(tmp_path / "b", roles='[blocks]\nR1 = "one"\n')
     proposal = proposal_beside(pcb, roles=pcb.parent / "roles.toml")
@@ -218,7 +247,7 @@ def test_a_trimmed_list_is_judged_again_and_stored_and_the_board_is_not_written(
     data = _apply(proposal, _settings(tmp_path))
     assert (data.step, data.trimmed, data.calls, data.write) == (ApplyStep.REJUDGED, True, 1, None)
     assert pcb.read_bytes() == before
-    expected = judge_again(read_inputs(pcb, None), [R2_IN], settings=_settings(tmp_path))
+    expected = judge_again(read_inputs(pcb), [R2_IN], settings=_settings(tmp_path))
     assert (data.before, data.cumulative) == (expected.before, list(expected.cumulative))
     assert data.after == expected.cumulative[-1] != proposal.report.after
     stored = read_rejudged(proposal)
@@ -390,7 +419,7 @@ def test_a_list_that_ends_no_better_shows_its_keys_and_stores_nothing(
 def _routed_proposal(pcb: Path, calls: Sequence[ChangeCall]) -> Proposal:
     """A proposal of the four-part board with one track drawn, so routed, as a review of it would record one."""
     pcb.write_text(pcb.read_text(encoding="utf-8").rsplit(")", 1)[0] + TRACK + ")\n", encoding="utf-8")
-    given = read_inputs(pcb, None)
+    given = read_inputs(pcb)
     key = MoveScore(unconnected=1, drc_errors=0, ground_necked=[], cost=10.0)
     report = ProposalReport(
         board=pcb.name,

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from click.testing import CliRunner
-from role_fixtures import board, cap, ic, pad, part, track
+from role_fixtures import board, cap, ic, netlist_file, pad, part, track
 
 from kicad_skill.adapters.cli.output import JOURNAL_VARIABLE
 from kicad_skill.adapters.cli.root import cli
@@ -49,10 +49,11 @@ def _copy(tmp_path: Path, *items: str) -> Path:
     return path
 
 
-def _request(tmp_path: Path, moves: object, *, roles: Path | None = None) -> MovesRequest:
+def _request(tmp_path: Path, moves: object, *, roles: Path | None = None, netlist: Path | None = None) -> MovesRequest:
     listed = tmp_path / "moves.json"
     listed.write_text(json.dumps(moves), encoding="utf-8")
-    return moves_request(moves_file(listed, roles=str(roles) if roles else None, keep=Keep.BETTER))
+    named = {"roles": str(roles) if roles else None, "netlist": str(netlist) if netlist else None}
+    return moves_request(moves_file(listed, **named, keep=Keep.BETTER))
 
 
 def _judge(copy: Path, request: MovesRequest) -> tuple[Outcome, JudgeData]:
@@ -157,6 +158,16 @@ def test_the_roles_file_reaches_the_key(tmp_path: Path) -> None:
     assert (plain.before.refused, given.before.refused) == (1, 0)
 
 
+def test_the_netlist_reaches_the_key_on_both_sides(tmp_path: Path) -> None:
+    """Its sheet paths put all four parts in one block, spread over the board: one lint warning before and after."""
+    net = netlist_file(tmp_path / "p.net", dict.fromkeys(("R1", "R2", "R3", "R4"), "ring"))
+    copy = _copy(tmp_path, *CROSSED)
+    _, data = _judge(copy, _request(tmp_path, UNCROSS, netlist=net))
+    assert data.before is not None
+    assert data.after is not None
+    assert (data.before.lint_warnings, data.after.lint_warnings) == (1, 1)
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="git missing")
 def test_a_copy_with_uncommitted_changes_is_written_without_asking_for_force(tmp_path: Path) -> None:
     copy = _copy(tmp_path, *CROSSED)
@@ -234,3 +245,13 @@ def test_the_cli_refuses_a_moves_file_over_its_size_cap_before_reading_the_copy(
     result = CliRunner().invoke(cli, args, obj=build_testing)
     assert result.exit_code == 2
     assert "is larger than 1048576 bytes" in json.loads(result.stdout)["message"]
+
+
+def test_the_cli_takes_the_netlist_to_the_judge(tmp_path: Path) -> None:
+    net = netlist_file(tmp_path / "p.net", dict.fromkeys(("R1", "R2", "R3", "R4"), "ring"))
+    listed = tmp_path / "moves.json"
+    listed.write_text(json.dumps(UNCROSS), encoding="utf-8")
+    args = ["board", "judge-moves", str(_copy(tmp_path, *CROSSED)), "--moves", str(listed), "--netlist", str(net)]
+    result = CliRunner().invoke(cli, [*args, "--json-bare"], obj=build_testing)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["before"]["lint_warnings"] == 1

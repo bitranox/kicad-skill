@@ -183,6 +183,7 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
         stale_outlines: ground nets whose ``place`` pour outline was drawn for the parts' old positions and is
             carried unchanged (``route all`` pours a ground as its outline is drawn).
         roles: the roles file's name among ``inputs``; ``None`` when the review read none.
+        netlist: the netlist's name among ``inputs``; ``None`` when the review read none.
         judged_sha256: the SHA-256 of the judged board as the review stored it.
         changes_sha256: the SHA-256 of ``changes.json`` as the review wrote it.
         run: how the agent's run went: its calls, denials, cost, turns, and whether it was cut off.
@@ -199,6 +200,7 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
     cumulative: tuple[BoardKey, ...] = Field(min_length=1, max_length=MAX_CHANGE_CALLS)
     stale_outlines: tuple[Annotated[str, Field(max_length=256)], ...] = Field(default=(), max_length=64)
     roles: str | None = Field(default=None, max_length=4096)
+    netlist: str | None = Field(default=None, max_length=4096)
     judged_sha256: str = Field(pattern=_SHA256)
     changes_sha256: str = Field(pattern=_SHA256)
     run: AgentRunData
@@ -213,9 +215,11 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
 
     @model_validator(mode="after")
     def _board_and_roles_are_inputs(self) -> ProposalReport:
-        """The board and the roles file are among the inputs, so their sha256 is checked before anything is applied."""
+        """The board, the roles file and the netlist are among the inputs, so their sha256 is checked before anything
+        is applied."""
         names = {entry.name for entry in self.inputs}
-        missing = [name for name in (self.board, self.roles) if name is not None and name not in names]
+        named = (self.board, self.roles, self.netlist)
+        missing = [name for name in named if name is not None and name not in names]
         if missing:
             raise ValueError(f"{', '.join(missing)} must be among the inputs")
         return self

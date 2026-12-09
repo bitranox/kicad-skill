@@ -42,6 +42,7 @@ from kicad_skill.adapters.operations.routing_inputs import (
     PlaceAutoInput,
     RepairSearch,
     ReviewPlacementInput,
+    RoleFilesInput,
     footprint_move,
 )
 from kicad_skill.domain.placement import Pivot
@@ -76,6 +77,7 @@ _KEEP_PARTIAL_HELP = (
     "Write the result even when nets stay unconnected or the DRC finds errors (the answer stays no); "
     "without it such a result leaves the board as it was."
 )
+_NETLIST_HELP = "The board's .net; its sheet paths name each part's block."
 _REROUTE_HELP = (
     "Delete the scope's tracks and vias first, then route it again (after moving a part, or with new rules)."
 )
@@ -484,8 +486,11 @@ def cli_board_pour_check(*, board: str, nets: tuple[str, ...], json_out: bool, j
 @cli_board.command("problems", context_settings=CLICK_CONTEXT_SETTINGS)
 @argument("board")
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP)
 @output_options
-def cli_board_problems(*, board: str, roles_file: str | None, json_out: bool, json_bare: bool) -> None:
+def cli_board_problems(
+    *, board: str, roles_file: str | None, netlist: str | None, json_out: bool, json_bare: bool
+) -> None:
     """List every open problem of the routed BOARD, errors first; never writes.
 
     KiCad refills and checks a copy. The list joins KiCad's DRC (violations and unconnected items), the placement
@@ -505,7 +510,7 @@ def cli_board_problems(*, board: str, roles_file: str | None, json_out: bool, js
     run_operation(
         "board problems",
         output_mode(json_out=json_out, json_bare=json_bare),
-        lambda: list_board_problems(board, roles_file=roles_file),
+        lambda: list_board_problems(board, files=RoleFilesInput(roles=roles_file, netlist=netlist)),
     )
 
 
@@ -515,6 +520,7 @@ def cli_board_problems(*, board: str, roles_file: str | None, json_out: bool, js
 @option("--y", "y", type=float, required=True, help="The place, mm (y down).")
 @option("--radius", type=float, default=8.0, show_default=True, help="Half the window's side, mm (at most 50).")
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP)
 @option(
     "--render",
     "render",
@@ -530,6 +536,7 @@ def cli_board_area(
     y: float,
     radius: float,
     roles_file: str | None,
+    netlist: str | None,
     render: str | None,
     json_out: bool,
     json_bare: bool,
@@ -556,7 +563,9 @@ def cli_board_area(
     run_operation(
         "board area",
         output_mode(json_out=json_out, json_bare=json_bare),
-        lambda: report_board_area(board, (x, y), radius=radius, roles_file=roles_file, render=render),
+        lambda: report_board_area(
+            board, (x, y), radius=radius, files=RoleFilesInput(roles=roles_file, netlist=netlist), render=render
+        ),
     )
 
 
@@ -625,7 +634,7 @@ def cli_board_nearest_fit(*, board: str, reference: str, x: float, y: float, jso
     "--llm-max-usd",
     type=float,
     default=None,
-    help="The most the LLM repair may spend, US dollars; default: llm.max_usd in the configuration (10).",
+    help="The most the LLM repair may spend, US dollars; default: [llm] max_usd in the configuration.",
 )
 @option(
     "--place-only",
@@ -712,6 +721,7 @@ def cli_board_place_auto(
     help='A JSON list of moves: [{"reference": "R1", "rotate": 180, "shift": [0, -4], "caps_along": true}, ...].',
 )
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP)
 @option(
     "--keep",
     type=click.Choice(sorted(str(keep.value) for keep in Keep)),
@@ -722,7 +732,15 @@ def cli_board_place_auto(
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
 def cli_board_apply_moves(
-    *, board: str, moves_path: str, roles_file: str | None, keep: str, force: bool, json_out: bool, json_bare: bool
+    *,
+    board: str,
+    moves_path: str,
+    roles_file: str | None,
+    netlist: str | None,
+    keep: str,
+    force: bool,
+    json_out: bool,
+    json_bare: bool,
 ) -> None:
     """Apply a list of part moves to the routed BOARD, route the moved parts again, and keep the result if better.
 
@@ -746,7 +764,7 @@ def cli_board_apply_moves(
     section = _config_section()
 
     def action() -> Outcome:
-        request = moves_request(moves_file(moves_path, roles=roles_file, keep=Keep(keep)))
+        request = moves_request(moves_file(moves_path, roles=roles_file, netlist=netlist, keep=Keep(keep)))
         return apply_board_moves(board, request, settings=settings_from_config(section), force=force)
 
     run_operation("board apply-moves", output_mode(json_out=json_out, json_bare=json_bare), action)
@@ -762,9 +780,10 @@ def cli_board_apply_moves(
     help='A JSON list of moves: [{"reference": "R1", "rotate": 180, "shift": [0, -4], "caps_along": true}, ...].',
 )
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP)
 @output_options
 def cli_board_judge_moves(
-    *, copy: str, moves_path: str, roles_file: str | None, json_out: bool, json_bare: bool
+    *, copy: str, moves_path: str, roles_file: str | None, netlist: str | None, json_out: bool, json_bare: bool
 ) -> None:
     """Judge a list of part moves on COPY, a review's copy of a board, and write the copy only when it got better.
 
@@ -788,7 +807,7 @@ def cli_board_judge_moves(
     section = _config_section()
 
     def action() -> Outcome:
-        request = moves_request(moves_file(moves_path, roles=roles_file, keep=Keep.BETTER))
+        request = moves_request(moves_file(moves_path, roles=roles_file, netlist=netlist, keep=Keep.BETTER))
         return judge_board_moves(copy, request, settings=settings_from_config(section))
 
     run_operation("board judge-moves", output_mode(json_out=json_out, json_bare=json_bare), action)
@@ -797,16 +816,24 @@ def cli_board_judge_moves(
 @cli_board.command("review-placement", context_settings=CLICK_CONTEXT_SETTINGS)
 @argument("board")
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
+@option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP + " Every board command the agent runs reads it.")
 @option("--llm-model", default=DEFAULT_LLM_MODEL, show_default=True, help="The model the review runs on.")
 @option(
     "--llm-max-usd",
     type=float,
     default=None,
-    help="The most the review may spend, US dollars; default: llm.max_usd in the configuration (10).",
+    help="The most the review may spend, US dollars; default: [llm] max_usd in the configuration.",
 )
 @output_options
 def cli_board_review_placement(
-    *, board: str, roles_file: str | None, llm_model: str, llm_max_usd: float | None, json_out: bool, json_bare: bool
+    *,
+    board: str,
+    roles_file: str | None,
+    netlist: str | None,
+    llm_model: str,
+    llm_max_usd: float | None,
+    json_out: bool,
+    json_bare: bool,
 ) -> None:
     """Let Claude Code (the claude command, logged in) review BOARD's placement and propose part moves beside it.
 
@@ -816,6 +843,11 @@ def cli_board_review_placement(
     a call to reject it), report.json (keys before, after and after each call, the agent's calls and cost), the
     judged board and before/after pictures. BOARD itself is never written: board apply-review writes it. The answer
     is yes when a proposal was written, no when no move made the placement better.
+
+    The agent stops at its timeout (3600 s) or at its cost cap and proposes what it reached; an agent that ends
+    with an error before any judged call (not logged in, for one) is an error, exit 2. On a routed board the
+    re-judge routes each kept call's moved parts again: up to 32 kept calls, each router run up to 1800 s, so it
+    can take far longer than the agent.
 
     \f
     Example:
@@ -832,7 +864,7 @@ def cli_board_review_placement(
     llm_section = _config_section(LLM_SECTION)
 
     def action() -> Outcome:
-        args = ReviewPlacementInput(roles=roles_file, llm_model=llm_model, llm_max_usd=llm_max_usd)
+        args = ReviewPlacementInput(roles=roles_file, netlist=netlist, llm_model=llm_model, llm_max_usd=llm_max_usd)
         request = review_request(args, llm=llm_settings(llm_section))
         return review_placement(board, request, settings=settings_from_config(section))
 

@@ -7,6 +7,7 @@ agent are in ``test_placement_review_kicad.py``.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -15,12 +16,13 @@ from role_fixtures import board, pad, part
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
+from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_config import LlmSettings
-from kicad_skill.adapters.operations.llm_runner import RUNNER_RULES, JournalEnvelope
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, RUNNER_RULES, JournalEnvelope
 from kicad_skill.adapters.operations.placement_review import (
     ReviewRequest,
     agent_rules,
@@ -29,7 +31,7 @@ from kicad_skill.adapters.operations.placement_review import (
     review_placement,
     review_request,
 )
-from kicad_skill.adapters.operations.proposal import ChangeCall
+from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS, ChangeCall
 from kicad_skill.adapters.operations.results import Answer
 from kicad_skill.adapters.operations.routing_inputs import PartMoveInput, ReviewPlacementInput
 from kicad_skill.composition import build_testing
@@ -67,13 +69,23 @@ def _envelope(answer: Answer | None, data: object, *, error: object = None) -> J
 
 
 def test_the_brief_names_the_copy_its_roles_the_rules_page_and_the_judge_with_the_proposals_folder() -> None:
-    brief = review_brief("p.kicad_pcb", roles="roles.toml", rules="pcb-placement.md")
+    brief = review_brief("p.kicad_pcb", roles="roles.toml", netlist=None, rules="pcb-placement.md")
     assert "kicad-skill board judge-moves p.kicad_pcb --moves proposals/<file>.json --roles roles.toml --json" in brief
     assert "kicad-skill board problems p.kicad_pcb --roles roles.toml --json" in brief
     assert "`pcb-placement.md`" in brief
-    bare = review_brief("p.kicad_pcb", roles=None, rules="pcb-placement.md")
+    bare = review_brief("p.kicad_pcb", roles=None, netlist=None, rules="pcb-placement.md")
     assert "--roles" not in bare
     assert "roles file" not in bare
+    assert "--netlist" not in bare
+
+
+def test_the_brief_passes_the_netlist_to_every_board_command_that_reads_roles() -> None:
+    brief = review_brief("p.kicad_pcb", roles="roles.toml", netlist="p.net", rules="pcb-placement.md")
+    assert "kicad-skill board problems p.kicad_pcb --roles roles.toml --netlist p.net --json" in brief
+    assert "kicad-skill board area p.kicad_pcb --x X --y Y --roles roles.toml --netlist p.net --render PNG" in brief
+    judge = "kicad-skill board judge-moves p.kicad_pcb --moves proposals/<file>.json --roles roles.toml --netlist p.net"
+    assert judge in brief
+    assert "its netlist `p.net`" in brief
 
 
 def test_the_agent_may_run_the_three_reading_commands_its_judge_and_the_board_help_and_nothing_else() -> None:
@@ -113,6 +125,7 @@ def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_ow
     request = review_request(ReviewPlacementInput(roles="r.toml", llm_model="sonnet"), llm=configured)
     assert (request.roles_file, request.settings.model, request.settings.max_usd) == ("r.toml", "sonnet", 3.0)
     assert review_request(ReviewPlacementInput(llm_max_usd=0.5), llm=configured).settings.max_usd == 0.5
+    assert review_request(ReviewPlacementInput(netlist="b.net"), llm=configured).netlist_file == "b.net"
 
 
 def _board(tmp_path: Path) -> Path:
@@ -121,7 +134,15 @@ def _board(tmp_path: Path) -> Path:
     return pcb
 
 
-def _refused(tmp_path: Path, board_file: Path, roles: str | None, error: type[Exception], match: str) -> None:
+def _refused(
+    tmp_path: Path,
+    board_file: Path,
+    roles: str | None,
+    error: type[Exception],
+    match: str,
+    *,
+    netlist: str | None = None,
+) -> None:
     """The review of ``board_file`` is refused with ``error`` before anything is built, staged or claimed.
 
     ``PATH`` holds no ``claude``, so a refusal that came too late is refused for that instead.
@@ -129,7 +150,7 @@ def _refused(tmp_path: Path, board_file: Path, roles: str | None, error: type[Ex
     before = sorted(path.name for path in tmp_path.iterdir())
     settings = KrtSettings(cache_dir=str(tmp_path / "cache"))
     with pytest.raises(error, match=match):
-        review_placement(board_file, ReviewRequest(roles_file=roles), settings=settings)
+        review_placement(board_file, ReviewRequest(roles_file=roles, netlist_file=netlist), settings=settings)
     assert sorted(path.name for path in tmp_path.iterdir()) == before, "nothing is built or claimed"
 
 
@@ -141,6 +162,16 @@ def _no_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_missing_board_or_roles_file_is_refused_before_anything_else(tmp_path: Path) -> None:
     _refused(tmp_path, tmp_path / "gone.kicad_pcb", None, InputError, "board .* does not exist")
     _refused(tmp_path, _board(tmp_path), str(tmp_path / "gone.toml"), InputError, "roles file .* does not exist")
+    gone = str(tmp_path / "gone.net")
+    _refused(tmp_path, _board(tmp_path), None, InputError, "netlist .* does not exist", netlist=gone)
+
+
+def test_the_cli_takes_a_netlist_and_refuses_a_missing_one_before_the_agent_starts(tmp_path: Path) -> None:
+    args = ["board", "review-placement", str(_board(tmp_path)), "--netlist", str(tmp_path / "gone.net"), "--json-bare"]
+    result = CliRunner().invoke(cli, args, obj=build_testing)
+    assert result.exit_code == 2, result.output
+    reply = json.loads(result.stdout)
+    assert (reply["type"], "netlist" in reply["message"]) == ("InputError", True)
 
 
 def test_a_roles_file_that_does_not_read_as_roles_is_refused_before_the_agent_starts(tmp_path: Path) -> None:
@@ -173,3 +204,25 @@ def test_the_cli_answers_exit_2_naming_the_refusal_of_its_board_or_its_roles_fil
     result = CliRunner().invoke(cli, args, obj=build_testing)
     assert result.exit_code == 2
     assert json.loads(result.stdout)["type"] == error
+
+
+def _help(*command: str) -> str:
+    result = CliRunner().invoke(cli, ["board", *command, "--help"], obj=build_testing, terminal_width=200)
+    assert result.exit_code == 0, result.output
+    unboxed = re.sub("[\u2500-\u257f]", " ", result.output)  # rich-click's box borders break wrapped help lines
+    return " ".join(unboxed.split())
+
+
+def test_the_review_help_states_when_the_agent_stops_and_how_long_a_routed_re_judge_may_take() -> None:
+    text = _help("review-placement")
+    assert f"stops at its timeout ({AGENT_TIMEOUT:.0f} s) or at its cost cap and proposes what it reached" in text
+    assert f"up to {MAX_CHANGE_CALLS} kept calls" in text
+    assert f"each router run up to {ROUTE_TIMEOUT:.0f} s" in text
+    assert "--netlist" in text
+
+
+@pytest.mark.parametrize("command", ["review-placement", "place-auto"])
+def test_the_cost_cap_help_names_its_configured_default_without_a_number(command: str) -> None:
+    text = _help(command)
+    assert "default: [llm] max_usd in the configuration" in text
+    assert "(10)" not in text

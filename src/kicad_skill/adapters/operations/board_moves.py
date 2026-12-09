@@ -101,7 +101,7 @@ class MovesRequest:
 _MAX_MOVES_FILE = 1 << 20
 
 
-def moves_file(path: str | Path, *, roles: str | None, keep: Keep) -> MovesInput:
+def moves_file(path: str | Path, *, roles: str | None, keep: Keep, netlist: str | None = None) -> MovesInput:
     """The moves a JSON file lists (``[{"reference": "R1", "rotate": 180, "shift": [0, -4]}, ...]``).
 
     Raises:
@@ -109,7 +109,7 @@ def moves_file(path: str | Path, *, roles: str | None, keep: Keep) -> MovesInput
             problem).
     """
     source, listed = json_file(path, role="moves file")
-    return validated(MovesInput, {"moves": listed, "roles": roles, "keep": keep}, source=source)
+    return validated(MovesInput, {"moves": listed, "roles": roles, "netlist": netlist, "keep": keep}, source=source)
 
 
 def json_file(path: str | Path, *, role: str) -> tuple[Path, object]:
@@ -153,7 +153,8 @@ def moves_request(args: MovesInput) -> MovesRequest:
         )
     except PlacementError as error:
         raise InputError(str(error)) from error
-    return MovesRequest(moves=moves, order=order_request(RouteRules(), roles_file=args.roles), keep=args.keep)
+    order = order_request(RouteRules(), roles_file=args.roles, netlist_file=args.netlist)
+    return MovesRequest(moves=moves, order=order, keep=args.keep)
 
 
 def apply_board_moves(
@@ -177,7 +178,7 @@ def apply_board_moves(
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
     text = read_text(pcb)
     geo = read_board(text)
-    roles = derive_roles(geo, given=request.order.given)
+    roles = derive_roles(geo, netlist=request.order.netlist, given=request.order.given)
     grounds = frozenset(roles.grounds)
     try:
         applied = apply_moves(text, request.moves, caps=decoupling_of(roles))

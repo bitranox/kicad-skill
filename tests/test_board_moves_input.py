@@ -6,13 +6,16 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
-from role_fixtures import board, part
+from click.testing import CliRunner
+from role_fixtures import board, netlist_file, part
 
+from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
 from kicad_skill.adapters.operations.board_draw import routes_file
 from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.inputs import InputError
-from kicad_skill.adapters.operations.routing_inputs import Keep
+from kicad_skill.adapters.operations.routing_inputs import Keep, RoleFilesInput
+from kicad_skill.composition import build_testing
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -159,3 +162,30 @@ def test_a_malformed_route_is_refused_naming_its_field(tmp_path: Path, listed: o
     path.write_text(json.dumps(listed), encoding="utf-8")
     with pytest.raises(InputError, match=f"routes.{problem}"):
         routes_file(path, roles=None, keep=Keep.BETTER)
+
+
+def test_the_area_names_each_parts_block_from_the_netlist(tmp_path: Path) -> None:
+    pcb = _board(tmp_path)
+    net = netlist_file(tmp_path / "b.net", {"U1": "power", "R1": "input"})
+    outcome = report_board_area(pcb, (20, 10), radius=4, files=RoleFilesInput(netlist=str(net)))
+    assert isinstance(outcome.data, AreaData)
+    assert [(part.reference, part.block) for part in outcome.data.parts] == [("U1", "power")]
+
+
+@pytest.mark.parametrize("command", [["area", "--x", "20", "--y", "10"], ["problems"]], ids=["area", "problems"])
+def test_the_board_read_commands_take_a_netlist_and_refuse_a_missing_one(tmp_path: Path, command: list[str]) -> None:
+    pcb = _board(tmp_path)
+    args = ["board", command[0], str(pcb), *command[1:], "--netlist", str(tmp_path / "gone.net"), "--json-bare"]
+    result = CliRunner().invoke(cli, args, obj=build_testing)
+    assert result.exit_code == 2, result.output
+    reply = json.loads(result.stdout)
+    assert (reply["type"], "netlist" in reply["message"]) == ("InputError", True)
+
+
+def test_the_area_command_reads_the_blocks_from_the_netlist_given(tmp_path: Path) -> None:
+    pcb = _board(tmp_path)
+    net = netlist_file(tmp_path / "b.net", {"U1": "power"})
+    args = ["board", "area", str(pcb), "--x", "20", "--y", "10", "--radius", "4", "--netlist", str(net), "--json-bare"]
+    result = CliRunner().invoke(cli, args, obj=build_testing)
+    assert result.exit_code == 0, result.output
+    assert [part["block"] for part in json.loads(result.stdout)["parts"]] == ["power"]

@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.roles import Roles
+    from kicad_skill.domain.schematic.netlist import Netlist
 
 __all__ = ["SUPPLY_WIDTH", "NetGroups", "OrderRequest", "ground_run", "item_nets", "net_groups", "order_runs"]
 
@@ -58,6 +59,7 @@ class OrderRequest:
         supply_width: the width of supply and ground tracks no power-net pattern names, mm.
         pour: the pours' settings.
         given: the roles only the caller knows (heat parts, the power entry chain).
+        netlist: the board's netlist, whose sheet paths name each part's block; ``None`` when the board carries them.
         ground_neck: route a ground net the ground pass left open once more, letting the track narrow
             where the supply width cannot pass (KiCadRoutingTools' ``--escalation board``: down to the
             board's own minimums); off, every size stays exact and such a pad stays unconnected.
@@ -67,6 +69,7 @@ class OrderRequest:
     supply_width: float = SUPPLY_WIDTH
     pour: PourRules = field(default_factory=PourRules)
     given: GivenRoles | None = None
+    netlist: Netlist | None = None
     ground_neck: bool = False
 
 
