@@ -395,6 +395,9 @@ def _fed_pipe(path: Path) -> Generator[None]:
     Code that opens the pipe reads ``[]`` (a valid, empty change list) instead of waiting forever, so a reader that
     does not ask first fails the test rather than hanging it.
     """
+    # Checked on every platform the gate types for; on Windows the os module has no FIFOs and the tests skip.
+    if sys.platform == "win32":
+        raise NotImplementedError("a named pipe is POSIX")
     path.unlink()
     os.mkfifo(path)
     writer = threading.Thread(target=path.write_bytes, args=(b"[]",), daemon=True)
