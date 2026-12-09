@@ -21,6 +21,7 @@ import pytest
 from board_fixtures import needs_cli_and_footprints, ring_board
 from click.testing import CliRunner
 from krt_fixtures import fake_build
+from review_agent import RESULT, Moves, judge_line, stand_in
 from role_fixtures import filled, netlist_file
 
 from kicad_skill.adapters.cli.root import cli
@@ -57,34 +58,15 @@ FOLDER = "p.review-20261208-112233"
 ROLES = '[blocks]\nR1 = "ring"\nR2 = "ring"\nR3 = "ring"\nR4 = "ring"\n'
 
 #: R4 10 mm left and up: crossings 2, airwires 87.63 mm. Then R3 10 mm right, its caps (none) left: 72.47 mm.
-Moves = list[dict[str, object]]
-
 R4_IN: Moves = [{"reference": "R4", "shift": [-10, -10]}]
 R3_IN: Moves = [{"reference": "R3", "shift": [10, 0], "caps_along": False}]
 #: R2 20 mm down: a third crossing, so never better.
 R2_DOWN: Moves = [{"reference": "R2", "shift": [0, 20]}]
 
-RESULT = {"type": "result", "result": "done", "num_turns": 2, "total_cost_usd": 0.5}
-
-_PRELUDE = [
-    "import json, os, pathlib, shutil, subprocess, sys, time",
-    "roles = ['--roles', 'roles.toml'] if pathlib.Path('roles.toml').exists() else []",
-    "roles += ['--netlist', 'board.net'] if pathlib.Path('board.net').exists() else []",
-    "def judge(board, moves, name):",
-    "    pathlib.Path('proposals', name).write_text(json.dumps(moves))",
-    "    args = ['kicad-skill', 'board', 'judge-moves', board, '--moves', f'proposals/{name}', *roles, '--json']",
-    "    subprocess.run(args, check=False, capture_output=True)",
-]
-
-
-def _judge(moves: Moves, name: str, *, board: str = "p.kicad_pcb") -> str:
-    """The agent's line judging ``moves`` (written to ``proposals/<name>``) on ``board``."""
-    return f"judge({board!r}, {moves!r}, {name!r})"
-
 
 def _judge_elsewhere(moves: Moves, name: str) -> str:
     """The agent's lines judging ``moves`` on a copy of its copy that it made under ``proposals/``."""
-    return "shutil.copyfile('p.kicad_pcb', 'proposals/other.kicad_pcb')\n" + _judge(
+    return "shutil.copyfile('p.kicad_pcb', 'proposals/other.kicad_pcb')\n" + judge_line(
         moves, name, board="proposals/other.kicad_pcb"
     )
 
@@ -116,15 +98,6 @@ def _forge(moves: Moves) -> str:
     return f"open(os.environ[{JOURNAL_VARIABLE!r}], 'a').write({line!r}.replace('<copy>', {copy}) + '\\n')"
 
 
-def _stand_in(tmp_path: Path, lines: list[str]) -> tuple[str, ...]:
-    """An agent that marks that it started, runs ``lines`` in its folder, and ends with a result event."""
-    marker = f"pathlib.Path({str(tmp_path / 'started')!r}).write_text('yes')"
-    body = [*_PRELUDE, marker, *lines, f"print(json.dumps({RESULT!r}))"]
-    script = tmp_path / "agent.py"
-    script.write_text("\n".join(body) + "\n", encoding="utf-8")
-    return (sys.executable, str(script))
-
-
 def _ring(tmp_path: Path, *, outline: bool = False) -> Path:
     """The ring board and its roles file under ``tmp_path/board``; with ``outline``, a project file and the ``place``
     pour outline a place-auto run would have drawn for a ground net GND."""
@@ -143,7 +116,7 @@ def _review(
     """The ring board reviewed by a stand-in running ``lines`` (or by ``agent``), unless ``_ring`` laid one already."""
     pcb = tmp_path / "board" / "p.kicad_pcb"
     pcb = pcb if pcb.is_file() else _ring(tmp_path)
-    settings = AgentSettings(agent=agent or _stand_in(tmp_path, lines), timeout=timeout)
+    settings = AgentSettings(agent=agent or stand_in(tmp_path, lines), timeout=timeout)
     request = ReviewRequest(roles_file=str(pcb.parent / "roles.toml"), settings=settings)
     return pcb, review_placement(pcb, request, settings=fake_build(tmp_path / "cache"), now=lambda: NOW)
 
@@ -157,8 +130,8 @@ def test_the_kept_calls_judged_better_again_are_proposed_beside_the_board_and_th
     tmp_path: Path,
 ) -> None:
     given = _ring(tmp_path, outline=True).read_bytes()
-    lines = [_judge(R4_IN, "a.json"), _judge(R2_DOWN, "b.json"), _judge_elsewhere(R2_DOWN, "c.json")]
-    board, outcome = _review(tmp_path, [*lines, _judge(R3_IN, "d.json")])
+    lines = [judge_line(R4_IN, "a.json"), judge_line(R2_DOWN, "b.json"), _judge_elsewhere(R2_DOWN, "c.json")]
+    board, outcome = _review(tmp_path, [*lines, judge_line(R3_IN, "d.json")])
     data = _data(outcome)
     assert board.read_bytes() == given, "the board is never written"
     assert (outcome.answer.value, data.proposal) == ("yes", str(board.parent / FOLDER))
@@ -203,8 +176,8 @@ def test_a_netlist_reaches_every_judge_and_is_recorded_as_an_input(tmp_path: Pat
     pcb = ring_board(tmp_path / "board" / "p.kicad_pcb")
     net = netlist_file(pcb.with_suffix(".net"), dict.fromkeys(("R1", "R2", "R3", "R4"), "ring"))
     seen = tmp_path / "seen.net"
-    lines = [f"shutil.copyfile('board.net', {str(seen)!r})", _judge(R4_IN, "a.json")]
-    settings = AgentSettings(agent=_stand_in(tmp_path, lines), timeout=600.0)
+    lines = [f"shutil.copyfile('board.net', {str(seen)!r})", judge_line(R4_IN, "a.json")]
+    settings = AgentSettings(agent=stand_in(tmp_path, lines), timeout=600.0)
     request = ReviewRequest(roles_file=None, netlist_file=str(net), settings=settings)
     outcome = review_placement(pcb, request, settings=fake_build(tmp_path / "cache"), now=lambda: NOW)
     data = _data(outcome)
@@ -221,7 +194,7 @@ def test_with_no_kept_call_the_answer_is_no_nothing_is_written_and_a_copy_change
     given = ring_board(tmp_path / "given" / "p.kicad_pcb").read_text(encoding="utf-8")
     moved = apply_moves(given, (PartMove("R4", shift=(-10, -10)),), caps={}).text
     write_copy = f"pathlib.Path('p.kicad_pcb').write_text({moved!r})"
-    board, outcome = _review(tmp_path, [_judge(R2_DOWN, "a.json"), write_copy])
+    board, outcome = _review(tmp_path, [judge_line(R2_DOWN, "a.json"), write_copy])
     data = _data(outcome)
     assert (outcome.answer.value, data.proposal, data.judged, data.kept, data.proposed) == ("no", None, 1, 0, 0)
     assert (data.before, data.after, data.cumulative, data.labels) == (None, None, [], None)
@@ -230,7 +203,7 @@ def test_with_no_kept_call_the_answer_is_no_nothing_is_written_and_a_copy_change
 
 
 def test_a_kept_call_the_judge_does_not_keep_again_ends_the_proposal_there(tmp_path: Path) -> None:
-    board, outcome = _review(tmp_path, [_judge(R4_IN, "a.json"), _forge(R2_DOWN), _judge(R3_IN, "b.json")])
+    board, outcome = _review(tmp_path, [judge_line(R4_IN, "a.json"), _forge(R2_DOWN), judge_line(R3_IN, "b.json")])
     data = _data(outcome)
     assert (outcome.answer.value, data.kept, data.proposed) == ("yes", 3, 1)
     changes = json.loads((board.parent / FOLDER / PROPOSAL_CHANGES).read_text(encoding="utf-8"))
@@ -238,14 +211,14 @@ def test_a_kept_call_the_judge_does_not_keep_again_ends_the_proposal_there(tmp_p
 
 
 def test_a_forged_first_call_leaves_nothing_to_propose(tmp_path: Path) -> None:
-    board, outcome = _review(tmp_path, [_forge(R2_DOWN), _judge(R4_IN, "a.json")])
+    board, outcome = _review(tmp_path, [_forge(R2_DOWN), judge_line(R4_IN, "a.json")])
     data = _data(outcome)
     assert (outcome.answer.value, data.kept, data.proposed, data.proposal) == ("no", 2, 0, None)
     assert not (board.parent / FOLDER).exists()
 
 
 def test_a_run_cut_off_at_its_timeout_proposes_what_its_journal_held_by_then(tmp_path: Path) -> None:
-    board, outcome = _review(tmp_path, [_judge(R4_IN, "a.json"), "time.sleep(600)"], timeout=10.0)
+    board, outcome = _review(tmp_path, [judge_line(R4_IN, "a.json"), "time.sleep(600)"], timeout=10.0)
     data = _data(outcome)
     assert (outcome.answer.value, data.run.timed_out, data.proposed) == ("yes", True, 1)
     assert read_proposal(board.parent / FOLDER).report.run.timed_out is True
@@ -290,7 +263,7 @@ def test_an_agent_cut_off_before_judging_a_call_is_an_error_naming_its_timeout(t
 def test_an_agent_stopped_at_its_cost_cap_after_a_kept_call_proposes_it_and_says_it_was_cut(tmp_path: Path) -> None:
     capped = {"type": "result", "subtype": "error_max_budget_usd", "is_error": True, "errors": ["cap"]}
     stop = f"print(json.dumps({capped!r})); sys.exit(1)"
-    board, outcome = _review(tmp_path, [_judge(R4_IN, "a.json"), stop])
+    board, outcome = _review(tmp_path, [judge_line(R4_IN, "a.json"), stop])
     data = _data(outcome)
     assert (outcome.answer.value, data.proposed, data.run.stopped_at_cap, data.run.max_usd) == ("yes", 1, True, 10.0)
     assert read_proposal(board.parent / FOLDER).report.run.stopped_at_cap is True
@@ -305,7 +278,7 @@ def test_a_review_that_fails_after_claiming_its_folder_leaves_no_folder_behind(t
 def test_a_second_review_in_the_same_second_is_refused_before_its_agent_starts(tmp_path: Path) -> None:
     (tmp_path / "board" / FOLDER).mkdir(parents=True)
     with pytest.raises(InputError, match="exists already"):
-        _review(tmp_path, [_judge(R4_IN, "a.json")])
+        _review(tmp_path, [judge_line(R4_IN, "a.json")])
     assert not (tmp_path / "started").exists(), "the agent never started"
     assert list((tmp_path / "board" / FOLDER).iterdir()) == []
 

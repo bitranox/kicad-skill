@@ -12,6 +12,8 @@ import itertools
 import math
 import os
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -25,6 +27,7 @@ from board_fixtures import (
     needs_cli_and_footprints,
     ring_board,
 )
+from review_agent import judge_line, stand_in
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.labels import place_labels
@@ -33,14 +36,18 @@ from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
+from kicad_skill.adapters.operations.board_score import MoveScore
 from kicad_skill.adapters.operations.board_steer import SteerData, steer_board_routes
 from kicad_skill.adapters.operations.llm_repair import LlmRepairRequest
 from kicad_skill.adapters.operations.llm_runner import AgentSettings
 from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
 from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
+from kicad_skill.adapters.operations.proposal import PROPOSAL_CHANGES, ChangeCall, encode_changes
+from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
 from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup
-from kicad_skill.adapters.operations.routing_inputs import Keep, SteerInput
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput, SteerInput
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
@@ -56,8 +63,6 @@ from kicad_skill.domain.routing.steer import KeepOut
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from kicad_skill.adapters.operations.results import Outcome
     from kicad_skill.domain.pcb.geometry import TrackView
     from kicad_skill.domain.sexpr import Span
@@ -359,6 +364,60 @@ def test_judge_moves_routes_a_routed_copy_again_and_keeps_the_repair(krt: KrtSet
     assert data.moves.before.unconnected > 0
     assert (data.moves.after.unconnected, data.moves.after.drc_errors) == (0, 0)
     assert (outcome.answer.value, data.routed, data.kept, data.moved) == ("yes", True, True, ["R1"])
+
+
+def _review_broken(board: Path, krt: KrtSettings, tmp_path: Path, at: datetime) -> Path:
+    """Review ``board`` with a stand-in agent that judges R1 turned back; the proposal folder it wrote."""
+    tmp_path.mkdir()
+    agent = stand_in(tmp_path, [judge_line([{"reference": "R1", "rotate": 180}], "a.json")])
+    request = ReviewRequest(roles_file=None, settings=AgentSettings(agent=agent, timeout=3600.0))
+    outcome = review_placement(board, request, settings=krt, now=lambda: at)
+    data = outcome.data
+    assert isinstance(data, ReviewData), data
+    assert (outcome.answer.value, data.routed, data.kept, data.proposed) == ("yes", True, 1, 1)
+    assert data.after is not None
+    assert isinstance(data.after, MoveScore)
+    assert (data.after.unconnected, data.after.drc_errors) == (0, 0)
+    assert data.proposal is not None
+    return Path(data.proposal)
+
+
+def test_a_routed_review_is_applied_untrimmed_and_trimmed_then_accepted(
+    krt: KrtSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1 turned 180 degrees after routing leaves its nets open; the agent's judge-moves call turns it back.
+
+    The agent's ``kicad-skill board judge-moves`` runs in a subprocess, which reads the router build from the
+    configuration: the environment names this run's build.
+    """
+    monkeypatch.setenv("KICAD_SKILL___KRT__CACHE_DIR", str(krt.cache_dir))
+    board = _pour_board(tmp_path / "review" / "p.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    board.write_text(move_footprint(board.read_text(encoding="utf-8"), "R1", rotate=180).text, encoding="utf-8")
+    broken = board.read_bytes()
+
+    first = _review_broken(board, krt, tmp_path / "first", datetime(2026, 12, 9, 10, 0, 0, tzinfo=timezone.utc))
+    written = apply_review(first, settings=krt).data
+    assert isinstance(written, ApplyReviewData), written
+    assert (written.step, written.routed) == (ApplyStep.WRITTEN, True)
+    assert board.read_bytes() == (first / board.name).read_bytes()
+
+    board.write_bytes(broken)
+    second = _review_broken(board, krt, tmp_path / "second", datetime(2026, 12, 9, 11, 0, 0, tzinfo=timezone.utc))
+    turned_back = ChangeCall(moves=(PartMoveInput(reference="R1", rotate=-180.0),))
+    (second / PROPOSAL_CHANGES).write_bytes(encode_changes([turned_back]))
+    rejudged = apply_review(second, settings=krt).data
+    assert isinstance(rejudged, ApplyReviewData), rejudged
+    assert isinstance(rejudged.after, MoveScore)
+    assert (rejudged.step, rejudged.after.unconnected, rejudged.after.drc_errors) == (ApplyStep.REJUDGED, 0, 0)
+    assert board.read_bytes() == broken, "the trimmed list is stored, not written"
+    accepted = apply_review(second, settings=krt, accept=True).data
+    assert isinstance(accepted, ApplyReviewData), accepted
+    assert accepted.step is ApplyStep.WRITTEN
+    assert (
+        read_board(board.read_text(encoding="utf-8")).footprint("R1").angle
+        != read_board(broken.decode("utf-8")).footprint("R1").angle
+    )
 
 
 def _label(text: str, reference: str) -> tuple[Point, float]:
