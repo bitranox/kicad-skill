@@ -889,8 +889,9 @@ def cli_board_apply_review(*, proposal: str, accept: bool, force: bool, json_out
     reordered or edited, the first call applies what is left, every call in order on a fresh copy of the board, and
     judges the list as a whole: when it ends better than the board as it is, the result is stored in PROPOSAL and the
     answer is no with its keys (step rejudged), writing nothing; when it ends no better, the keys are shown and
-    nothing is stored (step not-better). Run it again with --accept to write the stored board (refused if
-    changes.json changed again). The answer is yes when the board was written.
+    nothing is stored (step not-better). A routed board takes every call's moves first and is routed once; a part
+    it leaves where it does not fit is named and nothing is stored. Run it again with --accept to write the stored
+    board (refused if changes.json changed again). The answer is yes when the board was written.
 
     \f
     Example:

@@ -9,6 +9,7 @@ interpreter) has no label tool, so the label run does not finish and the stored 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -93,12 +94,12 @@ def test_an_untrimmed_list_writes_the_stored_judged_board_byte_for_byte(tmp_path
     before = pcb.read_bytes()
     proposal = proposal_beside(pcb)
     data = _apply(proposal, _no_router(tmp_path))
-    assert (data.step, data.trimmed, data.calls, data.changed, data.unfit) == (
+    assert (data.step, data.trimmed, data.calls, data.changed, data.misfits) == (
         ApplyStep.WRITTEN,
         False,
         2,
         [],
-        None,
+        [],
     )
     assert pcb.read_bytes() == proposal.board.read_bytes() != before
     assert (data.before, data.after, data.cumulative) == (
@@ -440,22 +441,72 @@ def _routed_proposal(pcb: Path, calls: Sequence[ChangeCall]) -> Proposal:
 
 TRACK = '\t(segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net "A"))\n'
 
-#: R2 onto R1: a part that does not fit, which a routed board's move refuses before routing anything.
+#: R2 onto R1: a part that does not fit.
 R2_ON_R1 = ChangeCall(moves=(PartMoveInput(reference="R2", shift=(-30.0, 0.0)),))
+
+#: R2 off R1 again, to where :data:`R2_IN` puts it.
+R2_OFF_R1 = ChangeCall(moves=(PartMoveInput(reference="R2", shift=(10.0, 0.0)),))
+
+
+def _rejudged(tmp_path: Path, proposal: Proposal, calls: Sequence[ChangeCall]) -> ApplyReviewData:
+    """``calls`` written to the routed ``proposal``'s ``changes.json`` and judged again with the stand-in router."""
+    _trim(proposal, calls)
+    return _apply(proposal, _settings(tmp_path))
+
+
+def _undone_nets(log: Path) -> list[list[str]]:
+    """The nets of each router run that deleted routing (a part routed again starts with one), in order."""
+    runs = [json.loads(line)["argv"] for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    undone = [argv[argv.index("--nets") + 1 :] for argv in runs if "--undo" in argv and "--nets" in argv]
+    return [list(itertools.takewhile(lambda arg: not arg.startswith("--"), nets)) for nets in undone]
 
 
 @pytest.mark.os_posix
 @pytest.mark.kicad
 @pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing")
-def test_a_routed_list_whose_call_leaves_a_part_that_does_not_fit_names_it_and_stores_nothing(
+def test_a_routed_list_is_moved_whole_then_routed_once_and_judged_by_one_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "router.jsonl"
+    monkeypatch.setenv("FAKE_KRT_LOG", str(log))
+    pcb = four_board(tmp_path / "b")
+    proposal = _routed_proposal(pcb, (R2_IN,))
+    data = _rejudged(tmp_path, proposal, [R4_IN, R2_IN])
+    undone = _undone_nets(log)
+    assert len(undone) == 1, f"one reroute of every moved part, not one per call: {undone}"
+    assert {"A", "B"} <= set(undone[0]), "R4's net B and R2's net A, both moved parts"
+    assert data.after is not None
+    assert (data.cumulative, data.misfits) == ([data.after], [])
+    assert data.step in {ApplyStep.REJUDGED, ApplyStep.NOT_BETTER}
+
+
+@pytest.mark.os_posix
+@pytest.mark.kicad
+@pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing")
+def test_a_routed_list_whose_overlap_a_later_call_clears_is_routed_and_judged(tmp_path: Path) -> None:
+    """The overlap R2_ON_R1 leaves is gone after R2_OFF_R1: only the end result is judged."""
+    pcb = four_board(tmp_path / "b")
+    proposal = _routed_proposal(pcb, (R2_IN,))
+    data = _rejudged(tmp_path, proposal, [R2_ON_R1, R2_OFF_R1])
+    assert data.after is not None
+    assert (data.cumulative, data.misfits) == ([data.after], [])
+    assert data.step in {ApplyStep.REJUDGED, ApplyStep.NOT_BETTER}
+
+
+@pytest.mark.os_posix
+@pytest.mark.kicad
+@pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing")
+def test_a_routed_list_that_ends_with_a_part_that_does_not_fit_shows_its_key_names_it_and_stores_nothing(
     tmp_path: Path,
 ) -> None:
     pcb = four_board(tmp_path / "b")
     proposal = _routed_proposal(pcb, (R2_IN,))
     before = pcb.read_bytes()
-    _trim(proposal, [R4_IN, R2_ON_R1])
-    data = _apply(proposal, _settings(tmp_path))
-    assert (data.step, data.unfit, data.calls, data.rejudged) == (ApplyStep.UNFIT, 2, 2, None)
+    data = _rejudged(tmp_path, proposal, [R4_IN, R2_ON_R1])
+    assert (data.step, data.misfits, data.calls, data.rejudged) == (ApplyStep.NOT_BETTER, ["R2"], 2, None)
+    assert data.before is not None
+    assert data.after is not None, "the end result is routed and its key shown"
+    assert data.cumulative == [data.after]
     assert not (proposal.folder / REJUDGED_FOLDER).exists()
     assert pcb.read_bytes() == before
 

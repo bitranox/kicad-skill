@@ -453,7 +453,8 @@ class RejudgedRecord(BaseModel, frozen=True, extra="forbid"):
         routed: whether the board held a track or a via, which decides the kind of every key.
         before: the board's key before the first call.
         after: the key after the last call.
-        cumulative: the key after each call, in order; the last is ``after``.
+        cumulative: the key after each call, in order (a routed board's one key, after the whole list was
+            routed once); the last is ``after``.
     """
 
     changes_sha256: str = Field(pattern=_SHA256)

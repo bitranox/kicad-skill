@@ -44,11 +44,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   left, in order, on a fresh copy of the board with no gate per call, and judges the list as a whole: when the end
   result is better than the board as it is, it is stored in the folder (`rejudged/`) and the answer is `no` with its
   keys (step `rejudged`); when it ends no better (an equal key included), the keys are shown and nothing is stored
-  (step `not-better`). An unrouted copy counts a part a call leaves where it does not fit in its key; on a routed
-  copy such a call cannot be routed, so nothing is stored and `data.unfit` names it (step `unfit`). The second call,
+  (step `not-better`). An unrouted copy is judged after each call and counts a part a call leaves where it does not
+  fit in its key. A routed copy takes every call's moves first and is then routed once, every part the list moved
+  routed again, and that end result is judged (one key in `data.cumulative`): a part it leaves where it does not fit
+  is named in `data.misfits` and the result is not stored, its key shown all the same (step `not-better`). The
+  second call,
   with `--accept` (MCP `accept: true`), writes exactly that stored board, refused when `changes.json` changed again
   since. A call that writes nothing answers `no`, and `data.step` says what it did: `rejudged`, `inputs-changed`,
-  `stored-changed`, `empty`, `not-better`, `unfit`, `nothing-to-accept` or `changed-again` (`written` when it wrote
+  `stored-changed`, `empty`, `not-better`, `nothing-to-accept` or `changed-again` (`written` when it wrote
   the board).
 - `board judge-moves COPY --moves FILE [--roles FILE] [--netlist FILE]` (CLI only: the placement review's judging command): judges a
   list of part moves on a review's copy of a board and writes the copy only when it got better. An unrouted copy (no

@@ -199,8 +199,9 @@ where parts go.
    through the write guard. With calls removed, reordered or edited it writes nothing at first: it applies every
    call left, in order, on a fresh copy and judges the list as a whole. When the end result is better than the board
    as it is, it stores it and answers `no` with its keys (`data.step` is `rejudged`); when it ends no better, it
-   shows the keys and stores nothing (`not-better`); on a routed board a call that leaves a part where it does not
-   fit cannot be routed, so nothing is stored and `data.unfit` names it (`unfit`).
+   shows the keys and stores nothing (`not-better`). On a routed board it takes every call's moves first and then
+   routes the moved parts once, so a part one call puts on another and a later call moves clear stops nothing; a
+   part the list leaves where it does not fit is named in `data.misfits`, and nothing is stored.
    `kicad-skill board apply-review FOLDER --accept` (MCP `accept: true`) then writes that stored board. A board,
    project file, roles file or netlist changed since the review is refused (`data.changed` names it). The review
    spends at most `--llm-max-usd` US dollars (default: `[llm] max_usd` in the configuration) and stops at its

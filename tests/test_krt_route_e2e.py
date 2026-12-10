@@ -423,6 +423,37 @@ def test_a_routed_review_is_applied_untrimmed_and_trimmed_then_accepted(
     )
 
 
+def test_a_trimmed_routed_list_is_moved_whole_then_routed_once_so_a_passing_overlap_does_not_stop_it(
+    krt: KrtSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1 turned 180 degrees after routing leaves its nets open. The trimmed list first shifts R1 onto R2, then turns
+    it back and shifts it home: only the end result is routed and judged, so the overlap between the calls stops
+    nothing, and the repaired board is stored, then written with --accept."""
+    monkeypatch.setenv("KICAD_SKILL___KRT__CACHE_DIR", str(krt.cache_dir))
+    board = _pour_board(tmp_path / "whole" / "p.kicad_pcb", ring=False)
+    _ordered(board, krt)
+    angle = read_board(board.read_text(encoding="utf-8")).footprint("R1").angle
+    board.write_text(move_footprint(board.read_text(encoding="utf-8"), "R1", rotate=180).text, encoding="utf-8")
+    broken = board.read_bytes()
+    proposal = _review_broken(board, krt, tmp_path / "review", datetime(2026, 12, 10, 9, 0, 0, tzinfo=timezone.utc))
+    onto_r2 = ChangeCall(moves=(PartMoveInput(reference="R1", shift=(25.0, 0.0)),))
+    home = ChangeCall(moves=(PartMoveInput(reference="R1", rotate=-180.0, shift=(-25.0, 0.0)),))
+    (proposal / PROPOSAL_CHANGES).write_bytes(encode_changes([onto_r2, home]))
+    rejudged = apply_review(proposal, settings=krt).data
+    assert isinstance(rejudged, ApplyReviewData), rejudged
+    assert rejudged.step is ApplyStep.REJUDGED, rejudged.step
+    assert isinstance(rejudged.before, MoveScore)
+    assert isinstance(rejudged.after, MoveScore)
+    assert rejudged.before.unconnected > 0, "the premise: the board as given has R1's nets open"
+    assert (rejudged.after.unconnected, rejudged.after.drc_errors) == (0, 0)
+    assert rejudged.cumulative == [rejudged.after], "one key: the list is routed once, after its last call"
+    assert board.read_bytes() == broken, "the trimmed list is stored, not written"
+    accepted = apply_review(proposal, settings=krt, accept=True).data
+    assert isinstance(accepted, ApplyReviewData), accepted
+    assert accepted.step is ApplyStep.WRITTEN
+    assert read_board(board.read_text(encoding="utf-8")).footprint("R1").angle == angle
+
+
 def _label(text: str, reference: str) -> tuple[Point, float]:
     found = next(fp.reference_text for fp in read_board(text).footprints if fp.reference == reference)
     assert found is not None
