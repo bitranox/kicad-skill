@@ -29,12 +29,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kicad_skill.adapters.input_files import InputError, existing_file
 from kicad_skill.adapters.kicad_cli.checks import refill_and_check
 from kicad_skill.adapters.kicad_files.guarded_write import check_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.krt.router import RoutedBoard, run_on_copy, stage_copy
-from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
 from kicad_skill.adapters.operations.routing import RouteRun, finish_route
 from kicad_skill.adapters.operations.routing_results import CoolingData, OrderData, PassData

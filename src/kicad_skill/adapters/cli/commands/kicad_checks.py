@@ -11,6 +11,7 @@ from functools import partial
 
 import rich_click as click
 
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.operations import (
     check_netlist_same,
     check_schematic,
@@ -20,7 +21,6 @@ from kicad_skill.adapters.operations import (
     run_erc,
 )
 from kicad_skill.adapters.operations import refill_zones as save_refilled_board
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.domain.check.report import Severity
 
 from ..constants import CLICK_CONTEXT_SETTINGS

@@ -20,7 +20,7 @@ subfolder :data:`REJUDGED_FOLDER`: the re-judged board under the board's file na
 The user may edit ``changes.json`` (that is how a change is rejected) and anyone may edit the rest, so
 :func:`read_proposal` and :func:`read_rejudged` read the JSON files as untrusted input: each behind a byte cap
 checked as it is read, every count capped, every file name checked to stay inside the folder, and every problem a
-typed :class:`~kicad_skill.adapters.operations.inputs.InputError`.
+typed :class:`~kicad_skill.adapters.input_files.InputError`.
 """
 
 from __future__ import annotations
@@ -34,11 +34,10 @@ from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
+from kicad_skill.adapters.input_files import InputError, parsed_json, validated
 from kicad_skill.adapters.kicad_cli.render import render_window
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
-from kicad_skill.adapters.operations.board_moves import parsed_json, validated
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, MoveScore, PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import MAX_RUN_CHARS, AgentRunData
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
@@ -642,7 +641,7 @@ def _capped_json(path: Path, cap: int) -> _CappedJson:
     Raises:
         InputError: the file is missing, not a regular file or unreadable, larger than ``cap`` bytes, holds more
             values than any file a review writes, nests too deep, or is not UTF-8 or not JSON
-            (:func:`~kicad_skill.adapters.operations.board_moves.parsed_json`).
+            (:func:`~kicad_skill.adapters.input_files.parsed_json`).
     """
     if not path.is_file():
         raise InputError(f"{path} is missing or not a regular file")

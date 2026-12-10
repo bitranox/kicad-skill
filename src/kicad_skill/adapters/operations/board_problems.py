@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
+from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_cli.checks import refill_and_check
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
-from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome
 from kicad_skill.adapters.operations.route_order import order_request
 from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput

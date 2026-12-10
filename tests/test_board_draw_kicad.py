@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING
 import pytest
 from board_fixtures import needs_cli_and_footprints, ring_board
 
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.operations.board_draw import DrawData, draw_board_routes
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.routing_inputs import DrawInput, DrawLegInput, DrawRouteInput
 from kicad_skill.domain.pcb.geometry import read_board
 

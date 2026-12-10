@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from toml_files import read_toml
 
-from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.operations.llm_config import (
     DEFAULT_LLM_MAX_USD,
     DEFAULT_LLM_MODEL,

@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from pydantic import BaseModel
 
+from kicad_skill.adapters.input_files import InputError, existing_file
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.labels import place_labels
@@ -60,7 +61,6 @@ from kicad_skill.adapters.krt.placer import (
 )
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.llm_repair import (
     GivenBoard,
     LlmRepairData,

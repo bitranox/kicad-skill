@@ -11,7 +11,7 @@ from typing import cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.input_files import InputError
 
 __all__ = ["DEFAULT_LLM_MAX_USD", "DEFAULT_LLM_MODEL", "LLM_SECTION", "LlmSettings", "llm_settings"]
 

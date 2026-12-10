@@ -9,7 +9,6 @@ of its own.
 from __future__ import annotations
 
 from .checks import check_netlist_same, check_schematic, kicad_version, run_drc, run_erc
-from .inputs import InputError
 from .placement import move_board_footprint
 from .results import Answer, Outcome, Skipped
 from .routing import route_board, route_setup, settings_from_config
@@ -17,7 +16,6 @@ from .writes import export_bom, export_fab_files, export_jlc, export_netlist, fa
 
 __all__ = [
     "Answer",
-    "InputError",
     "Outcome",
     "Skipped",
     "check_netlist_same",

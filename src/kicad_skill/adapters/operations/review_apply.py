@@ -40,12 +40,12 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, guarded_write
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_moves import applied_moves, moves_request, place_moved_labels, route_moved
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, PlacementKeyData, board_score
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
 from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
 from kicad_skill.adapters.operations.proposal import (

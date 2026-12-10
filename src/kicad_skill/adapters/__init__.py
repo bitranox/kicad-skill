@@ -9,6 +9,7 @@ Contents:
     * :mod:`.cli` - Click CLI framework integration
     * :mod:`.kicad_files` - KiCad files: symbol libraries, netlists, sheets, footprints
     * :mod:`.kicad_cli` - kicad-cli: ERC, DRC, fab and assembly exports
+    * :mod:`.input_files` - files a caller passes: path checks, JSON read within byte, value and digit caps
 """
 
 from __future__ import annotations

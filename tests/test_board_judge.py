@@ -17,11 +17,11 @@ from role_fixtures import board, cap, ic, netlist_file, pad, part, track
 
 from kicad_skill.adapters.cli.output import JOURNAL_VARIABLE
 from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.kicad_cli.runner import run_git
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesRequest, moves_file, moves_request
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.results import Answer, RefusedData
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.composition import build_testing

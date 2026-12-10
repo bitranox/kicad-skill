@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
+from kicad_skill.adapters.input_files import InputError, existing_file, output_file
 from kicad_skill.adapters.kicad_cli.render import render_window
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.operations.inputs import InputError, existing_file, output_file
 from kicad_skill.adapters.operations.results import Answer, Outcome
 from kicad_skill.adapters.operations.route_order import order_request
 from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput

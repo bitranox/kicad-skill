@@ -51,13 +51,13 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, ValidationError
 
+from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import moves_request
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
-from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,
     TARGET_CHARS,

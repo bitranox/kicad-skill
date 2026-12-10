@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.operations.checks import failing_count
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.check import DrcReport, Severity, Violation
 
 REPORT = DrcReport(

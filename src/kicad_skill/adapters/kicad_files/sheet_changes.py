@@ -1,0 +1,218 @@
+"""The change-list file ``sheet-changes.json``: moves of symbols and labels on a generator's finished sheets.
+
+A generator draws its design the same way every run; the list beside its root records the moves a person or a
+review made on top of that drawing, and ``Schematic.write`` applies it
+(:func:`~kicad_skill.domain.schematic.changes.apply_changes`). The file is one JSON object::
+
+    {"changes": [
+      {"kind": "move", "sheet": "mcu.kicad_sch", "ref": "R2", "unit": 1, "from": [76.2, 50.8], "dx": 2.54, "dy": 0},
+      {"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], "dx": 2.54, "dy": 0}
+    ]}
+
+``sheet`` is a sheet's bare file name (the root's own file for the root sheet), ``from`` where the generator puts
+the symbol's origin or the label, ``dx`` and ``dy`` the shift in mm (y down). Every number lies on the 1.27 mm
+grid within +-1000 mm; ``unit`` defaults to 1. The reader refuses, before the list reaches the drawing, a file
+larger than :data:`MAX_SHEET_CHANGES_BYTES`, more JSON values than the shared cap, more than
+:data:`MAX_SHEET_CHANGES` entries (counted before any entry is looked at), an unknown ``kind`` or key, a text
+longer than :data:`MAX_TEXT` characters or holding a control character, a ``sheet`` that is a path, and a number
+that is off the grid, out of range, a boolean or a string.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias, cast
+
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
+
+from kicad_skill.adapters.input_files import capped_json, validated
+from kicad_skill.domain.schematic.changes import LabelMove, SymbolMove
+from kicad_skill.domain.schematic.geometry import key, on_grid
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence, Sized
+    from pathlib import Path
+
+    from kicad_skill.domain.schematic.changes import SheetChange
+
+__all__ = [
+    "MAX_COORDINATE",
+    "MAX_SHEET_CHANGES",
+    "MAX_SHEET_CHANGES_BYTES",
+    "MAX_TEXT",
+    "SHEET_CHANGES",
+    "LabelEntry",
+    "MoveEntry",
+    "SheetChangeEntry",
+    "SheetChangesFile",
+    "SheetFile",
+    "change_of",
+    "encode_sheet_changes",
+    "entry_of",
+    "read_sheet_changes",
+]
+
+#: The list's file name beside the design's root.
+SHEET_CHANGES = "sheet-changes.json"
+
+#: The most entries a list may hold.
+MAX_SHEET_CHANGES = 256
+
+#: The most characters a reference or a net name may have.
+MAX_TEXT = 256
+
+#: The largest coordinate or shift, mm: more than the long side of A1 (841 mm), the largest paper a sheet takes.
+MAX_COORDINATE = 1000.0
+
+#: The largest list file, in bytes: 2 MiB. The longest entry is a ``move`` with a 255-character sheet name and a
+#: 256-character reference; written with every character escaped as JSON's longest form (12 bytes for a character
+#: outside the Basic Multilingual Plane), numbers in their longest repr (19 characters) and an indent of 2, it takes
+#: about 6.4 KB, so 256 such entries take about 1.6 MB (``test_the_longest_list_fits_under_the_byte_cap``). The
+#: encoder here writes UTF-8 unescaped and far less.
+MAX_SHEET_CHANGES_BYTES = 2 << 20
+
+#: A control character (C0, DEL, C1): never part of a name, and a line break in one would forge a log line.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+_SHEET_SUFFIX = ".kicad_sch"
+
+
+def _on_grid(value: float) -> float:
+    if not on_grid((value, 0.0)):
+        raise ValueError("must lie on the 1.27 mm grid")
+    return value
+
+
+def _printable(value: str) -> str:
+    if _CONTROL.search(value):
+        raise ValueError("must hold no control character")
+    return value
+
+
+def _bare_sheet_file(value: str) -> str:
+    stem = value.removesuffix(_SHEET_SUFFIX)
+    if stem == value or not stem or stem.startswith(".") or "/" in value or "\\" in value:
+        raise ValueError(f"must be a sheet's bare file name ending in {_SHEET_SUFFIX}, not a path")
+    return _printable(value)
+
+
+#: A coordinate or a shift: a JSON number (never a boolean or a string), bounded, on the grid.
+_Mm = Annotated[float, Field(strict=True, ge=-MAX_COORDINATE, le=MAX_COORDINATE), AfterValidator(_on_grid)]
+
+#: A reference or a net name: one to :data:`MAX_TEXT` characters, none of them a control character.
+_Text = Annotated[str, StringConstraints(min_length=1, max_length=MAX_TEXT), AfterValidator(_printable)]
+
+#: A sheet's bare file name (the rule ``Schematic.add_sheet`` applies): no folder, a stem that does not start with a
+#: dot, ``.kicad_sch`` at the end; at most 255 characters, as a file name on disk.
+SheetFile = Annotated[str, StringConstraints(max_length=255), AfterValidator(_bare_sheet_file)]
+
+
+class MoveEntry(BaseModel, frozen=True, extra="forbid", serialize_by_alias=True):
+    """Move unit ``unit`` of part ``ref`` on ``sheet`` from ``from`` by ``dx``, ``dy`` mm.
+
+    Attributes:
+        kind: ``move``.
+        sheet: the sheet's file name; the root's own file for the root sheet.
+        ref: the part's reference.
+        unit: the unit, 1 for a single-unit part.
+        from_: the symbol's origin where the generator puts it (``from`` in the file).
+        dx: the shift right, mm.
+        dy: the shift down, mm.
+    """
+
+    kind: Literal["move"] = "move"
+    sheet: SheetFile
+    ref: _Text
+    unit: Annotated[int, Field(strict=True, ge=1, le=MAX_TEXT)] = 1
+    from_: tuple[_Mm, _Mm] = Field(alias="from")
+    dx: _Mm
+    dy: _Mm
+
+
+class LabelEntry(BaseModel, frozen=True, extra="forbid", serialize_by_alias=True):
+    """Move the label, hierarchical label or power symbol ``net`` on ``sheet`` from ``from`` by ``dx``, ``dy`` mm.
+
+    Attributes:
+        kind: ``label``.
+        sheet: the sheet's file name; the root's own file for the root sheet.
+        net: the name it shows.
+        from_: its connection point where the generator puts it (``from`` in the file).
+        dx: the shift right, mm.
+        dy: the shift down, mm.
+    """
+
+    kind: Literal["label"] = "label"
+    sheet: SheetFile
+    net: _Text
+    from_: tuple[_Mm, _Mm] = Field(alias="from")
+    dx: _Mm
+    dy: _Mm
+
+
+#: One entry of the list, told apart by its ``kind``.
+SheetChangeEntry: TypeAlias = Annotated[MoveEntry | LabelEntry, Field(discriminator="kind")]
+
+
+class SheetChangesFile(BaseModel, frozen=True, extra="forbid"):
+    """The whole file: the entries, applied in this order.
+
+    Attributes:
+        changes: at most :data:`MAX_SHEET_CHANGES` entries; none is a valid list.
+    """
+
+    # The length check below sees a list or tuple, which is all JSON and this module's encoder hand it. A caller
+    # building the model in Python can pass another iterable (a deque, a generator) that it lets through; this
+    # bound refuses such a one after its entries were validated.
+    changes: tuple[SheetChangeEntry, ...] = Field(max_length=MAX_SHEET_CHANGES)
+
+    @field_validator("changes", mode="before")
+    @classmethod
+    def _at_most(cls, value: object) -> object:
+        """Refuse a list over the cap by its length alone, before any entry is validated (each costs a problem)."""
+        seen: object = value  # narrowed below; ``value`` goes on to pydantic as it came
+        if isinstance(seen, (list, tuple)) and (count := len(cast("Sized", seen))) > MAX_SHEET_CHANGES:
+            raise ValueError(f"at most {MAX_SHEET_CHANGES} entries, got {count}")
+        return value
+
+
+def change_of(entry: MoveEntry | LabelEntry) -> SheetChange:
+    """The domain's change for one entry of the file."""
+    at = key(entry.from_)
+    dx, dy = key((entry.dx, entry.dy))
+    if isinstance(entry, MoveEntry):
+        return SymbolMove(entry.sheet, entry.ref, entry.unit, at, dx, dy)
+    return LabelMove(entry.sheet, entry.net, at, dx, dy)
+
+
+def entry_of(change: SheetChange) -> MoveEntry | LabelEntry:
+    """The file's entry for one change; numbers rounded to 0.001 mm, so ``3.8100000000000005`` is written ``3.81``.
+
+    Raises:
+        ValidationError: the change does not fit the file (a name too long, a number out of range).
+    """
+    at, shift = key(change.at), key((change.dx, change.dy))
+    common = {"sheet": change.sheet, "from": list(at), "dx": shift[0], "dy": shift[1]}
+    if isinstance(change, SymbolMove):
+        return MoveEntry.model_validate({"kind": "move", "ref": change.ref, "unit": change.unit, **common})
+    return LabelEntry.model_validate({"kind": "label", "net": change.net, **common})
+
+
+def encode_sheet_changes(changes: Sequence[SheetChange]) -> bytes:
+    """``changes`` as the bytes of a ``sheet-changes.json`` (UTF-8, indented, a newline at the end).
+
+    Raises:
+        ValidationError: more than :data:`MAX_SHEET_CHANGES` changes, or one does not fit the file.
+    """
+    listed = SheetChangesFile(changes=tuple(entry_of(c) for c in changes))
+    return listed.model_dump_json(indent=2).encode("utf-8") + b"\n"
+
+
+def read_sheet_changes(path: str | Path) -> tuple[SheetChange, ...]:
+    """The changes a ``sheet-changes.json`` lists, in order.
+
+    Raises:
+        InputError: the file is missing or not a ``.json``, larger than :data:`MAX_SHEET_CHANGES_BYTES`, not JSON
+            within the shared caps, or does not fit :class:`SheetChangesFile` (one ``field: reason`` per problem).
+    """
+    source, held = capped_json(path, role="change list", max_bytes=MAX_SHEET_CHANGES_BYTES)
+    return tuple(change_of(e) for e in validated(SheetChangesFile, held, source=source).changes)

@@ -29,11 +29,11 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
+from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, applied_moves, apply_board_moves
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
-from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board

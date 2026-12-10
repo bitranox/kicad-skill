@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
 from kicad_skill.adapters.operations.routing_results import MoveData, PlacementData
 from kicad_skill.domain.placement import Placement, move_footprint

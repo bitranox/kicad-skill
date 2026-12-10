@@ -21,9 +21,9 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
+from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_cli.checks import drc, refill_and_check
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, Skipped
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.pour_check import (

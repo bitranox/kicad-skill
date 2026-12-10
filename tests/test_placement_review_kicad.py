@@ -25,8 +25,8 @@ from review_agent import RESULT, Moves, judge_line, stand_in
 from role_fixtures import filled, netlist_file
 
 from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.kicad_cli.runner import ToolError
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSettings
 from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
 from kicad_skill.adapters.operations.proposal import (

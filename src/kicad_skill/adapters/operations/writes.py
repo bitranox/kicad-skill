@@ -13,6 +13,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from kicad_skill.adapters.input_files import existing_file, output_file
 from kicad_skill.adapters.kicad_cli.checks import drc, schematic_netlist
 from kicad_skill.adapters.kicad_cli.fab_export import FabOptions, RenderQuality, export_fab
 from kicad_skill.adapters.kicad_cli.jlc_files import export_jlc_assembly
@@ -26,7 +27,6 @@ from kicad_skill.adapters.kicad_files.guarded_write import (
 from kicad_skill.adapters.kicad_files.schematic_files import read_netlist
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.checks import drc_data
-from kicad_skill.adapters.operations.inputs import existing_file, output_file
 from kicad_skill.adapters.operations.results import (
     Answer,
     BomData,

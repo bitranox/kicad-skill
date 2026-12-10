@@ -21,14 +21,14 @@ from typing import TYPE_CHECKING
 import pytest
 from role_fixtures import board, pad, part
 
-from kicad_skill.adapters.operations.board_moves import (
+from kicad_skill.adapters.input_files import (
     MAX_JSON_INT_DIGITS,
     MAX_JSON_VALUES,
     MAX_SHOWN_PROBLEMS,
+    InputError,
     parsed_json,
 )
 from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import (
     LOG_CHARS,
     MAX_CALLS,

@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 import pytest
 from role_fixtures import board, pad, part
 
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.krt.settings import KrtSettings
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.results import Answer, RefusedData
 from kicad_skill.adapters.operations.route_order import route_board_ordered
 from kicad_skill.domain.routing.order import OrderRequest

@@ -11,21 +11,24 @@ the reference labels of the moved parts, and of the parts whose labels they now 
 
 from __future__ import annotations
 
-import json
-import re
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, NamedTuple
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
+from kicad_skill.adapters.input_files import (
+    InputError,
+    capped_json,
+    existing_file,
+    validated,
+)
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
-from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard, label_run, with_ground_outlines
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part
@@ -48,9 +51,6 @@ if TYPE_CHECKING:
     from kicad_skill.domain.routing.order import OrderRequest
 
 __all__ = [
-    "MAX_JSON_INT_DIGITS",
-    "MAX_JSON_VALUES",
-    "MAX_SHOWN_PROBLEMS",
     "FitData",
     "MovesData",
     "MovesRequest",
@@ -61,13 +61,9 @@ __all__ = [
     "moves_file",
     "moves_request",
     "nearest_board_fit",
-    "parsed_json",
     "place_moved_labels",
     "route_moved",
-    "validated",
 ]
-
-_Model = TypeVar("_Model", bound=BaseModel)
 
 _COMMAND = "board apply-moves"
 
@@ -111,25 +107,6 @@ class MovesRequest:
 #: The largest moves or routes file read, in bytes: room for what a request may hold, many times over.
 _MAX_MOVES_FILE = 1 << 20
 
-#: The most JSON values (arrays, objects and their elements) a file read here may hold. The longest change list a
-#: review writes holds about 57,000 (32 calls of 256 moves, each move an object of four members and a shift list);
-#: a moves file or a report holds far fewer. They are counted on the raw bytes before anything is parsed, because a
-#: byte cap bounds the bytes alone: two bytes of ``{}`` parse to an object of tens of bytes, and each object that
-#: does not fit its model costs a problem of a few hundred bytes more, so a 4 MiB list once took 1.6 GB to refuse.
-MAX_JSON_VALUES = 1 << 16
-
-#: The most digits an integer in a file read here may have: CPython's default ``int_max_str_digits``, set here so
-#: every interpreter refuses the same literal whatever its own limit (a Python 3.10 before 3.10.7 has none, and
-#: ``PYTHONINTMAXSTRDIGITS=0`` lifts it). No number a review or a moves file holds comes near it.
-MAX_JSON_INT_DIGITS = 4300
-
-#: The most problems a refusal names; the rest are counted.
-MAX_SHOWN_PROBLEMS = 10
-
-#: A JSON string, skipped whole (its brackets and commas are text); a lone quote, which opens a string that never
-#: ends, so the count stops there and the parse refuses it; or a bracket or comma, each of which opens a value.
-_JSON_TOKEN = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"|"|[\[{,]')
-
 
 def moves_file(path: str | Path, *, roles: str | None, keep: Keep, netlist: str | None = None) -> MovesInput:
     """The moves a JSON file lists (``[{"reference": "R1", "rotate": 180, "shift": [0, -4]}, ...]``).
@@ -148,70 +125,7 @@ def json_file(path: str | Path, *, role: str) -> tuple[Path, object]:
     Raises:
         InputError: the file is missing, larger than 1 MiB, or not JSON.
     """
-    source = existing_file(path, suffixes=(".json",), role=role)
-    if source.stat().st_size > _MAX_MOVES_FILE:
-        raise InputError(f"{source} is larger than {_MAX_MOVES_FILE} bytes")
-    return source, parsed_json(source.read_bytes(), source=source)
-
-
-def parsed_json(raw: bytes, *, source: Path) -> object:
-    """What the JSON ``raw``, read from ``source``, holds; its values counted before it is parsed.
-
-    Raises:
-        InputError: ``raw`` holds more than :data:`MAX_JSON_VALUES` values (the count stops there, so the rest is
-            never looked at), nests deeper than Python parses, holds an integer of more than
-            :data:`MAX_JSON_INT_DIGITS` digits, or is not UTF-8 or not JSON.
-    """
-    values = 1
-    for token in _JSON_TOKEN.finditer(raw):
-        if token.group() == b'"':
-            break
-        if len(token.group()) == 1:
-            values += 1
-            if values > MAX_JSON_VALUES:
-                raise InputError(f"{source} holds more than {MAX_JSON_VALUES} JSON values")
-    try:
-        return json.loads(raw.decode("utf-8"), parse_int=_bounded_int)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise InputError(f"{source} is not JSON: {error}") from None
-    except _LongIntegerError:
-        raise InputError(f"{source} holds an integer of more than {MAX_JSON_INT_DIGITS} digits") from None
-    except RecursionError:
-        raise InputError(f"{source} nests deeper than Python parses JSON") from None
-
-
-class _LongIntegerError(ValueError):
-    """An integer literal longer than :data:`MAX_JSON_INT_DIGITS` digits."""
-
-
-def _bounded_int(literal: str) -> int:
-    """A JSON integer literal as an int, refused past :data:`MAX_JSON_INT_DIGITS` digits before it is converted.
-
-    Raises:
-        _LongIntegerError: the literal has more digits than that.
-    """
-    if len(literal.lstrip("-")) > MAX_JSON_INT_DIGITS:
-        raise _LongIntegerError(literal[:16])
-    return int(literal)
-
-
-def validated(model: type[_Model], data: object, *, source: Path) -> _Model:
-    """``data`` as ``model``.
-
-    Raises:
-        InputError: ``data`` does not fit ``model``: one ``field: reason`` per problem, the file named; past
-            :data:`MAX_SHOWN_PROBLEMS` the rest are counted.
-    """
-    try:
-        return model.model_validate(data)
-    except ValidationError as error:
-        problems = [
-            f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"
-            for e in error.errors(include_url=False, include_input=False)[:MAX_SHOWN_PROBLEMS]
-        ]
-        if (rest := error.error_count() - len(problems)) > 0:
-            problems.append(f"and {rest} more")
-        raise InputError(f"{source}: {'; '.join(problems)}") from None
+    return capped_json(path, role=role, max_bytes=_MAX_MOVES_FILE)
 
 
 def moves_request(args: MovesInput) -> MovesRequest:

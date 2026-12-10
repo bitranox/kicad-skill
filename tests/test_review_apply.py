@@ -22,10 +22,10 @@ from proposal_fixtures import NOW, R2_IN, R2_OUT, R4_IN, R4_OUT, RUN, four_board
 from role_fixtures import board, netlist_file, pad, part
 
 from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.kicad_cli.runner import run_git
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_score import BoardKey, MoveScore, PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
 from kicad_skill.adapters.operations.proposal import (
     PROPOSAL_CHANGES,

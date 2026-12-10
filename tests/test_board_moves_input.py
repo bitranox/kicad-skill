@@ -10,16 +10,10 @@ from click.testing import CliRunner
 from role_fixtures import board, netlist_file, part
 
 from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
 from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
 from kicad_skill.adapters.operations.board_draw import routes_file
-from kicad_skill.adapters.operations.board_moves import (
-    MAX_JSON_VALUES,
-    FitData,
-    moves_file,
-    moves_request,
-    nearest_board_fit,
-)
-from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.routing_inputs import Keep, RoleFilesInput
 from kicad_skill.composition import build_testing
 

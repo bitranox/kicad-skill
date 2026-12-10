@@ -1,6 +1,6 @@
 """The read operations the CLI and the MCP server share: version, ERC, DRC, netlist comparison.
 
-Each takes the paths a caller passed, checks them (:mod:`.inputs`), runs KiCad's own tools and
+Each takes the paths a caller passed, checks them (:mod:`kicad_skill.adapters.input_files`), runs KiCad's own tools and
 returns an :class:`~.results.Outcome`. ``fail_on`` decides which violations make the answer
 ``no``: ``error`` counts errors only, ``warning`` counts errors and warnings; exclusions,
 ignored and informational items never do.
@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from kicad_skill.adapters.input_files import InputError, existing_file
 from kicad_skill.adapters.kicad_cli.checks import drc, erc, schematic_netlist
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli, run_kicad_cli
 from kicad_skill.adapters.kicad_files.schematic_files import read_netlist
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.results import (
     Answer,
     DrcData,
