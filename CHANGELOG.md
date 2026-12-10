@@ -42,9 +42,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   board the re-judge routes each kept call's moved parts again: up to 32 calls, each router run up to 1800 s.
 - `board apply-review PROPOSAL [--accept] [--force]` (MCP `board_apply_review` with `proposal`, `accept` and
   `force`): writes the board a placement review proposed, through the write guard. Refused when the board, its
-  project files, the roles file or the netlist changed since the review (`data.changed` names them). With
-  `changes.json` as the review wrote it, the judged board stored in the folder is written as it is (a routed board
-  is not routed again). With calls removed, reordered or edited it takes two calls. The first applies every call
+  project files, the roles file or the netlist changed since the review (`data.changed` names them). With the calls
+  in `changes.json` as the review wrote them (the file saved again with other line ends or spacing is not trimmed:
+  `data.trimmed` compares the calls), the judged board stored in the folder is written as it is (a routed board is
+  not routed again). With calls removed, reordered or edited it takes two calls. The first applies every call
   left, in order, on a fresh copy of the board with no gate per call, and judges the list as a whole: when the end
   result is better than the board as it is, it is stored in the folder (`rejudged/`) and the answer is `no` with its
   keys (step `rejudged`); when it ends no better (an equal key included), the keys are shown and nothing is stored

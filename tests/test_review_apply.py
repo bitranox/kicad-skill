@@ -53,7 +53,7 @@ from kicad_skill.domain.routing.krt import KrtSourceError
 from kicad_skill.domain.write_guard import lock_name
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 
@@ -112,6 +112,27 @@ def test_an_untrimmed_list_writes_the_stored_judged_board_byte_for_byte(tmp_path
     assert pcb.with_name(pcb.name + ".bak").read_bytes() == before
     assert (data.rejudged, data.labels, data.board) == (None, None, str(pcb))
     assert not (proposal.folder / REJUDGED_FOLDER).exists()
+
+
+_SAME_CALLS = {
+    "crlf": lambda raw: raw.replace(b"\n", b"\r\n"),
+    "no-last-line-end": lambda raw: raw.rstrip(b"\n"),
+    "reindented": lambda raw: json.dumps(json.loads(raw), indent=4).encode("utf-8"),
+}
+
+
+@pytest.mark.parametrize("rewrite", _SAME_CALLS.values(), ids=_SAME_CALLS.keys())
+def test_a_list_saved_again_with_the_same_calls_is_untrimmed_and_writes_the_judged_board(
+    tmp_path: Path, rewrite: Callable[[bytes], bytes]
+) -> None:
+    """An editor that changes line ends, the last line end or the spacing has trimmed nothing: no call differs."""
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    listed = proposal.folder / PROPOSAL_CHANGES
+    listed.write_bytes(rewrite(listed.read_bytes()))
+    data = _apply(proposal, _no_router(tmp_path))
+    assert (data.step, data.trimmed) == (ApplyStep.WRITTEN, False)
+    assert pcb.read_bytes() == proposal.board.read_bytes()
 
 
 def test_a_stored_judged_board_changed_since_the_review_is_not_written(tmp_path: Path) -> None:

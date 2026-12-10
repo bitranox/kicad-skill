@@ -895,14 +895,14 @@ def cli_board_apply_review(*, proposal: str, accept: bool, force: bool, json_out
     """Write the board a placement review proposed in the folder PROPOSAL (from board review-placement).
 
     Refused when the board, its project files, the roles file or the netlist changed since the review (they are
-    named). With changes.json as the review wrote it, the judged board stored in PROPOSAL is written as it is. With
-    calls removed, reordered or edited, the first call applies what is left, every call in order on a fresh copy of
-    the board, and judges the list as a whole: when it ends better than the board as it is, the result is stored in
-    PROPOSAL and the answer is no with its keys (step rejudged), writing nothing; when it ends no better, the keys
-    are shown and nothing is stored (step not-better). A routed board takes every call's moves first and is routed
-    once. A part the list leaves where it does not fit is named and nothing is stored, routed or not. Run it again
-    with --accept to write the stored board (refused if changes.json changed again). The answer is yes when the
-    board was written.
+    named). With the calls in changes.json as the review wrote them (other line ends or spacing change none), the
+    judged board stored in PROPOSAL is written as it is. With calls removed, reordered or edited, the first call
+    applies what is left, every call in order on a fresh copy of the board, and judges the list as a whole: when it
+    ends better than the board as it is, the result is stored in PROPOSAL and the answer is no with its keys (step
+    rejudged), writing nothing; when it ends no better, the keys are shown and nothing is stored (step not-better). A
+    routed board takes every call's moves first and is routed once. A part the list leaves where it does not fit is
+    named and nothing is stored, routed or not. Run it again with --accept to write the stored board (refused if
+    changes.json changed again). The answer is yes when the board was written.
 
     \f
     Example:

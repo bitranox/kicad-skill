@@ -6,7 +6,8 @@ files, the roles file, the netlist) must still hold the sha256 the report record
 board that changed since (routed, edited, another board put in its place) they would put parts where nobody judged
 them.
 
-* **Untrimmed** (``changes.json`` holds the bytes the review wrote, its sha256 the report's): the judged board
+* **Untrimmed** (``changes.json`` holds the calls the review wrote: encoded again as a review writes them, their
+  sha256 is the report's, whatever line ends or spacing the file was saved with since): the judged board
   stored in the folder is written as it is, through the write guard, so what was judged is what is written and a
   routed board is not routed again. A stored board that is not the one the review judged (its sha256 differs) is
   refused.
@@ -99,7 +100,7 @@ class ApplyReviewData(BaseModel, frozen=True):
         proposal: the proposal folder.
         board: the board it applies to: the folder's sibling the report names.
         step: what this call did.
-        trimmed: whether ``changes.json`` changed since the review wrote it.
+        trimmed: whether the calls ``changes.json`` holds differ from those the review wrote.
         calls: the calls ``changes.json`` holds now.
         changed: the inputs whose sha256 differs from the report's, or that are missing (``inputs-changed``).
         misfits: the parts a trimmed list moved that it leaves where they do not fit (``not-better``); else empty.

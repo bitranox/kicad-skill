@@ -10,7 +10,8 @@ board, ``<stem>.review-<YYYYmmdd-HHMMSS>/`` (:func:`proposal_folder`), holding:
 * ``before.png`` and ``after.png``: the whole board as given and as judged;
 * ``report.json`` (:data:`PROPOSAL_REPORT`), written last: the sha256 of every input file, the key before and after,
   the cumulative key after each call, the agent's run, the model, the time, the sha256 of the judged board, and the
-  sha256 of ``changes.json`` as written, so a reader can tell a list the user has trimmed since.
+  sha256 of ``changes.json`` as written, so a reader can tell a list the user has trimmed since (by its calls: the
+  file saved again with other line ends or spacing is not trimmed).
 
 When the user trims the list, ``board apply-review`` judges what is left again and stores the result in the
 subfolder :data:`REJUDGED_FOLDER`: the re-judged board under the board's file name and its record
@@ -278,8 +279,13 @@ class Proposal:
 
     @property
     def trimmed(self) -> bool:
-        """Whether ``changes.json`` changed since the review wrote it."""
-        return self.changes_sha256 != self.report.changes_sha256
+        """Whether the calls ``changes.json`` holds differ from those the review wrote.
+
+        Decided on the calls as read, encoded again as a review writes them: an editor that changes only line ends,
+        the last line end or the spacing has trimmed nothing. :attr:`changes_sha256` stays the raw file's, so a
+        stored re-judge is accepted only for the very file it was judged from.
+        """
+        return changes_digest(self.changes) != self.report.changes_sha256
 
 
 def check_board_name(board: Path) -> None:
