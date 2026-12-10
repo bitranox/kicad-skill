@@ -273,7 +273,8 @@ where parts go.
     `kicad-skill board place-auto BOARD ... --repair-llm` (MCP `place.repair_llm`) does this step without you, once,
     on the board it chose, and only when `board problems` lists an error there: it starts Claude Code headless (the
     `claude` command, installed and logged in; place-auto refuses before placing anything when it is missing) in a
-    folder holding a copy of the board, the roles file and this page, with this step's tools and a budget of 6 writing
+    folder holding a copy of the board, the roles file, the netlist (passed to `board problems`, `board area` and
+    `board apply-moves`) and this page, with this step's tools and a budget of 6 writing
     calls; Bash is fenced to the six board commands and their `--help`, and writing to the folder's `proposals/`. `--llm-model` names the
     model (default `opus`), `--llm-max-usd 3` caps what the run may spend in US dollars (default: `[llm] max_usd` in the
     configuration). The run stops at that cap or after an hour; what its commands kept by then is judged all the

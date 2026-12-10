@@ -59,6 +59,13 @@ def test_the_netlist_is_read_into_the_request_every_roles_derivation_of_the_run_
         place_request(PlaceAutoInput(netlist=str(tmp_path / "missing.net")), llm=LlmSettings())
 
 
+def test_the_netlist_reaches_the_llm_repair_request(tmp_path: Path) -> None:
+    net = netlist_file(tmp_path / "b.net", {"R1": "left"})
+    request = place_request(PlaceAutoInput(netlist=str(net), repair_llm=True), llm=LlmSettings())
+    assert request.llm is not None
+    assert request.llm.netlist_file == str(net)
+
+
 def test_a_board_whose_block_parts_are_all_fixed_is_refused(tmp_path: Path) -> None:
     board = _board(tmp_path)
     args = PlaceAutoInput(roles=_roles(tmp_path, 'R1 = "left"\nR2 = "left"'), fixed=("R1", "R2"))

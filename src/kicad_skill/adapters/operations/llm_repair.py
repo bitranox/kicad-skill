@@ -1,8 +1,11 @@
 """place-auto's opt-in LLM repair step: Claude Code, run headless, repairs the chosen board with the board commands.
 
 It runs only when ``board problems`` lists an error on the board place-auto chose. The agent works in a folder of
-its own holding a copy of the board beside its project, the roles file and the placement rules page; it never
-learns where the real board is. It gets the brief of the arms test that found the step worth building
+its own holding a copy of the board beside its project, the roles file, the netlist (``board.net``) and the
+placement rules page; it never learns where the real board is. Its brief passes the roles file and the netlist to
+each board command that derives roles from them (``problems``, ``area``, ``apply-moves``) and the roles file alone to
+``draw-routes`` and ``steer-routes``, which take no netlist; the step counts the board's errors with both, as the
+agent's ``board problems`` does. It gets the brief of the arms test that found the step worth building
 (``docs/research/2026-12-07-repair-arms-prereg.md``), its paths filled in, plus where it works and what is blocked
 (the first real run searched the filesystem for the rules page it had beside it, and was denied) and where its JSON
 files go. Its fence (:func:`agent_rules`): Bash only for the six board commands and ``--help`` (allowed and not
@@ -79,14 +82,18 @@ WRITE_BUDGET = 6
 #: The roles file's name in the agent's folder.
 ROLES_NAME = "roles.toml"
 
+#: The netlist's name in the agent's folder.
+NETLIST_NAME = "board.net"
+
 _BRIEF = """You repair a placed and routed KiCad board with the `kicad-skill` command line. You work in the current \
 folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
 The board is `{board}` (a copy made for you: write it only through the commands below){roles_clause}. First read the \
 placement rules and their step 10 in `{rules}`, in this folder. Then run \
-`kicad-skill board problems {board}{roles} --json`. For each problem, look at its surroundings with \
-`kicad-skill board area {board} --x X --y Y{roles} --render PNG --json` and read the PNG; find free spots with \
-`kicad-skill board nearest-fit`. Decide the repair yourself and send it with `kicad-skill board apply-moves`, \
-`kicad-skill board draw-routes` or `kicad-skill board steer-routes` (each with{roles} --json); a result is written \
+`kicad-skill board problems {board}{options} --json`. For each problem, look at its surroundings with \
+`kicad-skill board area {board} --x X --y Y{options} --render PNG --json` and read the PNG; find free spots with \
+`kicad-skill board nearest-fit`. Decide the repair yourself and send it with `kicad-skill board apply-moves` \
+(with{options} --json), `kicad-skill board draw-routes` or `kicad-skill board steer-routes` (each with{roles} --json); \
+a result is written \
 only when it is better than the board as it was (`data.kept`). You may make at most {budget} of these writing calls, \
 refused ones included; reading calls are not counted. Stop when `board problems` lists no error, or after the \
 {ordinal} writing call. Change no file in any other way. Report every writing call (the JSON file you sent, the \
@@ -103,10 +110,12 @@ class LlmRepairRequest:
     Attributes:
         roles_file: the roles file place-auto was given; ``None`` when none.
         settings: how the agent runs: model, cost cap, timeout and agent program.
+        netlist_file: the netlist place-auto was given; ``None`` when none.
     """
 
     roles_file: str | None
     settings: AgentSettings = field(default_factory=AgentSettings)
+    netlist_file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -191,12 +200,16 @@ class LlmRepairData(BaseModel, frozen=True):
     seconds: float = 0.0
 
 
-def repair_brief(board: str, *, roles: str | None, rules: str) -> str:
-    """The arms test's brief with the agent's own paths: the board copy, its roles file, the rules page."""
+def repair_brief(board: str, *, roles: str | None, netlist: str | None, rules: str) -> str:
+    """The arms test's brief with the agent's own paths: the board copy, its roles file and netlist, the rules page."""
+    named = [f"its roles file `{roles}`"] if roles is not None else []
+    named += [f"its netlist `{netlist}`"] if netlist is not None else []
+    with_roles = "" if roles is None else f" --roles {roles}"
     return _BRIEF.format(
         board=board,
-        roles="" if roles is None else f" --roles {roles}",
-        roles_clause="" if roles is None else f", its roles file `{roles}`",
+        options=with_roles + ("" if netlist is None else f" --netlist {netlist}"),
+        roles=with_roles,
+        roles_clause=f", {' and '.join(named)}" if named else "",
         rules=rules,
         budget=WRITE_BUDGET,
         ordinal=_ORDINALS[WRITE_BUDGET],
@@ -237,16 +250,20 @@ def llm_ready(request: LlmRepairRequest) -> None:
     agent_ready(request.settings)
 
 
-def _stage(folder: Path, pcb: Path, text: str, roles_file: str | None) -> Path:
+def _stage(folder: Path, pcb: Path, text: str, request: LlmRepairRequest) -> Path:
     staged = stage_board(pcb, folder, text)
-    if roles_file is not None:
-        shutil.copyfile(roles_file, folder / ROLES_NAME)
+    if request.roles_file is not None:
+        shutil.copyfile(request.roles_file, folder / ROLES_NAME)
+    if request.netlist_file is not None:
+        shutil.copyfile(request.netlist_file, folder / NETLIST_NAME)
     (folder / RULES_PAGE).write_text(placement_rules(), encoding="utf-8")
     return staged
 
 
-def _errors(staged: Path, roles_file: str | None) -> int:
-    data = list_board_problems(staged, files=RoleFilesInput(roles=roles_file)).data
+def _errors(staged: Path, request: LlmRepairRequest) -> int:
+    data = list_board_problems(
+        staged, files=RoleFilesInput(roles=request.roles_file, netlist=request.netlist_file)
+    ).data
     return data.errors if isinstance(data, ProblemsData) else 0
 
 
@@ -262,7 +279,7 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
     Args:
         pcb: the board file; its project files are copied beside the agent's copy.
         given: the board to repair, its grounds and its narrowed grounds.
-        request: the roles file, and how the agent runs (model, cost cap, timeout, agent program).
+        request: the roles file and the netlist, and how the agent runs (model, cost cap, timeout, agent program).
 
     Returns:
         What the step did, and the agent's board when it is better with the same pad nets, else ``None``.
@@ -275,13 +292,14 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
     """
     started = time.monotonic()
     with agent_workspace() as workspace:
-        staged = _stage(workspace.folder, pcb, given.text, request.roles_file)
-        errors = _errors(staged, request.roles_file)
+        staged = _stage(workspace.folder, pcb, given.text, request)
+        errors = _errors(staged, request)
         if not errors:
             return LlmRepairData(ran=False, errors_before=0, model=request.settings.model), None
         before = board_score(staged, given.text.encode("utf-8"), given.grounds, necked=given.necked)
         roles = None if request.roles_file is None else ROLES_NAME
-        prompt = repair_brief(staged.name, roles=roles, rules=RULES_PAGE)
+        netlist = None if request.netlist_file is None else NETLIST_NAME
+        prompt = repair_brief(staged.name, roles=roles, netlist=netlist, rules=RULES_PAGE)
         run = review_with_llm(
             workspace, prompt=prompt, allowed=agent_rules(), settings=request.settings, commands=WRITING_COMMANDS
         )

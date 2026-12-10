@@ -71,7 +71,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board place-auto --repair-llm` (MCP `place.repair_llm`, with `llm_model` and `llm_max_usd`): when `board problems`
   lists an error on the board place-auto chose, Claude Code run headless repairs it with the step 10 tools, fenced to
   the six board commands and to writing its JSON files under `proposals/` of a folder holding a copy of the board,
-  the roles file and the rules page (`--help` allowed and not counted). Its board is taken only when it scores better
+  the roles file, the netlist (`board.net`, passed with `--netlist` to `board problems`, `board area` and
+  `board apply-moves`) and the rules page (`--help` allowed and not counted). Its board is taken only when it scores better
   (unconnected, DRC errors, narrowed grounds, copper) with every pad on the same net; `data.llm` reports each
   writing call with the verdict the command itself journaled (`writes`), before and after, kept or why not
   (`refused`), and under `run` how the agent's run went (`calls`, each with its `tool`, `target` and whether it

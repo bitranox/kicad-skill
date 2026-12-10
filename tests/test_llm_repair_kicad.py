@@ -151,6 +151,36 @@ def test_with_no_error_listed_the_agent_is_not_started(tmp_path: Path) -> None:
     assert not (tmp_path / "argv.json").exists()
 
 
+#: A netlist typing R2.1 (net C) as a supply input: with it, board problems lists that pin's missing capacitor.
+TYPED_R2 = (
+    '(export (version E) (components (comp (ref "R2") (value "x"))) (nets (net (code "1") (name "C")'
+    ' (node (ref "R2") (pin "1") (pintype "power_in")))))\n'
+)
+
+
+def test_the_netlist_is_staged_counted_and_passed_to_the_agents_commands(tmp_path: Path) -> None:
+    """The board alone lists no error; the netlist's supply pin does, so the agent starts, the netlist beside it."""
+    board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets={**NETS, ("R4", "1"): "G"})
+    net = board.with_suffix(".net")
+    net.write_text(TYPED_R2, encoding="utf-8")
+    seen = tmp_path / "seen.net"
+    script = tmp_path / "agent.py"
+    script.write_text(
+        "import json, pathlib, shutil, sys\n"
+        f"pathlib.Path({str(tmp_path / 'argv.json')!r}).write_text(json.dumps(sys.argv[1:]))\n"
+        f"shutil.copyfile('board.net', {str(seen)!r})\n"
+        "print(json.dumps({'type': 'result', 'result': 'done', 'num_turns': 1, 'total_cost_usd': 0.1}))\n",
+        encoding="utf-8",
+    )
+    settings = AgentSettings(model="opus", max_usd=1.0, timeout=120.0, agent=(sys.executable, str(script)))
+    request = LlmRepairRequest(roles_file=None, settings=settings, netlist_file=str(net))
+    data, _ = repair_with_llm(board, _given(board), request=request)
+    assert (data.ran, data.errors_before) == (True, 1)
+    assert seen.read_bytes() == net.read_bytes()
+    prompt = json.loads((tmp_path / "argv.json").read_text(encoding="utf-8"))[1]
+    assert "kicad-skill board problems p.kicad_pcb --netlist board.net --json" in prompt
+
+
 def test_place_auto_goes_on_with_the_agents_board_and_judges_it_clean_from_its_score(tmp_path: Path) -> None:
     board = ring_board(tmp_path / "board" / "p.kicad_pcb", nets=NETS)
     better = tmp_path / "better.kicad_pcb"

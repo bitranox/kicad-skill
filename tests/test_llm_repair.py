@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 def test_the_brief_names_the_copy_the_roles_the_rules_the_budget_and_where_proposals_go() -> None:
-    brief = repair_brief("b.kicad_pcb", roles="roles.toml", rules="pcb-placement.md")
+    brief = repair_brief("b.kicad_pcb", roles="roles.toml", netlist=None, rules="pcb-placement.md")
     for part in (
         "`b.kicad_pcb`",
         "--roles roles.toml",
@@ -37,10 +37,25 @@ def test_the_brief_names_the_copy_the_roles_the_rules_the_budget_and_where_propo
 
 
 def test_without_a_roles_file_the_brief_names_none() -> None:
-    brief = repair_brief("b.kicad_pcb", roles=None, rules="pcb-placement.md")
+    brief = repair_brief("b.kicad_pcb", roles=None, netlist=None, rules="pcb-placement.md")
     assert "--roles" not in brief
     assert "ROLES" not in brief
     assert "kicad-skill board problems b.kicad_pcb --json" in brief
+
+
+def test_the_netlist_goes_to_every_board_command_that_reads_one_and_to_no_other() -> None:
+    """problems, area and apply-moves derive roles and take --netlist; draw-routes and steer-routes would refuse it."""
+    brief = repair_brief("b.kicad_pcb", roles="roles.toml", netlist="board.net", rules="pcb-placement.md")
+    both = "--roles roles.toml --netlist board.net"
+    assert "its roles file `roles.toml` and its netlist `board.net`" in brief
+    assert f"kicad-skill board problems b.kicad_pcb {both} --json" in brief
+    assert f"kicad-skill board area b.kicad_pcb --x X --y Y {both} --render PNG --json" in brief
+    assert f"`kicad-skill board apply-moves` (with {both} --json)" in brief
+    assert (
+        "`kicad-skill board draw-routes` or `kicad-skill board steer-routes` (each with --roles roles.toml --json)"
+        in brief
+    )
+    assert brief.count("--netlist") == 3
 
 
 def test_the_agent_may_run_only_the_six_board_commands_and_write_only_proposals() -> None:
@@ -93,7 +108,7 @@ def test_each_writing_command_is_read_from_the_journal_with_its_verdict_and_read
 
 
 def test_the_brief_says_the_rules_page_is_in_the_agents_own_folder_not_in_a_plugin_to_look_for() -> None:
-    brief = repair_brief("b.kicad_pcb", roles=None, rules="pcb-placement.md")
+    brief = repair_brief("b.kicad_pcb", roles=None, netlist=None, rules="pcb-placement.md")
     assert "plugin" not in brief, "a real agent went looking for the page in its plugin folders and was denied"
     assert "blocked" in brief
 
