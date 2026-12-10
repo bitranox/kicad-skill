@@ -255,6 +255,34 @@ def test_an_agent_that_ended_in_an_error_without_judging_a_call_is_an_error_not_
     assert sorted(p.name for p in (tmp_path / "board").iterdir()) == ["p.kicad_pcb", "roles.toml"]
 
 
+#: A move of a part the ring board lacks: the judge cannot run it, so its envelope carries an InputError.
+R9_IN: Moves = [{"reference": "R9", "shift": [1, 0]}]
+
+
+def test_a_review_whose_every_judged_call_ended_in_an_error_is_an_error_naming_the_count_and_the_first(
+    tmp_path: Path,
+) -> None:
+    """Like a judge whose router settings fail: nothing was judged, so a no would read as "nothing better found"."""
+    with pytest.raises(AgentRunError, match=r"all 2 of the agent's board judge-moves calls .*InputError: .*R9"):
+        _review(tmp_path, [judge_line(R9_IN, "a.json"), judge_line(R9_IN, "b.json")])
+    assert sorted(p.name for p in (tmp_path / "board").iterdir()) == ["p.kicad_pcb", "roles.toml"]
+
+
+def test_a_review_with_one_good_call_answers_as_ever_and_reports_the_errored_ones(tmp_path: Path) -> None:
+    _, outcome = _review(tmp_path, [judge_line(R9_IN, "a.json"), judge_line(R4_IN, "b.json")])
+    data = _data(outcome)
+    assert (outcome.answer.value, data.judged, data.kept, data.errored) == ("yes", 2, 1, 1)
+    assert data.first_error is not None
+    assert data.first_error.startswith("InputError: ")
+    assert "R9" in data.first_error
+
+
+def test_a_review_with_no_errored_call_reports_none(tmp_path: Path) -> None:
+    _, outcome = _review(tmp_path, [judge_line(R2_DOWN, "a.json")])
+    data = _data(outcome)
+    assert (outcome.answer.value, data.judged, data.errored, data.first_error) == ("no", 1, 0, None)
+
+
 def test_an_agent_cut_off_before_judging_a_call_is_an_error_naming_its_timeout(tmp_path: Path) -> None:
     with pytest.raises(AgentRunError, match="timeout"):
         _review(tmp_path, ["time.sleep(600)"], timeout=5.0)

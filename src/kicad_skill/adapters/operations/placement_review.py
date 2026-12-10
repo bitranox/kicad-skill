@@ -29,7 +29,10 @@ A run stopped at its timeout or its cost cap is judged on what its journal holds
 which stopped it (``timed_out``, ``stopped_at_cap``). A run that did not end normally (an error result, a non-zero
 exit, its timeout or its cap) with no ``board judge-moves`` call in its journal is an error
 (:class:`~kicad_skill.adapters.operations.llm_runner.AgentRunError`, naming its exit code, answer and stderr), never
-a ``no``: a ``claude`` that is not logged in reviewed nothing. Everything that can refuse the review is checked
+a ``no``: a ``claude`` that is not logged in reviewed nothing. So is a run whose every ``board judge-moves`` call
+ended in an error (user decision on failure-modes finding F3), naming how many and the first error: nothing was
+judged. A run with a call that ran answers as ever; either way the data counts the calls that ended in an error
+and gives the first one's error (``errored``, ``first_error``). Everything that can refuse the review is checked
 before the agent starts: the board and its file name (one a report can hold), the roles file, the netlist,
 ``claude``, ``kicad-skill``, ``kicad-cli``, the router build (provisioned, so the label step and a routed judge find
 it), and the proposal folder, created first so no second review of the board can take its name.
@@ -46,7 +49,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.text_files import read_text
@@ -57,9 +60,12 @@ from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
 from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,
+    TARGET_CHARS,
     AgentRunData,
+    AgentRunError,
     AgentSettings,
     JournalEnvelope,
+    JournalError,
     agent_ready,
     agent_workspace,
     fence,
@@ -175,10 +181,20 @@ class JournalCalls:
     Attributes:
         judged: how many calls the journal holds that did not name another file, kept or not.
         kept: the calls its judge kept, in order, each with the moves it judged.
+        errored: how many of the ``judged`` calls could not run: their envelope carries an error.
+        first_error: the first such call's error, ``<type>: <message>`` cut to the length a run keeps of a target;
+            ``None`` when none could not run.
     """
 
     judged: int
     kept: tuple[ChangeCall, ...]
+    errored: int = 0
+    first_error: str | None = None
+
+    @property
+    def none_ran(self) -> bool:
+        """Whether there was a call and every one ended in an error: the judge decided nothing."""
+        return self.judged > 0 and self.errored == self.judged
 
 
 class ReviewData(BaseModel, frozen=True):
@@ -200,6 +216,8 @@ class ReviewData(BaseModel, frozen=True):
         proposal: the proposal folder; ``None`` when none was written.
         run: how the agent's run went: its calls, denials, cost, turns, and whether it was cut off.
         seconds: wall time.
+        errored: how many of the ``judged`` calls ended in an error (their envelope carries one), so judged nothing.
+        first_error: the first of those errors, ``<type>: <message>`` (cut to 1000 characters); ``None`` when none.
     """
 
     board: str
@@ -216,6 +234,8 @@ class ReviewData(BaseModel, frozen=True):
     proposal: str | None
     run: AgentRunData
     seconds: float
+    errored: int
+    first_error: str | None = Field(max_length=TARGET_CHARS)
 
 
 def review_request(args: ReviewPlacementInput, *, llm: LlmSettings) -> ReviewRequest:
@@ -251,10 +271,12 @@ def journal_calls(envelopes: Sequence[JournalEnvelope], copy: Path) -> JournalCa
     A kept call answered yes with :class:`~kicad_skill.adapters.operations.board_judge.JudgeData` saying so. A
     refused call (its data a ``RefusedData``), one that could not run and one whose data does not read as
     ``JudgeData`` are judged but not kept. A call whose data names another file, such as a board the agent wrote
-    under ``proposals/``, is not counted at all.
+    under ``proposals/``, is not counted at all. The calls that could not run (an error in their envelope) are
+    counted, the first one's error kept.
     """
     judged = 0
     kept: list[ChangeCall] = []
+    errors: list[JournalError] = []
     for envelope in envelopes:
         try:
             data = JudgeData.model_validate(envelope.data)
@@ -263,9 +285,17 @@ def journal_calls(envelopes: Sequence[JournalEnvelope], copy: Path) -> JournalCa
         if data is not None and data.board != str(copy):
             continue
         judged += 1
+        errors += [] if envelope.error is None else [envelope.error]
         if data is not None and data.kept and envelope.answer is Answer.YES:
             kept.append(ChangeCall(moves=tuple(data.requested)))
-    return JournalCalls(judged=judged, kept=tuple(kept))
+    first = None if not errors else _error_text(errors[0])
+    return JournalCalls(judged=judged, kept=tuple(kept), errored=len(errors), first_error=first)
+
+
+def _error_text(error: JournalError) -> str:
+    """``<type>: <message>`` (the message alone when the type is empty), cut to :data:`TARGET_CHARS`."""
+    text = f"{error.type}: {error.message}" if error.type else error.message
+    return text[:TARGET_CHARS]
 
 
 @dataclass(frozen=True)
@@ -366,7 +396,8 @@ def review_placement(
         KicadCliError: kicad-cli is missing, or failed drawing the board or judging a routed one.
         KrtSourceError, KrtBuildError, ToolError, ReportError: the router could not be built or run.
         AgentRunError: the agent did not end normally (an error result, a non-zero exit, its timeout or cost cap)
-            and journaled no ``board judge-moves`` call: a logged-out ``claude`` is an error, never a ``no``.
+            and journaled no ``board judge-moves`` call: a logged-out ``claude`` is an error, never a ``no``; or
+            every ``board judge-moves`` call it journaled ended in an error, naming how many and the first error.
     """
     started = time.monotonic()
     given = read_inputs(board, request.files)
@@ -483,11 +514,19 @@ def _review(
     """Run the agent, judge its kept calls again on a fresh copy, and place an unrouted board's moved labels.
 
     Raises:
-        AgentRunError: the agent did not end normally and journaled no ``board judge-moves`` call on its copy.
+        AgentRunError: the agent did not end normally and journaled no ``board judge-moves`` call on its copy, or
+            every such call it journaled ended in an error.
     """
     run, calls = _run_agent(given, request)
     if (failed := never_worked(run, journaled=calls.judged, work=f"{JUDGE_COMMAND} call")) is not None:
         raise failed
+    if calls.none_ran:
+        # User decision on failure-modes finding F3: such a review judged nothing, so a "no" would read as "the
+        # agent found nothing better"; one with a call that ran answers as ever, the errors shown in its data.
+        raise AgentRunError(
+            f"all {calls.judged} of the agent's {JUDGE_COMMAND} calls ended in an error, so nothing was judged; "
+            f"the first: {calls.first_error}"
+        )
     judged = judge_again(given, calls.kept[:MAX_CHANGE_CALLS], settings=settings)
     stored = labelled_board(installation, judged, routed=given.routed)
     return _Review(run=run, calls=calls, judged=judged, routed=given.routed, labels=stored.labels, stored=stored.text)
@@ -607,4 +646,6 @@ def _data(
         proposal=None if written is None else str(written.folder),
         run=review.run,
         seconds=seconds_since(started),
+        errored=review.calls.errored,
+        first_error=review.calls.first_error,
     )

@@ -142,8 +142,9 @@ _REVIEW_PLACEMENT_TEXT = (
     "and board judge-moves read (board nearest-fit takes none); the run spends at most review.llm_max_usd (default: "
     "[llm] max_usd in the configuration). The agent stops "
     f"at its timeout ({AGENT_TIMEOUT:.0f} s) or at that cap and proposes what it reached; one that ends with an error "
-    "before any judged call is an error. On a routed board the re-judge routes each kept call's moved parts again: "
-    f"up to {MAX_CHANGE_CALLS} kept calls, each router run up to {ROUTE_TIMEOUT:.0f} s."
+    "before any judged call is an error, as is a review whose every judged call ended in an error (data.errored and "
+    "data.first_error report them otherwise). On a routed board the re-judge routes each kept call's moved parts "
+    f"again: up to {MAX_CHANGE_CALLS} kept calls, each router run up to {ROUTE_TIMEOUT:.0f} s."
 )
 
 FailOn = Literal["error", "warning"]

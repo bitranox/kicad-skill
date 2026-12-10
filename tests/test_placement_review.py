@@ -22,7 +22,7 @@ from kicad_skill.adapters.operations.board_judge import JudgeData
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_config import LlmSettings
-from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, RUNNER_RULES, JournalEnvelope
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, RUNNER_RULES, TARGET_CHARS, JournalEnvelope
 from kicad_skill.adapters.operations.placement_review import (
     ReviewRequest,
     agent_rules,
@@ -117,7 +117,26 @@ def test_the_change_list_holds_only_the_calls_on_the_copy_its_judge_kept_in_thei
 
 def test_a_journal_without_a_judged_call_keeps_nothing() -> None:
     calls = journal_calls([], Path(COPY))
-    assert (calls.judged, calls.kept) == (0, ())
+    assert (calls.judged, calls.kept, calls.errored, calls.first_error) == (0, (), 0, None)
+
+
+def test_the_calls_that_ended_in_an_error_are_counted_with_the_first_ones_message() -> None:
+    """A refused call ran (its write was refused); a call with an error in its envelope did not run at all."""
+    envelopes = [
+        _envelope(Answer.NO, {"write": {"path": COPY, "allowed": False}}),
+        _envelope(None, None, error={"type": "InputError", "message": "no part R9"}),
+        _envelope(Answer.YES, _judged(kept=True)),
+        _envelope(None, None, error={"type": "KrtSourceError", "message": "cannot clone"}),
+    ]
+    calls = journal_calls(envelopes, Path(COPY))
+    assert (calls.judged, calls.errored, calls.first_error) == (4, 2, "InputError: no part R9")
+
+
+def test_the_first_error_message_is_cut_to_the_length_a_run_keeps_of_a_target() -> None:
+    long = {"type": "InputError", "message": "x" * (3 * TARGET_CHARS)}
+    calls = journal_calls([_envelope(None, None, error=long)], Path(COPY))
+    assert calls.first_error is not None
+    assert len(calls.first_error) == TARGET_CHARS
 
 
 def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:

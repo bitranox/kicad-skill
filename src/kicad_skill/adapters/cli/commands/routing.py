@@ -91,7 +91,8 @@ _REVIEW_PLACEMENT_HELP = (
     "the judged board and before/after pictures. BOARD itself is never written: board apply-review writes it. The "
     "answer is yes when a proposal was written, no when no move made the placement better.\n\n"
     f"The agent stops at its timeout ({AGENT_TIMEOUT:.0f} s) or at its cost cap and proposes what it reached; an agent "
-    "that ends with an error before any judged call (not logged in, for one) is an error, exit 2. On a routed board "
+    "that ends with an error before any judged call (not logged in, for one) is an error, exit 2, as is a review whose "
+    "every judged call ended in an error (data.errored and data.first_error report them otherwise). On a routed board "
     f"the re-judge routes each kept call's moved parts again: up to {MAX_CHANGE_CALLS} kept calls, each router run up "
     f"to {ROUTE_TIMEOUT:.0f} s, so it can take far longer than the agent."
 )

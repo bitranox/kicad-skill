@@ -208,7 +208,9 @@ where parts go.
    (`data.changed` names it). The review
    spends at most `--llm-max-usd` US dollars (default: `[llm] max_usd` in the configuration) and stops at its
    timeout (an hour) or at that cap, proposing what it reached (`data.run.timed_out`, `data.run.stopped_at_cap`);
-   an agent that ends with an error before any judged call (a `claude` not logged in) is an error, never a `no`. On
+   an agent that ends with an error before any judged call (a `claude` not logged in) is an error, never a `no`, and
+   so is a review whose every judged call ended in an error (`data.errored` and `data.first_error` count and show
+   them in any other review). On
    a routed board the review judges each kept call again by routing its moved parts: up to 32 calls, each router
    run up to 1800 s, so it can take far longer than the agent. To have the parts placed for
    such a review, `kicad-skill board place-auto BOARD --place-only` (MCP `place.place_only`) lets KRT place every

@@ -38,8 +38,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   and the stream's result `subtype` and `is_error` as Claude Code reported them (`stopped_at_cap` is read from the
   documented subtype `error_max_budget_usd`). An agent that did not end normally (an error result, a non-zero exit,
   its timeout or its cap) and judged no call on its copy is an error, `AgentRunError` (exit 2), naming its exit code,
-  its answer and its stderr: a `claude` that is not logged in reviewed nothing, so it never answers `no`. On a routed
-  board the re-judge routes each kept call's moved parts again: up to 32 calls, each router run up to 1800 s.
+  its answer and its stderr: a `claude` that is not logged in reviewed nothing, so it never answers `no`. So is a
+  review whose every `board judge-moves` call ended in an error, naming how many and the first error; one with a
+  call that ran answers as ever, and either way `data.errored` counts the calls that ended in an error and
+  `data.first_error` gives the first one's (`<type>: <message>`). On a routed board the re-judge routes each kept
+  call's moved parts again: up to 32 calls, each router run up to 1800 s.
 - `board apply-review PROPOSAL [--accept] [--force]` (MCP `board_apply_review` with `proposal`, `accept` and
   `force`): writes the board a placement review proposed, through the write guard. Refused when the board, its
   project files, the roles file or the netlist changed since the review, or a project file (`.kicad_pro`,
