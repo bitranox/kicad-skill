@@ -147,9 +147,9 @@ mounting holes fixed. One seed, one review: a single observation, not a distribu
 | Step                                       | Result                                                               |
 | ------------------------------------------ | -------------------------------------------------------------------- |
 | `place-auto --place-only --seeds 8`        | 17 s; legal; key 0 refused, 0 lint errors, 5 warnings, 20 crossings, 375.1 mm airwire |
-| `review-placement` (cap 10 USD, 1 h)       | 180 s, 47 turns, 0.995 USD, ended normally (`success`); 2 calls kept |
+| `review-placement` (cap 10 USD, 1 h)       | 180 s, 47 turns, 0.995 USD, ended normally (`success`); 2 calls kept; `stale_outlines`: GNDA |
 | Key before and after the review            | 0/0/7/20/375.13 to 0/0/5/20/365.73 (two warnings and 9.4 mm of airwire fewer) |
-| `apply-review` (list untrimmed)            | written; `stale_outlines`: GNDA                                      |
+| `apply-review` (list untrimmed)            | written                                                              |
 | `route all`, reviewed board                | 1 unconnected, 0 DRC errors, 459.1 mm of track, 54 vias              |
 | `route all`, the same seed unreviewed      | 1 unconnected, 0 DRC errors, 465.9 mm of track, 54 vias              |
 
