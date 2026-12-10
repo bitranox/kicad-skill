@@ -31,13 +31,12 @@ from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSetti
 from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
 from kicad_skill.adapters.operations.proposal import (
     MAX_CHANGE_CALLS,
-    PROPOSAL_CHANGES,
-    PROPOSAL_REPORT,
     RENDER_AFTER,
     RENDER_BEFORE,
     changed_inputs,
     read_proposal,
 )
+from kicad_skill.adapters.operations.proposal_files import PROPOSAL_CHANGES, PROPOSAL_REPORT
 from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
 from kicad_skill.composition import build_testing
 from kicad_skill.domain.pcb.geometry import read_board

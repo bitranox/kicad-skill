@@ -75,6 +75,7 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
 from kicad_skill.adapters.operations.checks import check_netlist_same, failing_count
 from kicad_skill.adapters.operations.judge_journal import JudgeCalls, LatestKept, read_judge_calls
 from kicad_skill.adapters.operations.llm_runner import PROPOSALS, JournalEnvelope
+from kicad_skill.adapters.operations.proposal_files import file_sha256
 from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
 from kicad_skill.domain.check.report import Severity
 
@@ -90,6 +91,7 @@ __all__ = [
     "KICAD_CHECKS",
     "LOG_BYTES",
     "LOG_LINES",
+    "MAX_ARGS",
     "MAX_GENERATOR_TIMEOUT",
     "SETUP",
     "DrawingChecks",
@@ -147,14 +149,12 @@ LOG_LINES = 20
 _MAX_SMALL_JSON = 64 << 10
 
 #: The most arguments a generator's argv may hold, and the longest one.
-_MAX_ARGS = 64
+MAX_ARGS = 64
 _MAX_ARG_CHARS = 4096
 
 # Windows has no sessions: a new process group lets taskkill /T reach the tree. The constant exists only on
 # Windows; elsewhere Popen requires creationflags to be 0.
 _NEW_GROUP: int = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-
-_HASH_CHUNK = 1 << 20
 
 
 def _no_nul(value: str) -> str:
@@ -183,7 +183,7 @@ class GeneratorSetup(BaseModel, frozen=True, extra="forbid"):
         timeout: seconds the generator may run before it is killed with everything it started.
     """
 
-    argv: tuple[_Arg, ...] = Field(min_length=1, max_length=_MAX_ARGS)
+    argv: tuple[_Arg, ...] = Field(min_length=1, max_length=MAX_ARGS)
     workdir: _PathText
     root: _PathText
     netlist: _PathText
@@ -423,14 +423,6 @@ def write_best(workspace: Path, best: JudgeBest) -> Path:
     return path
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while piece := stream.read(_HASH_CHUNK):
-            digest.update(piece)
-    return digest.hexdigest()
-
-
 def _touched(folder: Path, root: Path) -> dict[str, str]:
     """The SHA-256 of every file in ``folder`` a design write to ``root`` can touch, by name.
 
@@ -441,7 +433,7 @@ def _touched(folder: Path, root: Path) -> dict[str, str]:
     if not folder.is_dir():
         return {}
     return {
-        entry.name: _sha256(entry)
+        entry.name: file_sha256(entry)
         for entry in folder.iterdir()
         if (entry.suffix == ".kicad_sch" or entry.name in names) and entry.is_file()
     }

@@ -20,13 +20,12 @@ from kicad_skill.adapters.operations.proposal import (
     RENDER_AFTER,
     RENDER_BEFORE,
     ChangeCall,
-    InputFile,
     ProposalReport,
     ReviewedBoard,
     changes_digest,
-    proposal_folder,
     write_proposal,
 )
+from kicad_skill.adapters.operations.proposal_files import InputFile, proposal_folder
 from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
 from kicad_skill.domain.pcb.moves import PartMove, apply_moves
 from kicad_skill.domain.pcb.placement_key import PlacementKey

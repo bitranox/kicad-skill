@@ -45,7 +45,8 @@ from kicad_skill.adapters.operations.llm_runner import AgentSettings
 from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
-from kicad_skill.adapters.operations.proposal import PROPOSAL_CHANGES, ChangeCall, encode_changes
+from kicad_skill.adapters.operations.proposal import ChangeCall, encode_changes
+from kicad_skill.adapters.operations.proposal_files import PROPOSAL_CHANGES
 from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
 from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup

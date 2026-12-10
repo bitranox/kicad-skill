@@ -78,17 +78,14 @@ from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard,
 from kicad_skill.adapters.operations.proposal import (
     MAX_CHANGE_CALLS,
     ChangeCall,
-    InputFile,
     ProposalReport,
     ReviewedBoard,
     changes_digest,
     check_board_name,
-    file_sha256,
-    input_name,
     project_files,
-    proposal_folder,
     write_proposal,
 )
+from kicad_skill.adapters.operations.proposal_files import InputFile, file_sha256, input_name, proposal_folder
 from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput

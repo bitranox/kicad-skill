@@ -26,9 +26,9 @@ from kicad_skill.adapters.operations.proposal import (
     ProposalReport,
     ReviewedBoard,
     changes_digest,
-    proposal_folder,
     write_proposal,
 )
+from kicad_skill.adapters.operations.proposal_files import proposal_folder
 from kicad_skill.adapters.operations.routing_inputs import PartMoveInput, RoleFilesInput
 
 if TYPE_CHECKING:

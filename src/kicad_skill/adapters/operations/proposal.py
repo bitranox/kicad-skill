@@ -26,19 +26,29 @@ typed :class:`~kicad_skill.adapters.input_files.InputError`.
 from __future__ import annotations
 
 import hashlib
-import shutil
 import tempfile
 from dataclasses import dataclass
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
-from kicad_skill.adapters.input_files import InputError, parsed_json, validated
+from kicad_skill.adapters.input_files import InputError, validated
 from kicad_skill.adapters.kicad_cli.render import render_window
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.llm_runner import MAX_RUN_CHARS, AgentRunData
+from kicad_skill.adapters.operations.proposal_files import (
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
+    SHA256_PATTERN,
+    InputFile,
+    drop_rejudged_folder,
+    file_sha256,
+    read_capped_json,
+)
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board
@@ -47,7 +57,6 @@ from kicad_skill.domain.pcb.render import RenderError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from datetime import datetime
 
 __all__ = [
     "MAX_CHANGES_BYTES",
@@ -55,15 +64,10 @@ __all__ = [
     "MAX_MOVES_PER_CALL",
     "MAX_REJUDGED_BYTES",
     "MAX_REPORT_BYTES",
-    "PROPOSAL_CHANGES",
-    "PROPOSAL_REPORT",
-    "REJUDGED_FOLDER",
-    "REJUDGED_RECORD",
     "RENDER_AFTER",
     "RENDER_BEFORE",
     "BoardRender",
     "ChangeCall",
-    "InputFile",
     "Proposal",
     "ProposalReport",
     "Rejudged",
@@ -74,21 +78,12 @@ __all__ = [
     "check_board_name",
     "drop_rejudged",
     "encode_changes",
-    "file_sha256",
-    "input_name",
     "project_files",
-    "proposal_folder",
     "read_proposal",
     "read_rejudged",
     "write_proposal",
     "write_rejudged",
 ]
-
-#: The change list's file name in a proposal folder.
-PROPOSAL_CHANGES = "changes.json"
-
-#: The report's file name in a proposal folder; written last, so a folder without it is incomplete.
-PROPOSAL_REPORT = "report.json"
 
 #: The whole board as given, and as judged.
 RENDER_BEFORE = "before.png"
@@ -120,12 +115,6 @@ _REPORT_FRAME_BYTES = 1 << 20
 #: before writing anything.
 MAX_REPORT_BYTES = _JSON_CHAR_BYTES * MAX_RUN_CHARS + _REPORT_FRAME_BYTES
 
-#: The subfolder holding a trimmed list's re-judged board and its record.
-REJUDGED_FOLDER = "rejudged"
-
-#: The re-judge's record in :data:`REJUDGED_FOLDER`; written last, so a subfolder without it holds nothing stored.
-REJUDGED_RECORD = "rejudged.json"
-
 #: The largest re-judge record read, in bytes: its bulk is the keys after each call (at most 32, each a few hundred
 #: bytes), so a cap far above that refuses only a file grown by hand.
 MAX_REJUDGED_BYTES = 1 << 20
@@ -135,11 +124,6 @@ _MAX_INPUTS = 8
 
 #: How far past the board's outline a render reaches, mm, so the edge is drawn whole.
 _RENDER_MARGIN = 2.0
-
-#: Bytes hashed per read: a large file is hashed in pieces, never held whole.
-_CHUNK = 1 << 20
-
-_SHA256 = r"^[0-9a-f]{64}$"
 
 #: A board's file name inside the proposal folder: no separator, no drive or stream colon, no control character.
 _BOARD_NAME = r"^[^/\\:\x00-\x1f]+\.kicad_pcb$"
@@ -167,18 +151,6 @@ class _ChangeList(BaseModel, frozen=True, extra="forbid"):
 
 
 _CHANGES = TypeAdapter(tuple[ChangeCall, ...])
-
-
-class InputFile(BaseModel, frozen=True, extra="forbid"):
-    """One file the review read, as it was when the review started.
-
-    Attributes:
-        name: the file, relative to the board's folder when it lies there or below (with ``/``), else absolute.
-        sha256: its content's SHA-256, lower-case hex.
-    """
-
-    name: str = Field(min_length=1, max_length=4096)
-    sha256: str = Field(pattern=_SHA256)
 
 
 class ProposalReport(BaseModel, frozen=True, extra="forbid"):
@@ -214,8 +186,8 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
     stale_outlines: tuple[Annotated[str, Field(max_length=256)], ...] = Field(default=(), max_length=64)
     roles: str | None = Field(default=None, max_length=4096)
     netlist: str | None = Field(default=None, max_length=4096)
-    judged_sha256: str = Field(pattern=_SHA256)
-    changes_sha256: str = Field(pattern=_SHA256)
+    judged_sha256: str = Field(pattern=SHA256_PATTERN)
+    changes_sha256: str = Field(pattern=SHA256_PATTERN)
     run: AgentRunData
     model: str = Field(max_length=64)
     created: AwareDatetime
@@ -304,25 +276,6 @@ def check_board_name(board: Path) -> None:
         ) from None
 
 
-def proposal_folder(board: Path, now: datetime) -> Path:
-    """Create the empty proposal folder ``<stem>.review-<YYYYmmdd-HHMMSS>`` beside ``board``, named for ``now``.
-
-    The folder is created here, not later, so a review that cannot have one is refused before its agent runs, and
-    two reviews of one board can never share one: the second to start in the same second is refused.
-
-    Raises:
-        InputError: the folder exists already, or cannot be created (the board's folder is not writable).
-    """
-    folder = board.with_name(f"{board.stem}.review-{now:%Y%m%d-%H%M%S}")
-    try:
-        folder.mkdir()
-    except FileExistsError:
-        raise InputError(f"{folder} exists already: another review started in the same second") from None
-    except OSError as error:
-        raise InputError(f"cannot create the proposal folder {folder}: {error.strerror}") from None
-    return folder
-
-
 def encode_changes(changes: Sequence[ChangeCall]) -> bytes:
     """``changes.json`` as a review writes it: the calls, two-space indented, one line end at the end."""
     return _CHANGES.dump_json(tuple(changes), indent=2) + b"\n"
@@ -331,35 +284,6 @@ def encode_changes(changes: Sequence[ChangeCall]) -> bytes:
 def changes_digest(changes: Sequence[ChangeCall]) -> str:
     """The SHA-256 of ``changes.json`` as :func:`encode_changes` writes it: what the report records."""
     return hashlib.sha256(encode_changes(changes)).hexdigest()
-
-
-def input_name(path: PurePath, board_dir: PurePath) -> str:
-    """How a report names an input file: relative to ``board_dir`` (with ``/``) when it lies there or below.
-
-    Example:
-        >>> from pathlib import PurePosixPath as P
-        >>> input_name(P("/p/b/x.kicad_pcb"), P("/p/b")), input_name(P("/r/roles.toml"), P("/p/b"))
-        ('x.kicad_pcb', '/r/roles.toml')
-    """
-    try:
-        return path.relative_to(board_dir).as_posix()
-    except ValueError:
-        return str(path)
-
-
-def file_sha256(path: Path) -> str:
-    """The SHA-256 of the file ``path``, read a piece at a time so a large file is never held whole.
-
-    Raises:
-        OSError: ``path`` is not a regular file (a missing one, a folder, a device or a pipe), or cannot be read.
-    """
-    if not path.is_file():
-        raise FileNotFoundError(f"{path} is not a regular file")
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while piece := stream.read(_CHUNK):
-            digest.update(piece)
-    return digest.hexdigest()
 
 
 def project_files(board: Path) -> list[Path]:
@@ -515,8 +439,8 @@ def read_proposal(folder: str | Path) -> Proposal:
     if not resolved.is_dir():
         raise InputError(f"proposal {resolved} is not a folder")
     report_file = resolved / PROPOSAL_REPORT
-    report = validated(ProposalReport, _capped_json(report_file, MAX_REPORT_BYTES).value, source=report_file)
-    listed = _capped_json(resolved / PROPOSAL_CHANGES, MAX_CHANGES_BYTES)
+    report = validated(ProposalReport, read_capped_json(report_file, MAX_REPORT_BYTES).value, source=report_file)
+    listed = read_capped_json(resolved / PROPOSAL_CHANGES, MAX_CHANGES_BYTES)
     changes = validated(_ChangeList, {"calls": listed.value}, source=resolved / PROPOSAL_CHANGES).calls
     digest = hashlib.sha256(listed.raw).hexdigest()
     proposal = Proposal(folder=resolved, report=report, changes=changes, changes_sha256=digest)
@@ -539,9 +463,9 @@ class RejudgedRecord(BaseModel, frozen=True, extra="forbid"):
             routed once); the last is ``after``.
     """
 
-    changes_sha256: str = Field(pattern=_SHA256)
+    changes_sha256: str = Field(pattern=SHA256_PATTERN)
     inputs: tuple[InputFile, ...] = Field(min_length=1, max_length=_MAX_INPUTS)
-    board_sha256: str = Field(pattern=_SHA256)
+    board_sha256: str = Field(pattern=SHA256_PATTERN)
     routed: bool
     before: BoardKey
     after: BoardKey
@@ -609,7 +533,7 @@ def read_rejudged(proposal: Proposal) -> Rejudged | None:
         return None
     except OSError as error:
         raise InputError(f"cannot read {record_file}: {error.strerror}") from None
-    record = validated(RejudgedRecord, _capped_json(record_file, MAX_REJUDGED_BYTES).value, source=record_file)
+    record = validated(RejudgedRecord, read_capped_json(record_file, MAX_REJUDGED_BYTES).value, source=record_file)
     board = folder / proposal.report.board
     if not board.is_file():
         raise InputError(f"{folder} holds no re-judged board {proposal.report.board}")
@@ -622,34 +546,4 @@ def drop_rejudged(proposal: Proposal) -> None:
     Raises:
         OSError: it could not be removed.
     """
-    try:
-        shutil.rmtree(proposal.folder / REJUDGED_FOLDER)
-    except FileNotFoundError:
-        return
-
-
-class _CappedJson(NamedTuple):
-    """A JSON file read under its cap: its bytes, and the value they hold."""
-
-    raw: bytes
-    value: object
-
-
-def _capped_json(path: Path, cap: int) -> _CappedJson:
-    """The bytes of the JSON file ``path`` and what they hold; no more than ``cap + 1`` bytes are ever read.
-
-    Raises:
-        InputError: the file is missing, not a regular file or unreadable, larger than ``cap`` bytes, holds more
-            values than any file a review writes, nests too deep, or is not UTF-8 or not JSON
-            (:func:`~kicad_skill.adapters.input_files.parsed_json`).
-    """
-    if not path.is_file():
-        raise InputError(f"{path} is missing or not a regular file")
-    try:
-        with path.open("rb") as stream:
-            raw = stream.read(cap + 1)
-    except OSError as error:
-        raise InputError(f"cannot read {path}: {error.strerror}") from None
-    if len(raw) > cap:
-        raise InputError(f"{path} is larger than {cap} bytes")
-    return _CappedJson(raw, parsed_json(raw, source=path))
+    drop_rejudged_folder(proposal.folder)

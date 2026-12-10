@@ -28,21 +28,23 @@ from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_score import BoardKey, MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
 from kicad_skill.adapters.operations.proposal import (
-    PROPOSAL_CHANGES,
-    PROPOSAL_REPORT,
-    REJUDGED_FOLDER,
-    REJUDGED_RECORD,
     ChangeCall,
-    InputFile,
     Proposal,
     ProposalReport,
     RejudgedRecord,
     ReviewedBoard,
     changes_digest,
     encode_changes,
-    proposal_folder,
     read_rejudged,
     write_proposal,
+)
+from kicad_skill.adapters.operations.proposal_files import (
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
+    InputFile,
+    proposal_folder,
 )
 from kicad_skill.adapters.operations.results import RefusedData
 from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review

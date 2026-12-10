@@ -43,14 +43,9 @@ from kicad_skill.adapters.operations.proposal import (
     MAX_MOVES_PER_CALL,
     MAX_REJUDGED_BYTES,
     MAX_REPORT_BYTES,
-    PROPOSAL_CHANGES,
-    PROPOSAL_REPORT,
-    REJUDGED_FOLDER,
-    REJUDGED_RECORD,
     RENDER_AFTER,
     RENDER_BEFORE,
     ChangeCall,
-    InputFile,
     Proposal,
     ProposalReport,
     RejudgedRecord,
@@ -59,13 +54,20 @@ from kicad_skill.adapters.operations.proposal import (
     changes_digest,
     drop_rejudged,
     encode_changes,
-    file_sha256,
-    input_name,
-    proposal_folder,
     read_proposal,
     read_rejudged,
     write_proposal,
     write_rejudged,
+)
+from kicad_skill.adapters.operations.proposal_files import (
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
+    InputFile,
+    file_sha256,
+    input_name,
+    proposal_folder,
 )
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, PartMoveInput
 from kicad_skill.domain.pcb.placement_key import PlacementKey

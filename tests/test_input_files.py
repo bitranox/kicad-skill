@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-class _GrowsWhenRead(io.FileIO):
+class GrowsWhenRead(io.FileIO):
     """A real file another writer appends one byte to after its size was taken, just before it is read."""
 
     def __init__(self, path: Path) -> None:
@@ -31,7 +31,7 @@ class _GrowsWhenRead(io.FileIO):
 
 def _attempt(path: Path, *, grows: bool, max_bytes: int = 1024) -> bytes | Exception:
     """What the capped read of ``path`` returns or raises; a growing file when ``grows``."""
-    stream = _GrowsWhenRead(path) if grows else io.FileIO(path, "rb")
+    stream = GrowsWhenRead(path) if grows else io.FileIO(path, "rb")
     with stream:
         try:
             return capped_bytes(stream, source=path, max_bytes=max_bytes)

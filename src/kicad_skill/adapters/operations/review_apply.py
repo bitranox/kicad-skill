@@ -49,16 +49,15 @@ from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, Plac
 from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
 from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
 from kicad_skill.adapters.operations.proposal import (
-    PROPOSAL_REPORT,
     Rejudged,
     RejudgedRecord,
     changed_inputs,
     drop_rejudged,
-    file_sha256,
     read_proposal,
     read_rejudged,
     write_rejudged,
 )
+from kicad_skill.adapters.operations.proposal_files import PROPOSAL_REPORT, file_sha256
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
