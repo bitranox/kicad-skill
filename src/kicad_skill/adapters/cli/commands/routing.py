@@ -834,7 +834,12 @@ def cli_board_judge_moves(
 @cli_board.command("review-placement", help=_REVIEW_PLACEMENT_HELP, context_settings=CLICK_CONTEXT_SETTINGS)
 @argument("board")
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
-@option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP + " Every board command the agent runs reads it.")
+@option(
+    "--netlist",
+    default=None,
+    metavar="FILE",
+    help=_NETLIST_HELP + " The agent's board problems, area and judge-moves read it (nearest-fit takes none).",
+)
 @option("--llm-model", default=DEFAULT_LLM_MODEL, show_default=True, help="The model the review runs on.")
 @option(
     "--llm-max-usd",

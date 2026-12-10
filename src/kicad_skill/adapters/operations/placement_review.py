@@ -4,7 +4,8 @@ The agent works on a copy of the board, staged with its project files, the roles
 rules page in a folder of its own (:func:`~kicad_skill.adapters.operations.llm_runner.agent_workspace`); it never
 learns where the board is. It reads the copy with ``board problems``, ``board area`` and ``board nearest-fit`` and
 judges each list of part moves it proposes with ``board judge-moves``, which writes the copy only when the moves made
-it better. Its brief passes the roles file and the netlist to each of those commands, as the judge here reads them.
+it better. Its brief passes the roles file and the netlist to ``board problems``, ``board area`` and ``board
+judge-moves``, as the judge here reads them; ``board nearest-fit`` takes neither.
 Its fence (:func:`agent_rules`): Bash only for those four commands and ``--help``, writes only under ``proposals/``.
 
 What the agent says decides nothing. The change list is read from the journal the commands write, outside the
@@ -152,8 +153,8 @@ class ReviewRequest:
     Attributes:
         roles_file: a ``roles.toml`` naming grounds, heat parts and blocks the board alone does not show.
         settings: how the agent runs: model, cost cap, timeout and agent program.
-        netlist_file: the board's ``.net``, whose sheet paths name each part's block; passed to every board command
-            the agent runs and to the judge here.
+        netlist_file: the board's ``.net``, whose sheet paths name each part's block; passed to the board commands
+            the agent runs that take one (problems, area, judge-moves; not nearest-fit) and to the judge here.
     """
 
     roles_file: str | None

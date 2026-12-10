@@ -11,8 +11,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board review-placement BOARD [--roles FILE] [--netlist FILE] [--llm-model M] [--llm-max-usd USD]` (MCP
   `board_review_placement` with `board` and `review: {roles, netlist, llm_model, llm_max_usd}`): Claude Code, run
   headless, reviews a board's placement on a copy in a folder of its own, with the roles file, the netlist (staged as
-  `board.net`, passed with `--netlist` to every board command the agent runs, so blocks come from the schematic's
-  sheet paths) and the placement rules page, and proposes part moves; the board itself is never written. Bash is fenced to `board problems`, `board area`, `board nearest-fit`,
+  `board.net`, passed with `--netlist` to the agent's `board problems`, `board area` and `board judge-moves`, so
+  blocks come from the schematic's sheet paths; `board nearest-fit` takes none) and the placement rules page, and proposes part moves; the board itself is never written. Bash is fenced to `board problems`, `board area`, `board nearest-fit`,
   `board judge-moves` and `--help`, and writing to the folder's `proposals/`. What the agent says decides nothing:
   the change list is read from the command journal (each `board judge-moves` call on the copy that its judge kept,
   in order, with the moves it judged) and judged again, call by call, on a fresh copy of the board, up to the first

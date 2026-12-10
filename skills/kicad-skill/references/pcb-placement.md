@@ -183,7 +183,8 @@ where parts go.
    `kicad-skill board review-placement BOARD [--roles roles.toml] [--netlist BOARD.net]` (MCP
    `board_review_placement` with `board` and `review: {roles, netlist, llm_model, llm_max_usd}`). It starts Claude
    Code headless (the `claude` command, installed and logged in) on a copy of the board with this page, the roles
-   file and the netlist, whose sheet paths name the blocks and which every board command the agent runs reads; the
+   file and the netlist, whose sheet paths name the blocks and which the agent's `board problems`, `board area` and
+   `board judge-moves` read (`board nearest-fit` takes none); the
    agent reads the copy with
    `board problems`, `board area` and `board nearest-fit` (step 10) and judges each list of moves it proposes with
    `kicad-skill board judge-moves`, which writes the copy only when the list makes it better. On an unrouted board

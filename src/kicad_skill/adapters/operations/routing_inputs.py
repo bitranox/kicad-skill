@@ -287,8 +287,8 @@ class ReviewPlacementInput(BaseModel, frozen=True, extra="forbid"):
 
     Attributes:
         roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
-        netlist: the board's ``.net``, whose sheet paths name each part's block; every board command the agent runs
-            reads it.
+        netlist: the board's ``.net``, whose sheet paths name each part's block; the agent's board problems, board area
+            and board judge-moves read it (board nearest-fit takes none).
         llm_model: the model the agent runs on.
         llm_max_usd: the most the run may spend, US dollars; ``None`` takes the configured cap (``[llm] max_usd``).
     """
