@@ -47,6 +47,7 @@ from kicad_skill.adapters.operations.results import RefusedData
 from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
 from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
 from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.placement_key import PlacementKey
 from kicad_skill.domain.routing.krt import KrtSourceError
 from kicad_skill.domain.write_guard import lock_name
 
@@ -470,6 +471,22 @@ R2_ON_R1 = ChangeCall(moves=(PartMoveInput(reference="R2", shift=(-30.0, 0.0)),)
 
 #: R2 off R1 again, to where :data:`R2_IN` puts it.
 R2_OFF_R1 = ChangeCall(moves=(PartMoveInput(reference="R2", shift=(10.0, 0.0)),))
+
+
+@pytest.mark.os_posix
+def test_a_report_that_calls_a_routed_board_unrouted_is_refused_before_anything_is_judged(tmp_path: Path) -> None:
+    """report.json is no input the sha256 check covers: whether the board is routed is read from the board itself,
+    so a hand-set routed false cannot have a routed board judged by its placement key and stored with stale tracks."""
+    pcb = four_board(tmp_path / "b")
+    proposal = _routed_proposal(pcb, (R2_IN,))
+    report = json.loads((proposal.folder / PROPOSAL_REPORT).read_text(encoding="utf-8"))
+    key = PlacementKeyData.of(PlacementKey(0, 0, 0, 0, 1.0)).model_dump()
+    edited = {**report, "routed": False, "before": key, "after": key, "cumulative": [key]}
+    (proposal.folder / PROPOSAL_REPORT).write_text(json.dumps(edited), encoding="utf-8")
+    _trim(proposal, [R4_IN])
+    with pytest.raises(InputError, match="routed is false, but the board holds a track or a via"):
+        apply_review(proposal.folder, settings=_settings(tmp_path))
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
 
 
 def _rejudged(tmp_path: Path, proposal: Proposal, calls: Sequence[ChangeCall]) -> ApplyReviewData:

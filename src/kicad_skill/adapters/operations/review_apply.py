@@ -47,6 +47,7 @@ from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.place_auto import LabelData
 from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
 from kicad_skill.adapters.operations.proposal import (
+    PROPOSAL_REPORT,
     RejudgedRecord,
     changed_inputs,
     drop_rejudged,
@@ -60,7 +61,7 @@ from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFiles
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
 from kicad_skill.domain.pcb.moves import AppliedMoves, PartMove, apply_moves, decoupling_of
-from kicad_skill.domain.pcb.placement_key import placement_key
+from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.placement import PlacementError
 
@@ -167,7 +168,8 @@ def apply_review(proposal: str | Path, *, settings: KrtSettings, accept: bool = 
 
     Raises:
         InputError: the folder is not a proposal, or a file in it is missing, too large or malformed; or a move of a
-            trimmed list names a part the board lacks or cannot move.
+            trimmed list names a part the board lacks or cannot move; or the report's ``routed`` is not what the
+            board holds (a trimmed list is judged routed or not by the board itself).
         KicadCliError: kicad-cli is missing when a trimmed list of a routed board is judged.
         KrtSourceError, ToolMissingError, KrtBuildError, ToolError, ReportError: the router could not be built or
             run for a trimmed list.
@@ -230,11 +232,11 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     drop_rejudged(read)
     if not read.changes:
         return _answer(call, ApplyStep.EMPTY)
-    routed = read.report.routed
+    given = read_inputs(call.target, _files(read))
+    routed = _routed(read, given)
     if routed:
         find_kicad_cli()
     installation = provision(settings).installation
-    given = read_inputs(call.target, _files(read))
     applied = apply_all(given, read.changes, routed=routed, settings=settings)
     keys = applied.trail
     misfits = {"misfits": list(applied.misfits)}
@@ -329,6 +331,24 @@ def _routed_once(given: ReviewInputs, left: AppliedMoves, roles: Roles, *, setti
     after, routed = route_moved(given.pcb, left, roles, order=given.order, settings=settings)
     _, text = place_moved_labels(settings, routed.decode("utf-8"), left.moved)
     return AppliedCalls(trail=KeyTrail(before, (after,)), moved=left.moved, misfits=left.misfits, text=text)
+
+
+def _routed(read: Proposal, given: ReviewInputs) -> bool:
+    """Whether the board as read holds a track or a via; the report's ``routed`` must say the same.
+
+    The report is no input whose sha256 is checked, so a ``routed`` edited by hand would have a routed board judged
+    by its placement key, its tracks left as they were for the moved parts.
+
+    Raises:
+        InputError: the report's ``routed`` is not what the board holds.
+    """
+    routed = is_routed(read_board(given.text))
+    if routed != read.report.routed:
+        holds = "holds a track or a via" if routed else "holds no track and no via"
+        raise InputError(
+            f"{read.folder / PROPOSAL_REPORT}: routed is {str(read.report.routed).lower()}, but the board {holds}"
+        )
+    return routed
 
 
 def _files(read: Proposal) -> RoleFilesInput:
