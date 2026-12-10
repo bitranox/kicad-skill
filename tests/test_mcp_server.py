@@ -7,18 +7,22 @@ against real boards.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 from mcp_helpers import ToolCall, mcp_session
+from test_placement_review_kicad import claude_on_path
 
 from kicad_skill.adapters.kicad_cli.runner import run_git
 from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS
+from kicad_skill.adapters.operations.schematic_review import GENERATOR_FILE, MAX_GENERATOR_FILE_BYTES
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -170,3 +174,76 @@ def test_place_auto_over_mcp_takes_its_llm_cap_from_the_configuration_and_refuse
     _, replies = mcp_session([call], errlog=tmp_path / "e", extra_env={"KICAD_SKILL___LLM__MAX_USD": "0"})
     assert "llm.max_usd" in replies[0].text
     assert board.read_text(encoding="utf-8") == "(kicad_pcb)\n"
+
+
+def _project(folder: Path, generator_file: str | None) -> Path:
+    """A root sheet in ``folder`` with its netlist and, unless ``None``, ``generator_file`` beside it."""
+    folder.mkdir(parents=True)
+    root = folder / "top.kicad_sch"
+    root.write_text("(kicad_sch)\n", encoding="utf-8")
+    (folder / "top.net").write_text("(export)\n", encoding="utf-8")
+    if generator_file is not None:
+        (folder / GENERATOR_FILE).write_text(generator_file, encoding="utf-8")
+    return root
+
+
+def _recorder(tmp_path: Path) -> tuple[list[str], Path]:
+    """A generator that records its argv and folder in ``tmp_path/ran.json`` and exits 3; its command and record."""
+    record = tmp_path / "ran.json"
+    script = tmp_path / "recorder.py"
+    script.write_text(
+        "import json, os, pathlib, sys\n"
+        f"pathlib.Path({str(record)!r}).write_text(json.dumps([sys.argv[1:], os.getcwd()]))\n"
+        "sys.exit(3)\n",
+        encoding="utf-8",
+    )
+    return [sys.executable, str(script)], record
+
+
+def test_the_schematic_review_tool_runs_no_program_but_the_one_its_root_s_generator_file_names(tmp_path: Path) -> None:
+    command, record = _recorder(tmp_path)
+    named = json.dumps({"argv": [*command, "smd"]})
+    roots = {
+        "none": _project(tmp_path / "none", None),
+        "malformed": _project(tmp_path / "malformed", named[:-1]),
+        "oversized": _project(tmp_path / "oversized", named + " " * MAX_GENERATOR_FILE_BYTES),
+        "control": _project(tmp_path / "control", json.dumps({"argv": [*command, "smd\nrm -rf ~"]})),
+    }
+    calls = [ToolCall("schematic_review", {"root": str(root)}) for root in roots.values()]
+    given = {"root": str(roots["none"]), "review": {"generator": [*command, "smd"]}}
+    tools, replies = mcp_session([*calls, ToolCall("schematic_review", given)], errlog=tmp_path / "server.err")
+    prefix = "Error executing tool schematic_review: "
+    expected = ["GeneratorFileMissingError", "InputError", "InputError", "InputError"]
+    assert [reply.is_error for reply in replies] == [True] * 5
+    assert [reply.text.removeprefix(prefix).split(":")[0] for reply in replies[:4]] == expected, replies
+    assert str(roots["none"].parent / GENERATOR_FILE) in replies[0].text
+    assert "control character" in replies[3].text
+    assert "review.generator\n  Extra inputs are not permitted" in replies[4].text, "it takes no caller's command"
+    assert not record.exists(), "no program ran"
+    tool = next(tool for tool in tools if tool.name == "schematic_review")
+    assert tool.annotations is not None
+    hints = tool.annotations
+    assert (hints.read_only_hint, hints.destructive_hint, hints.idempotent_hint, hints.open_world_hint) == (
+        False,
+        True,
+        False,
+        True,
+    )
+    text = " ".join((tool.description or "").split())
+    assert f"runs a program with the user's rights: only the project's own generator, which {GENERATOR_FILE}" in text
+
+
+@pytest.mark.os_posix  # the stand-in claude is a script found on PATH by name
+def test_the_schematic_review_tool_runs_the_generator_file_s_command_in_its_workdir(tmp_path: Path) -> None:
+    command, record = _recorder(tmp_path)
+    root = _project(tmp_path / "project" / "sheets", json.dumps({"argv": [*command, "smd"], "workdir": ".."}))
+    kicad_cli = tmp_path / "kicad-cli"
+    kicad_cli.write_text("", encoding="utf-8")
+    env = {"PATH": claude_on_path(tmp_path / "bin"), "KICAD_CLI": str(kicad_cli)}
+    calls = [ToolCall("schematic_review", {"root": str(root)})]
+    _, (reply,) = mcp_session(calls, errlog=tmp_path / "server.err", extra_env=env)
+    assert reply.is_error
+    assert reply.text.startswith("Error executing tool schematic_review: GeneratorFailedError: the generator exited")
+    argv, folder = json.loads(record.read_text(encoding="utf-8"))
+    assert (argv, folder) == (["smd"], str((tmp_path / "project").resolve()))
+    assert not any(path.name.startswith("top.review-") for path in root.parent.iterdir())

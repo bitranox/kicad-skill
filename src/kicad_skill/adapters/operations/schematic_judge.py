@@ -109,8 +109,10 @@ __all__ = [
     "SchematicJudgeData",
     "SchematicJudged",
     "SchematicKey",
+    "approved_list",
     "judge_calls",
     "judge_changes",
+    "judge_listed",
     "judge_sheet_changes",
     "read_best",
     "read_setup",
@@ -629,15 +631,30 @@ def _staged(listed: bytes, folder: Path) -> Path:
     return path
 
 
-def _judged(setup: GeneratorSetup, listed: bytes, work: Path, name: str, checks: DrawingChecks) -> SchematicJudged:
-    """``listed`` judged in its own folders under ``work``: ``<name>/`` holds the list, ``<name>-out/`` the sheets."""
+def judge_listed(
+    setup: GeneratorSetup, listed: bytes, *, work: Path, name: str, checks: DrawingChecks = KICAD_CHECKS
+) -> SchematicJudged:
+    """The change list ``listed`` (its bytes) judged in its own new folders under ``work``.
+
+    ``<name>/`` holds the list as ``sheet-changes.json``, ``<name>-out/`` the sheets the generator writes; both must
+    not exist yet. The review judges the approved list and the list it kept this way, as every call here does.
+
+    Raises:
+        InputError, GeneratorError, KicadCliError, ReportError: as :func:`judge_sheet_changes`.
+        FileExistsError: one of the two folders exists already.
+    """
     out = work / f"{name}-out"
     out.mkdir()
     return judge_sheet_changes(setup, _staged(listed, work / name), out=out, checks=checks)
 
 
-def _approved(setup: GeneratorSetup) -> bytes:
-    """The approved list's bytes as a judge stages them; an empty list when the setup names none."""
+def approved_list(setup: GeneratorSetup) -> bytes:
+    """The approved list's bytes as a judge stages them (read within the list's caps, encoded again); an empty list
+    when the setup names none.
+
+    Raises:
+        InputError: the approved list is missing or malformed.
+    """
     if setup.changes is None:
         return encode_sheet_changes(())
     return encode_sheet_changes(read_sheet_changes(Path(setup.workdir, setup.changes)))
@@ -707,9 +724,11 @@ def judge_changes(
         work = Path(tmp)
         best = read_best(folder)
         if best is None:
-            best = JudgeBest(key=_judged(setup, _approved(setup), work, "approved", checks).key)
+            best = JudgeBest(
+                key=judge_listed(setup, approved_list(setup), work=work, name="approved", checks=checks).key
+            )
             write_best(folder, best)
-        judged = _judged(setup, listed, work, "candidate", checks)
+        judged = judge_listed(setup, listed, work=work, name="candidate", checks=checks)
         kept = judged.netlist_same and judged.key.key() < best.key.key()
         path = None
         if kept:

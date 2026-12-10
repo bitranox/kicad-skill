@@ -41,6 +41,9 @@ ALLOWED_TOP_LEVEL = frozenset(
 )
 REQUIRED_TOP_LEVEL = frozenset({"PKG-INFO", "pyproject.toml", "src", "tests"})
 
+# The skill's rules pages the wheel copies into kicad_skill/rules/: the only files of the skill the sdist carries.
+RULES_PAGES = ("pcb-placement.md", "schematic-readability.md")
+
 # Files and directories that exist in working trees and must never ship. Tracked ones are
 # named in the repository; the others are hidden locally through .git/info/exclude.
 DECOY_FILES = ("handover.md", "OPEN-WORK.md", "EXECUTION-USER-REVIEW.md", "reset_git_history.sh", ".private/notes.txt")
@@ -53,6 +56,7 @@ REQUIRED_WHEEL_DATA = (
     f"{PACKAGE}/adapters/config/defaultconfig.d/55-llm.toml",
     f"{PACKAGE}/adapters/config/defaultconfig.d/90-logging.toml",
     f"{PACKAGE}/rules/pcb-placement.md",
+    f"{PACKAGE}/rules/schematic-readability.md",
 )
 
 
@@ -72,9 +76,10 @@ def _copy_tree_with_decoys(destination: Path) -> Path:
         shutil.copy2(PROJECT_ROOT / name, root / name)
     for name in ("src", "docs", "tests"):
         shutil.copytree(PROJECT_ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    rules = Path("skills") / "kicad-skill" / "references" / "pcb-placement.md"
-    (root / rules).parent.mkdir(parents=True)
-    shutil.copy2(PROJECT_ROOT / rules, root / rules)
+    references = Path("skills") / "kicad-skill" / "references"
+    (root / references).mkdir(parents=True)
+    for page in RULES_PAGES:
+        shutil.copy2(PROJECT_ROOT / references / page, root / references / page)
     for decoy in DECOY_FILES:
         path = root / decoy
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,7 +166,7 @@ def test_the_sdist_and_the_wheel_carry_the_third_party_notices(
     assert [name for name in wheel_members if name.endswith(".dist-info/licenses/THIRD_PARTY_NOTICES.md")]
 
 
-def test_the_sdist_carries_of_the_skill_only_the_rules_page_the_wheel_ships(sdist_members: list[str]) -> None:
-    """The wheel copies the rules page from skills/, so the sdist needs it there, and nothing else of the skill."""
+def test_the_sdist_carries_of_the_skill_only_the_rules_pages_the_wheel_ships(sdist_members: list[str]) -> None:
+    """The wheel copies the rules pages from skills/, so the sdist needs them there, and nothing else of the skill."""
     shipped = sorted(name for name in sdist_members if name.startswith("skills/"))
-    assert shipped == ["skills/kicad-skill/references/pcb-placement.md"]
+    assert shipped == [f"skills/kicad-skill/references/{page}" for page in RULES_PAGES]

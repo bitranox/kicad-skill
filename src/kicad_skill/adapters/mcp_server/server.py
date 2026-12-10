@@ -64,6 +64,12 @@ from kicad_skill.adapters.operations.routing_inputs import (
     RouteRequestInput,
     SteerInput,
 )
+from kicad_skill.adapters.operations.schematic_review import (
+    GENERATOR_FILE,
+    ReviewSchematicToolInput,
+    project_review,
+    review_schematic,
+)
 from kicad_skill.domain.check.report import Severity
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
 
@@ -107,6 +113,7 @@ WRITE_TOOLS = (
     "board_apply_moves",
     "board_draw_routes",
     "board_steer_routes",
+    "schematic_review",
 )
 
 INSTRUCTIONS = """KiCad 10 tools through kicad-cli: ERC, DRC, netlist comparison, fab files, BOM, JLC files, jobsets;
@@ -115,6 +122,8 @@ board_place_auto places a whole board with KRT's placer, routes every seed and w
 routes none and writes the seed with the best placement key, for board_review_placement before routing);
 board_review_placement lets Claude Code propose part moves in a folder beside the board, never writing the board;
 board_apply_review writes what such a folder proposes (trimmed: judged again first, then accept=true writes it);
+schematic_review lets Claude Code propose moves of a generated schematic's symbols and labels in a folder beside
+its root sheet, never writing the sheets; it runs the generator named in schematic-generator.json beside the root;
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
@@ -130,6 +139,11 @@ _READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_
 _WRITE_OUTPUTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True)
 _WRITE_DESIGN = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False)
 _WRITE_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False)
+# schematic_review runs a program of the project's (its generator file names it) with the user's rights: what that
+# program does is not the tool's to bound, so a client is told it may destroy and reaches outside the server.
+_RUNS_PROJECT_PROGRAM = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
+)
 
 #: board_review_placement's text, its bounds formatted from the constants that set them.
 _REVIEW_PLACEMENT_TEXT = (
@@ -147,6 +161,26 @@ _REVIEW_PLACEMENT_TEXT = (
     f"again: up to {MAX_CHANGE_CALLS} kept calls, each router run up to {ROUTE_TIMEOUT:.0f} s."
 )
 
+#: schematic_review's text, its bound and file name formatted from the constants that set them.
+_SCHEMATIC_REVIEW_TEXT = (
+    "Let Claude Code (the claude command, logged in) review how readable a generated schematic is and propose moves "
+    "of its symbols and labels. root is the root .kicad_sch the generator writes. The tool runs a program with the "
+    f"user's rights: only the project's own generator, which {GENERATOR_FILE} beside root names "
+    '({"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}: the program and its arguments, run '
+    'without a shell, in workdir relative to that file\'s folder, default "."); without that file the tool refuses. '
+    "review.netlist is the board's .net the judged sheets must join the pins of (default: <root>.net beside root); "
+    "a relative root or netlist is read against the server's working folder. The generator runs first with the "
+    "change list approved so far (sheet-changes.json beside root), whose drawing is the one to beat (a drawing whose "
+    "sheets join other pins than the netlist is refused before the agent starts); the agent judges each list it "
+    "makes with schematic judge-changes, the list its judge kept last is judged again here, and when it makes the "
+    "drawing better and joins the netlist's pins a folder <name>.review-<YYYYmmdd-HHMMSS> is written beside root "
+    "with changes.json, report.json, the judged sheets and before/after PDFs. The sheets are never written; "
+    "data.proposal names the folder (answer yes), or no list made the drawing better (answer no, nothing written). "
+    "The run spends at most review.llm_max_usd (default: [llm] max_usd in the configuration) and "
+    f"stops at its timeout ({AGENT_TIMEOUT:.0f} s) or that cap, proposing what it reached; one that ends with an "
+    "error before any judged list is an error, as is a review whose every judged list ended in an error."
+)
+
 FailOn = Literal["error", "warning"]
 
 # The SDK reads each tool's annotations at run time to build its input schema, so the argument
@@ -155,6 +189,7 @@ RouteArgs = RouteRequestInput
 MoveArgs = FootprintMoveInput
 PlaceArgs = PlaceAutoInput
 ReviewArgs = ReviewPlacementInput
+SchematicReviewArgs = ReviewSchematicToolInput
 RoleFilesArgs = RoleFilesInput
 MovesArgs = MovesInput
 DrawArgs = DrawInput
@@ -465,6 +500,19 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
         )
 
 
+def _register_review_tools(server: MCPServer[Any], llm_section: object) -> None:
+    @server.tool(annotations=_RUNS_PROJECT_PROGRAM, description=_SCHEMATIC_REVIEW_TEXT)
+    def schematic_review(*, root: str, review: SchematicReviewArgs | None = None) -> dict[str, Any]:
+        """Review a generated schematic with Claude Code; the tool's text is ``_SCHEMATIC_REVIEW_TEXT``."""
+        args = review if review is not None else ReviewSchematicToolInput()
+
+        def action() -> Outcome:
+            project = project_review(root, args, llm=llm_settings(llm_section))
+            return review_schematic(project.root, project.request, workdir=project.workdir)
+
+        return _envelope(action)
+
+
 def build_server(*, krt_section: object = None, llm_section: object = None) -> MCPServer[Any]:
     """The MCP server with every KiCad tool registered; the configuration's ``[krt]`` and ``[llm]`` tables."""
     server: MCPServer[Any] = MCPServer(name="kicad-skill", instructions=INSTRUCTIONS, version=__init__conf__.version)
@@ -473,6 +521,7 @@ def build_server(*, krt_section: object = None, llm_section: object = None) -> M
     _register_design_tools(server)
     _register_routing_tools(server, krt_section, llm_section)
     _register_repair_tools(server, krt_section)
+    _register_review_tools(server, llm_section)
     return server
 
 

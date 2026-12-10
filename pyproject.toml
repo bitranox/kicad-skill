@@ -148,6 +148,7 @@ include = [
 
 [tool.hatch.build.targets.wheel.force-include]
 "skills/kicad-skill/references/pcb-placement.md" = "kicad_skill/rules/pcb-placement.md"
+"skills/kicad-skill/references/schematic-readability.md" = "kicad_skill/rules/schematic-readability.md"
 [tool.hatch.build.targets.sdist]
 include = [
     "/src/kicad_skill",
@@ -160,6 +161,7 @@ include = [
     "/CHANGELOG.md",
     "/pyproject.toml",
     "/skills/kicad-skill/references/pcb-placement.md",
+    "/skills/kicad-skill/references/schematic-readability.md",
 ]
 
 [tool.ruff]

@@ -3,12 +3,14 @@
 Each command runs one shared operation (:mod:`kicad_skill.adapters.operations`) and prints its
 outcome through :mod:`..output`; exit 0 means yes/clean, 1 no/violations/refused, 2 could not run.
 ``drc --refill-zones --save-board`` writes the board, through the write guard. ``schematic judge-changes`` runs a
-schematic review's generator and writes only into the review's workspace.
+schematic review's generator and writes only into the review's workspace; ``schematic review`` runs that review and
+writes only its proposal folder.
 """
 
 from __future__ import annotations
 
 from functools import partial
+from typing import TYPE_CHECKING
 
 import rich_click as click
 
@@ -22,12 +24,25 @@ from kicad_skill.adapters.operations import (
     run_erc,
 )
 from kicad_skill.adapters.operations import refill_zones as save_refilled_board
+from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.schematic_judge import COMMAND, judge_changes
+from kicad_skill.adapters.operations.schematic_review import COMMAND as REVIEW_COMMAND
+from kicad_skill.adapters.operations.schematic_review import (
+    ReviewSchematicInput,
+    review_schematic,
+    schematic_review_request,
+)
 from kicad_skill.domain.check.report import Severity
 
+from ..config_load import require_config
 from ..constants import CLICK_CONTEXT_SETTINGS
+from ..context import get_cli_context
 from ..output import output_mode, output_options, render_error, run_operation
 from ..typed_click import argument, get_current_context, option
+
+if TYPE_CHECKING:
+    from kicad_skill.adapters.operations.results import Outcome
 
 __all__ = ["cli_drc", "cli_erc", "cli_netlist", "cli_schematic", "cli_version"]
 
@@ -35,6 +50,23 @@ _FAIL_ON = click.Choice([Severity.ERROR.value, Severity.WARNING.value])
 _FAIL_ON_HELP = "Which violations make the answer no: errors only, or errors and warnings."
 _FORCE_HELP = (
     "Overwrite a tracked design file with uncommitted changes (a .bak keeps them); never overrides a KiCad lock."
+)
+#: schematic review's help, its bound formatted from the constant that sets it.
+_REVIEW_HELP = (
+    "Let Claude Code (the claude command, logged in) review how readable the schematic ROOT is and propose moves of "
+    "its symbols and labels beside it. GENERATOR is the command that draws ROOT (a script writing it with "
+    "kicad_skill), run as given from this folder; put -- before it when one of its arguments starts with -.\n\n"
+    "The generator runs first with the change list approved so far (sheet-changes.json beside ROOT): that drawing's "
+    "key is the one to beat. The agent works on copies and judges each change list it makes with schematic "
+    "judge-changes; the list its judge kept last is judged again here, and when it makes the drawing better a "
+    "folder <name>.review-<YYYYmmdd-HHMMSS> is written beside ROOT: changes.json (the whole list), report.json "
+    "(keys before and after, every input's sha256, the agent's calls and cost), the judged sheets and before/after "
+    "PDFs. The sheets are never written: schematic apply-review writes the list. The answer is yes when a proposal "
+    "was written, no when no list made the drawing better.\n\n"
+    f"The agent stops at its timeout ({AGENT_TIMEOUT:.0f} s) or at its cost cap and proposes what it reached; an "
+    "agent that ends with an error before any judged list (not logged in, for one) is an error, exit 2, as is a "
+    "review whose every judged list ended in an error, and a generator that writes the real sheets (its kicad_skill "
+    "ignores KICAD_SKILL_DESIGN_OUT)."
 )
 
 
@@ -263,3 +295,52 @@ def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare:
     """
     action = partial(judge_changes, changes_path)
     run_operation(COMMAND, output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_schematic.command("review", help=_REVIEW_HELP, context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("root")
+@argument("generator", nargs=-1, required=True)
+@option(
+    "--netlist",
+    default=None,
+    metavar="FILE",
+    help="The board's .net (or .kicad_pcb) the judged sheets must join the pins of; default: <root>.net beside ROOT.",
+)
+@option("--llm-model", default=DEFAULT_LLM_MODEL, show_default=True, help="The model the review runs on.")
+@option(
+    "--llm-max-usd",
+    type=float,
+    default=None,
+    help="The most the review may spend, US dollars; default: [llm] max_usd in the configuration.",
+)
+@output_options
+def cli_schematic_review(
+    *,
+    root: str,
+    generator: tuple[str, ...],
+    netlist: str | None,
+    llm_model: str,
+    llm_max_usd: float | None,
+    json_out: bool,
+    json_bare: bool,
+) -> None:
+    """Let Claude Code review ROOT's readability and propose symbol and label moves (help: ``_REVIEW_HELP``).
+
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["schematic", "review", "notes.txt", "python", "gen.py", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    ctx = get_current_context()
+    llm_section = require_config(ctx, get_cli_context(ctx)).get(LLM_SECTION)
+
+    def action() -> Outcome:
+        args = ReviewSchematicInput(generator=generator, netlist=netlist, llm_model=llm_model, llm_max_usd=llm_max_usd)
+        return review_schematic(root, schematic_review_request(args, llm=llm_settings(llm_section)))
+
+    run_operation(REVIEW_COMMAND, output_mode(json_out=json_out, json_bare=json_bare), action)

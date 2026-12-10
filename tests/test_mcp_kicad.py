@@ -8,6 +8,7 @@ live in tmp_path, outside git, so every design-file write leaves a ``.bak``.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,8 +31,11 @@ from proposal_fixtures import four_board, proposal_beside
 from role_fixtures import netlist_file
 from test_placement_review_kicad import claude_on_path
 from test_route_operation import routed_board_file
+from test_schematic_judge import STAND_IN
+from test_schematic_review_kicad import reviewed_design
 
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
+from kicad_skill.adapters.operations.schematic_review import GENERATOR_FILE
 from kicad_skill.domain.pcb.geometry import read_board
 
 pytestmark = [
@@ -106,7 +110,17 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("board_nearest_fit", {"board": str(small), "reference": "R2", "x": 30, "y": 30}),
         ToolCall("board_review_placement", {"board": str(small)}),
         ToolCall("board_apply_review", {"proposal": str(proposal_beside(four_board(tmp_path / "apply")).folder)}),
+        _schematic_review_call(tmp_path / "schematic"),
     ]
+
+
+def _schematic_review_call(folder: Path) -> ToolCall:
+    """A schematic review of the stand-in generator's design, named by its generator file; the stand-in claude on
+    PATH judges nothing."""
+    root = reviewed_design(folder).root
+    generator = {"argv": [sys.executable, str(STAND_IN), str(root)]}
+    (root.parent / GENERATOR_FILE).write_text(json.dumps(generator), encoding="utf-8")
+    return ToolCall("schematic_review", {"root": str(root)})
 
 
 def _one_block(board: Path) -> dict[str, str]:
@@ -159,6 +173,17 @@ def _assert_repair_reads(by_call: dict[str, ToolReply], tmp_path: Path) -> None:
     assert problems["errors"] == sum(p["severity"] == "error" for p in problems["problems"])
 
 
+def _assert_reviews(by_call: dict[str, ToolReply], small: Path) -> None:
+    """Both reviews ran up to their agent, the stand-in claude on PATH, which judged nothing; the schematic review
+    ran the generator with the approved list first."""
+    reviewed = by_call["board_review_placement"].envelope
+    assert (reviewed["answer"], reviewed["data"]["judged"], reviewed["data"]["proposal"]) == ("no", 0, None)
+    assert not any(path.name.startswith("p.review-") for path in small.parent.iterdir())
+    schematic = by_call["schematic_review"].envelope
+    assert (schematic["answer"], schematic["data"]["judged"], schematic["data"]["proposal"]) == ("no", 0, None)
+    assert schematic["data"]["before"]["lint_errors"] == 3, "the generator ran with the approved list"
+
+
 def _sheet_violations(report: dict[str, Any]) -> list[dict[str, Any]]:
     return [v for sheet in report["sheets"] for v in sheet["violations"]]
 
@@ -202,9 +227,7 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     assert (real.parent / "fab" / f"{REAL_BOARD_STEM}_CPL_JLC.csv").is_file()
     assert by_call["jobset_run"].envelope["answer"] == "yes"
     _assert_repair_reads(by_call, tmp_path)
-    reviewed = by_call["board_review_placement"].envelope
-    assert (reviewed["answer"], reviewed["data"]["judged"], reviewed["data"]["proposal"]) == ("no", 0, None)
-    assert not any(path.name.startswith("p.review-") for path in small.parent.iterdir())
+    _assert_reviews(by_call, small)
     applied = by_call["board_apply_review"].envelope
     assert (applied["answer"], applied["data"]["step"], applied["data"]["write"]["verdict"]) == (
         "yes",

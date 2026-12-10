@@ -21,6 +21,7 @@ that is off the grid, out of range, a boolean or a string.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias, cast
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
@@ -41,13 +42,17 @@ __all__ = [
     "MAX_SHEET_CHANGES_BYTES",
     "MAX_TEXT",
     "SHEET_CHANGES",
+    "EntryKey",
     "LabelEntry",
+    "LabelKey",
     "MoveEntry",
     "SheetChangeEntry",
     "SheetChangesFile",
     "SheetFile",
+    "SymbolKey",
     "change_of",
     "encode_sheet_changes",
+    "entry_key",
     "entry_of",
     "read_sheet_changes",
 ]
@@ -173,6 +178,70 @@ class SheetChangesFile(BaseModel, frozen=True, extra="forbid"):
         if isinstance(seen, (list, tuple)) and (count := len(cast("Sized", seen))) > MAX_SHEET_CHANGES:
             raise ValueError(f"at most {MAX_SHEET_CHANGES} entries, got {count}")
         return value
+
+
+@dataclass(frozen=True)
+class SymbolKey:
+    """What an entry of a part moves: one unit of one part on one sheet, by its kind of entry.
+
+    Attributes:
+        kind: the entry's kind, so a move and another kind of entry for one unit are two keys.
+        sheet: the sheet's file name.
+        ref: the part's reference.
+        unit: the unit.
+    """
+
+    kind: Literal["move"]
+    sheet: str
+    ref: str
+    unit: int
+
+    def __str__(self) -> str:
+        return f"the {self.kind} of {self.ref} unit {self.unit} on {self.sheet}"
+
+
+@dataclass(frozen=True)
+class LabelKey:
+    """What a ``label`` entry moves: the label of one net where the generator puts it on one sheet.
+
+    Attributes:
+        sheet: the sheet's file name.
+        net: the name the label shows.
+        at: where the generator puts it, on the grid (:func:`~kicad_skill.domain.schematic.geometry.key`).
+    """
+
+    sheet: str
+    net: str
+    at: tuple[float, float]
+
+    def __str__(self) -> str:
+        return f"the label {self.net} at ({self.at[0]:g}, {self.at[1]:g}) on {self.sheet}"
+
+
+#: What one entry moves; two keys of different kinds are never equal.
+EntryKey: TypeAlias = SymbolKey | LabelKey
+
+
+def entry_key(entry: MoveEntry | LabelEntry) -> EntryKey:
+    """What ``entry`` moves: a list holds at most one entry per key (D-M3-11).
+
+    The review proposes only lists with one entry per key, and ``schematic apply-review`` merges by it and refuses a
+    list with two. A label is told apart by where the generator puts it too, since one net can have several labels
+    on a sheet.
+
+    Example:
+        >>> entry = LabelEntry.model_validate(
+        ...     {"kind": "label", "sheet": "top.kicad_sch", "net": "IN", "from": [38.1, 50.8], "dx": 1.27, "dy": 0}
+        ... )
+        >>> str(entry_key(entry))
+        'the label IN at (38.1, 50.8) on top.kicad_sch'
+        >>> move = MoveEntry.model_validate({"sheet": "a.kicad_sch", "ref": "R1", "from": [0, 0], "dx": 1.27, "dy": 0})
+        >>> entry_key(move)
+        SymbolKey(kind='move', sheet='a.kicad_sch', ref='R1', unit=1)
+    """
+    if isinstance(entry, MoveEntry):
+        return SymbolKey(entry.kind, entry.sheet, entry.ref, entry.unit)
+    return LabelKey(entry.sheet, entry.net, key(entry.from_))
 
 
 def change_of(entry: MoveEntry | LabelEntry) -> SheetChange:

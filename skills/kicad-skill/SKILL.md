@@ -40,7 +40,8 @@ CLI command and MCP tool names: `version`, `erc`, `drc`, `netlist same` / `netli
 `board nearest-fit` / `board_nearest_fit`, `board apply-moves` / `board_apply_moves`,
 `board draw-routes` / `board_draw_routes`, `board steer-routes` / `board_steer_routes`,
 `board pour-check` / `board_pour_check`, `board review-placement` / `board_review_placement`,
-`board apply-review` / `board_apply_review`, and `board judge-moves` (CLI only: the review's judge).
+`board apply-review` / `board_apply_review`, `board judge-moves` (CLI only: the review's judge),
+`schematic review` / `schematic_review`, and `schematic judge-changes` (CLI only: its judge).
 The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
 rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and
@@ -48,7 +49,9 @@ rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`,
 `board_apply_moves` takes `moves: {moves: [{reference, shift, rotate, caps_along}], roles, netlist, keep: better|always}`;
 `board_problems` and `board_area` take `files: {roles, netlist}`; `net_rename`
 takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, netlist, llm_model,
-llm_max_usd}`; `board_apply_review` takes `proposal`, `accept` and `force`.
+llm_max_usd}`; `board_apply_review` takes `proposal`, `accept` and `force`; `schematic_review` takes `root` and
+`review: {netlist, llm_model, llm_max_usd}` and runs only the generator `schematic-generator.json` beside the root
+names (`{"argv": [...], "workdir": "."}`).
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
