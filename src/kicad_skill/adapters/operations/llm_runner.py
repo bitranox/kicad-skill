@@ -36,6 +36,8 @@ __all__ = [
     "BUDGET_SUBTYPE",
     "LOG_CHARS",
     "MAX_CALLS",
+    "MAX_RUN_CHARS",
+    "NAME_CHARS",
     "PROPOSALS",
     "RESULT_CHARS",
     "RUNNER_RULES",
@@ -71,8 +73,17 @@ MAX_CALLS = 500
 #: The first characters of a call's shell command or file name kept, and of a denial.
 TARGET_CHARS = 1000
 
+#: The first characters of a call's tool name kept, and of the result's subtype.
+NAME_CHARS = 64
+
 #: The last characters of the run's stderr tail kept.
 LOG_CHARS = 4000
+
+#: The most characters the texts of one run's data hold, every list and text at its bound: what a report holding
+#: the run is sized from.
+MAX_RUN_CHARS = (
+    MAX_CALLS * (NAME_CHARS + TARGET_CHARS) + MAX_CALLS * TARGET_CHARS + NAME_CHARS + RESULT_CHARS + LOG_CHARS
+)
 
 #: The result subtype Claude Code ends a run with when it reached its ``--max-budget-usd`` cap: one of the subtypes
 #: the Agent SDK's result message documents (``error_max_turns``, ``error_during_execution``, ``error_max_budget_usd``,
@@ -169,7 +180,7 @@ class AgentCallData(BaseModel, frozen=True):
         failed: whether the call failed; ``None`` when the stream ended before its result.
     """
 
-    tool: str = Field(max_length=64)
+    tool: str = Field(max_length=NAME_CHARS)
     target: str = Field(max_length=TARGET_CHARS)
     failed: bool | None
 
@@ -203,7 +214,7 @@ class AgentRunData(BaseModel, frozen=True):
     returncode: int | None
     cost_usd: float | None
     turns: int | None
-    subtype: str | None = Field(max_length=64)
+    subtype: str | None = Field(max_length=NAME_CHARS)
     is_error: bool
     stopped_at_cap: bool
     max_usd: float | None
@@ -394,7 +405,8 @@ def review_with_llm(
 def run_data(run: AgentRun, *, max_usd: float | None) -> AgentRunData:
     """What a step keeps of ``run``, which had the cap ``max_usd``: everything bounded, the cut calls counted."""
     calls = [
-        AgentCallData(tool=call.tool[:64], target=call.target[:TARGET_CHARS], failed=call.failed) for call in run.calls
+        AgentCallData(tool=call.tool[:NAME_CHARS], target=call.target[:TARGET_CHARS], failed=call.failed)
+        for call in run.calls
     ]
     return AgentRunData(
         finished=run.finished,
@@ -402,7 +414,7 @@ def run_data(run: AgentRun, *, max_usd: float | None) -> AgentRunData:
         returncode=run.returncode,
         cost_usd=run.cost_usd,
         turns=run.turns,
-        subtype=None if run.subtype is None else run.subtype[:64],
+        subtype=None if run.subtype is None else run.subtype[:NAME_CHARS],
         is_error=run.is_error,
         stopped_at_cap=run.subtype == BUDGET_SUBTYPE,
         max_usd=max_usd,

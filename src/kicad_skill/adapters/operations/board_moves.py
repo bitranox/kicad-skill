@@ -12,6 +12,7 @@ the reference labels of the moved parts, and of the parts whose labels they now 
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import time
 from dataclasses import dataclass
@@ -47,6 +48,8 @@ if TYPE_CHECKING:
     from kicad_skill.domain.routing.order import OrderRequest
 
 __all__ = [
+    "MAX_JSON_VALUES",
+    "MAX_SHOWN_PROBLEMS",
     "FitData",
     "MovesData",
     "MovesRequest",
@@ -55,6 +58,7 @@ __all__ = [
     "moves_file",
     "moves_request",
     "nearest_board_fit",
+    "parsed_json",
     "place_moved_labels",
     "route_moved",
     "validated",
@@ -104,6 +108,20 @@ class MovesRequest:
 #: The largest moves or routes file read, in bytes: room for what a request may hold, many times over.
 _MAX_MOVES_FILE = 1 << 20
 
+#: The most JSON values (arrays, objects and their elements) a file read here may hold. The longest change list a
+#: review writes holds about 57,000 (32 calls of 256 moves, each move an object of four members and a shift list);
+#: a moves file or a report holds far fewer. They are counted on the raw bytes before anything is parsed, because a
+#: byte cap bounds the bytes alone: two bytes of ``{}`` parse to an object of tens of bytes, and each object that
+#: does not fit its model costs a problem of a few hundred bytes more, so a 4 MiB list once took 1.6 GB to refuse.
+MAX_JSON_VALUES = 1 << 16
+
+#: The most problems a refusal names; the rest are counted.
+MAX_SHOWN_PROBLEMS = 10
+
+#: A JSON string, skipped whole (its brackets and commas are text); a lone quote, which opens a string that never
+#: ends, so the count stops there and the parse refuses it; or a bracket or comma, each of which opens a value.
+_JSON_TOKEN = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"|"|[\[{,]')
+
 
 def moves_file(path: str | Path, *, roles: str | None, keep: Keep, netlist: str | None = None) -> MovesInput:
     """The moves a JSON file lists (``[{"reference": "R1", "rotate": 180, "shift": [0, -4]}, ...]``).
@@ -125,23 +143,49 @@ def json_file(path: str | Path, *, role: str) -> tuple[Path, object]:
     source = existing_file(path, suffixes=(".json",), role=role)
     if source.stat().st_size > _MAX_MOVES_FILE:
         raise InputError(f"{source} is larger than {_MAX_MOVES_FILE} bytes")
+    return source, parsed_json(source.read_bytes(), source=source)
+
+
+def parsed_json(raw: bytes, *, source: Path) -> object:
+    """What the JSON ``raw``, read from ``source``, holds; its values counted before it is parsed.
+
+    Raises:
+        InputError: ``raw`` holds more than :data:`MAX_JSON_VALUES` values (the count stops there, so the rest is
+            never looked at), nests deeper than Python parses, or is not UTF-8 or not JSON.
+    """
+    values = 1
+    for token in _JSON_TOKEN.finditer(raw):
+        if token.group() == b'"':
+            break
+        if len(token.group()) == 1:
+            values += 1
+            if values > MAX_JSON_VALUES:
+                raise InputError(f"{source} holds more than {MAX_JSON_VALUES} JSON values")
     try:
-        return source, json.loads(read_text(source))
-    except json.JSONDecodeError as error:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise InputError(f"{source} is not JSON: {error}") from None
+    except RecursionError:
+        raise InputError(f"{source} nests deeper than Python parses JSON") from None
 
 
 def validated(model: type[_Model], data: object, *, source: Path) -> _Model:
     """``data`` as ``model``.
 
     Raises:
-        InputError: ``data`` does not fit ``model``: one ``field: reason`` per problem, the file named.
+        InputError: ``data`` does not fit ``model``: one ``field: reason`` per problem, the file named; past
+            :data:`MAX_SHOWN_PROBLEMS` the rest are counted.
     """
     try:
         return model.model_validate(data)
     except ValidationError as error:
-        problems = "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in error.errors())
-        raise InputError(f"{source}: {problems}") from None
+        problems = [
+            f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"
+            for e in error.errors(include_url=False, include_input=False)[:MAX_SHOWN_PROBLEMS]
+        ]
+        if (rest := error.error_count() - len(problems)) > 0:
+            problems.append(f"and {rest} more")
+        raise InputError(f"{source}: {'; '.join(problems)}") from None
 
 
 def moves_request(args: MovesInput) -> MovesRequest:

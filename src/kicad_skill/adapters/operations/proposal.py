@@ -25,7 +25,6 @@ typed :class:`~kicad_skill.adapters.operations.inputs.InputError`.
 from __future__ import annotations
 
 import hashlib
-import json
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -35,10 +34,10 @@ from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, model_validator
 
 from kicad_skill.adapters.kicad_cli.render import render_window
-from kicad_skill.adapters.operations.board_moves import validated
+from kicad_skill.adapters.operations.board_moves import parsed_json, validated
 from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
-from kicad_skill.adapters.operations.llm_runner import AgentRunData
+from kicad_skill.adapters.operations.llm_runner import MAX_RUN_CHARS, AgentRunData
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board
@@ -105,10 +104,19 @@ MAX_MOVES_PER_CALL = 256
 #: moves, each with a 256-character reference, about 3.4 MB) fits under it.
 MAX_CHANGES_BYTES = 4 << 20
 
-#: The largest ``report.json`` read, in bytes. Its bulk is the agent's calls, which the run data bounds in number and
-#: length (``llm_runner.MAX_CALLS``, ``TARGET_CHARS``), so a report of any run fits, while a file grown by hand to
-#: gigabytes is refused. :func:`write_proposal` checks a report against it before writing anything.
-MAX_REPORT_BYTES = 16 << 20
+#: The most bytes JSON writes for one character (``\\u0001``).
+_JSON_CHAR_BYTES = 6
+
+#: Room in a report for all but the run's texts: the input names (8 of 4096 characters), the stale outlines (64 of
+#: 256), the keys and the indented structure (about 0.3 MB together at their bounds), with the rest left for a
+#: routed key's narrowed ground nets, which only the board's own net names bound.
+_REPORT_FRAME_BYTES = 1 << 20
+
+#: The largest ``report.json`` read, in bytes. Its bulk is the agent's run, whose texts the run data bounds in number
+#: and length (:data:`~kicad_skill.adapters.operations.llm_runner.MAX_RUN_CHARS`), so a report of any run fits, at
+#: six bytes a character, while a file grown by hand is refused. :func:`write_proposal` checks a report against it
+#: before writing anything.
+MAX_REPORT_BYTES = _JSON_CHAR_BYTES * MAX_RUN_CHARS + _REPORT_FRAME_BYTES
 
 #: The subfolder holding a trimmed list's re-judged board and its record.
 REJUDGED_FOLDER = "rejudged"
@@ -545,8 +553,9 @@ def _capped_json(path: Path, cap: int) -> tuple[bytes, object]:
     """The bytes of the JSON file ``path`` and what they hold; no more than ``cap + 1`` bytes are ever read.
 
     Raises:
-        InputError: the file is missing, not a regular file or unreadable, larger than ``cap`` bytes, not UTF-8 or not
-            JSON.
+        InputError: the file is missing, not a regular file or unreadable, larger than ``cap`` bytes, holds more
+            values than any file a review writes, nests too deep, or is not UTF-8 or not JSON
+            (:func:`~kicad_skill.adapters.operations.board_moves.parsed_json`).
     """
     if not path.is_file():
         raise InputError(f"{path} is missing or not a regular file")
@@ -557,7 +566,4 @@ def _capped_json(path: Path, cap: int) -> tuple[bytes, object]:
         raise InputError(f"cannot read {path}: {error.strerror}") from None
     if len(raw) > cap:
         raise InputError(f"{path} is larger than {cap} bytes")
-    try:
-        return raw, json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise InputError(f"{path} is not JSON: {error}") from None
+    return raw, parsed_json(raw, source=path)

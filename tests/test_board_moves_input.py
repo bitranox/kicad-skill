@@ -12,7 +12,13 @@ from role_fixtures import board, netlist_file, part
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
 from kicad_skill.adapters.operations.board_draw import routes_file
-from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
+from kicad_skill.adapters.operations.board_moves import (
+    MAX_JSON_VALUES,
+    FitData,
+    moves_file,
+    moves_request,
+    nearest_board_fit,
+)
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.routing_inputs import Keep, RoleFilesInput
 from kicad_skill.composition import build_testing
@@ -41,6 +47,18 @@ def test_a_moves_file_becomes_the_moves_it_lists_in_order(tmp_path: Path) -> Non
 def test_a_file_that_is_not_json_is_refused(tmp_path: Path) -> None:
     with pytest.raises(InputError, match="is not JSON"):
         moves_file(_file(tmp_path, "[{reference: R1}]"), roles=None, keep=Keep.BETTER)
+
+
+def test_a_file_nested_deeper_than_python_parses_is_refused_as_input(tmp_path: Path) -> None:
+    depth = MAX_JSON_VALUES - 1
+    with pytest.raises(InputError, match="nests deeper than"):
+        moves_file(_file(tmp_path, "[" * depth + "]" * depth), roles=None, keep=Keep.BETTER)
+
+
+def test_a_file_of_more_values_than_any_request_holds_is_refused_before_it_is_parsed(tmp_path: Path) -> None:
+    listed = "[" + "{}," * (MAX_JSON_VALUES + 1) + " not JSON"
+    with pytest.raises(InputError, match=f"holds more than {MAX_JSON_VALUES} JSON values"):
+        moves_file(_file(tmp_path, listed), roles=None, keep=Keep.BETTER)
 
 
 @pytest.mark.parametrize(

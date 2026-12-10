@@ -23,9 +23,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   given and as judged), and `report.json` (the sha256 of the board, its project files, the roles file and the
   netlist, and their names (`roles`, `netlist`); the key before, after and after each call; the agent's run, the
   model and the time; the sha256 of the judged board and of `changes.json`). The run is bounded so `report.json`
-  stays under the 16 MiB it is read with (at most 500 calls and 500 denials kept, the rest counted in `calls_cut`
-  and `denials_cut`, each target cut to 1000 characters), and a report over that size is refused before anything is
-  written. Otherwise the answer is `no` and nothing is written. On an unrouted board `data.stale_outlines`
+  stays under the 6.9 MiB it is read with, a cap sized from those bounds (at most 500 calls and 500 denials kept, the
+  rest counted in `calls_cut` and `denials_cut`, each target cut to 1000 characters), and a report over that size is
+  refused before anything is written. `report.json`, `changes.json` and a moves file are read as untrusted input
+  whose memory does not grow with the file: one holding more than 65536 JSON values is refused before it is parsed,
+  JSON nested deeper than Python parses is refused as input, and a refusal names the first 10 problems and counts
+  the rest. Otherwise the answer is `no` and nothing is written. On an unrouted board `data.stale_outlines`
   names each ground whose traced pour outline the proposal carries unchanged (`route all` pours a ground as its
   outline is drawn). The board, the roles file, the netlist, `claude`, `kicad-skill`, `kicad-cli`, the router build
   and the folder's name are checked before the agent starts. The run spends at most `--llm-max-usd` US dollars

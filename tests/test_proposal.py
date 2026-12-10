@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 from role_fixtures import board, pad, part
 
+from kicad_skill.adapters.operations.board_moves import MAX_JSON_VALUES, MAX_SHOWN_PROBLEMS
 from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import (
@@ -377,6 +378,17 @@ _WIDE = "\x01"
 
 def test_the_longest_run_a_review_keeps_gives_a_report_under_its_read_cap() -> None:
     """Every bounded field at its bound, of the character that costs most: the report still reads back."""
+    assert len(_longest_report().model_dump_json(indent=2).encode("utf-8")) + 1 <= MAX_REPORT_BYTES
+
+
+def test_the_report_cap_is_sized_from_the_longest_run_a_review_keeps_not_far_above_it() -> None:
+    """The cap follows the run's bounds: a file twice the longest report a review writes is grown by hand."""
+    longest = len(_longest_report().model_dump_json(indent=2).encode("utf-8")) + 1
+    assert 2 * longest > MAX_REPORT_BYTES, (MAX_REPORT_BYTES, longest)
+
+
+def _longest_report() -> ProposalReport:
+    """A report with every bounded field at its bound, of the character that costs most."""
     call = AgentCallData(tool=_WIDE * 64, target=_WIDE * TARGET_CHARS, failed=None)
     run = RUN.model_copy(
         update={
@@ -388,14 +400,72 @@ def test_the_longest_run_a_review_keeps_gives_a_report_under_its_read_cap() -> N
         }
     )
     inputs = tuple(InputFile(name=_WIDE * 4095 + str(i), sha256="0" * 64) for i in range(8))
-    report = _report(
+    return _report(
         run=AgentRunData.model_validate(run.model_dump()),
         inputs=(InputFile(name="p.kicad_pcb", sha256="0" * 64), *inputs[1:]),
         cumulative=(_key(0, 10.0),) * MAX_CHANGE_CALLS,
         stale_outlines=(_WIDE * 256,) * 64,
         model=_WIDE * 64,
     )
-    assert len(report.model_dump_json(indent=2).encode("utf-8")) + 1 <= MAX_REPORT_BYTES
+
+
+def _filler(size: int) -> str:
+    """A JSON list of empty objects about ``size`` bytes long: the most values a byte carries, each one a problem."""
+    return "[" + "{}," * (size // 3 - 1) + "{}]"
+
+
+def _holding(folder: Path, name: str, filler: str) -> str:
+    """``name`` holding ``filler``: the change list itself, or the report with it as its keys after each call."""
+    if name == PROPOSAL_CHANGES:
+        return filler
+    report = json.loads((folder / PROPOSAL_REPORT).read_text(encoding="utf-8"))
+    return json.dumps({**report, "cumulative": "@@"}).replace('"@@"', filler)
+
+
+@pytest.mark.parametrize("name", [PROPOSAL_CHANGES, PROPOSAL_REPORT])
+def test_a_file_of_many_small_values_is_refused_in_memory_that_does_not_grow_with_the_file(
+    tmp_path: Path, name: str
+) -> None:
+    """Past the file's own bytes (read, then decoded), what a refusal takes stays the same however long the file."""
+    folder = _written(tmp_path).folder
+    beyond: list[int] = []
+    for size in (256 << 10, 1 << 20):
+        _replace(folder, name, _holding(folder, name, _filler(size)))
+        tracemalloc.start()
+        try:
+            with pytest.raises(InputError, match=re.escape(name)):
+                read_proposal(folder)
+            beyond.append(tracemalloc.get_traced_memory()[1] - 2 * size)
+        finally:
+            tracemalloc.stop()
+    assert beyond[1] < beyond[0] * 1.25 + (1 << 20), beyond
+
+
+def test_the_reading_stops_at_the_value_budget_before_the_rest_of_the_file(tmp_path: Path) -> None:
+    """A list past the budget is refused for its length: what follows the budget (not JSON here) is never parsed."""
+    folder = _written(tmp_path).folder
+    _replace(folder, PROPOSAL_CHANGES, "[" + "{}," * (MAX_JSON_VALUES + 1) + " not JSON")
+    with pytest.raises(InputError, match=f"{PROPOSAL_CHANGES} holds more than {MAX_JSON_VALUES} JSON values"):
+        read_proposal(folder)
+
+
+def test_json_nested_deeper_than_python_parses_is_refused_as_input(tmp_path: Path) -> None:
+    folder = _written(tmp_path).folder
+    depth = MAX_JSON_VALUES - 1
+    _replace(folder, PROPOSAL_CHANGES, "[" * depth + "]" * depth)
+    with pytest.raises(InputError, match=f"{PROPOSAL_CHANGES} nests deeper than"):
+        read_proposal(folder)
+
+
+def test_a_refusal_names_the_first_problems_and_counts_the_rest(tmp_path: Path) -> None:
+    folder = _written(tmp_path).folder
+    _replace(folder, PROPOSAL_CHANGES, json.dumps([{}] * 30))
+    with pytest.raises(InputError) as refused:
+        read_proposal(folder)
+    message = str(refused.value)
+    assert "calls.0.moves: Field required" in message
+    assert message.count("Field required") == MAX_SHOWN_PROBLEMS
+    assert message.endswith(f"and {30 - MAX_SHOWN_PROBLEMS} more"), message
 
 
 def test_a_report_over_its_read_cap_is_refused_before_anything_is_written(tmp_path: Path) -> None:
