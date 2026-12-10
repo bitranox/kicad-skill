@@ -108,6 +108,7 @@ __all__ = [
     "ReviewData",
     "ReviewInputs",
     "ReviewRequest",
+    "SideFile",
     "agent_rules",
     "journal_calls",
     "judge_again",
@@ -278,22 +279,28 @@ class ReviewInputs:
     Attributes:
         pcb: the board file.
         text: the board as read.
-        roles: the roles file as read; ``None`` when none was given.
-        roles_name: the roles file's name among ``inputs``; ``None`` when none was given.
+        roles: the roles file as read, its bytes with its name and sha256; ``None`` when none was given.
         order: the roles the judge reads, from the roles file and the netlist.
         inputs: the board, its project files that exist, the roles file and the netlist, each with its sha256.
-        netlist: the netlist as read; ``None`` when none was given.
-        netlist_name: the netlist's name among ``inputs``; ``None`` when none was given.
+        netlist: the netlist as read, its bytes with its name and sha256; ``None`` when none was given.
     """
 
     pcb: Path
     text: str
-    roles: bytes | None
-    roles_name: str | None
+    roles: SideFile | None
     order: OrderRequest
     inputs: tuple[InputFile, ...]
-    netlist: bytes | None = None
-    netlist_name: str | None = None
+    netlist: SideFile | None = None
+
+    @property
+    def roles_name(self) -> str | None:
+        """The roles file's name among ``inputs``; ``None`` when none was given."""
+        return None if self.roles is None else self.roles.input.name
+
+    @property
+    def netlist_name(self) -> str | None:
+        """The netlist's name among ``inputs``; ``None`` when none was given."""
+        return None if self.netlist is None else self.netlist.input.name
 
 
 @dataclass(frozen=True)
@@ -420,27 +427,18 @@ def read_inputs(board: str | Path, files: RoleFilesInput = _NO_FILES) -> ReviewI
         netlist=None if netlist is None else parse_netlist(_decoded(netlist.content)),
     )
     inputs += [side.input for side in (roles, netlist) if side is not None]
-    return ReviewInputs(
-        pcb,
-        _decoded(content),
-        None if roles is None else roles.content,
-        None if roles is None else roles.input.name,
-        order,
-        tuple(inputs),
-        netlist=None if netlist is None else netlist.content,
-        netlist_name=None if netlist is None else netlist.input.name,
-    )
+    return ReviewInputs(pcb, _decoded(content), roles, order, tuple(inputs), netlist=netlist)
 
 
 @dataclass(frozen=True)
-class _SideFile:
+class SideFile:
     """A file read beside the board: its bytes, and its name and sha256 among the inputs."""
 
     content: bytes
     input: InputFile
 
 
-def _side_file(path: str | None, pcb: Path, *, suffix: str, role: str) -> _SideFile | None:
+def _side_file(path: str | None, pcb: Path, *, suffix: str, role: str) -> SideFile | None:
     """The file at ``path`` read once and hashed, named relative to the board's folder; ``None`` for no path.
 
     Raises:
@@ -450,7 +448,7 @@ def _side_file(path: str | None, pcb: Path, *, suffix: str, role: str) -> _SideF
         return None
     found = existing_file(path, suffixes=(suffix,), role=role)
     content = found.read_bytes()
-    return _SideFile(content, InputFile(name=input_name(found, pcb.parent), sha256=hashlib.sha256(content).hexdigest()))
+    return SideFile(content, InputFile(name=input_name(found, pcb.parent), sha256=hashlib.sha256(content).hexdigest()))
 
 
 def _decoded(content: bytes) -> str:
@@ -479,8 +477,8 @@ def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunDat
     """Stage the copy, the roles file and the rules page, run the agent on them, and read its calls back."""
     with agent_workspace() as workspace:
         staged = stage_board(given.pcb, workspace.folder, given.text)
-        roles = _stage_side(workspace.folder, ROLES_NAME, given.roles)
-        netlist = _stage_side(workspace.folder, NETLIST_NAME, given.netlist)
+        roles = _stage_side(workspace.folder, ROLES_NAME, None if given.roles is None else given.roles.content)
+        netlist = _stage_side(workspace.folder, NETLIST_NAME, None if given.netlist is None else given.netlist.content)
         (workspace.folder / RULES_PAGE).write_text(placement_rules(), encoding="utf-8")
         run = review_with_llm(
             workspace,
