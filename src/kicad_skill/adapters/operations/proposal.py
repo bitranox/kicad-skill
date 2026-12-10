@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol
 
-from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
 from kicad_skill.adapters.kicad_cli.render import render_window
 from kicad_skill.adapters.operations.board_moves import parsed_json, validated
@@ -70,6 +70,7 @@ __all__ = [
     "ReviewedBoard",
     "changed_inputs",
     "changes_digest",
+    "check_board_name",
     "drop_rejudged",
     "encode_changes",
     "file_sha256",
@@ -141,6 +142,11 @@ _SHA256 = r"^[0-9a-f]{64}$"
 #: A board's file name inside the proposal folder: no separator, no drive or stream colon, no control character.
 _BOARD_NAME = r"^[^/\\:\x00-\x1f]+\.kicad_pcb$"
 
+#: The board's file name as a report holds it: :data:`_BOARD_NAME`, at most 255 characters.
+_BoardName = Annotated[str, Field(max_length=255, pattern=_BOARD_NAME)]
+
+_BOARD_NAME_ADAPTER = TypeAdapter(_BoardName)
+
 
 class ChangeCall(BaseModel, frozen=True, extra="forbid"):
     """One judged call of the change list: its part moves, applied in order.
@@ -197,7 +203,7 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
     """
 
     kind: Literal["placement"] = "placement"
-    board: str = Field(max_length=255, pattern=_BOARD_NAME)
+    board: _BoardName
     inputs: tuple[InputFile, ...] = Field(min_length=1, max_length=_MAX_INPUTS)
     routed: bool
     before: BoardKey
@@ -274,6 +280,21 @@ class Proposal:
     def trimmed(self) -> bool:
         """Whether ``changes.json`` changed since the review wrote it."""
         return self.changes_sha256 != self.report.changes_sha256
+
+
+def check_board_name(board: Path) -> None:
+    """Refuse ``board`` unless a report can hold its file name, so a review is refused before its agent runs.
+
+    Raises:
+        InputError: the name holds a separator, a colon or a control character, or is longer than 255 characters.
+    """
+    try:
+        _BOARD_NAME_ADAPTER.validate_python(board.name)
+    except ValidationError:
+        raise InputError(
+            f"a proposal report cannot name the board {board.name!r}: rename it without '/', '\\', ':' or a control "
+            "character, in at most 255 characters"
+        ) from None
 
 
 def proposal_folder(board: Path, now: datetime) -> Path:

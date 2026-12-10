@@ -28,10 +28,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   refused before anything is written. `report.json`, `changes.json` and a moves file are read as untrusted input
   whose memory does not grow with the file: one holding more than 65536 JSON values is refused before it is parsed,
   JSON nested deeper than Python parses and an integer of more than 4300 digits are refused as input, and a refusal
-  names the first 10 problems and counts the rest. Otherwise the answer is `no` and nothing is written. On an unrouted board `data.stale_outlines`
-  names each ground whose traced pour outline the proposal carries unchanged (`route all` pours a ground as its
-  outline is drawn). The board, the roles file, the netlist, `claude`, `kicad-skill`, `kicad-cli`, the router build
-  and the folder's name are checked before the agent starts. The run spends at most `--llm-max-usd` US dollars
+  names the first 10 problems and counts the rest. Otherwise the answer is `no` and nothing is written. On an
+  unrouted board `data.stale_outlines` names each ground whose traced pour outline the proposal carries unchanged
+  (`route all` pours a ground as its outline is drawn). The board, its file name (a report holds none with `:`, `\`
+  or a control character), the roles file, the netlist, `claude`, `kicad-skill`, `kicad-cli`, the router build and
+  the folder's name are checked before the agent starts. The run spends at most `--llm-max-usd` US dollars
   (default: `[llm] max_usd` in the configuration) and stops at its timeout (an hour, 3600 s); what its journal holds
   by then is judged, and `data.run` says what stopped it: `timed_out`, `stopped_at_cap` with the cap (`max_usd`),
   and the stream's result `subtype` and `is_error` as Claude Code reported them (`stopped_at_cap` is read from the

@@ -166,6 +166,15 @@ def test_a_missing_board_or_roles_file_is_refused_before_anything_else(tmp_path:
     _refused(tmp_path, _board(tmp_path), None, InputError, "netlist .* does not exist", netlist=gone)
 
 
+@pytest.mark.os_posix  # Windows refuses these names for the file itself, before any review could
+@pytest.mark.parametrize("name", ["a:b.kicad_pcb", "a\\b.kicad_pcb", "a\x01b.kicad_pcb"], ids=["colon", "bs", "ctrl"])
+def test_a_board_whose_name_a_proposal_report_cannot_hold_is_refused_before_anything_else(
+    tmp_path: Path, name: str
+) -> None:
+    pcb = _board(tmp_path).rename(tmp_path / name)
+    _refused(tmp_path, pcb, None, InputError, "a proposal report cannot name")
+
+
 def test_the_cli_takes_a_netlist_and_refuses_a_missing_one_before_the_agent_starts(tmp_path: Path) -> None:
     args = ["board", "review-placement", str(_board(tmp_path)), "--netlist", str(tmp_path / "gone.net"), "--json-bare"]
     result = CliRunner().invoke(cli, args, obj=build_testing)

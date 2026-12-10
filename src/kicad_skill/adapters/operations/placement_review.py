@@ -30,9 +30,9 @@ which stopped it (``timed_out``, ``stopped_at_cap``). A run that did not end nor
 exit, its timeout or its cap) with no ``board judge-moves`` call in its journal is an error
 (:class:`~kicad_skill.adapters.operations.llm_runner.AgentRunError`, naming its exit code, answer and stderr), never
 a ``no``: a ``claude`` that is not logged in reviewed nothing. Everything that can refuse the review is checked
-before the agent starts: the board, the roles file, the netlist, ``claude``, ``kicad-skill``,
-``kicad-cli``, the router build (provisioned, so the label step and a routed judge find it), and the proposal
-folder, created first so no second review of the board can take its name.
+before the agent starts: the board and its file name (one a report can hold), the roles file, the netlist,
+``claude``, ``kicad-skill``, ``kicad-cli``, the router build (provisioned, so the label step and a routed judge find
+it), and the proposal folder, created first so no second review of the board can take its name.
 """
 
 from __future__ import annotations
@@ -76,6 +76,7 @@ from kicad_skill.adapters.operations.proposal import (
     ProposalReport,
     ReviewedBoard,
     changes_digest,
+    check_board_name,
     file_sha256,
     input_name,
     proposal_folder,
@@ -357,8 +358,8 @@ def review_placement(
         ``yes`` with the proposal folder in ``data.proposal`` when a proposal was written, else ``no``.
 
     Raises:
-        InputError: ``board``, the roles file or the netlist is missing or of the wrong kind, or the proposal folder
-            exists already or cannot be created.
+        InputError: ``board``, the roles file or the netlist is missing or of the wrong kind, ``board``'s file name
+            is one a report cannot hold, or the proposal folder exists already or cannot be created.
         RolesFileError: the roles file is not TOML or names a role that does not exist.
         ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter or in its scripts folder, is
             missing; or a tool the router build needs.
@@ -369,6 +370,7 @@ def review_placement(
     """
     started = time.monotonic()
     given = read_inputs(board, request.files)
+    check_board_name(given.pcb)
     agent_ready(request.settings)
     find_kicad_cli()
     installation = provision(settings).installation
