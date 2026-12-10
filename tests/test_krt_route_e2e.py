@@ -447,6 +447,8 @@ def test_a_trimmed_routed_list_is_moved_whole_then_routed_once_so_a_passing_over
     assert rejudged.before.unconnected > 0, "the premise: the board as given has R1's nets open"
     assert (rejudged.after.unconnected, rejudged.after.drc_errors) == (0, 0)
     assert rejudged.cumulative == [rejudged.after], "one key: the list is routed once, after its last call"
+    assert rejudged.labels is not None, "the moved part's labels were placed again after routing, the run reported"
+    assert rejudged.labels.total > 0
     assert board.read_bytes() == broken, "the trimmed list is stored, not written"
     accepted = apply_review(proposal, settings=krt, accept=True).data
     assert isinstance(accepted, ApplyReviewData), accepted

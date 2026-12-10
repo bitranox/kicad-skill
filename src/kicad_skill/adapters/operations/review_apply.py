@@ -44,7 +44,7 @@ from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_moves import moves_request, place_moved_labels, route_moved
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, PlacementKeyData, board_score
 from kicad_skill.adapters.operations.inputs import InputError
-from kicad_skill.adapters.operations.place_auto import LabelData
+from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
 from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
 from kicad_skill.adapters.operations.proposal import (
     PROPOSAL_REPORT,
@@ -110,7 +110,8 @@ class ApplyReviewData(BaseModel, frozen=True):
         after: the key after them; ``None`` when none were.
         cumulative: the key after each of them; a routed trimmed list's one key, after its moved parts were
             routed once.
-        labels: the label run on the stored re-judged board (``rejudged``, unrouted); else ``None``.
+        labels: the label run on the stored re-judged board (``rejudged``): an unrouted board's moved parts' labels
+            placed once the list was judged better, a routed one's after it was routed; else ``None``.
         rejudged: the stored re-judged board (``rejudged``, and ``written`` from it with ``--accept``); else ``None``.
         write: the board write (``written``); else ``None``.
         seconds: wall time.
@@ -245,8 +246,12 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     if applied.misfits or not keys.better():
         data = _data(call, ApplyStep.NOT_BETTER, keys=keys).model_copy(update=misfits)
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data)
-    judged = JudgedCalls(read.changes, keys, applied.moved, applied.text)
-    labelled = labelled_board(installation, judged, routed=routed)
+    if applied.labelled is not None:
+        labelled = applied.labelled
+    else:
+        labelled = labelled_board(
+            installation, JudgedCalls(read.changes, keys, applied.moved, applied.text), routed=False
+        )
     labels, board = labelled.labels, labelled.text
     record = RejudgedRecord(
         changes_sha256=read.changes_sha256,
@@ -279,12 +284,15 @@ class AppliedCalls:
         moved: every part the calls moved, each once.
         misfits: the moved parts that do not fit on the board the list leaves.
         text: the board after them; a routed board routed, its moved parts' labels placed again.
+        labelled: a routed board's label run after routing and the board it left (``text``); ``None`` for an
+            unrouted board, whose labels are placed once the list is judged better.
     """
 
     trail: KeyTrail
     moved: tuple[str, ...]
     misfits: tuple[str, ...]
     text: str
+    labelled: LabelledBoard | None = None
 
 
 def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool, settings: KrtSettings) -> AppliedCalls:
@@ -330,8 +338,9 @@ def _routed_once(given: ReviewInputs, left: AppliedMoves, roles: Roles, *, setti
     """The routed board as ``given`` and as the list ``left`` it, every moved part routed again once, both scored."""
     before = board_score(given.pcb, given.text.encode("utf-8"), frozenset(roles.grounds), necked=[])
     after, routed = route_moved(given.pcb, left, roles, order=given.order, settings=settings)
-    text = place_moved_labels(settings, routed.decode("utf-8"), left.moved).text
-    return AppliedCalls(trail=KeyTrail(before, (after,)), moved=left.moved, misfits=left.misfits, text=text)
+    labelled = place_moved_labels(settings, routed.decode("utf-8"), left.moved)
+    trail = KeyTrail(before, (after,))
+    return AppliedCalls(trail=trail, moved=left.moved, misfits=left.misfits, text=labelled.text, labelled=labelled)
 
 
 def _routed(read: Proposal, given: ReviewInputs) -> bool:
