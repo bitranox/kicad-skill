@@ -124,11 +124,14 @@ board_place_auto places a whole board with KRT's placer, routes every seed and w
 routes none and writes the seed with the best placement key, for board_review_placement before routing);
 board_review_placement lets Claude Code propose part moves in a folder beside the board, never writing the board;
 board_apply_review writes what such a folder proposes (trimmed: judged again first, then accept=true writes it);
-schematic_review lets Claude Code propose moves of a generated schematic's symbols and labels in a folder beside
-its root sheet, never writing the sheets; it runs the generator named in schematic-generator.json beside the root;
+schematic_check runs ERC and compares a schematic's pins with the netlist and the board;
+schematic_review lets Claude Code propose moves and turns of a generated schematic's symbols, labels and blocks in a
+folder beside its root sheet, never writing the sheets; it runs the generator named in schematic-generator.json beside
+the root; schematic_apply_review merges such a folder's list into the sheet-changes.json beside the root and writes
+the drawing (edited: judged again first, then accept=true writes it);
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_pour_check checks that each ground net is one piece of copper without its tracks;
-board_apply_moves (part moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
+board_apply_moves (part and block moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
 layers, widths, keep-outs) change it and keep the result only when it is better.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
@@ -166,8 +169,8 @@ _REVIEW_PLACEMENT_TEXT = (
 #: schematic_review's text, its bound and file name formatted from the constants that set them.
 _SCHEMATIC_REVIEW_TEXT = (
     "Let Claude Code (the claude command, logged in) review how readable a generated schematic is and propose moves "
-    "of its symbols and labels. root is the root .kicad_sch the generator writes. The tool runs a program with the "
-    f"user's rights: only the project's own generator, which {GENERATOR_FILE} beside root names "
+    "and turns of its symbols, labels and blocks. root is the root .kicad_sch the generator writes. The tool runs a "
+    f"program with the user's rights: only the project's own generator, which {GENERATOR_FILE} beside root names "
     '({"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}: the program and its arguments, run '
     'without a shell, in workdir relative to that file\'s folder, default "."); without that file the tool refuses. '
     "review.netlist is the board's .net the judged sheets must join the pins of (default: <root>.net beside root); "
@@ -340,16 +343,17 @@ def _register_design_tools(server: MCPServer[Any]) -> None:
         guard. Refused when a sheet, the root's project, the sheet-changes.json beside the root, the approved list,
         the netlist or a file of the generator's command changed since the review, or one was added beside the root
         (data.changed names them). changes.json is merged into the sheet-changes.json beside the root, an entry
-        replacing the one that moves the same part or label. With the entries as the review wrote them and a merge
-        that changes none, the judged sheets, their project, the merged list and the receipt are written (answer
-        yes), once the generator, run again with the list they were judged with, writes the same files byte for
-        byte (data.reproduced); when it does not, or when the stored key's only refusals are stale entries, the
-        list is judged again as below. Otherwise a call without accept runs the generator with the merged list and
-        judges it again (entries it finds stale are dropped, data.stale, and the rest judged once more): when
-        nothing is refused and it ends better than the drawing as approved, the result is stored and the answer is
-        no with data.step "rejudged" and its key; otherwise data.step is "refused" or "not-better" and nothing is
-        stored. A call with accept=true then writes the stored result (refused when changes.json changed again;
-        judged again and stored for the next accept when the generator no longer draws it)."""
+        replacing the one of its kind for the same thing (a move or a turn of one unit, a label, a block). With the
+        entries as the review wrote them and a merge that changes none, the judged sheets, their project, the merged
+        list and the receipt are written (answer yes), once the generator, run again with the list they were judged
+        with, writes the same files byte for byte (data.reproduced); when it does not, or when the stored key's only
+        refusals are stale entries, the list is judged again as below. Otherwise a call without accept runs the
+        generator with the merged list and judges it again (entries it finds stale are dropped, data.stale, and the
+        rest judged once more): when nothing is refused and it ends better than the drawing as approved, the result
+        is stored and the answer is no with data.step "rejudged" and its key; otherwise data.step is "refused" or
+        "not-better" and nothing is stored. A call with accept=true then writes the stored result (refused when
+        changes.json changed again; judged again and stored for the next accept when the generator no longer draws
+        it)."""
         return _envelope(lambda: apply_schematic_review(proposal, accept=accept, force=force))
 
 

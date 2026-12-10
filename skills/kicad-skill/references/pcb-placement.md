@@ -186,7 +186,8 @@ where parts go.
    file and the netlist, whose sheet paths name the blocks and which the agent's `board problems`, `board area` and
    `board judge-moves` read (`board nearest-fit` takes none); the
    agent reads the copy with
-   `board problems`, `board area` and `board nearest-fit` (step 10) and judges each list of moves it proposes with
+   `board problems`, `board area` and `board nearest-fit` (step 10) and judges each list of moves it proposes (parts,
+   or blocks as one piece, step 10) with
    `kicad-skill board judge-moves`, which writes the copy only when the list makes it better. On an unrouted board
    better means a smaller placement key: refused parts (off the board, on another part), then lint errors, lint
    warnings (the reference label rules left out), airwire crossings and airwire length, the ground nets left out;
@@ -236,7 +237,10 @@ where parts go.
     at it before you decide: front copper red, back copper blue, silkscreen yellow, courtyards magenta, holes white, a
     small magenta cross at (X, Y) in the middle. Then write the moves as a JSON list
     (`[{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4]}]`; `rotate` turns the part
-    counter-clockwise about its courtyard centre, then `shift` moves it in mm, y pointing down) and run
+    counter-clockwise about its courtyard centre, then `shift` moves it in mm, y pointing down; an entry
+    `{"block": "mcu", "rotate": 90, "shift": [0, 5]}` names a block as `board area` gives each part's, and
+    `{"parts": ["U1", "R3"], ...}` lists two or more parts: the group turns as one piece about the centre of the box
+    around all its courtyards, then shifts) and run
     `kicad-skill board apply-moves BOARD --moves FILE [--roles roles.toml] [--netlist BOARD.net]` (MCP
     `board_apply_moves` with `board` and `moves: {moves: [...], roles, netlist, keep}`). On the board it writes it places again the reference labels of the moved
     parts and of every part whose silkscreen label a moved part now covers (`data.labels`); the other labels stay
@@ -266,15 +270,17 @@ where parts go.
     The moves apply in list order, and the fit is judged once, after the last, so an earlier move may clear the spot a
     later one needs. A part's decoupling and bulk caps (as the roles name them) go with it as one rigid group, turned
     about the part's courtyard centre, unless the move sets `"caps_along": false`; they count as moved parts in
-    everything below. A move naming a missing or locked part, a locked cap of its group included, refuses the whole
-    proposal as bad input, and nothing is applied. A proposal leaving any moved part off the board or on another part is
-    refused before routing (`data.misfits`). Otherwise every moved part is routed again on a copy, the ground pours
-    drawn anew, and the result is compared with the board as it was on unconnected items, then DRC errors, then narrowed
-    grounds, then copper cost (`data.before`, `data.after`). Only a strictly better result is written, back to BOARD
-    through the write guard: the answer is `yes` and `data.kept` true exactly when it was written; a tie is not written
-    (`--keep always`, MCP `keep: "always"`, writes any result). Better is not clean: read `data.after` for what is still
-    open. Check each proposal against the rules above before sending it, the parts the enclosure fixes included: the
-    tool judges connectivity and the score, not the drawer rules.
+    everything below. A block entry takes each member's caps along the same way, a part it names twice moves once, and a
+    list names at most 256 parts; a block the board does not have refuses the proposal as bad input
+    (`the board has no block 'middle'; its blocks are left, right`). A move naming a missing or locked part, a locked
+    cap of its group included, refuses the whole proposal as bad input, and nothing is applied. A proposal leaving any
+    moved part off the board or on another part is refused before routing (`data.misfits`). Otherwise every moved part
+    is routed again on a copy, the ground pours drawn anew, and the result is compared with the board as it was on
+    unconnected items, then DRC errors, then narrowed grounds, then copper cost (`data.before`, `data.after`). Only a
+    strictly better result is written, back to BOARD through the write guard: the answer is `yes` and `data.kept` true
+    exactly when it was written; a tie is not written (`--keep always`, MCP `keep: "always"`, writes any result). Better
+    is not clean: read `data.after` for what is still open. Check each proposal against the rules above before sending
+    it, the parts the enclosure fixes included: the tool judges connectivity and the score, not the drawer rules.
     `kicad-skill board place-auto BOARD ... --repair-llm` (MCP `place.repair_llm`) does this step without you, once,
     on the board it chose, and only when `board problems` lists an error there: it starts Claude Code headless (the
     `claude` command, installed and logged in; place-auto refuses before placing anything when it is missing) in a

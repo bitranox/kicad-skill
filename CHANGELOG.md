@@ -6,6 +6,127 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `schematic review ROOT [--netlist FILE] [--llm-model M] [--llm-max-usd USD] GENERATOR...` (MCP `schematic_review`
+  with `root` and `review: {netlist, llm_model, llm_max_usd}`): Claude Code, run headless, reviews how readable a
+  generated schematic is and proposes a change list for it; the sheets themselves are never written. `GENERATOR...`
+  is the command that draws ROOT with kicad_skill, as typed in the folder the review starts from (`--` before it
+  when one of its arguments starts with `-`); `--netlist` defaults to `<root>.net` beside ROOT. The MCP tool takes
+  no generator: it runs only the one the file `schematic-generator.json` beside the root names, `{"argv": [...],
+  "workdir": "."}` (at most 64 KiB; `argv` at most 64 words, the program and its arguments run without a shell,
+  each 1 to 4096 characters with no control character; `workdir` read against the file's folder); with no such file it
+  is refused (`GeneratorFileMissingError: no .../schematic-generator.json: the MCP tool runs only the generator that
+  file names; commit one beside the root sheet, such as {"argv": ["python", "attiny/schematic.py", "smd"],
+  "workdir": "../.."} ...`). The root, the netlist, the generator's program, `claude` and `kicad-cli` are checked
+  before anything runs (`GeneratorMissingError: the generator nosuchgen is not on PATH; name it with its path`).
+  The generator runs first with the list approved so far (`sheet-changes.json` beside ROOT) into a temporary folder,
+  and that drawing's key is the one to beat. When that drawing joins other pins than the netlist, the review is
+  refused before the agent starts (`NetlistDiffersError: the approved drawing of .../top.kicad_sch joins other pins
+  than the netlist .../top.net: update the board's netlist from the schematic, or name the right one with
+  --netlist`). The agent works on read-only copies of that drawing and its PDF, with the schematic rules page,
+  fenced to `schematic judge-changes`, `schematic check` and `--help`, writing only under `proposals/`. The list its
+  judge kept last is judged again by the review, and when it makes the drawing better and joins the netlist's pins
+  a folder `<root>.review-<YYYYmmdd-HHMMSS>/` is written beside ROOT and the answer is `yes` with its path
+  (`data.proposal`): `changes.json` (the whole list), `report.json` (the key before and after, the sha256 of every
+  input: the sheets and project beside ROOT, the approved list, the netlist and each file the generator's command
+  names; the generator's setup; the agent's run), the judged sheets under `judged/`, `before.pdf` and `after.pdf`.
+  Otherwise the answer is `no` and nothing is written. As for the placement review, the run spends at most
+  `--llm-max-usd` (default `[llm] max_usd`), stops at its timeout (3600 s) and proposes what it reached, and an
+  agent that ended with an error before any judged list, or a review whose every judged list ended in an error, is
+  an error (exit 2).
+- `schematic judge-changes --changes FILE` (CLI only), the review's judge, run in its workspace: the generator, ROOT,
+  the board's netlist and the approved list come from `schematic-setup.json` there, the key to beat from
+  `judge-best.json` (judged from the approved list when missing). It runs the generator with the list into a
+  temporary folder (each run stopped at 300 s, its process tree killed), and counts the key, lowest best: entries
+  refused or stale (plus one when kicad-cli's netlist of the result joins other pins than the board's), ERC errors,
+  lint errors, lint warnings, crossings. A strictly better list whose sheets join the netlist's pins is kept as
+  `proposals/best-changes.json` with its sheets under `proposals/best/` (answer `yes`); a workspace at or under the
+  `proposals/` folder beside a `schematic-setup.json` is refused (`ProposalsWorkspaceError: .../proposals is at or
+  under .../proposals, where a review's agent writes: a judge runs only in the workspace beside it, ...`), so the
+  agent cannot judge with a setup of its own. `data.refused` and `data.stale` name each entry that could not be
+  applied, with its reason (`"reason": "wire-overlap", "detail": "wires (54.61, 50.8)-(97.79, 50.8) and (88.9,
+  50.8)-(105.41, 50.8) lie on one stretch"`). A generator that wrote no `drag-receipt.json` into the temporary
+  folder is refused (`ReceiptMissingError: the generator wrote no drag-receipt.json into ...: its kicad_skill does
+  not apply a change list (update the kicad_skill the generator imports)`), as is one that changed a file beside the
+  real root (`RealFolderWrittenError: the generator changed top.kicad_sch beside ...: its kicad_skill ignores
+  KICAD_SKILL_DESIGN_OUT and wrote the real sheets (update the kicad_skill the generator imports)`), one that timed
+  out or failed (the end of its output in the error), and one whose receipt has another protocol or does not read;
+  a receipt written by another kicad_skill names both versions (`ReceiptProtocolError: the generator's
+  drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge runs
+  kicad_skill 0.5.0): use the same kicad_skill for the generator and the review`).
+- `schematic apply-review PROPOSAL [--accept] [--force]` (MCP `schematic_apply_review` with `proposal`, `accept`
+  and `force`): writes what a schematic review proposed, through the write guard. It merges `changes.json` into the
+  `sheet-changes.json` beside the root by what each entry changes (a move or a turn of one unit, a label by its net
+  and place, a block by its name or its parts in any order): the approved entry is replaced in place, a new one
+  follows the approved ones, and a list holding two entries for one thing is refused (`changes.json holds two
+  entries for the move of R2 unit 1 on top.kicad_sch (entries 0 and 1); apply-review replaces entries by what they
+  move, so keep one of them`). With the entries as the review wrote them and a merge that changes none of them, the
+  judged sheets, their project, the merged list and the receipt are written as they are (`step: written`), once
+  the generator, run again with that list, writes the same files byte for byte (`data.reproduced`); when it does
+  not, or when the only refusals the stored key counts are stale entries, the list is judged again as below.
+  Otherwise the first call runs the generator with the merged list and judges it again, drops the entries it finds
+  stale (`data.stale`) and judges the rest once more: when nothing is refused and the result is better than the
+  drawing as approved, it is stored in the folder (`rejudged/`) and the answer is `no` (`step: rejudged`), and
+  `--accept` then writes it (refused if `changes.json` changed again); otherwise `step` is `refused` or
+  `not-better` and nothing is stored. Refused when a sheet, the root's project, the list beside the root, the
+  approved list, the netlist or a file the generator's command names changed since the review, or a sheet, project
+  or list was added beside the root (`step: inputs-changed`, `data.changed` names them).
+- `Schematic.write` applies the change list `sheet-changes.json` beside the root to a copy of the design before it
+  writes, so moves on top of a generator's drawing survive every generator run (`Sheet.write` reads none). An entry
+  moves a symbol (`move`), moves a label, hierarchical label or power symbol (`label`, one on a wire's middle only
+  along that wire), turns a symbol (`turn`, 90, 180 or 270 degrees, its wires deleted and routed again, refused for
+  a part with more than 6 wired pins or when the drawing gets less readable; a turn drawing 1.5 times the wire it
+  deleted or more is kept only when the lint gets strictly lower: errors, then warnings, then crossings; all turns
+  of one list share a route search budget of 10,000,000 steps), or moves or turns a block (`block`, a
+  netlist block by its name or a list of parts, about the centre of the members' bodies, its own wires and frame
+  along). It names its sheet by file name and where the generator draws the part, label or block. An entry whose
+  part is not there any more is stale: skipped with a warning (`entry 0 (move of R2 unit 1 on top.kicad_sch) is
+  stale and skipped: R2 unit 1 sits at (76.2, 50.8), not at (78.74, 50.8)`). An entry that would change a
+  connection or damage the drawing is refused, by reason (`connections-changed`, `body-overlap`, `wire-overlap`,
+  `wire-on-wire`, `diagonal`, `left-frame`, `off-wire-label`, `no-clean-corners`, `turn-too-many-pins`,
+  `no-route`, `turn-new-lint-error`, `turn-new-crossing`, `turn-too-long`, `turn-parallel-run`,
+  `route-budget-spent`), and stops the
+  write with `ChangeListError`, writing no sheet (`design/sheet-changes.json: 1 entry refused, no sheet written:
+  entry 0 (move of R2 unit 1 on top.kicad_sch) wire-overlap: ... Delete it from design/sheet-changes.json and write
+  again; design/drag-receipt.json lists every entry`). Every write that read a list writes `drag-receipt.json`
+  beside the root: the entries applied, stale and refused with their reasons, the lint before and after, and the
+  files written. For a review's judge, `KICAD_SKILL_SHEET_CHANGES` names another list and `KICAD_SKILL_DESIGN_OUT`
+  an existing folder that takes every file instead (there a refused entry is listed and the rest written); either
+  set but empty is refused. The list is read within caps (2 MiB, 256 entries, 64 parts a block, every number on the
+  1.27 mm grid) and a malformed one refused as `InputError` naming every problem. `kicad_skill.schematic` exports
+  `SymbolMove`, `LabelMove`, `SymbolTurn`, `BlockChange`, `ChangeListError`, `DragReceipt`, `read_receipt`,
+  `read_sheet_changes`, `encode_sheet_changes`, `SHEET_CHANGES`, `RECEIPT`, `SHEET_CHANGES_VARIABLE` and
+  `DESIGN_OUT_VARIABLE`. The format, the refusals and the review workflow are in the schematic rules page
+  (`skills/kicad-skill/references/schematic-readability.md`), which the wheel ships as
+  `kicad_skill/rules/schematic-readability.md`.
+- Block moves on boards: an entry of a moves file (`board apply-moves`, `board judge-moves`, MCP
+  `board_apply_moves`) may name a block, `{"block": "mcu", "rotate": 90, "shift": [0, 5]}`, as `board area` names
+  each part's block (from the netlist's sheets, the roles file's `[blocks]` or the board's sheet names), or list
+  two or more parts, `{"parts": ["U1", "R3"], ...}`. The group (each member's caps along unless `caps_along` is
+  false) turns as one piece about the centre of the box around all its courtyards, then shifts, and is fitted and
+  routed as part moves are; a part named twice moves once, and a list names at most 256 parts. A block the board
+  does not have is refused as input (`the board has no block 'middle'; its blocks are left, right`), as is an entry
+  naming both a block and parts, or neither. The placement review's agent may propose block moves, and its
+  `changes.json` and `board apply-review` keep a block by its name.
+
+### Changed
+
+- The write guard protects a file named `sheet-changes.json` as it protects a design file: a tracked one with
+  uncommitted changes is refused unless forced, and one git cannot restore gets a `.bak`. It was written as
+  generated output before.
+- A moves file's refusal names the entry's kind in each problem's place: `moves.0.part.rotate: Input should be less
+  than or equal to 360` (`moves.0.rotate` before); a block entry's sit under `moves.0.block` (`moves.0.block: Value
+  error, name a block or list the parts, one of the two`).
+- `board review-placement` reads its judge's journal as a stream and holds only the calls it keeps, so its memory
+  no longer grows with the number of judge calls: 40 calls of 20,000 numbers each peaked at 32 MB read as a list,
+  and peak at 2.1 MB.
+
+### Fixed
+
+- `board apply-review` reads the review folder's `report.json` and `changes.json` with memory in proportion to the
+  file, not to its read cap: a 62-byte file read under `report.json`'s cap peaked at 7.4 MB, and peaks at 0.13 MB.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

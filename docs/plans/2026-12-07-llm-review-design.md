@@ -1,7 +1,7 @@
 # LLM review of placement and schematics: design
 
-Backlog item [26]: the LLM reviews, alters and corrects placement and schematics. This document is the design the
-user approved section by section on 2026-12-07; nothing of it is built yet. The decisions it rests on are logged
+Backlog item [26]: the LLM reviews, alters and corrects placement and schematics. This document is the design of
+what is built; the user approved its sections on 2026-12-07. The decisions it rests on are logged
 in the gitignored `EXECUTION-USER-REVIEW.md` (D-26-scope, D-26-sch-drag, D-26-place-where, D-26-keep,
 D-26-llm-config, D-26-repair-writes, D-26-sections).
 
@@ -26,8 +26,9 @@ agent's own verdicts only guide it; kicad-skill re-judges the agent's final list
 `<name>.review-<YYYYmmdd-HHMMSS>/`:
 
 - `changes.json`, the change list;
-- `report.json`: the sha256 of every input file, the key before and after, cumulative keys entry by entry (moves
-  interact, so a per-entry key would depend on order), the agent's calls, cost and turns;
+- `report.json`: the sha256 of every input file, the key before and after, the agent's calls, cost and turns; for a
+  board also the cumulative key call by call (moves interact, so a per-call key would depend on order), while a
+  schematic list is judged whole (a key per entry would cost a generator run each);
 - the judged result files (the board, or the sheets);
 - before and after renders (board PNGs, schematic PDF pages).
 
@@ -79,44 +80,115 @@ routes worse.
 
 ## 3. Schematics
 
-**Drag pass at write time.** When `Schematic.write` writes a design, it first applies a change list to the
+**Change pass at write time.** When `Schematic.write` writes a design, it first applies a change list to the
 finished sheets. Layout cannot take the changes earlier: it draws a part's wires in the same call that places it
 (`domain/schematic/placement.py`, e.g. `power_pin`), wires are bare coordinate segments (`domain/schematic/sheet.py`
-`Sheet.wire`), generators draw wires by hand, and a Layout never learns the design's root path. Entries:
+`Sheet.wire`), generators draw wires by hand, and a Layout never learns the design's root path. The list is read
+from `sheet-changes.json` beside the root at every write, so every generator run applies it; the pass works on a
+copy of the design (`domain/schematic/changes.py` `apply_changes`), so the caller's design is never changed and a
+second write applies the list once again, not twice. `Sheet.write` (a single sheet) reads no list.
 
-- move a symbol: sheet title, reference, dx, dy;
-- turn a symbol: sheet title, reference, angle;
-- move a label: sheet title, net, the label's current position, dx, dy.
+**Entries.** Each names its sheet by the sheet's file name (the root's own file for the root sheet; names and files
+are unique in a design, titles need not be) and the place `from` where the thing it changes sits when its entry
+comes. Entries are relative to the generator's own output: `from` is where the generator draws the symbol's
+origin, the label or the block's centre, unless an earlier entry of the list moved it.
 
-A moved symbol drags the wire ends that sit on its pins; wires stay orthogonal, a corner is added where a dragged
-end leaves its line. A moved label takes its stub end along. The list is read from `sheet-changes.json` beside the
-root at every write, so every generator run applies it. For the judge, `KICAD_SKILL_SHEET_CHANGES` names a
-candidate list and `KICAD_SKILL_DESIGN_OUT` a temp output folder, so a review never writes the real sheets.
+- move a symbol: sheet, reference, unit, from, dx, dy. The wire ends on its pins go along; a wire left diagonal
+  gets one corner, the one keeping its direction tried first, at most 16 combinations an entry. Its pins' labels,
+  power symbols and flags go along.
+- move a label (or hierarchical label, or power symbol): sheet, net, from, dx, dy. One at a wire end takes that
+  end along; one on a wire's middle has no stub end and may only slide along its own wire.
+- turn a symbol: sheet, reference, unit, from, angle (90, 180, 270). A turn is never dragged: the part's wires are
+  deleted to their far points, the symbol is turned about its origin, and each pin is routed back on the grid
+  (`domain/schematic/reroute.py`, shortest job first, a failed one moved to the front, at most 64 attempts). It is
+  accepted only when the connections are unchanged, it adds no lint error, no crossing and no 1.27 mm parallel run, and
+  the wire it draws is shorter than 1.5 times the wire it deleted or else the lint gets strictly lower (`lint_lower`:
+  errors, then warnings, then crossings, the order the user ranked them in): a longer route is kept only when it makes
+  the sheet cleaner. A part with more than 6 wired pins is not turned. All turns of one list take their route searches
+  from one budget of `LIST_SEARCH_STEPS` (10,000,000 steps, about 53 s of searching at the measured 5.3 microseconds a
+  step at most), so a list stays well under the judge's 300 s generator timeout; a turn that needs a step more is
+  refused (`route-budget-spent`). Otherwise the part stays unturned and the reason is reported (`turn-too-long`: `it
+  draws 33.02 mm of wire for 17.78 mm deleted, 1.86 times as long; past 1.5 times a turn must lower the lint (errors,
+  warnings, crossings), which went from (0, 0, 0) to (0, 1, 0)`).
+- move or turn a block: sheet, a netlist block's name (the part's sheet path normalised as the board side does) or
+  a list of parts, from, dx, dy, angle. The members turn about the centre of the box around their symbol bodies,
+  snapped to the grid so the turned pins stay on it, then shift. Wires that join only members, the tags on them,
+  and a frame holding every member and no other unit move rigidly; a wire to a non-member is dragged at its member
+  end for a move and ripped up and routed again for a turn, by the turn's acceptance, the pin cap counted over the
+  members' pins on such wires (`domain/schematic/blocks.py`).
 
-**Receipt.** Every write that reads a change list writes `drag-receipt.json` beside its output: the entries
-applied, the entries unmatched, and any problem (overlap, connection changed). A missing receipt counts as refused:
-a generator whose kicad_skill does not know the change list (an older install) would otherwise write the real
-sheets and score every candidate as unchanged.
+Every entry is checked against the drawing before it: a symbol's body landing on another's, a symbol leaving the
+frame it sat in (one outside every frame: the page's drawing area), two wires on one stretch, a wire end on another
+wire's middle, a diagonal wire and a new `problems()` line are refused, whatever ERC and lint say; the refused
+entry is reverted and the later entries still run. An entry whose sheet, part, label or block is not where it says
+is stale: skipped with a warning.
 
-**Judge.** Refused when the netlist kicad-cli exports from the result differs from the board's netlist (an oracle
-independent of kicad_skill's own connection model), or when the receipt names a problem. Otherwise ranked by ERC
-errors, then schematic lint errors, lint warnings and lint crossings. Before and after are both generated the same
-way into temp folders, with the library tables beside them.
+**Real write and judge's write.** For a review's judge, `KICAD_SKILL_SHEET_CHANGES` names a candidate list and
+`KICAD_SKILL_DESIGN_OUT` a temp output folder (the root's project copied there, so ERC reads the user's settings),
+so a review never writes the real sheets. There a refused entry is listed and the rest written. At a real write
+(neither variable set) a refused entry stops the write with `ChangeListError`, naming the entry and how to remove it
+from the list, and no sheet is written.
 
-**Generator.** `schematic review ROOT --generator "<command>"`. The command is fixed when the run is staged; the
-agent cannot change it. It runs as a subprocess in its own process group, killed as a tree on timeout, with an
-explicit encoding.
+**Receipt.** Every write that reads a change list, and every judge's write, writes `drag-receipt.json` beside its
+output: `protocol` 1, the kicad_skill version, the entries applied, stale and refused with each reason, and the design's
+lint key (errors, warnings, crossings) before and after the list, computed inside the generator's process: kicad_skill
+reads no `.kicad_sch`, so the judge could not lint the written files itself. A missing receipt or another protocol is
+refused: a generator whose kicad_skill does not know the change list (an older install) writes no receipt where the
+judge looks. Such a generator writes the real sheets instead, so the judge also hashes every file a design write touches
+beside the real root (`*.kicad_sch`, the project, `sheet-changes.json`, `drag-receipt.json`) before and after each run
+and refuses any change. The receipt detects the generator that ignores the folder, the hashes the damage it did: one
+that writes sheets identical to the real ones changes no hash and is refused by its missing receipt. A receipt that does
+not read names both kicad_skill versions when they differ, the writer's from the receipt and the judge's own, so a
+version skew is named rather than guessed.
 
-**Apply.** `schematic apply-review PROPOSAL` merges the approved entries into `sheet-changes.json`, replacing by
-(sheet, reference). Each entry records the position it was judged against; an entry whose part no longer sits
-there (the generator was edited since) is reported and not applied.
+**Judge.** `schematic judge-changes --changes FILE`, run in the review's workspace, judges a whole candidate list
+against the drawing as approved. The generator setup (its argv, the folder it runs from, the real root, the board's
+netlist, the approved list, a timeout) is read from `schematic-setup.json`, staged by the review outside `proposals/`,
+so the agent's Bash rule names only the list. The generator runs with the list into a fresh temp folder; the key, lowest
+best: entries refused or stale (plus one when the netlist kicad-cli exports from the result joins other pins than the
+board's: an oracle independent of kicad_skill's own connection model), ERC errors, lint errors, lint warnings,
+crossings. A strictly better list whose sheets join the netlist's pins is kept under `proposals/`, the best key held in
+`judge-best.json` outside it; without one, the first call judges the approved list itself. A workspace at or under the
+`proposals/` folder beside a `schematic-setup.json` is refused (`ProposalsWorkspaceError`): there the agent could write
+a setup of its own and have it judged. Before and after are produced the same way, with no library tables beside them:
+the netlist reads the symbols embedded in the sheets, and kicad-cli's ERC without the tables reported warnings only,
+while the key counts errors.
+
+**Generator.** `schematic review ROOT GENERATOR...`: the command as trailing arguments, split by the calling shell (a
+command string would need splitting by kicad-skill, which has no correct splitter for Windows paths). It runs from the
+folder the review started in. The MCP tool takes no generator: an MCP client is a model, and a program it names would
+run with the user's rights, so the tool runs only the one the project committed in `schematic-generator.json` beside the
+root, `{"argv": [...], "workdir": "."}` (`argv` at most 64 words of 1 to 4096 characters with no control character,
+`workdir` read against the file's folder, the file at most 64 KiB), and refuses a root without it
+(`GeneratorFileMissingError`, naming the path and the format); its annotations say it runs a project program
+(destructive, open world). Either way the program is made absolute up front and fixed when the run is staged; the agent
+cannot change it. It runs as a subprocess in its own process group, killed as a tree on timeout, with an explicit
+encoding, its output read from a temp file.
+
+**Review.** The review judges the approved drawing once (the before key; a generator that ignores the folder is refused
+here, before the agent starts, and so is an approved drawing joining other pins than the netlist, `NetlistDiffersError`:
+every list would be judged against that netlist, so none could be kept), stages its judged sheets read-only with a PDF
+for the agent, and re-judges the last kept list holding one entry per key itself. The proposal's `report.json` stores
+the whole generator setup, so apply-review can judge again. Both reviews read their judge's journal as a stream
+(`judge_journal`), holding only the calls they keep, so a run's length does not decide the memory it takes.
+
+**Apply.** `schematic apply-review PROPOSAL` merges the proposal's entries into the `sheet-changes.json` beside the root
+by key: a move and a turn of one unit (sheet, reference, unit) are two keys, a label is keyed by sheet, net and `from`
+on the grid, a block by sheet and its name or its sorted parts. An approved entry is replaced in place, a new key
+follows; a list with two entries of one key is refused, so a part is never moved twice by stacking. An untouched
+proposal whose merge changes nothing writes the stored judged sheets once the generator, run again with that list,
+writes the same files byte for byte (`reproduced`); when it does not (a module it imports was edited), or when the
+stored key's only refusals are stale entries, the list is judged again. Otherwise the merged list is judged again
+(generator, netlist, ERC, receipt, no LLM), the entries the generator finds stale (it puts the part elsewhere now)
+dropped and the rest judged once more, and written only by a second call with `--accept`. The list goes through the
+write guard like a design file.
 
 ## 4. Memory, errors, testing
 
 **Memory.** One board or one design per run, bounded by the existing file guards. A change list is capped by a byte
-limit on its file and by an entry count, as the moves file is. The journal grows by one line per agent command,
-the report by the agent's calls (bounded by its turns). Nothing is held per item beyond the current design, before
-and after.
+limit on its file and by an entry count, as the moves file is. The journal grows by one line per agent command and is
+read as a stream, holding only the kept calls; the report by the agent's calls (bounded by its turns). Nothing is held
+per item beyond the current design, before and after.
 
 **Errors.**
 
@@ -124,13 +196,15 @@ and after.
 - A run that reaches its cost cap or the one-hour timeout returns what it reached; the proposal is written from
   the last judged list.
 - A failing generator is a typed error with the end of its stderr and the receipt's problem.
-- `apply-review` refuses a changed input, a stale entry or a hard failure, and never writes half.
+- `apply-review` refuses a changed input or a hard failure and never writes half; the schematic one drops a stale
+  entry and judges the rest again before anything is written.
 
 **Tests.**
 
 - Stand-in agents and a stand-in generator (no API cost, in every gate).
-- Drag unit tests: a moved symbol keeps its wires orthogonal and connected; an overlap is refused; a label moves
-  with its stub.
+- Change-pass unit tests: a moved symbol keeps its wires orthogonal and connected; each refusal fires on a fixture
+  built for it; a label on a wire's middle slides along it; a turn routes clean or is refused by reason; a block
+  carries its own wires.
 - The unrouted placement key on Linux, Windows and macOS.
 - KiCad-marked tests on small fixtures; mutation arms on every judge and refusal.
 - One real run each on pwm (SMD placement, one sheet), cost and result recorded, as for the repair step.
@@ -144,14 +218,14 @@ One run, 2026-12-10, kicad-skill at 0b8d0c5, on a copy of pwm's SMD board with i
 `board place-auto` starts from), the netlist and roles file pwm's earlier runs used, the connectors, the pot and the
 mounting holes fixed. One seed, one review: a single observation, not a distribution.
 
-| Step                                       | Result                                                               |
-| ------------------------------------------ | -------------------------------------------------------------------- |
-| `place-auto --place-only --seeds 8`        | 17 s; legal; key 0 refused, 0 lint errors, 5 warnings, 20 crossings, 375.1 mm airwire |
-| `review-placement` (cap 10 USD, 1 h)       | 180 s, 47 turns, 0.995 USD, ended normally (`success`); 2 calls kept; `stale_outlines`: GNDA |
-| Key before and after the review            | 0/0/7/20/375.13 to 0/0/5/20/365.73 (two warnings and 9.4 mm of airwire fewer) |
-| `apply-review` (list untrimmed)            | written                                                              |
-| `route all`, reviewed board                | 1 unconnected, 0 DRC errors, 459.1 mm of track, 54 vias              |
-| `route all`, the same seed unreviewed      | 1 unconnected, 0 DRC errors, 465.9 mm of track, 54 vias              |
+| Step                                  | Result                                                                                       |
+|---------------------------------------|----------------------------------------------------------------------------------------------|
+| `place-auto --place-only --seeds 8`   | 17 s; legal; key 0 refused, 0 lint errors, 5 warnings, 20 crossings, 375.1 mm airwire        |
+| `review-placement` (cap 10 USD, 1 h)  | 180 s, 47 turns, 0.995 USD, ended normally (`success`); 2 calls kept; `stale_outlines`: GNDA |
+| Key before and after the review       | 0/0/7/20/375.13 to 0/0/5/20/365.73 (two warnings and 9.4 mm of airwire fewer)                |
+| `apply-review` (list untrimmed)       | written                                                                                      |
+| `route all`, reviewed board           | 1 unconnected, 0 DRC errors, 459.1 mm of track, 54 vias                                      |
+| `route all`, the same seed unreviewed | 1 unconnected, 0 DRC errors, 465.9 mm of track, 54 vias                                      |
 
 Both routes used `route all`'s defaults (no power-net widths) and were kept with `--keep-partial`, since neither
 joined its last link. The review shortened the routed copper by 6.8 mm (1.5 percent) and changed nothing else this

@@ -1,8 +1,9 @@
 # Schematic readability
 
 The rules a schematic drawn from code follows so a person can follow the circuit, who checks each rule, how to draw a
-sheet or a design of several sheets from code, and the procedure to turn a netlist-style schematic (every pin on its
-own net label) into a readable one without changing a single connection.
+sheet or a design of several sheets from code, how to change a generated drawing with a change list and let Claude
+Code review it, and the procedure to turn a netlist-style schematic (every pin on its own net label) into a readable
+one without changing a single connection.
 
 KiCad does not care how a schematic looks; people do. A sheet where every pin ends in a label is electrically correct
 and unreadable. The goal is a page where each functional block is drawn as a circuit and only the connections between
@@ -343,7 +344,7 @@ leaves the room of a hand-drawn sheet (`GRID` from `kicad_skill.schematic`).
    (`root sheet: `, `sheet <name>: `, `design: `).
 6. `design.write(path)` writes the root file and one file per sheet beside it, and sets the label offset ratio in the
    `.kicad_pro` named like the root (rule 16), all through the write guard. A missing folder is created once the guard
-   allows the write.
+   allows the write. A `sheet-changes.json` beside the root is applied first ("Changing a generated drawing" below).
 7. Look at every sheet, and check the drawer rules there: `kicad-cli sch export pdf -o board.pdf sheets/board.kicad_sch`
    (one page per sheet), then `pdftoppm -png -r 100 board.pdf board` and read each PNG. Then prove the connections
    (step 4 of "Restructuring a netlist-style schematic").
@@ -469,6 +470,192 @@ sheet.write(Path("output.kicad_sch"))  # raises SheetError while problems() is n
 
 What the builder does not do yet: global labels; more than two levels (the root and the sheets on it); the KiCad 10
 file format (it writes version 20250114, the KiCad 9 form, which KiCad 10 reads and upgrades when it saves the sheet).
+
+## Changing a generated drawing: the change list and the schematic review
+
+A generator draws its design the same way on every run, so an edit made in KiCad to a sheet it writes is lost at the
+next run. A change on top of the generator's drawing goes into a change list instead, `sheet-changes.json` beside the
+root sheet: `design.write` (a `Schematic`) applies it to a copy of the design before it writes, on every run, and
+nothing in the generator changes. `Sheet.write` (one sheet, no root) reads no list. `kicad-skill schematic review`
+lets Claude Code propose such a list, and `kicad-skill schematic apply-review` writes it (below).
+
+The file is one JSON object, its entries applied in order, each to the drawing the entries before it left:
+
+```json
+{"changes": [
+  {"kind": "move", "sheet": "mcu.kicad_sch", "ref": "R2", "unit": 1, "from": [76.2, 50.8], "dx": 2.54, "dy": 0},
+  {"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], "dx": 2.54, "dy": 0},
+  {"kind": "turn", "sheet": "mcu.kicad_sch", "ref": "R8", "unit": 1, "from": [101.6, 76.2], "angle": 90},
+  {"kind": "block", "sheet": "mcu.kicad_sch", "block": "mcu", "from": [114.3, 88.9], "dx": 0, "dy": 5.08},
+  {"kind": "block", "sheet": "mcu.kicad_sch", "parts": ["R7", "D7"], "from": [152.4, 50.8], "angle": 180}
+]}
+```
+
+| `kind`  | Changes                                                                                 | `from`               |
+|---------|-----------------------------------------------------------------------------------------|----------------------|
+| `move`  | unit `unit` (default 1) of part `ref`, shifted by `dx`, `dy` mm (y down)                | the symbol's origin  |
+| `label` | the label, hierarchical label or power symbol showing `net`, shifted by `dx`, `dy`      | its connection point |
+| `turn`  | unit `unit` of part `ref`, turned counterclockwise about its origin by `angle`          | the symbol's origin  |
+| `block` | the units of block `block`, or of the parts in `parts`, turned by `angle`, then shifted | the block's centre   |
+
+A turn's `angle` is 90, 180 or 270, and the origin stays where it is. A block entry gives exactly one of `block`, a
+netlist block named as the board side names it (`mcu` for SKiDL's `/mcu1/`), and `parts`, at most 64 references; it
+turns by `angle` (0, the default, 90, 180 or 270) about its centre, then shifts by `dx`, `dy` (default 0). Its centre
+is the centre of the box around the members' symbol bodies (their outlines, pins left out), snapped to the nearest
+1.27 mm grid point.
+
+`sheet` is a sheet's bare file name, the root's own file for the root sheet. `from` is where the symbol, label or
+block sits when its entry comes: where the generator draws it, unless an earlier entry of the list moved it, so a turn
+listed after a move of its unit names in `from` where that move put the origin. Every coordinate and shift lies on the
+1.27 mm grid, within +-1000 mm. The list is read as untrusted input and refused as a whole (`InputError`, every problem
+named) before anything is drawn: a file over 2 MiB, more than 65536 JSON values, more than 256 entries, an unknown
+`kind` or key, a name over 256 characters or holding a control character, a `sheet` that is a path, a number off the
+grid, out of range, a boolean or a string, a block entry with both or neither of `block` and `parts`, or a part listed
+twice. For example:
+
+```text
+InputError: .../sheet-changes.json: changes.0.move.sheet: Value error, must be a sheet's bare file name ending in .kicad_sch, not a path; changes.0.move.from.1: Value error, must lie on the 1.27 mm grid; changes.0.move.dx: Value error, must lie on the 1.27 mm grid
+```
+
+What each kind does:
+
+- **move**: the wire ends on the symbol's pins go along; a wire left diagonal gets one corner (the one keeping the
+  wire's direction from its fixed end tried first, at most 16 combinations an entry), and the labels, power symbols,
+  power flags and no-connect flags on its pins move with it.
+- **label**: one on a wire's middle (a tee included) may only slide along that wire, its ends included, and no wire
+  changes; one anywhere else (a wire end, a stub end, a pin) takes the point it sits on along, as a symbol's pin does.
+- **turn**: never dragged. The part's wires are deleted up to their far points, the symbol turned, and each pin routed
+  back on the grid. It is kept only when the drawing stays as readable: connections unchanged, no lint error and no
+  wire crossing added, no stretch of wire added running 1.27 mm beside another, and the wires it draws shorter than
+  1.5 times the wires it deleted or else the lint strictly lower (fewer errors, else as many and fewer warnings, else
+  as many of both and fewer crossings): a longer route is worth it only when it makes the sheet cleaner. A part with
+  more than 6 wired pins is not turned. All turns of one list share one route search budget of 10,000,000 steps
+  (about 53 s of searching), so a list's routing time is bounded whatever it holds; a turn that needs a step more is
+  refused.
+- **block**: the wires that join only members, with the labels and flags on them, move rigidly with the members, and
+  so does a frame holding every member and no other unit, with the free texts in it. The wires to other parts are
+  dragged for a move and deleted and routed again for a turn, which is refused when more than 6 member pins are on
+  such wires.
+
+Each entry ends one of three ways, listed in the receipt:
+
+- **applied**: drawn.
+- **stale**: the entry names a sheet, part, unit, label or block that is not where it says (the generator draws it
+  elsewhere now, or it does not exist). Nothing is drawn, the entry is skipped with a warning
+  (`.../sheet-changes.json: entry 0 (move of R2 unit 1 on top.kicad_sch) is stale and skipped: R2 unit 1 sits at
+  (76.2, 50.8), not at (78.74, 50.8)`), and the write goes on. A block's warning says where its centre is: `block
+  R1+R2 on top.kicad_sch is centred at (63.5, 50.8), not at (0, 0)`.
+- **refused**: the change would damage the drawing; the sheet is put back as it was before the entry, and the later
+  entries still run. The reasons:
+
+| Reason                | The entry would                                                                                                                                                                                                                                                |
+|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `connections-changed` | add a `problems()` line the drawing before it did not have: the connections no longer match the netlist                                                                                                                                                        |
+| `body-overlap`        | put the symbol's (or the block's) body on another one                                                                                                                                                                                                          |
+| `wire-overlap`        | leave two wires on one stretch                                                                                                                                                                                                                                 |
+| `wire-on-wire`        | put a wire's end on another wire's middle                                                                                                                                                                                                                      |
+| `diagonal`            | leave a wire drawn at an angle                                                                                                                                                                                                                                 |
+| `left-frame`          | take the symbol out of the frame it sat in (one outside every frame: out of the page's drawing area)                                                                                                                                                           |
+| `off-wire-label`      | move a label on a wire's middle off that wire                                                                                                                                                                                                                  |
+| `no-clean-corners`    | need corners, and no corner choice passes the checks above (the detail names the first choice's reason)                                                                                                                                                        |
+| `turn-too-many-pins`  | turn a part with more than 6 wired pins (a block: more than 6 member pins on wires to other parts)                                                                                                                                                             |
+| `no-route`            | turn a part one of whose pins finds no route back                                                                                                                                                                                                              |
+| `turn-new-lint-error` | add a lint error                                                                                                                                                                                                                                               |
+| `turn-new-crossing`   | add a wire crossing                                                                                                                                                                                                                                            |
+| `turn-too-long`       | draw 1.5 times the wire it deleted or more and leave the lint no lower (`it draws 33.02 mm of wire for 17.78 mm deleted, 1.86 times as long; past 1.5 times a turn must lower the lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 1, 0)`) |
+| `turn-parallel-run`   | add a stretch of wire running 1.27 mm beside another                                                                                                                                                                                                           |
+| `route-budget-spent`  | need a route search step after the list's turns used up their budget (with a budget of 10 steps: `the turns of one list may take 10 route search steps; the entries before this one took 0 and this turn needed more`)                                         |
+
+A refused entry stops a real write: `design.write` raises `ChangeListError`, writes no sheet, and writes the receipt
+beside the root:
+
+```text
+ChangeListError: design/sheet-changes.json: 1 entry refused, no sheet written: entry 0 (move of R2 unit 1 on top.kicad_sch) wire-overlap: wires (54.61, 50.8)-(97.79, 50.8) and (88.9, 50.8)-(105.41, 50.8) lie on one stretch. Delete it from design/sheet-changes.json and write again; design/drag-receipt.json lists every entry
+```
+
+**The receipt.** Every write that read a list writes `drag-receipt.json` beside the root it wrote: `protocol` (1),
+`kicad_skill` (the version that wrote it), `applied`, `stale` and `refused` (each entry with its `index` in the list,
+the `entry`, the `reason` of a refused one and a `detail`), `lint_before` and `lint_after` (the design's lint errors,
+warnings and crossings without and with the list), and `written` (the sheet files written). A write without a list
+writes none and leaves an old receipt alone.
+
+**Two environment variables are the review judge's**, not a generator's: `KICAD_SKILL_SHEET_CHANGES` names a list to
+apply instead of the one beside the root, and `KICAD_SKILL_DESIGN_OUT` an existing folder every file is written into
+instead of beside the root (the root's file name kept, its `.kicad_pro` made from the real one beside the root, so
+ERC reads the same settings). Under `KICAD_SKILL_DESIGN_OUT` a refused entry is put back and listed, the rest is
+written, and a receipt is written even when no list was named or found. A variable set but empty is refused
+(`ValueError: KICAD_SKILL_DESIGN_OUT is set but empty; unset it or name a path`).
+
+### The schematic review
+
+The review needs `claude` (logged in) and `kicad-cli`, and a generator: a program that draws the design with
+`kicad_skill` and calls `design.write(ROOT)`, importing a `kicad_skill` that applies change lists (this version or
+newer). The board's netlist is the oracle every judged drawing must reproduce.
+
+1. `kicad-skill schematic review ROOT [--netlist BOARD.net] [--llm-model M] [--llm-max-usd USD] GENERATOR...`, from
+   the folder the generator is run from: `GENERATOR...` is its command line as you would type it there, split by your
+   shell (`--` before it when one of its arguments starts with `-`). `--netlist` defaults to `<root>.net` beside
+   ROOT. The MCP tool `schematic_review` takes `root` and `review: {netlist, llm_model, llm_max_usd}` and no
+   generator: it runs only the one named by `schematic-generator.json` beside ROOT, committed with the project,
+   `{"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}` (`argv` the program and its arguments,
+   run without a shell, at most 64 words of 1 to 4096 characters with no control character; `workdir` read against
+   the file's folder, default `.`; the file at most 64 KiB). Without that file the tool is refused
+   (`GeneratorFileMissingError: no .../schematic-generator.json: the MCP tool runs only the generator that file
+   names; commit one beside the root sheet, such as ...`), so an MCP client can run no program the project did not
+   name. The root, the netlist, the generator's program, `claude` and `kicad-cli` are checked before anything runs
+   (`GeneratorMissingError: the generator nosuchgen is not on PATH; name it with its path`).
+2. The generator runs first with the list approved so far (the `sheet-changes.json` beside ROOT, if any) into a
+   temporary folder: that drawing's key is the one to beat. Each generator run is stopped at 300 s, its whole process
+   tree killed. A generator whose `kicad_skill` ignores `KICAD_SKILL_DESIGN_OUT` writes no receipt there and is refused
+   (`ReceiptMissingError: the generator wrote no drag-receipt.json into ...: its kicad_skill does not apply a change
+   list (update the kicad_skill the generator imports)`); one that changes a sheet, project, list or receipt beside
+   ROOT is refused naming the files (`RealFolderWrittenError`). A receipt of another protocol, or one that does not
+   read, is refused naming both kicad_skill versions when they differ (`ReceiptProtocolError: the generator's
+   drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge runs
+   kicad_skill 0.5.0): use the same kicad_skill for the generator and the review`). When the approved drawing joins
+   other pins than the netlist, the review stops here, before the agent starts, since every list would be judged
+   against that netlist (`NetlistDiffersError: the approved drawing of .../top.kicad_sch joins other pins than the
+   netlist .../top.net: update the board's netlist from the schematic, or name the right one with --netlist`).
+3. Claude Code works in a folder of its own on read-only copies of that drawing (and a PDF of it), with this page and
+   the approved list as `proposals/changes.json`. It may run `kicad-skill schematic judge-changes`, `kicad-skill
+   schematic check` and `--help`, and write only under `proposals/`. Each list it makes is a whole list (a copy of the
+   approved one, changed), judged by `schematic judge-changes`: the generator runs with it, the sheets it writes must
+   join the board's netlist's pins (kicad-cli's netlist), and the key is counted, lowest best: entries refused or
+   stale (plus one when the pins differ from the netlist), ERC errors, lint errors, lint warnings, crossings. Only a
+   strictly better list whose sheets join the netlist's pins is kept. The judge refuses to run in a folder at or under
+   `proposals/` beside a `schematic-setup.json` (`ProposalsWorkspaceError`), so the agent cannot judge with a setup it
+   wrote there.
+4. The list its judge kept last is judged again by the review itself, reading the judge's journal as a stream; a kept
+   list with two entries of one key is passed over for the last one without. When it makes the drawing better and joins
+   the netlist's pins, a folder `<root>.review-<YYYYmmdd-HHMMSS>/` is written beside ROOT and the answer is `yes`
+   (`data.proposal`): `changes.json` (the whole list), `report.json` (the keys before and after, every input's sha256,
+   the generator's setup, the agent's run), the judged sheets under `judged/`, and `before.pdf` and `after.pdf`. The
+   sheets themselves are never written. Otherwise the answer is `no` and nothing is written. An agent that ends with an
+   error before any judged list is an error (exit 2), as is a review whose every judged list ended in an error; the run
+   stops at its cost cap (`--llm-max-usd`, default `[llm] max_usd`) or at its timeout (3600 s) and proposes what it
+   reached.
+5. Look at both PDFs. Delete from `changes.json` an entry you do not want, or change it.
+6. `kicad-skill schematic apply-review FOLDER [--force]` (MCP `schematic_apply_review` with `proposal`, `accept`,
+   `force`) merges `changes.json` into the `sheet-changes.json` beside ROOT by key: an approved entry with the key of
+   one in `changes.json` is replaced in place, the others stay, new keys follow in order. The keys: a move and a turn
+   each by sheet, part and unit (so a part has at most one of each), a label by sheet, net and `from`, a block by
+   sheet and name, or sheet and its parts in any order. A list with two entries of one key is refused (`InputError:
+   changes.json holds two entries for the move of R2 unit 1 on top.kicad_sch (entries 0 and 1); apply-review replaces
+   entries by what they move, so keep one of them`). With the entries as the review wrote them and a merge that
+   changes none of them, the judged sheets, their project, the merged list and the receipt are written as they are
+   (`step: written`, answer `yes`), once the generator, run again with the list they were judged with, writes the
+   same files byte for byte (`data.reproduced: true`). When it no longer does (a module the generator imports was
+   edited since the review, say), or when the only refusals the stored key counts are stale entries, the list is
+   judged again as below instead. Otherwise the call runs the generator with the merged list and judges it again;
+   entries the generator finds stale are dropped (`data.stale`) and the rest judged once more. When nothing is
+   refused and it ends better than the drawing as approved, the result is stored in the folder (`rejudged/`, `step:
+   rejudged`, answer `no`); then `kicad-skill schematic apply-review FOLDER --accept` writes it (refused if
+   `changes.json` changed again). Otherwise `step` is `refused` or `not-better` and nothing is stored. A sheet, the
+   root's project, the list beside ROOT, the netlist or a file the generator's command names that changed since the
+   review, or a sheet, project or list added beside ROOT, refuses it (`step: inputs-changed`, `data.changed` names
+   them). Every file goes through the write guard, `sheet-changes.json` included: a tracked one with uncommitted
+   changes needs `--force`.
+7. Commit `sheet-changes.json` with the generator: the next generator run draws the same result.
 
 ## Restructuring a netlist-style schematic
 

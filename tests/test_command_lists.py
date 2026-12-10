@@ -1,8 +1,9 @@
-"""The hand-written lists of kicad-skill's MCP tools and board commands name every one.
+"""The hand-written lists of kicad-skill's MCP tools and board and schematic commands name every one.
 
 SKILL.md's list of command and tool names, the README's MCP quick start and the MCP server's instructions are
-written by hand, so a new tool or ``board`` command is easily left out of them. Each test reads one list against
-the server's tool tuples and the CLI's ``board`` group, the two places a tool or command is registered.
+written by hand, so a new tool or ``board`` or ``schematic`` command is easily left out of them. Each test reads one
+list against the server's tool tuples and the CLI's ``board`` and ``schematic`` groups, the places a tool or command
+is registered.
 """
 
 from __future__ import annotations
@@ -28,19 +29,22 @@ def _between(path: Path, start: str, end: str) -> str:
     return text[first : text.index(end, first)]
 
 
-def _board_commands() -> list[str]:
+def _commands(group: str) -> list[str]:
+    """The subcommands of the CLI's ``group``."""
     context = click.Context(cli)
-    board = cli.get_command(context, "board")
-    assert isinstance(board, click.Group)
-    return board.list_commands(context)
+    found = cli.get_command(context, group)
+    assert isinstance(found, click.Group)
+    return found.list_commands(context)
 
 
 @pytest.mark.os_agnostic
-def test_the_skills_name_list_names_every_mcp_tool_and_every_board_command() -> None:
+def test_the_skills_name_list_names_every_mcp_tool_and_every_board_and_schematic_command() -> None:
     names = _between(ROOT / "skills/kicad-skill/SKILL.md", "CLI command and MCP tool names:", "The MCP `route` tool")
-    assert "review-placement" in _board_commands()
+    assert "review-placement" in _commands("board")
+    assert "judge-changes" in _commands("schematic")
     assert [tool for tool in TOOLS if f"`{tool}`" not in names] == []
-    assert [name for name in _board_commands() if f"`board {name}`" not in names] == []
+    assert [name for name in _commands("board") if f"`board {name}`" not in names] == []
+    assert [name for name in _commands("schematic") if f"`schematic {name}`" not in names] == []
 
 
 @pytest.mark.os_agnostic
@@ -50,7 +54,7 @@ def test_the_readme_quick_start_names_every_mcp_tool() -> None:
 
 
 @pytest.mark.os_agnostic
-def test_the_server_instructions_name_every_board_tool() -> None:
-    board_tools = [tool for tool in TOOLS if tool.startswith("board_")]
-    assert "board_review_placement" in board_tools
-    assert [tool for tool in board_tools if not re.search(rf"\b{tool}\b", INSTRUCTIONS)] == []
+def test_the_server_instructions_name_every_board_and_schematic_tool() -> None:
+    named = [tool for tool in TOOLS if tool.startswith(("board_", "schematic_"))]
+    assert {"board_review_placement", "schematic_apply_review"} <= set(named)
+    assert [tool for tool in named if not re.search(rf"\b{tool}\b", INSTRUCTIONS)] == []

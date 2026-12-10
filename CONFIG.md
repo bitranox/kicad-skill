@@ -538,10 +538,12 @@ kicad-skill --set krt.repository=https://github.com/me/KiCadRoutingTools \
 
 ### `[llm]`: the LLM steps
 
-Two commands run Claude Code headless (the `claude` command, logged in), and both read this section:
+Three commands run Claude Code headless (the `claude` command, logged in), and all three read this section:
 `kicad-skill board place-auto --repair-llm` (MCP `board_place_auto` with `place.repair_llm`) repairs the board
-place-auto chose when `board problems` lists an error there, and `kicad-skill board review-placement` (MCP
-`board_review_placement`) reviews a board's placement and proposes part moves beside it.
+place-auto chose when `board problems` lists an error there, `kicad-skill board review-placement` (MCP
+`board_review_placement`) reviews a board's placement and proposes part moves beside it, and `kicad-skill schematic
+review` (MCP `schematic_review`) reviews how readable a generated schematic is and proposes a change list beside its
+root.
 
 | Key       | Default | Meaning                                                                                                                                              |
 |-----------|---------|------------------------------------------------------------------------------------------------------------------------------------------------------|

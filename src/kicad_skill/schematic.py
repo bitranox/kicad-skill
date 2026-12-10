@@ -33,7 +33,8 @@ refused entry stops the write with :class:`ChangeListError`, which names it: del
 environment variables are a review judge's: ``KICAD_SKILL_SHEET_CHANGES`` (:data:`SHEET_CHANGES_VARIABLE`) names
 another list to apply, and ``KICAD_SKILL_DESIGN_OUT`` (:data:`DESIGN_OUT_VARIABLE`) an existing folder every file
 goes into instead, where a refused entry is put back and listed rather than stopping the write. A single
-:class:`Sheet` reads no list.
+:class:`Sheet` reads no list. ``kicad-skill schematic review ROOT GENERATOR...`` lets Claude Code propose such a list
+for a generator's drawing, and ``kicad-skill schematic apply-review`` merges it into the list beside the root.
 
 Example::
 

@@ -1,6 +1,7 @@
 # ==============================================================================
-# The LLM steps: `kicad-skill board place-auto --repair-llm` (MCP place.repair_llm)
-# and `kicad-skill board review-placement` (MCP board_review_placement)
+# The LLM steps: `kicad-skill board place-auto --repair-llm` (MCP place.repair_llm),
+# `kicad-skill board review-placement` (MCP board_review_placement) and
+# `kicad-skill schematic review` (MCP schematic_review)
 # ==============================================================================
 #
 # Each step runs Claude Code headless (the `claude` command, logged in), and every

@@ -1,6 +1,6 @@
 ---
 name: kicad-skill
-description: Use when working on KiCad schematics, boards or footprints from code or the command line - ERC, DRC, checking that a schematic and a board (or a .net) join the same pins, Gerbers, drill files, BOM, pick-and-place, JLCPCB BOM and CPL, placing parts on a board (decoupling distance, power entry order, analog and digital zones, edge and hole clearance), routing a board or re-routing selected nets after moving or turning a part, deleting tracks of chosen nets, writing a .kicad_pcb or .kicad_sch that KiCad may have open or that has uncommitted changes, drawing a schematic sheet or deriving a footprint in Python, or when about to import pcbnew, which KiCad 11 removes.
+description: Use when working on KiCad schematics, boards or footprints from code or the command line - ERC, DRC, checking that a schematic and a board (or a .net) join the same pins, Gerbers, drill files, BOM, pick-and-place, JLCPCB BOM and CPL, placing parts on a board (decoupling distance, power entry order, analog and digital zones, edge and hole clearance), routing a board or re-routing selected nets after moving or turning a part, deleting tracks of chosen nets, writing a .kicad_pcb or .kicad_sch that KiCad may have open or that has uncommitted changes, drawing a schematic sheet or deriving a footprint in Python, moving or turning symbols, labels or blocks of a generated schematic so the change survives the next generator run, or when about to import pcbnew, which KiCad 11 removes.
 ---
 
 # kicad-skill
@@ -29,6 +29,7 @@ pinned source commit (about a minute) and every later call reuses the build.
 | A check, an export or a routing step in a shell or script                    | the CLI, `--json` on every command                                                              |
 | The same from Claude Code with the MCP server connected                      | the MCP tools (same operations, same envelope)                                                  |
 | Draw schematic sheets (one, or a root with child sheets), derive a footprint | the Python API: `kicad_skill.schematic`, `kicad_skill.footprint` (no CLI or MCP tool does this) |
+| Move or turn parts of a generated schematic, or have Claude Code propose it  | `sheet-changes.json` beside the root; `schematic review`, then `schematic apply-review`         |
 | Checks and exports inside your own Python build script                       | `kicad_skill.check`, `kicad_skill.fab`, `kicad_skill.guard`                                     |
 
 CLI command and MCP tool names: `version`, `erc`, `drc`, `netlist same` / `netlist_same`, `netlist export` /
@@ -47,12 +48,13 @@ The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
 rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and
 `power_nets` (patterns); `footprint_move` takes `move: {reference, x, y, rotate, about}`;
-`board_apply_moves` takes `moves: {moves: [{reference, shift, rotate, caps_along}], roles, netlist, keep: better|always}`;
+`board_apply_moves` takes `moves: {moves: [{reference, shift, rotate, caps_along} or {block or parts, shift, rotate,
+caps_along}], roles, netlist, keep: better|always}`;
 `board_problems` and `board_area` take `files: {roles, netlist}`; `net_rename`
 takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, netlist, llm_model,
-llm_max_usd}`; `board_apply_review` takes `proposal`, `accept` and `force`; `schematic_review` takes `root` and
-`review: {netlist, llm_model, llm_max_usd}` and runs only the generator `schematic-generator.json` beside the root
-names (`{"argv": [...], "workdir": "."}`).
+llm_max_usd}`; `board_apply_review` and `schematic_apply_review` take `proposal`, `accept` and `force`;
+`schematic_review` takes `root` and `review: {netlist, llm_model, llm_max_usd}` and runs only the generator
+`schematic-generator.json` beside the root names (`{"argv": [...], "workdir": "."}`).
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
@@ -203,9 +205,15 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
 - A design of several sheets is a `Schematic` (`new_sheet`, `add_sheet`, hierarchical labels);
   `Layout(sheet)` places parts by role (`chain`, `decouple`, `pull`, `edge_label`, ...) instead of
   coordinates; `lint()` reports what a reader trips over, by rule id, and never blocks `write()`.
+- A design's `write` applies `sheet-changes.json` beside the root first: moves and turns of symbols,
+  labels and blocks on top of what the generator draws, so they survive every generator run. An entry
+  that would change a connection or damage the drawing raises `ChangeListError` and nothing is
+  written; one whose part is no longer where it says is skipped with a warning; `drag-receipt.json`
+  says what became of each. `kicad-skill schematic review ROOT GENERATOR...` lets Claude Code
+  propose such a list beside the root, and `schematic apply-review` merges it in.
 - The rules for a readable sheet and who checks each, the drawing workflow (helpers, `problems()`,
-  `lint()`, write, look at a PDF render) and restructuring a netlist-style sheet:
-  [references/schematic-readability.md](references/schematic-readability.md).
+  `lint()`, write, look at a PDF render), the change list and the review, and restructuring a
+  netlist-style sheet: [references/schematic-readability.md](references/schematic-readability.md).
 
 ## Common mistakes
 
@@ -215,7 +223,7 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
 | `route undo` then `route nets` as two writes     | one `route ... --reroute`: one write, one commit; the second is refused as dirty                                |
 | Trusting a router exit code of 0                 | `answer`, `data.drc` and `data.changed_nets`                                                                    |
 | `import pcbnew` to find a part's nets or move it | `route component REF` finds its nets; `netlist export` lists each net's pins; `board move`                      |
-| `sed` on a board to follow a renamed net         | `board rename-net BOARD OLD NEW`: every pad, track, via and zone; refuses a name already in use (joins nets)   |
+| `sed` on a board to follow a renamed net         | `board rename-net BOARD OLD NEW`: every pad, track, via and zone; refuses a name already in use (joins nets)    |
 | A skipped check reported as passed               | report `skipped` by name                                                                                        |
 | Copying JLCPCB limits by hand                    | `templates/jlcpcb_2layer.kicad_dru` (and `jlcpcb_4layer`) in this skill's folder, or `kicad_skill.fab.dru_text` |
 
@@ -226,8 +234,8 @@ Use the Read tool to load the page a task needs.
 | Page                                                                                   | Read it for                                                                                                 |
 |----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
 | [references/kicad-versions-and-backends.md](references/kicad-versions-and-backends.md) | pcbnew vs IPC (kipy) vs kicad-cli, KiCad 11 changes, the kicad-cli commands and flags, file format versions |
-| [references/schematic-readability.md](references/schematic-readability.md)             | readable-sheet rules, `Schematic`/`Layout`/`lint()`, drawing from code, restructuring a netlist-style sheet |
-| [references/pcb-placement.md](references/pcb-placement.md)                             | where parts go on a board: zones, grounding, decoupling distance, power entry, thermal, edges, holes, silk |
+| [references/schematic-readability.md](references/schematic-readability.md)             | readable-sheet rules, `Schematic`/`Layout`/`lint()`, drawing from code, change lists, review, restructuring |
+| [references/pcb-placement.md](references/pcb-placement.md)                             | where parts go on a board: zones, grounding, decoupling distance, power entry, thermal, edges, holes, silk  |
 | [references/fab-jlcpcb.md](references/fab-jlcpcb.md)                                   | JLCPCB board limits, assembly, part selection, the order checklist                                          |
 | [references/design-review.md](references/design-review.md)                             | the review contract, minimum checklist and report                                                           |
 | [references/gotchas.md](references/gotchas.md)                                         | measured traps: kicad-cli, schematic generation, footprints, pcbnew, Freerouting, parts APIs                |

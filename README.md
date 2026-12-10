@@ -32,6 +32,10 @@ You can use it in three ways:
 - It places a board with KiCadRoutingTools' placer (`board place-auto`), and Claude Code, run
   headless, can review a placement and propose part moves in a folder beside the board
   (`board review-placement`); `board apply-review` writes them once you have looked.
+- For a schematic your own script draws with `kicad_skill`, Claude Code can review how readable it is
+  and propose moves and turns of its symbols, labels and blocks (`schematic review`), each judged
+  against the board's netlist, ERC and the readability lint. `schematic apply-review` writes them into
+  `sheet-changes.json` beside the root, a list the script applies on every run.
 - It never writes a file that KiCad has open. A tracked file with uncommitted
   changes is written only with `--force`, and a `.bak` keeps the old content. Each write reports
   what it changed.
@@ -137,9 +141,9 @@ unless you pass `--force`.
 `board_place_auto`, `board_review_placement`, `board_apply_review`, `board_problems`, `board_area`,
 `board_area_render`, `board_nearest_fit`, `board_pour_check`, `board_apply_moves`,
 `board_draw_routes`, `board_steer_routes`, `schematic_review` and `schematic_apply_review`. Each
-one runs the same
-operation as its CLI command and returns the same envelope. Writes go through the same guard. The
-read-only tools say so in their annotations.
+one runs the same operation as its CLI command and returns the same envelope. Writes go through the same guard. The
+read-only tools say so in their annotations. `schematic_review` takes no generator: it runs only the one named by
+`schematic-generator.json` beside the root sheet (`{"argv": [...], "workdir": "."}`), which the project commits.
 
 ## Python API
 

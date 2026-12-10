@@ -56,13 +56,14 @@ _FORCE_HELP = (
 )
 #: schematic review's help, its bound formatted from the constant that sets it.
 _REVIEW_HELP = (
-    "Let Claude Code (the claude command, logged in) review how readable the schematic ROOT is and propose moves of "
-    "its symbols and labels beside it. GENERATOR is the command that draws ROOT (a script writing it with "
-    "kicad_skill), run as given from this folder; put -- before it when one of its arguments starts with -.\n\n"
+    "Let Claude Code (the claude command, logged in) review how readable the schematic ROOT is and propose moves and "
+    "turns of its symbols, labels and blocks beside it. GENERATOR is the command that draws ROOT (a script writing it "
+    "with kicad_skill), run as given from this folder; put -- before it when one of its arguments starts with -.\n\n"
     "The generator runs first with the change list approved so far (sheet-changes.json beside ROOT): that drawing's "
-    "key is the one to beat. The agent works on copies and judges each change list it makes with schematic "
-    "judge-changes; the list its judge kept last is judged again here, and when it makes the drawing better a "
-    "folder <name>.review-<YYYYmmdd-HHMMSS> is written beside ROOT: changes.json (the whole list), report.json "
+    "key is the one to beat; when its sheets join other pins than the netlist, the review is refused before the "
+    "agent starts. The agent works on copies and judges each change list it makes with schematic judge-changes; the "
+    "list its judge kept last is judged again here, and when it makes the drawing better and joins the netlist's "
+    "pins a folder <name>.review-<YYYYmmdd-HHMMSS> is written beside ROOT: changes.json (the whole list), report.json "
     "(keys before and after, every input's sha256, the agent's calls and cost), the judged sheets and before/after "
     "PDFs. The sheets are never written: schematic apply-review writes the list. The answer is yes when a proposal "
     "was written, no when no list made the drawing better.\n\n"
@@ -224,7 +225,7 @@ def cli_netlist_same(*, first: str, second: str, json_out: bool, json_bare: bool
 
 @click.group("schematic", context_settings=CLICK_CONTEXT_SETTINGS)
 def cli_schematic() -> None:
-    """Check a schematic, or judge a schematic review's change list.
+    """Check a schematic; review a generated one with Claude Code, judge and apply the review's change list.
 
     \f
     Example:
@@ -271,7 +272,8 @@ def cli_schematic_check(*, schematic: str, netlist: str | None, fail_on: str, js
     required=True,
     metavar="FILE",
     help='A change list: {"changes": [{"kind": "move", "sheet": "top.kicad_sch", "ref": "R2", "unit": 1, '
-    '"from": [76.2, 50.8], "dx": 2.54, "dy": 0}, {"kind": "label", ...}]}.',
+    '"from": [76.2, 50.8], "dx": 2.54, "dy": 0}, {"kind": "label", ...}, {"kind": "turn", ...}, '
+    '{"kind": "block", ...}]}.',
 )
 @output_options
 def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare: bool) -> None:
@@ -279,11 +281,13 @@ def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare:
 
     The schematic review's judging command, run in the review's workspace: schematic-setup.json there names the
     generator, the real root sheet, the board's netlist and the approved list; judge-best.json the key to beat
-    (judged here from the approved list when missing). The generator writes into a temporary folder; a generator
-    that writes the real sheets is refused. The key, lowest best: entries refused or stale (plus one when the
-    sheets join other pins than the board's netlist), ERC errors, lint errors, lint warnings, crossings. A better
-    list is kept as proposals/best-changes.json with its sheets under proposals/best/; the answer is yes when it was
-    kept.
+    (judged here from the approved list when missing). A working folder at or under a proposals/ folder beside a
+    schematic-setup.json is refused, so the agent cannot judge with a setup it wrote. The generator writes into a
+    temporary folder; a generator that writes the real sheets is refused, and a receipt that does not read names
+    both kicad_skill versions. The key, lowest best: entries refused or stale (plus one when the sheets join other
+    pins than the board's netlist), ERC errors, lint errors, lint warnings, crossings. A better list whose sheets
+    join the netlist's pins is kept as proposals/best-changes.json with its sheets under proposals/best/; the answer
+    is yes when it was kept.
 
     \f
     Example:
@@ -362,21 +366,21 @@ def cli_schematic_review(
 def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json_out: bool, json_bare: bool) -> None:
     """Write what a schematic review proposed in the folder PROPOSAL beside the root sheet.
 
-    Refused when a sheet, the root's project, the sheet-changes.json beside the root, the approved list, the
-    netlist or a file the generator's command names changed since the review, or a sheet, project or list was added
-    beside the root (they are named). changes.json is merged into the sheet-changes.json beside the root by what
-    each entry moves: an entry replaces the one of the same part (or the same label), never adds a second. With
-    the entries as the review wrote them and a merge that changes none of them, the judged sheets stored in
-    PROPOSAL, their project, the merged list and the receipt are written as they are, once the generator, run
-    again with the list they were judged with, writes the same files byte for byte (data.reproduced); when it does
-    not, or when the only refusals the stored key counts are stale entries, the list is judged again as below
-    instead. Otherwise the first call
-    runs the generator with the merged list and judges it again (netlist, ERC, lint; entries the generator finds
-    stale are dropped and the rest judged once more): when nothing is refused and it ends better than the drawing
-    as approved, the result is stored in PROPOSAL and the answer is no with its key (step rejudged); otherwise the
-    key is shown and nothing is stored (step refused or not-better). Run it again with --accept to write the stored
-    result (refused if changes.json changed again; judged again and stored for the next --accept when the generator
-    no longer draws it). The answer is yes when the design was written.
+    Refused when a sheet, the root's project, the sheet-changes.json beside the root, the approved list, the netlist
+    or a file the generator's command names changed since the review, or a sheet, project or list was added beside
+    the root (they are named). changes.json is merged into the sheet-changes.json beside the root by what each entry
+    changes: an entry replaces the one of its kind for the same thing (a move or a turn of one unit, a label, a
+    block), never adds a second. With the entries as the review wrote them and a merge that changes none of them,
+    the judged sheets stored in PROPOSAL, their project, the merged list and the receipt are written as they are,
+    once the generator, run again with the list they were judged with, writes the same files byte for byte
+    (data.reproduced); when it does not, or when the only refusals the stored key counts are stale entries, the list
+    is judged again as below instead. Otherwise the first call runs the generator with the merged list and judges it
+    again (netlist, ERC, lint; entries the generator finds stale are dropped and the rest judged once more): when
+    nothing is refused and it ends better than the drawing as approved, the result is stored in PROPOSAL and the
+    answer is no with its key (step rejudged); otherwise the key is shown and nothing is stored (step refused or
+    not-better). Run it again with --accept to write the stored result (refused if changes.json changed again;
+    judged again and stored for the next --accept when the generator no longer draws it). The answer is yes when
+    the design was written.
 
     \f
     Example:
