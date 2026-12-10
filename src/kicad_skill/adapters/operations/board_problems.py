@@ -27,13 +27,13 @@ from kicad_skill.domain.pcb.ground_split import Joining, ground_outline
 from kicad_skill.domain.pcb.lint import lint_board
 from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.problems import GroundGaps, Problem, board_problems
-from kicad_skill.domain.pcb.roles import Roles, derive_roles
 from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.routing.judge import traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
     from kicad_skill.domain.check.report import DrcReport
+    from kicad_skill.domain.pcb.roles import Roles
 
 __all__ = ["ProblemData", "ProblemsData", "list_board_problems"]
 
@@ -119,7 +119,7 @@ def list_board_problems(board: str | Path, *, files: RoleFilesInput = _NO_FILES)
     with tempfile.TemporaryDirectory(prefix="kicad_skill_problems_") as tmp:
         text, report = _filled(pcb, Path(tmp))
     geo = read_board(text)
-    roles = derive_roles(geo, netlist=order.netlist, given=order.given)
+    roles = order.roles(geo)
     found = board_problems(geo, report, findings=lint_board(geo, roles=roles), ground=_ground_gaps(geo, text, roles))
     data = ProblemsData(
         board=str(pcb),

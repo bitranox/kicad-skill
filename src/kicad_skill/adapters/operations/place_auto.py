@@ -141,7 +141,9 @@ class PlaceRequest:
     Attributes:
         order: the ordered route's rules, the caller's roles (``roles.toml``) and the board's netlist (its sheet
             paths give the blocks; ``None`` when the board carries them): every seed is routed with them, and every
-            roles derivation of the run, the ``place_only`` key included, reads the roles file and the netlist.
+            roles derivation that judges the placement (the blocks, the caps, the ``place_only`` key) reads the roles
+            file and the netlist. The router's own derivation and a routed seed's copper cost take the ground nets
+            by name from the board and the roles file: a ground only the netlist names has no pad to route or pour.
         fixed: references that stay where they are.
         seeds: ``place_simple``'s ``--seeds`` list (``"0-3"``); ``None`` for its default twelve.
         jobs: seeds placed in parallel.
@@ -375,7 +377,7 @@ class PlaceData(BaseModel, frozen=True):
 
 def _roles(text: str, request: PlaceRequest) -> tuple[BoardGeometry, Roles]:
     geo = read_board(text)
-    return geo, derive_roles(geo, netlist=request.order.netlist, given=request.order.given)
+    return geo, request.order.roles(geo)
 
 
 def _fixed(geo: BoardGeometry, roles: Roles, asked: tuple[str, ...]) -> tuple[str, ...]:
@@ -512,6 +514,8 @@ class _SeedRouter:
         data = run.outcome.data
         drc = data.drc if isinstance(data, RouteData) else None
         geo = read_board(run.routed.decode("utf-8"))
+        # Ground nets by name, without the netlist: the cost leaves ground copper out, and a ground only the netlist
+        # names has no pad on the board, so the router laid no copper on it; the netlist would change nothing here.
         cost = copper_cost(geo, derive_roles(geo, given=self.request.order.given).grounds)
         result = PlaceSeedData(
             seed=run.seed,
@@ -866,7 +870,7 @@ def placed_only_seed(
     started = time.monotonic()
     poured, outline = with_ground_outlines(placed.text, traced, grounds)
     geo = read_board(poured)
-    key = placement_key(geo, roles=derive_roles(geo, netlist=order.netlist, given=order.given))
+    key = placement_key(geo, roles=order.roles(geo))
     result = PlaceSeedData(
         seed=seed,
         unconnected=None,

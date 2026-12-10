@@ -286,6 +286,8 @@ def route_board_ordered(
         return Outcome(command="route", answer=Answer.NO, data=RefusedData(write=write_data(decision)))
     text = read_text(pcb)
     geo = read_board(text)
+    # Without the netlist: routing reads the ground nets, the power entry and the heat parts, never the blocks, and a
+    # ground net only the netlist names has no pad on the board, so it must not join the ground pass.
     roles = derive_roles(geo, given=order.given)
     nets = net_groups(geo, roles)
     zoned = _zoned(geo, nets.ground)
@@ -417,6 +419,7 @@ def reroute_part(board: str | Path, part: PartReroute, *, settings: KrtSettings)
         return Outcome(command="route", answer=Answer.NO, data=RefusedData(write=write_data(decision)))
     text = read_text(pcb)
     geo = read_board(text)
+    # Without the netlist, as route_board_ordered derives them: the ground pass takes only nets the board has pads on.
     roles = derive_roles(geo, given=order.given)
     nets = net_groups(geo, roles)
     footprints = {fp.reference: fp for fp in geo.footprints if fp.reference in part.parts}

@@ -34,7 +34,6 @@ from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput, Par
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import PartMove, apply_moves, decoupling_of, labels_to_place, nearest_fit
-from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.placement import PlacementError
 from kicad_skill.domain.routing.judge import traced_grounds
@@ -228,7 +227,7 @@ def apply_board_moves(
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
     text = read_text(pcb)
     geo = read_board(text)
-    roles = derive_roles(geo, netlist=request.order.netlist, given=request.order.given)
+    roles = request.order.roles(geo)
     grounds = frozenset(roles.grounds)
     applied = applied_moves(text, request.moves, roles)
     before = board_score(pcb, text.encode("utf-8"), grounds, necked=[])

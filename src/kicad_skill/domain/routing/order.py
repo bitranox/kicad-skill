@@ -31,7 +31,7 @@ from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING
 
-from kicad_skill.domain.pcb.roles import GivenRoles, is_ground_net
+from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles, is_ground_net
 from kicad_skill.domain.pcb.zones import PourRules
 from kicad_skill.domain.routing.rules import Escalation, PowerNet, RouteRules, krt_name, krt_rule_args
 
@@ -71,6 +71,11 @@ class OrderRequest:
     given: GivenRoles | None = None
     netlist: Netlist | None = None
     ground_neck: bool = False
+
+    def roles(self, board: BoardGeometry) -> Roles:
+        """``board``'s roles from the board, the caller's roles and the netlist: as every command that takes a
+        roles file and a netlist derives them for the placement it judges or reports."""
+        return derive_roles(board, netlist=self.netlist, given=self.given)
 
 
 @dataclass(frozen=True)

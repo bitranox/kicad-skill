@@ -38,7 +38,6 @@ from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
-from kicad_skill.domain.pcb.roles import derive_roles
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -128,12 +127,11 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
     decision = check_write(pcb, force=True)
     if not decision.allowed:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
-    given, netlist = request.order.given, request.order.netlist
-    roles = derive_roles(geo, netlist=netlist, given=given)
+    roles = request.order.roles(geo)
     applied = applied_moves(text, request.moves, roles)
     moved = read_board(applied.text)
     before = placement_key(geo, roles=roles)
-    after = placement_key(moved, roles=derive_roles(moved, netlist=netlist, given=given))
+    after = placement_key(moved, roles=request.order.roles(moved))
     data = JudgeData(
         board=str(pcb),
         routed=False,

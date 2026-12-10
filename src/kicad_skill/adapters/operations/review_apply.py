@@ -62,7 +62,6 @@ from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
 from kicad_skill.domain.pcb.moves import AppliedMoves, PartMove
 from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
-from kicad_skill.domain.pcb.roles import derive_roles
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -378,7 +377,7 @@ def _part_moves(call: ChangeCall) -> tuple[PartMove, ...]:
 
 def _roles(board: BoardGeometry, given: ReviewInputs) -> Roles:
     """``board``'s roles as ``board judge-moves`` derives them, with the roles ``given`` read."""
-    return derive_roles(board, netlist=given.order.netlist, given=given.order.given)
+    return given.order.roles(board)
 
 
 def _data(call: _Call, step: ApplyStep, *, keys: KeyTrail | None) -> ApplyReviewData:

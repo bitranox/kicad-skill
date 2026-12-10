@@ -22,7 +22,6 @@ from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
 from kicad_skill.domain.pcb.area import Area, AreaNet, AreaPart, board_area
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint import lint_board
-from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
@@ -126,7 +125,7 @@ def report_board_area(
     picture = _picture(render)
     order = order_request(RouteRules(), roles_file=files.roles, netlist_file=files.netlist)
     geo = read_board(read_text(pcb))
-    roles = derive_roles(geo, netlist=order.netlist, given=order.given)
+    roles = order.roles(geo)
     area = board_area(geo, centre, radius, roles=roles, findings=lint_board(geo, roles=roles))
     data = _data(str(pcb), area)
     if picture is not None:
