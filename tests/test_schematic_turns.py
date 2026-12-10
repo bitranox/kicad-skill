@@ -188,7 +188,7 @@ def test_a_three_pin_turn_is_routed_back_clean(library: SymbolLibrary) -> None:
     assert _pins(changed.design, "U1") == {"1": (101.6, 83.82), "2": (109.22, 76.2), "3": (101.6, 68.58)}
 
 
-def _chain(library: SymbolLibrary, *, label_on_pin: bool = False, out_at: float = 88.9) -> Schematic:
+def lying_chain(library: SymbolLibrary, *, label_on_pin: bool = False, out_at: float = 88.9) -> Schematic:
     """R1 and R2 lying in a chain from IN to OUT (its label at ``out_at``); ``label_on_pin`` adds a label OUT
     standing on R2's pin 2.
 
@@ -215,7 +215,7 @@ def _chain(library: SymbolLibrary, *, label_on_pin: bool = False, out_at: float 
 
 def test_a_long_turn_that_leaves_the_lint_as_it_was_is_refused_as_too_long(library: SymbolLibrary) -> None:
     """Lying in a chain, a turned part needs two new bends per pin: its wires grow past 1.5 times, for nothing."""
-    done = outcome(_chain(library), turn())
+    done = outcome(lying_chain(library), turn())
     assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
     assert done.detail == (
         "it draws 41.91 mm of wire for 26.67 mm deleted, 1.57 times as long; past 1.5 times a turn must lower the "
@@ -227,16 +227,16 @@ def test_a_turn_drawing_exactly_the_factor_times_the_wire_is_too_long_and_one_gr
     library: SymbolLibrary,
 ) -> None:
     """With OUT's label 3.81 mm further out the turn deletes 30.48 mm and draws 45.72 mm: 1.5 times exactly."""
-    at_the_factor = outcome(_chain(library, out_at=92.71), turn())
+    at_the_factor = outcome(lying_chain(library, out_at=92.71), turn())
     assert (at_the_factor.status, at_the_factor.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
     assert at_the_factor.detail.startswith("it draws 45.72 mm of wire for 30.48 mm deleted, 1.5 times as long;")
-    under = outcome(_chain(library, out_at=93.98), turn())
+    under = outcome(lying_chain(library, out_at=93.98), turn())
     assert (under.status, under.refusal) == (ChangeStatus.APPLIED, None)
 
 
 def test_a_long_turn_that_lowers_the_lint_is_applied(library: SymbolLibrary) -> None:
     """The same 1.57 times as long turn, but the drawing loses two warnings and keeps its errors and crossings."""
-    design = _chain(library, label_on_pin=True)
+    design = lying_chain(library, label_on_pin=True)
     changed = apply_changes(design, [turn()], root_file=TOP)
     (done,) = changed.outcomes
     assert (done.status, done.refusal, done.detail) == (ChangeStatus.APPLIED, None, "")

@@ -30,8 +30,9 @@ from kicad_skill.adapters.kicad_files.drag_receipt import (
     receipt_of,
     write_receipt,
 )
-from kicad_skill.adapters.kicad_files.sheet_changes import TurnEntry
+from kicad_skill.adapters.kicad_files.sheet_changes import BlockEntry, TurnEntry
 from kicad_skill.domain.schematic.changes import (
+    BlockChange,
     ChangedDesign,
     ChangeOutcome,
     ChangeStatus,
@@ -209,6 +210,22 @@ def test_a_refused_turn_is_named_as_a_turn_and_its_receipt_entry_reads_back_as_o
     (refused,) = _receipt(tmp_path).refused
     turn = {"kind": "turn", "sheet": TOP, "ref": "R2", "unit": 1, "from": list(R2_AT), "angle": 90}
     assert (refused.entry, refused.reason) == (TurnEntry.model_validate(turn), Refusal.TURN_TOO_LONG)
+
+
+def test_a_refused_block_is_named_as_a_block_and_its_receipt_entry_reads_back_as_one(
+    library: SymbolLibrary, tmp_path: Path
+) -> None:
+    _list(tmp_path, [BlockChange(TOP, None, ("R2",), R2_AT, 0.0, 0.0, 90)])
+    with pytest.raises(ChangeListError) as stopped:
+        chain(library).write(tmp_path / TOP)
+    detail = (
+        "it draws 16.51 mm of wire for 8.89 mm deleted, 1.86 times as long; past 1.5 times a turn must lower the "
+        "lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 2, 0)"
+    )
+    assert f": entry 0 (block R2 on {TOP}) turn-too-long: {detail}" in str(stopped.value)
+    (refused,) = _receipt(tmp_path).refused
+    entry = {"kind": "block", "sheet": TOP, "parts": ["R2"], "from": list(R2_AT), "angle": 90}
+    assert (refused.entry, refused.reason) == (BlockEntry.model_validate(entry), Refusal.TURN_TOO_LONG)
 
 
 def test_a_refused_entry_leaves_the_sheets_of_an_earlier_write_as_they_were(

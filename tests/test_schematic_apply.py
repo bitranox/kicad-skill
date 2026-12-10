@@ -319,6 +319,25 @@ def test_a_turn_is_its_own_key_beside_the_move_of_its_unit_and_replaces_only_a_t
     assert f"changes.json holds two entries for the turn of R2 unit 1 on {TOP} (entries 0 and 2)" in str(outcome)
 
 
+def block(*, dy: float = 2.54, name: str | None = None, parts: tuple[str, ...] = ()) -> dict[str, Any]:
+    """A block entry on the top sheet: the block ``name``, or the parts ``parts``, shifted ``dy`` down."""
+    named: dict[str, Any] = {"block": name} if name is not None else {"parts": list(parts)}
+    return {"kind": "block", "sheet": TOP, **named, "from": [63.5, 50.8], "dx": 0, "dy": dy}
+
+
+def test_a_block_is_keyed_by_its_name_or_by_its_parts_in_any_order() -> None:
+    merged = attempt(
+        lambda: merge_entries(entries(block(parts=("R1", "R2"))), entries(block(dy=5.08, parts=("R2", "R1"))))
+    )
+    assert merged == entries(block(dy=5.08, parts=("R2", "R1"))), "the same parts in another order: replaced"
+    named = merge_entries(entries(block(name="mcu")), entries(block(dy=5.08, name="mcu"), block(parts=("R1",))))
+    assert named == entries(block(dy=5.08, name="mcu"), block(parts=("R1",))), "a name and a list are two keys"
+    assert len(merge_entries(entries(block(name="mcu")), entries(block(name="adc")))) == 2, "two names: two keys"
+    outcome = attempt(lambda: merge_entries((), entries(block(parts=("R2", "R1")), move(2), block(parts=("R1", "R2")))))
+    assert isinstance(outcome, InputError), outcome
+    assert f"changes.json holds two entries for the block of R1, R2 on {TOP} (entries 0 and 2)" in str(outcome)
+
+
 def test_a_label_s_place_is_keyed_on_the_grid_so_float_noise_names_the_same_label() -> None:
     noisy = {**IN_LEFT, "from": [38.1000000001, 50.8], "dx": 1.27}
     merged = merge_entries(entries(IN_LEFT), entries(noisy))

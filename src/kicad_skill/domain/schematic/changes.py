@@ -43,9 +43,18 @@ check's reason, never dragged instead. All turns of one list take their route se
 needs a step after the budget is used up is refused (``route-budget-spent``), so a list's routing time is bounded
 whatever it holds.
 
+A block entry (:class:`BlockChange`) moves several units as one (:mod:`~kicad_skill.domain.schematic.blocks`): the
+units of a netlist block, or of the parts it lists, move rigidly with the wires that join only them, the labels,
+power symbols and flags on those, the block's own frame and the free texts in it. A block whose name or parts
+match no unit on its sheet, or that is centred elsewhere than its entry says, is stale. For a move the wires that
+cross the block's boundary are dragged as for a symbol move; for a turn (about the block's centre) they are ripped
+up and routed again as for a symbol turn, the pin cap counted over the block's pins on those wires. Either way the
+block's units and frame must land on no other body and keep to the frame (or the drawing area) they sat in.
+
 Time: each corner choice tried costs the geometry checks of one sheet (quadratic in its wires) and,
 when those pass, one ``problems()`` of the whole design; an entry that needs no corner tries one choice,
-one that does at most 16. A turn costs at most
+one that does at most 16. A block entry first groups its sheet's wires (quadratic in them). A turn costs at
+most
 :data:`~kicad_skill.domain.schematic.reroute.TURN_MAX_ATTEMPTS` routings of its pins (one search per pin each)
 and two lint counts of the whole design; the searches of all a list's turns together take at most
 ``search_steps`` steps. A stale entry costs a lookup. Memory: one copy of the design, plus the
@@ -60,6 +69,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeAlias, TypeVar
 
+from kicad_skill.domain.schematic.blocks import block_centre, block_names, grouping, joint_box, own_frames
 from kicad_skill.domain.schematic.drag import (
     Box,
     body_overlap,
@@ -92,13 +102,16 @@ from kicad_skill.domain.schematic.sheet import PAPER, Placed, Sheet, free_area
 from kicad_skill.domain.sexpr import number
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
 
+    from kicad_skill.domain.schematic.blocks import Grouping
     from kicad_skill.domain.schematic.drag import Segment
     from kicad_skill.domain.schematic.hierarchy import SchematicBase
     from kicad_skill.domain.schematic.lint import PartView
 
 __all__ = [
+    "BlockAngle",
+    "BlockChange",
     "ChangeOutcome",
     "ChangeStatus",
     "ChangedDesign",
@@ -217,7 +230,58 @@ class SymbolTurn:
         _require_grid(f"turn of {self.ref}", *self.at)
 
 
-SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn
+#: A block entry's turn: 0 for none, else a quarter turn counterclockwise about the block's centre.
+BlockAngle: TypeAlias = Literal[0, 90, 180, 270]
+
+
+@dataclass(frozen=True)
+class BlockChange:
+    """Move the units of block ``block`` (or of the parts ``parts``) on sheet ``sheet`` as one.
+
+    The block turns by ``angle`` about its centre ``at``, then shifts by ``dx``, ``dy`` mm.
+
+    Attributes:
+        sheet: the sheet's file name; the root's own file for the root sheet.
+        block: the block's name as the board side names it (the parts' sheet path normalised: ``mcu`` for SKiDL's
+            ``/mcu1/``), or None when ``parts`` names the members.
+        parts: the members' references, or ``()`` when ``block`` names them.
+        at: the centre of the members' joint body box (their outlines), on the grid, where the generator draws
+            the block; an entry whose block is centred elsewhere is stale.
+        dx: the shift right, mm, on the grid.
+        dy: the shift down, mm, on the grid.
+        angle: 0, or 90, 180 or 270 degrees counterclockwise about ``at``.
+
+    Raises:
+        ValueError: neither or both of ``block`` and ``parts`` given, ``block`` empty, a reference listed twice,
+            ``at``, ``dx`` or ``dy`` off the 1.27 mm grid, or ``angle`` not 0 or a quarter turn.
+    """
+
+    sheet: str
+    block: str | None
+    parts: tuple[str, ...]
+    at: Point
+    dx: float
+    dy: float
+    angle: BlockAngle = 0
+
+    def __post_init__(self) -> None:
+        if (self.block is None) == (not self.parts):
+            raise ValueError("a block entry names a block or lists parts, exactly one of the two")
+        if self.block == "":
+            raise ValueError("a block entry's block name is empty")
+        if len(set(self.parts)) != len(self.parts):
+            raise ValueError(f"block entry lists a part twice: {', '.join(self.parts)}")
+        if self.angle not in (0, *_ANGLES):
+            raise ValueError(f"block {self.name}: angle {self.angle} is not 0, 90, 180 or 270")
+        _require_grid(f"block {self.name}", *self.at, self.dx, self.dy)
+
+    @property
+    def name(self) -> str:
+        """The block's name, or its parts joined by ``+``."""
+        return self.block if self.block is not None else "+".join(self.parts)
+
+
+SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn | BlockChange
 
 
 class ChangeStatus(str, Enum):
@@ -389,6 +453,7 @@ class _Pass(Generic[S]):
         self.sheets = _by_file(design, root_file)
         self.known = set(design.problems())
         self.budget = budget  # one for the whole list: every turn's searches take from it
+        self.blocks = block_names(design.netlist)
 
     def run(self, change: SheetChange) -> _Verdict:
         sheet = self.sheets.get(change.sheet)
@@ -399,6 +464,8 @@ class _Pass(Generic[S]):
             verdict = self._symbol(sheet, change)
         elif isinstance(change, SymbolTurn):
             verdict = self._turn(sheet, change)
+        elif isinstance(change, BlockChange):
+            verdict = self._block(sheet, change)
         else:
             verdict = self._label(sheet, change)
         if verdict.status is not ChangeStatus.APPLIED:
@@ -438,13 +505,86 @@ class _Pass(Generic[S]):
             return _refused(Refusal.TURN_TOO_MANY_PINS, f"{detail}; a turn takes at most {TURN_MAX_PINS}")
         return self._rerouted(sheet, wired, lambda: _turn_units(sheet, [index], None, change.angle))
 
-    def _rerouted(self, sheet: Sheet, starts: Sequence[Point], turn: Callable[[], set[str]]) -> _Verdict:
+    def _block(self, sheet: Sheet, change: BlockChange) -> _Verdict:
+        members = _members(self.blocks, sheet, change)
+        if isinstance(members, _Verdict):
+            return members
+        views = sheet.geometry().parts
+        block = _block_of(sheet, change.name, members, views)
+        centre = block_centre(joint_box(block.bodies))
+        if centre != key(change.at):
+            detail = f"block {change.name} on {change.sheet} is centred at {_pos(centre)}"
+            return _stale(f"{detail}, not at {_pos(change.at)}")
+        carry = _Carry(centre, change.angle, (change.dx, change.dy))
+        if change.angle == 0:
+            return self._block_move(sheet, block, carry, views)
+        return self._block_turn(sheet, block, carry, views)
+
+    def _block_move(self, sheet: Sheet, block: _Block, carry: _Carry, views: Sequence[PartView]) -> _Verdict:
+        """Carry the block, then drag the wires that cross its boundary as a symbol move drags them."""
+        start = sheet.content
+        moves = {p: carry(p) for p in block.group.boundary_pins}
+        _carry_block(sheet, block, carry)
+        found = self._block_landed(sheet, views, block)
+        if found is not None:
+            return found
+        mine = [(key(a), key(b)) in block.group.wires for a, b in start.wires]
+        wires = sheet.content.wires
+        sheet.content = replace(sheet.content, wires=[w for w, m in zip(wires, mine, strict=True) if not m])
+        carried = [w for w, m in zip(wires, mine, strict=True) if m]
+        return self._drag(sheet, moves, carried=carried, before=wires)  # a tee the block carried along is not new
+
+    def _block_turn(self, sheet: Sheet, block: _Block, carry: _Carry, views: Sequence[PartView]) -> _Verdict:
+        """Turn the block about its centre; rip up and route again the wires that cross its boundary."""
+        edge = block.group.boundary_pins
+        if len(edge) > TURN_MAX_PINS:
+            detail = f"block {block.name} has {len(edge)} wired pins on its boundary"
+            return _refused(Refusal.TURN_TOO_MANY_PINS, f"{detail}; a turn takes at most {TURN_MAX_PINS}")
+        start = sheet.content
+        _carry_block(sheet, block, carry)
+        found = self._block_landed(sheet, views, block)
+        sheet.content = start
+        if found is not None:
+            return found
+        before = _carried_wires(start.wires, block, carry)
+        return self._rerouted(sheet, edge, lambda: _carry_block(sheet, block, carry), before=before)
+
+    def _block_landed(self, sheet: Sheet, views: Sequence[PartView], block: _Block) -> _Verdict | None:
+        """A refusal when the carried block's units or frame land on another body or leave the frame they sat in."""
+        landed = sheet.geometry().parts
+        frames = _frames(sheet)
+        own_after = {
+            f"frame {title!r}": _frame_box(sheet.content.frames[i])
+            for i, (_, title) in zip(block.own, block.frames, strict=True)
+        }
+        own_before = {f"frame {title!r}": box for box, title in block.frames}
+        found = body_overlap({**_bodies(views), **own_before}, {**_bodies(landed), **own_after})
+        if found is not None:
+            return _refused(Refusal.BODY_OVERLAP, found)
+        after = [_member_box(landed, sheet, i) for i in block.indices]
+        before = joint_box([*block.boxes, *own_before.values()])
+        others = [f for i, f in enumerate(frames) if i not in block.own]
+        found = left_frame(before, joint_box([*after, *own_after.values()]), others)
+        return None if found is None else _refused(Refusal.LEFT_FRAME, found)
+
+    def _rerouted(
+        self,
+        sheet: Sheet,
+        starts: Sequence[Point],
+        turn: Callable[[], set[str]],
+        *,
+        before: Sequence[Segment] | None = None,
+    ) -> _Verdict:
         """Rip up the wires at ``starts``, ``turn`` the units (it names the ones it turned), route the pins back.
 
-        ``turn`` moves the units, and everything on their pins, in ``sheet.content``; the leads' starts and far
-        points are followed through the pin points it moved.
+        ``turn`` moves the units, and everything on their pins, in ``sheet.content`` (a block's turn moves the
+        block's own wires too); the leads' starts and far points are followed through the pin points it moved, and
+        the routes are drawn among the wires as ``turn`` left them. The checks compare the drawing with ``before``:
+        the sheet's wires before the entry, the block's own carried along (by default the sheet's wires as they
+        are), so a tee or a run the block carried along unchanged is not new.
         """
         start = sheet.content
+        baseline = start.wires if before is None else before
         lint_before = lint_key(self.design)
         views = sheet.geometry().parts
         ripped = rip_up(start.wires, starts=starts, stops=_items(sheet))
@@ -459,8 +599,9 @@ class _Pass(Generic[S]):
         jobs = [RouteJob(moved.get(lead.start, lead.start), moved.get(lead.far, lead.far)) for lead in ripped.leads]
         width, height = PAPER[sheet.paper]
         taken = self.budget.used
+        kept = sheet.content.wires
         field = Field.of(sheet.geometry(), page=(0.0, 0.0, width, height))
-        routed = route_jobs(field, jobs, wires=ripped.kept, budget=self.budget)
+        routed = route_jobs(field, jobs, wires=kept, budget=self.budget)
         if isinstance(routed, Unrouted):
             return _refused(Refusal.NO_ROUTE, routed.detail())
         if isinstance(routed, SearchSpent):
@@ -468,12 +609,12 @@ class _Pass(Generic[S]):
             took = f"the entries before this one took {taken} and this turn needed more"
             return _refused(Refusal.ROUTE_BUDGET_SPENT, f"{budget}; {took}")
         held = [*pins_after.values(), *(t.at for t in sheet.content.tags), *(p for p, _ in sheet.content.flags)]
-        wires = merge_straight([*ripped.kept, *routed.wires], routed.wires, held=held)
+        wires = merge_straight([*kept, *routed.wires], routed.wires, held=held)
         sheet.content = replace(sheet.content, wires=wires)
-        verdict = self._checked(sheet, start.wires)
+        verdict = self._checked(sheet, baseline)
         if verdict.status is not ChangeStatus.APPLIED:
             return verdict
-        return _readable(lint_before, lint_key(self.design), (ripped.removed, routed.length), (start.wires, wires))
+        return _readable(lint_before, lint_key(self.design), (ripped.removed, routed.length), (baseline, wires))
 
     def _landed(self, sheet: Sheet, views: Sequence[PartView], names: set[str]) -> _Verdict | None:
         """A refusal when a turned unit's body lands on another's or leaves its frame; None when none does."""
@@ -508,23 +649,32 @@ class _Pass(Generic[S]):
         sheet.content = replace(sheet.content, tags=tags)
         return self._checked(sheet, wires)
 
-    def _drag(self, sheet: Sheet, moves: Mapping[Point, Point]) -> _Verdict:
+    def _drag(
+        self,
+        sheet: Sheet,
+        moves: Mapping[Point, Point],
+        *,
+        carried: Sequence[Segment] = (),
+        before: Sequence[Segment] | None = None,
+    ) -> _Verdict:
         """Draw the corner choices for ``moves`` in turn, each from the drawing before; keep the first clean one.
 
         The wire ends on a moved point move, and so do the labels, power symbols, power flags and no-connect
-        flags there.
+        flags there. ``carried`` wires are already where they go (a block's own) and are drawn as they are;
+        ``before`` is the sheet's wires before the entry when the sheet's drawing is not (the sheet's own by default).
         """
         start = sheet.content
+        wires_before = start.wires if before is None else before
 
         def drawn(choice: int) -> _Verdict:
             sheet.content = replace(
                 start,
-                wires=drag_wires(start.wires, moves, choice=choice),
+                wires=[*carried, *drag_wires(start.wires, moves, choice=choice)],
                 tags=[replace(t, at=moves[t.at]) if t.at in moves else t for t in start.tags],
                 no_connects=[moves.get(p, p) for p in start.no_connects],
                 flags=[(moves.get(p, p), rotation) for p, rotation in start.flags],
             )
-            return self._checked(sheet, start.wires)
+            return self._checked(sheet, wires_before)
 
         count = diagonal_count(start.wires, moves)
         tries = (drawn(choice) for choice in corner_choices(count))
@@ -587,8 +737,18 @@ def _pin_points(sheet: Sheet) -> dict[tuple[str, int, str], Point]:
     return {(u.part.ref, u.unit, n): at for u in sheet.content.units for n, at in u.placed.pins.items()}
 
 
-def _turn_units(sheet: Sheet, indices: Sequence[int], about: Point | None, angle: int) -> set[str]:
-    """Turn the units at ``indices`` counterclockwise by ``angle`` about ``about`` (None: each about its origin).
+def _turn_units(
+    sheet: Sheet,
+    indices: Sequence[int],
+    place: Callable[[Point], Point] | None,
+    angle: int,
+    *,
+    along: Collection[Point] = (),
+) -> set[str]:
+    """Turn the units at ``indices`` counterclockwise by ``angle``, each about its origin.
+
+    ``place`` then takes each unit's origin where it goes (None: it stays), and the points ``along`` with it (a
+    block's own wire points), so what sits there goes along too.
 
     A mirrored symbol's stored rotation goes the other way, so every unit turns the same way on the sheet. The
     labels, power symbols, flags and no-connect flags on their pins go along and turn with them, so a label's text
@@ -599,12 +759,14 @@ def _turn_units(sheet: Sheet, indices: Sequence[int], about: Point | None, angle
     moves: dict[Point, Point] = {}
     for index in indices:
         unit = units[index]
-        at = turned(unit.at, unit.at if about is None else about, angle)
+        at = unit.at if place is None else place(unit.at)
         rotation = (unit.rotation + (-angle if unit.mirror else angle)) % 360
         pins = {p.number: to_sheet(at, rotation, p.at, mirror=unit.mirror) for p in unit.symbol.unit_pins(unit.unit)}
         moves.update({unit.placed.pins[n]: pins[n] for n in unit.placed.pins})
         placed = Placed(unit.placed.ref, {n: pins[n] for n in unit.placed.pins}, unit.placed.names)
         units[index] = replace(unit, at=at, rotation=rotation, placed=placed)
+    if place is not None:
+        moves.update({p: place(p) for p in along if p not in moves})
     sheet.content = replace(
         content,
         units=units,
@@ -616,6 +778,115 @@ def _turn_units(sheet: Sheet, indices: Sequence[int], about: Point | None, angle
         flags=[(moves[p], (r + angle) % 360) if p in moves else (p, r) for p, r in content.flags],
     )
     return {f"{units[i].part.ref} unit {units[i].unit}" for i in indices}
+
+
+def _members(blocks: Mapping[str, str], sheet: Sheet, change: BlockChange) -> list[int] | _Verdict:
+    """The indices of the units ``change`` names on ``sheet``; stale when it names none, or a part not there."""
+    units = sheet.content.units
+    if change.block is not None:
+        found = [i for i, u in enumerate(units) if blocks.get(u.part.ref) == change.block]
+        return found or _stale(f"no unit of block {change.block} is on {change.sheet}")
+    refs = {u.part.ref for u in units}
+    missing = [r for r in change.parts if r not in refs]
+    if missing:
+        return _stale(f"{missing[0]} has no unit on {change.sheet}")
+    wanted = set(change.parts)
+    return [i for i, u in enumerate(units) if u.part.ref in wanted]
+
+
+@dataclass(frozen=True)
+class _Block:
+    """A block entry's members on its sheet, what goes along with them, and where they sat before the entry.
+
+    Attributes:
+        name: the block's name, or its parts joined by ``+``.
+        indices: the members' indices in the sheet's units.
+        boxes: each member's box (outline and pins; its origin for a unit with neither), for the frames.
+        bodies: each member's body (its outline; its box for a unit with none), whose joint box centres the block.
+        group: the block's own wires and points, and its pins on the wires that cross its boundary.
+        own: the indices of the block's own frames in the sheet's frames.
+        frames: those frames' boxes and titles before the entry.
+    """
+
+    name: str
+    indices: tuple[int, ...]
+    boxes: tuple[Box, ...]
+    bodies: tuple[Box, ...]
+    group: Grouping
+    own: tuple[int, ...]
+    frames: tuple[tuple[Box, str], ...]
+
+
+def _frame_box(frame: tuple[Point, Point, str]) -> Box:
+    (x0, y0), (x1, y1), _ = frame
+    return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+
+def _member_box(views: Sequence[PartView], sheet: Sheet, index: int) -> Box:
+    """The box of the unit at ``index`` on ``sheet`` as ``views`` draw it; its origin for a unit with no box."""
+    unit = sheet.content.units[index]
+    box = _box_of(views, unit.part.ref, unit.unit)
+    return box if box is not None else (*unit.at, *unit.at)
+
+
+def _block_of(sheet: Sheet, name: str, indices: Sequence[int], views: Sequence[PartView]) -> _Block:
+    content = sheet.content
+    chosen = set(indices)
+    others = [i for i in range(len(content.units)) if i not in chosen]
+    boxes = [_member_box(views, sheet, i) for i in indices]
+    member_pins = [at for i in indices for at in content.units[i].placed.pins.values()]
+    other_pins = [at for i in others for at in content.units[i].placed.pins.values()]
+    other_pins += [pin.at for s in content.sheets for pin in s.pins]
+    frames = [_frame_box(f) for f in content.frames]
+    own = own_frames(frames, boxes, [_member_box(views, sheet, i) for i in others])
+    items = [t.at for t in content.tags] + [p for p, _ in content.flags] + list(content.no_connects)
+    group = grouping(content.wires, member_pins=member_pins, other_pins=other_pins, items=items)
+    held = tuple((frames[i], content.frames[i][2]) for i in own)
+    outlines = _bodies(views)
+    units = [content.units[i] for i in indices]
+    bodies = tuple(outlines.get(f"{u.part.ref} unit {u.unit}", box) for u, box in zip(units, boxes, strict=True))
+    return _Block(name, tuple(indices), tuple(boxes), bodies, group, tuple(own), held)
+
+
+@dataclass(frozen=True)
+class _Carry:
+    """Where a block entry takes a point: turned ``angle`` about ``about``, then shifted by ``shift``."""
+
+    about: Point
+    angle: int
+    shift: Point
+
+    def __call__(self, p: Point) -> Point:
+        q = turned(p, self.about, self.angle) if self.angle else key(p)
+        return key((q[0] + self.shift[0], q[1] + self.shift[1]))
+
+    def frame(self, frame: tuple[Point, Point, str]) -> tuple[Point, Point, str]:
+        x0, y0, x1, y1 = _frame_box((self(frame[0]), self(frame[1]), frame[2]))
+        return (x0, y0), (x1, y1), frame[2]
+
+
+def _within(p: Point, box: Box) -> bool:
+    return box[0] <= p[0] <= box[2] and box[1] <= p[1] <= box[3]
+
+
+def _carried_wires(wires: Sequence[Segment], block: _Block, carry: _Carry) -> list[Segment]:
+    """``wires`` with the block's own carried along and every other as it is."""
+    return [(carry(a), carry(b)) if (key(a), key(b)) in block.group.wires else (a, b) for a, b in wires]
+
+
+def _carry_block(sheet: Sheet, block: _Block, carry: _Carry) -> set[str]:
+    """Carry the block's units, own wires and what sits on them, own frames and their free texts; name the units."""
+    names = _turn_units(sheet, block.indices, carry, carry.angle, along=block.group.points)
+    content = sheet.content
+    sheet.content = replace(
+        content,
+        wires=_carried_wires(content.wires, block, carry),
+        frames=[carry.frame(f) if i in block.own else f for i, f in enumerate(content.frames)],
+        texts=[
+            (v, carry(at)) if any(_within(at, box) for box, _ in block.frames) else (v, at) for v, at in content.texts
+        ],
+    )
+    return names
 
 
 def _readable(

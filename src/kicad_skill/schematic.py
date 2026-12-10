@@ -24,15 +24,16 @@ the netlist, then writes the root file and one file per sheet.
 
 A design's ``write`` also applies the change list a person or a schematic review keeps beside the root,
 ``sheet-changes.json`` (:data:`SHEET_CHANGES`): moves of symbols (:class:`SymbolMove`) and labels
-(:class:`LabelMove`) and turns of symbols (:class:`SymbolTurn`, their wires routed again) on top of what the
-generator draws, applied to a copy of the design, each entry checked so a change that would change a connection
-or damage the drawing is refused, and an entry whose part the generator now
-puts elsewhere is skipped with a warning. ``drag-receipt.json`` (:data:`RECEIPT`, :class:`DragReceipt`) beside the
-written root lists what became of each entry and the lint before and after. A refused entry stops the write with
-:class:`ChangeListError`, which names it: delete it from the list. Two environment variables are a review judge's:
-``KICAD_SKILL_SHEET_CHANGES`` (:data:`SHEET_CHANGES_VARIABLE`) names another list to apply, and
-``KICAD_SKILL_DESIGN_OUT`` (:data:`DESIGN_OUT_VARIABLE`) an existing folder every file goes into instead, where a
-refused entry is put back and listed rather than stopping the write. A single :class:`Sheet` reads no list.
+(:class:`LabelMove`), turns of symbols (:class:`SymbolTurn`, their wires routed again) and moves or turns of whole
+blocks (:class:`BlockChange`) on top of what the generator draws, applied to a copy of the design, each entry
+checked so a change that would change a connection or damage the drawing is refused, and an entry whose part the
+generator now puts elsewhere is skipped with a warning. ``drag-receipt.json`` (:data:`RECEIPT`,
+:class:`DragReceipt`) beside the written root lists what became of each entry and the lint before and after. A
+refused entry stops the write with :class:`ChangeListError`, which names it: delete it from the list. Two
+environment variables are a review judge's: ``KICAD_SKILL_SHEET_CHANGES`` (:data:`SHEET_CHANGES_VARIABLE`) names
+another list to apply, and ``KICAD_SKILL_DESIGN_OUT`` (:data:`DESIGN_OUT_VARIABLE`) an existing folder every file
+goes into instead, where a refused entry is put back and listed rather than stopping the write. A single
+:class:`Sheet` reads no list.
 
 Example::
 
@@ -71,7 +72,7 @@ from kicad_skill.adapters.kicad_files.schematic_files import (
 )
 from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, encode_sheet_changes, read_sheet_changes
 from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolDirs, SymbolLibrary
-from kicad_skill.domain.schematic.changes import LabelMove, SymbolMove, SymbolTurn
+from kicad_skill.domain.schematic.changes import BlockChange, LabelMove, SymbolMove, SymbolTurn
 from kicad_skill.domain.schematic.connectivity import Drawing, Group, NameTag, PinAt, Port, Wire, check, connect
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, inside, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.lint import (
@@ -119,6 +120,7 @@ __all__ = [
     "SHAPES",
     "SHEET_CHANGES",
     "SHEET_CHANGES_VARIABLE",
+    "BlockChange",
     "Box",
     "ByPin",
     "ChangeListError",

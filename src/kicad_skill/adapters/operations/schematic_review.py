@@ -196,10 +196,20 @@ ENTRY_KINDS = (
     "then warnings, then crossings) does not get lower, when the part has more than "
     f"{TURN_MAX_PINS} wired pins, or when the turns of the list have used up its route search budget; a "
     "turn listed after a move of its unit names in `from` where that move put the "
-    'origin) and a label move `{"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], '
+    'origin), a label move `{"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], '
     '"dx": 2.54, "dy": 0}` (a label, hierarchical label or power symbol; one on a wire\'s middle may only slide '
-    "along that wire). A list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`) "
-    "and one entry for a label (its `sheet`, `net` and `from`): a list with two for one is never proposed"
+    'along that wire) and a block move or turn `{"kind": "block", "sheet": "top.kicad_sch", "block": "mcu", '
+    '"from": [101.6, 76.2], "dx": 0, "dy": 5.08, "angle": 0}` (the units of the netlist block `block`, named as '
+    'the board names it, or of the parts `"parts": ["R1", "C1"]` given instead of `block`; the block turns by '
+    "`angle`, counterclockwise 0, 90, 180 or 270, about its centre `from`, then shifts by `dx` and `dy`; its "
+    "centre is the centre of the box around the members' symbol bodies (their outlines, pins left out) where the "
+    "generator draws them, snapped to the nearest 1.27 mm grid point; wires among the members, and a frame "
+    "holding the members and no other part, move with them, and wires to other parts are dragged for a move and "
+    "routed again for a turn, which is refused as a symbol turn is, and when more than "
+    f"{TURN_MAX_PINS} member pins are on such wires). A "
+    "list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`), one entry for a "
+    "label (its `sheet`, `net` and `from`) and one for a block (its `sheet` and its `block`, or its `parts` in any "
+    "order): a list with two for one is never proposed"
 )
 
 _BRIEF = """You review how readable a KiCad schematic is, with the `kicad-skill` command line. A generator \

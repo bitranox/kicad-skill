@@ -51,11 +51,13 @@ MAX_DETAIL = 2048
 #: The most sheet files a receipt names.
 MAX_WRITTEN = 1024
 
-#: The largest receipt read, in bytes: 8 MiB. Each of at most 256 entries holds an entry of the list (at most
-#: about 2.3 KB as this module writes it: UTF-8, 4 bytes for the widest character, 511 characters of names) and
-#: a detail of at most 2048 characters (8 KB), about 11 KB in all, so 256 take about 2.8 MB; the written files'
-#: names add at most 1024 x 1 KB. The receipt is written by the generator's process, which the reader does not
-#: trust more than any file a caller passes.
+#: The largest receipt read, in bytes: 8 MiB. Each of at most 256 entries holds an entry of the list and a detail
+#: of at most 2048 characters (8 KB as UTF-8, 4 bytes for the widest character), 2 MB for 256. The entries come
+#: from a list read within ``MAX_SHEET_CHANGES_BYTES`` (2 MiB), and this module writes none longer than the list
+#: holds it but for its indent: a block entry of 64 references at their longest takes about 65 KB, and 31 of them
+#: fill a list. The written files' names add at most 1024 x 1 KB; about 5.7 MB in all
+#: (``test_the_receipt_of_the_fullest_list_reads_back_under_its_cap``). The receipt is written by the generator's
+#: process, which the reader does not trust more than any file a caller passes.
 MAX_RECEIPT_BYTES = 8 << 20
 
 _Count = Annotated[int, Field(strict=True, ge=0)]
