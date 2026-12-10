@@ -25,6 +25,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     AgentSettings,
     agent_ready,
     agent_workspace,
+    ended_normally,
     read_journal,
     review_with_llm,
 )
@@ -269,6 +270,34 @@ def test_a_finished_run_records_its_cap_and_was_not_stopped_at_it(tmp_path: Path
     with agent_workspace() as workspace:
         data = review_with_llm(workspace, prompt="look", allowed=(), settings=settings, commands=AREA).data
     assert (data.subtype, data.is_error, data.stopped_at_cap, data.max_usd) == (None, False, False, None)
+
+
+@pytest.mark.parametrize(
+    ("subtype", "normal"),
+    [(None, True), ("success", True), ("error_max_turns", False), ("error_during_execution", False)],
+)
+def test_a_finished_run_with_exit_code_0_ended_normally_only_with_no_subtype_or_success(
+    subtype: str | None, *, normal: bool
+) -> None:
+    """Claude Code can write a result with an error subtype and no ``is_error``; only success counts as normal."""
+    data = AgentRunData(
+        finished=True,
+        timed_out=False,
+        returncode=0,
+        cost_usd=0.1,
+        turns=1,
+        subtype=subtype,
+        is_error=False,
+        stopped_at_cap=False,
+        max_usd=None,
+        calls=[],
+        calls_cut=0,
+        denials=[],
+        denials_cut=0,
+        result="",
+        log="",
+    )
+    assert ended_normally(data) is normal
 
 
 def _many_calls(count: int, target: str) -> list[str]:
