@@ -516,9 +516,9 @@ def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: K
             data = judge_board_moves(staged, request, settings=settings).data
             if not isinstance(data, JudgeData) or not data.kept:
                 break
-            first, last = _keys(data)
-            before = first if before is None else before
-            keys.append(last)
+            call_keys = _keys(data)
+            before = call_keys.before if before is None else before
+            keys.append(call_keys.after)
             kept.append(call)
             moved.update(dict.fromkeys(data.moved))
         text = read_text(staged)
@@ -526,13 +526,13 @@ def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: K
     return JudgedCalls(calls=tuple(kept), trail=trail, moved=tuple(moved), text=text)
 
 
-def _keys(data: JudgeData) -> tuple[BoardKey, BoardKey]:
+def _keys(data: JudgeData) -> KeyTrail:
     """A kept call's key before and after: an unrouted copy's placement keys, a routed copy's routed ones."""
     if data.moves is not None and data.moves.after is not None:
-        return data.moves.before, data.moves.after
+        return KeyTrail(data.moves.before, (data.moves.after,))
     if data.before is None or data.after is None:
         raise ValueError(f"{JUDGE_COMMAND} kept a call without its keys")
-    return data.before, data.after
+    return KeyTrail(data.before, (data.after,))
 
 
 def labelled_board(installation: KrtInstallation, judged: JudgedCalls, *, routed: bool) -> LabelledBoard:

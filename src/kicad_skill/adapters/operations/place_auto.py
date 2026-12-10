@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from pydantic import BaseModel
 
@@ -104,6 +104,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "TURNS",
+    "KeyedSeed",
     "LabelData",
     "LabelledBoard",
     "PlaceData",
@@ -851,9 +852,16 @@ def _seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     return seed.key.rank() if seed.key is not None else _rank(seed)
 
 
+class KeyedSeed(NamedTuple):
+    """A ``place_only`` seed as judged: its record, and its board with the traced ground outlines."""
+
+    record: PlaceSeedData
+    board: bytes
+
+
 def placed_only_seed(
     seed: int, placed: CoolResult, *, traced: tuple[str, ...], grounds: frozenset[str], order: OrderRequest
-) -> tuple[PlaceSeedData, bytes]:
+) -> KeyedSeed:
     """A ``place_only`` seed: its board with the traced ground outlines, judged by its placement key, and its bytes.
 
     The key is the one ``board judge-moves`` reports for the board as written when it is given the same roles file and
@@ -891,7 +899,7 @@ def placed_only_seed(
         ground_repairs=[],
         key=PlacementKeyData.of(key),
     )
-    return result, poured.encode("utf-8")
+    return KeyedSeed(result, poured.encode("utf-8"))
 
 
 @dataclass(frozen=True)

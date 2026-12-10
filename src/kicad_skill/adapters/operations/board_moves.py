@@ -17,7 +17,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, NamedTuple, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -53,6 +53,7 @@ __all__ = [
     "FitData",
     "MovesData",
     "MovesRequest",
+    "RoutedMoves",
     "applied_moves",
     "apply_board_moves",
     "json_file",
@@ -276,9 +277,16 @@ def applied_moves(text: str, moves: Sequence[PartMove], roles: Roles) -> Applied
         raise InputError(str(error)) from error
 
 
+class RoutedMoves(NamedTuple):
+    """A board whose moved parts were routed again: its score as the board file would hold it, and its bytes."""
+
+    score: MoveScore
+    content: bytes
+
+
 def route_moved(
     pcb: Path, applied: AppliedMoves, roles: Roles, *, order: OrderRequest, settings: KrtSettings
-) -> tuple[MoveScore, bytes]:
+) -> RoutedMoves:
     """Route every part ``applied`` moved again on a copy of its board, and judge the result: its score and bytes.
 
     The moved parts' routing is deleted, the ground outlines are traced anew for the new positions, and the pours are
@@ -310,7 +318,7 @@ def route_moved(
         routed = staged.read_bytes()
     report = outcome.data.order if isinstance(outcome.data, RouteData) else None
     after = board_score(pcb, routed, grounds, necked=list(report.ground_necked) if report is not None else [])
-    return after, routed
+    return RoutedMoves(after, routed)
 
 
 def place_moved_labels(settings: KrtSettings, text: str, moved: tuple[str, ...]) -> LabelledBoard:

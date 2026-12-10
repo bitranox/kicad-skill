@@ -29,7 +29,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Annotated, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, model_validator
 
@@ -447,10 +447,11 @@ def read_proposal(folder: str | Path) -> Proposal:
     if not resolved.is_dir():
         raise InputError(f"proposal {resolved} is not a folder")
     report_file = resolved / PROPOSAL_REPORT
-    report = validated(ProposalReport, _capped_json(report_file, MAX_REPORT_BYTES)[1], source=report_file)
-    raw, listed = _capped_json(resolved / PROPOSAL_CHANGES, MAX_CHANGES_BYTES)
-    changes = validated(_ChangeList, {"calls": listed}, source=resolved / PROPOSAL_CHANGES).calls
-    proposal = Proposal(folder=resolved, report=report, changes=changes, changes_sha256=hashlib.sha256(raw).hexdigest())
+    report = validated(ProposalReport, _capped_json(report_file, MAX_REPORT_BYTES).value, source=report_file)
+    listed = _capped_json(resolved / PROPOSAL_CHANGES, MAX_CHANGES_BYTES)
+    changes = validated(_ChangeList, {"calls": listed.value}, source=resolved / PROPOSAL_CHANGES).calls
+    digest = hashlib.sha256(listed.raw).hexdigest()
+    proposal = Proposal(folder=resolved, report=report, changes=changes, changes_sha256=digest)
     if not proposal.board.is_file():
         raise InputError(f"proposal {resolved} holds no judged board {report.board}")
     return proposal
@@ -540,7 +541,7 @@ def read_rejudged(proposal: Proposal) -> Rejudged | None:
         return None
     except OSError as error:
         raise InputError(f"cannot read {record_file}: {error.strerror}") from None
-    record = validated(RejudgedRecord, _capped_json(record_file, MAX_REJUDGED_BYTES)[1], source=record_file)
+    record = validated(RejudgedRecord, _capped_json(record_file, MAX_REJUDGED_BYTES).value, source=record_file)
     board = folder / proposal.report.board
     if not board.is_file():
         raise InputError(f"{folder} holds no re-judged board {proposal.report.board}")
@@ -559,7 +560,14 @@ def drop_rejudged(proposal: Proposal) -> None:
         return
 
 
-def _capped_json(path: Path, cap: int) -> tuple[bytes, object]:
+class _CappedJson(NamedTuple):
+    """A JSON file read under its cap: its bytes, and the value they hold."""
+
+    raw: bytes
+    value: object
+
+
+def _capped_json(path: Path, cap: int) -> _CappedJson:
     """The bytes of the JSON file ``path`` and what they hold; no more than ``cap + 1`` bytes are ever read.
 
     Raises:
@@ -576,4 +584,4 @@ def _capped_json(path: Path, cap: int) -> tuple[bytes, object]:
         raise InputError(f"cannot read {path}: {error.strerror}") from None
     if len(raw) > cap:
         raise InputError(f"{path} is larger than {cap} bytes")
-    return raw, parsed_json(raw, source=path)
+    return _CappedJson(raw, parsed_json(raw, source=path))
