@@ -163,10 +163,6 @@ class PlaceRequest:
     place_only: bool = False
 
 
-#: The options only a routed seed reads: the ground repair search and the LLM repair with its model and cap.
-_ROUTING_OPTIONS = ("repair_search", "repair_llm", "llm_model", "llm_max_usd")
-
-
 def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
     """The run's request from the CLI's or the MCP tool's arguments, the roles file and the netlist read when named.
 
@@ -176,7 +172,7 @@ def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
         InputError: ``place_only`` with a routing option set away from its default (nothing would read it), or the
             roles file is not an existing ``.toml`` file, or the netlist not an existing ``.net`` file.
     """
-    ignored = [name for name in _ROUTING_OPTIONS if getattr(args, name) != PlaceAutoInput.model_fields[name].default]
+    ignored = args.routing_options_set()
     if args.place_only and ignored:
         named = ", ".join(f"--{name.replace('_', '-')} ({name})" for name in ignored)
         raise InputError(f"--place-only (place_only) routes no seed, so it cannot take {named}: nothing would read it")

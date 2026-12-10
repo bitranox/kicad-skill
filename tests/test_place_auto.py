@@ -167,6 +167,12 @@ def test_place_only_refuses_each_routing_option_it_would_ignore(option: str, val
     assert place_request(PlaceAutoInput.model_validate({option: value}), llm=LlmSettings()).place_only is False
 
 
+def test_the_routing_options_set_are_named_by_field_and_none_at_their_defaults() -> None:
+    every = PlaceAutoInput(repair_search=RepairSearch.NONE, repair_llm=True, llm_model="sonnet", llm_max_usd=1.0)
+    assert every.routing_options_set() == ("repair_search", "repair_llm", "llm_model", "llm_max_usd")
+    assert PlaceAutoInput(jobs=2, seeds="0-1", place_only=True).routing_options_set() == ()
+
+
 def test_place_only_takes_a_routing_option_given_at_its_default_value() -> None:
     """Asking for the default asks for nothing a run without the option would not do."""
     args = PlaceAutoInput(place_only=True, repair_search=RepairSearch.FIRST_CLEAN, repair_llm=False)

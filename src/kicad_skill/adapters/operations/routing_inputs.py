@@ -212,6 +212,18 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
     llm_max_usd: float | None = Field(default=None, gt=0, le=1000)
     place_only: bool = False
 
+    def routing_options_set(self) -> tuple[str, ...]:
+        """The options only a routed seed reads (the ground repair search, the LLM repair with its model and cap)
+        that are set away from their defaults, by field name, in the order the fields are declared."""
+        default = PlaceAutoInput()
+        differs = {
+            "repair_search": self.repair_search != default.repair_search,
+            "repair_llm": self.repair_llm != default.repair_llm,
+            "llm_model": self.llm_model != default.llm_model,
+            "llm_max_usd": self.llm_max_usd != default.llm_max_usd,
+        }
+        return tuple(name for name, changed in differs.items() if changed)
+
 
 class Keep(str, Enum):
     """Which result of a set of moves is written: only one better than the board as it was, or any (to look at)."""
