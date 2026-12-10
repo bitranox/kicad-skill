@@ -42,6 +42,8 @@ from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
     from kicad_skill.adapters.krt.settings import KrtSettings
+    from kicad_skill.domain.pcb.moves import AppliedMoves
+    from kicad_skill.domain.pcb.roles import Roles
     from kicad_skill.domain.routing.order import OrderRequest
 
 __all__ = [
@@ -53,6 +55,8 @@ __all__ = [
     "moves_file",
     "moves_request",
     "nearest_board_fit",
+    "place_moved_labels",
+    "route_moved",
     "validated",
 ]
 
@@ -197,35 +201,15 @@ def apply_board_moves(
     )
     if applied.misfits:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
-    # Traced from the moved board with its old outlines taken off: a ground whose `place` outline is still there
-    # counts as zoned and would not be traced again, leaving it with no zone once that outline is removed.
-    stripped = remove_named(applied.text, ["place"])
-    poured, _ = with_ground_outlines(stripped, traced_grounds(read_board(stripped), roles), grounds)
-    first, *rest = applied.moved
-    again = PartReroute(first, request.order, force=True, keep_partial=True, along=tuple(rest))
-    with tempfile.TemporaryDirectory(prefix="kicad_skill_moves_") as tmp:
-        staged = stage_board(pcb, Path(tmp), poured)
-        outcome = reroute_part(staged, again, settings=settings)
-        routed = staged.read_bytes()
-    report = outcome.data.order if isinstance(outcome.data, RouteData) else None
-    after = board_score(pcb, routed, grounds, necked=list(report.ground_necked) if report is not None else [])
+    after, routed = route_moved(pcb, applied, roles, order=request.order, settings=settings)
     keep = request.keep is Keep.ALWAYS or after.key() < before.key()
     data = data.model_copy(update={"after": after})
     if not keep:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
     # Labels touch only the Reference text, never copper, so the board judged above is the board written.
-    routed_text = routed.decode("utf-8")
-    refs = labels_to_place(routed_text, applied.moved)
-    run = place_labels(provision(settings).installation, routed_text, refs=refs)
-    labels = LabelData(
-        returncode=run.returncode,
-        placed=run.placed,
-        total=run.total,
-        unchanged=list(run.unchanged),
-        log="" if run.text is not None else run.log,
-    )
+    labels, labelled = place_moved_labels(settings, routed.decode("utf-8"), applied.moved)
     try:
-        done = guarded_write(pcb, routed if run.text is None else run.text.encode("utf-8"), force=force)
+        done = guarded_write(pcb, labelled.encode("utf-8"), force=force)
     except WriteRefusedError as refused:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
     update = {
@@ -235,6 +219,61 @@ def apply_board_moves(
         "seconds": _since(started),
     }
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
+
+
+def route_moved(
+    pcb: Path, applied: AppliedMoves, roles: Roles, *, order: OrderRequest, settings: KrtSettings
+) -> tuple[MoveScore, bytes]:
+    """Route every part ``applied`` moved again on a copy of its board, and judge the result: its score and bytes.
+
+    The moved parts' routing is deleted, the ground outlines are traced anew for the new positions, and the pours are
+    redrawn and repaired (:func:`reroute_part`); the board is scored as ``pcb`` would hold it (:func:`board_score`).
+    Nothing here checks that the moved parts fit: the caller decides whether a board with a misfit is routed.
+
+    Args:
+        pcb: the board file; its project files are staged beside the copy.
+        applied: the board after the moves, and every part they moved (at least one).
+        roles: the roles of the board before the moves, which name its ground nets.
+        order: the routing order, its rules and the caller's roles.
+        settings: the router build.
+
+    Raises:
+        KrtSourceError, ToolMissingError, KrtBuildError: the router could not be built.
+        ToolError: the router could not start or ran past its timeout.
+        KicadCliError, ReportError: a refill or the DRC could not run or be read.
+    """
+    grounds = frozenset(roles.grounds)
+    # Traced from the moved board with its old outlines taken off: a ground whose `place` outline is still there
+    # counts as zoned and would not be traced again, leaving it with no zone once that outline is removed.
+    stripped = remove_named(applied.text, ["place"])
+    poured, _ = with_ground_outlines(stripped, traced_grounds(read_board(stripped), roles), grounds)
+    first, *rest = applied.moved
+    again = PartReroute(first, order, force=True, keep_partial=True, along=tuple(rest))
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_moves_") as tmp:
+        staged = stage_board(pcb, Path(tmp), poured)
+        outcome = reroute_part(staged, again, settings=settings)
+        routed = staged.read_bytes()
+    report = outcome.data.order if isinstance(outcome.data, RouteData) else None
+    after = board_score(pcb, routed, grounds, necked=list(report.ground_necked) if report is not None else [])
+    return after, routed
+
+
+def place_moved_labels(settings: KrtSettings, text: str, moved: tuple[str, ...]) -> tuple[LabelData, str]:
+    """The reference labels of the ``moved`` parts, and of the parts whose labels they now cover, placed again.
+
+    Returns:
+        The label run, and the board with the labels placed; ``text`` as it is when the run did not finish (the
+        run's ``log`` then says why).
+    """
+    run = place_labels(provision(settings).installation, text, refs=labels_to_place(text, moved))
+    labels = LabelData(
+        returncode=run.returncode,
+        placed=run.placed,
+        total=run.total,
+        unchanged=list(run.unchanged),
+        log="" if run.text is not None else run.log,
+    )
+    return labels, text if run.text is None else run.text
 
 
 def _since(started: float) -> float:
