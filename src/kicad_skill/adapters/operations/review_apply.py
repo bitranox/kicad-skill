@@ -246,7 +246,8 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
         data = _data(call, ApplyStep.NOT_BETTER, keys=keys).model_copy(update=misfits)
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data)
     judged = JudgedCalls(read.changes, keys, applied.moved, applied.text)
-    labels, board = labelled_board(installation, judged, routed=routed)
+    labelled = labelled_board(installation, judged, routed=routed)
+    labels, board = labelled.labels, labelled.text
     record = RejudgedRecord(
         changes_sha256=read.changes_sha256,
         inputs=given.inputs,
@@ -329,7 +330,7 @@ def _routed_once(given: ReviewInputs, left: AppliedMoves, roles: Roles, *, setti
     """The routed board as ``given`` and as the list ``left`` it, every moved part routed again once, both scored."""
     before = board_score(given.pcb, given.text.encode("utf-8"), frozenset(roles.grounds), necked=[])
     after, routed = route_moved(given.pcb, left, roles, order=given.order, settings=settings)
-    _, text = place_moved_labels(settings, routed.decode("utf-8"), left.moved)
+    text = place_moved_labels(settings, routed.decode("utf-8"), left.moved).text
     return AppliedCalls(trail=KeyTrail(before, (after,)), moved=left.moved, misfits=left.misfits, text=text)
 
 

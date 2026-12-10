@@ -92,6 +92,8 @@ from kicad_skill.domain.routing.judge import copper_cost, seed_key, traced_groun
 from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from kicad_skill.adapters.krt.provision import KrtInstallation
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.adapters.operations.llm_config import LlmSettings
@@ -103,6 +105,7 @@ if TYPE_CHECKING:
 __all__ = [
     "TURNS",
     "LabelData",
+    "LabelledBoard",
     "PlaceData",
     "PlaceRequest",
     "PlaceSeedData",
@@ -115,6 +118,7 @@ __all__ = [
     "Turn",
     "cool_seed",
     "ground_room",
+    "label_run",
     "locked_around",
     "net_tie_ties",
     "place_board_auto",
@@ -218,6 +222,32 @@ class LabelData(BaseModel, frozen=True):
     total: int
     unchanged: list[str]
     log: str
+
+
+@dataclass(frozen=True)
+class LabelledBoard:
+    """A board with its reference labels placed, and the label run that placed them.
+
+    Attributes:
+        labels: the label run; ``None`` when none ran.
+        text: the board with the labels placed; as it was when no run finished (the run's ``log`` then says why).
+    """
+
+    labels: LabelData | None
+    text: str
+
+
+def label_run(installation: KrtInstallation, text: str, *, refs: Sequence[str] | None = None) -> LabelledBoard:
+    """The reference labels of the board ``text`` placed: those of ``refs``, or every one when ``None``."""
+    run = place_labels(installation, text, refs=refs)
+    labels = LabelData(
+        returncode=run.returncode,
+        placed=run.placed,
+        total=run.total,
+        unchanged=list(run.unchanged),
+        log="" if run.text is not None else run.log,
+    )
+    return LabelledBoard(labels, text if run.text is None else run.text)
 
 
 class RepairMethod(str, Enum):
@@ -953,17 +983,9 @@ def place_board_auto(
         necked = next(seed.ground_necked for seed in judged if seed.seed == best[1])
         given = GivenBoard(board_text, frozenset(roles.grounds), necked)
         llm, board_text, clean = llm_step(pcb, given, request=request.llm, clean=clean)
-    labelled = place_labels(installation, board_text)
-    labels = LabelData(
-        returncode=labelled.returncode,
-        placed=labelled.placed,
-        total=labelled.total,
-        unchanged=list(labelled.unchanged),
-        log="" if labelled.text is not None else labelled.log,
-    )
-    board_bytes = (labelled.text if labelled.text is not None else board_text).encode("utf-8")
+    labelled = label_run(installation, board_text)
     try:
-        done = guarded_write(pcb, board_bytes, force=force)
+        done = guarded_write(pcb, labelled.text.encode("utf-8"), force=force)
     except WriteRefusedError as refused:
         return _refused(refused.decision)
     if (failed := repair_failure(llm, seed=best[1], pcb=pcb)) is not None:
@@ -971,7 +993,7 @@ def place_board_auto(
     data = data.model_copy(
         update={
             "chosen": best[1],
-            "labels": labels,
+            "labels": labelled.labels,
             "llm": llm,
             "write": write_data(done.decision, done.summary),
             "seconds": _since(started),

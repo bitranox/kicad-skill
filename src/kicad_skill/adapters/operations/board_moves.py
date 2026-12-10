@@ -23,11 +23,10 @@ from pydantic import BaseModel, ValidationError
 
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
-from kicad_skill.adapters.operations.place_auto import LabelData, with_ground_outlines
+from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard, label_run, with_ground_outlines
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part
 from kicad_skill.adapters.operations.routing import stage_board
@@ -251,14 +250,14 @@ def apply_board_moves(
     if not keep:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
     # Labels touch only the Reference text, never copper, so the board judged above is the board written.
-    labels, labelled = place_moved_labels(settings, routed.decode("utf-8"), applied.moved)
+    labelled = place_moved_labels(settings, routed.decode("utf-8"), applied.moved)
     try:
-        done = guarded_write(pcb, labelled.encode("utf-8"), force=force)
+        done = guarded_write(pcb, labelled.text.encode("utf-8"), force=force)
     except WriteRefusedError as refused:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
     update = {
         "kept": True,
-        "labels": labels,
+        "labels": labelled.labels,
         "write": write_data(done.decision, done.summary),
         "seconds": _since(started),
     }
@@ -302,22 +301,9 @@ def route_moved(
     return after, routed
 
 
-def place_moved_labels(settings: KrtSettings, text: str, moved: tuple[str, ...]) -> tuple[LabelData, str]:
-    """The reference labels of the ``moved`` parts, and of the parts whose labels they now cover, placed again.
-
-    Returns:
-        The label run, and the board with the labels placed; ``text`` as it is when the run did not finish (the
-        run's ``log`` then says why).
-    """
-    run = place_labels(provision(settings).installation, text, refs=labels_to_place(text, moved))
-    labels = LabelData(
-        returncode=run.returncode,
-        placed=run.placed,
-        total=run.total,
-        unchanged=list(run.unchanged),
-        log="" if run.text is not None else run.log,
-    )
-    return labels, text if run.text is None else run.text
+def place_moved_labels(settings: KrtSettings, text: str, moved: tuple[str, ...]) -> LabelledBoard:
+    """The reference labels of the ``moved`` parts, and of the parts whose labels they now cover, placed again."""
+    return label_run(provision(settings).installation, text, refs=labels_to_place(text, moved))
 
 
 def _since(started: float) -> float:

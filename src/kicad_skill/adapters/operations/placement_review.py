@@ -50,7 +50,6 @@ from pydantic import BaseModel, ValidationError
 from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
@@ -68,7 +67,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     never_worked,
     review_with_llm,
 )
-from kicad_skill.adapters.operations.place_auto import LabelData
+from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard, label_run
 from kicad_skill.adapters.operations.proposal import (
     MAX_CHANGE_CALLS,
     ChangeCall,
@@ -472,8 +471,8 @@ def _review(
         raise failed
     judged = judge_again(given, calls.kept[:MAX_CHANGE_CALLS], settings=settings)
     routed = is_routed(read_board(given.text))
-    labels, stored = labelled_board(installation, judged, routed=routed)
-    return _Review(run=run, calls=calls, judged=judged, routed=routed, labels=labels, stored=stored)
+    stored = labelled_board(installation, judged, routed=routed)
+    return _Review(run=run, calls=calls, judged=judged, routed=routed, labels=stored.labels, stored=stored.text)
 
 
 def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunData, JournalCalls]:
@@ -550,7 +549,7 @@ def _keys(data: JudgeData) -> tuple[BoardKey, BoardKey]:
     return data.before, data.after
 
 
-def labelled_board(installation: KrtInstallation, judged: JudgedCalls, *, routed: bool) -> tuple[LabelData | None, str]:
+def labelled_board(installation: KrtInstallation, judged: JudgedCalls, *, routed: bool) -> LabelledBoard:
     """The judged board as it is stored, an unrouted one with its moved parts' labels placed again, and the label run.
 
     A routed board's labels were placed by each judged call (``board apply-moves`` places them), so it is stored as
@@ -563,16 +562,8 @@ def labelled_board(installation: KrtInstallation, judged: JudgedCalls, *, routed
         routed: whether the board held a track or a via.
     """
     if routed or not judged.calls:
-        return None, judged.text
-    run = place_labels(installation, judged.text, refs=labels_to_place(judged.text, judged.moved))
-    labels = LabelData(
-        returncode=run.returncode,
-        placed=run.placed,
-        total=run.total,
-        unchanged=list(run.unchanged),
-        log="" if run.text is not None else run.log,
-    )
-    return labels, judged.text if run.text is None else run.text
+        return LabelledBoard(None, judged.text)
+    return label_run(installation, judged.text, refs=labels_to_place(judged.text, judged.moved))
 
 
 def _stale_outlines(review: _Review) -> list[str]:
