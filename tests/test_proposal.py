@@ -21,7 +21,12 @@ from typing import TYPE_CHECKING
 import pytest
 from role_fixtures import board, pad, part
 
-from kicad_skill.adapters.operations.board_moves import MAX_JSON_VALUES, MAX_SHOWN_PROBLEMS
+from kicad_skill.adapters.operations.board_moves import (
+    MAX_JSON_INT_DIGITS,
+    MAX_JSON_VALUES,
+    MAX_SHOWN_PROBLEMS,
+    parsed_json,
+)
 from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import (
@@ -476,6 +481,17 @@ def test_json_nested_deeper_than_python_parses_is_refused_as_input(tmp_path: Pat
     _replace(folder, PROPOSAL_CHANGES, "[" * depth + "]" * depth)
     with pytest.raises(InputError, match=f"{PROPOSAL_CHANGES} nests deeper than"):
         read_proposal(folder)
+
+
+@pytest.mark.parametrize("sign", ["", "-"])
+def test_an_integer_longer_than_its_digit_bound_is_refused_as_input(tmp_path: Path, sign: str) -> None:
+    folder = _written(tmp_path).folder
+    long = sign + "1" * (MAX_JSON_INT_DIGITS + 1)
+    _replace(folder, PROPOSAL_CHANGES, f'[{{"moves": [{{"reference": "R1", "shift": [{long}, 0]}}]}}]')
+    with pytest.raises(InputError, match=f"{PROPOSAL_CHANGES} holds an integer of more than {MAX_JSON_INT_DIGITS}"):
+        read_proposal(folder)
+    longest = sign + "1" * MAX_JSON_INT_DIGITS
+    assert parsed_json(longest.encode(), source=folder / PROPOSAL_CHANGES) == int(longest), "the bound itself is read"
 
 
 def test_a_refusal_names_the_first_problems_and_counts_the_rest(tmp_path: Path) -> None:

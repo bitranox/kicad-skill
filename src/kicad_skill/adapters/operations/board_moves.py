@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.routing.order import OrderRequest
 
 __all__ = [
+    "MAX_JSON_INT_DIGITS",
     "MAX_JSON_VALUES",
     "MAX_SHOWN_PROBLEMS",
     "FitData",
@@ -117,6 +118,11 @@ _MAX_MOVES_FILE = 1 << 20
 #: does not fit its model costs a problem of a few hundred bytes more, so a 4 MiB list once took 1.6 GB to refuse.
 MAX_JSON_VALUES = 1 << 16
 
+#: The most digits an integer in a file read here may have: CPython's default ``int_max_str_digits``, set here so
+#: every interpreter refuses the same literal whatever its own limit (a Python 3.10 before 3.10.7 has none, and
+#: ``PYTHONINTMAXSTRDIGITS=0`` lifts it). No number a review or a moves file holds comes near it.
+MAX_JSON_INT_DIGITS = 4300
+
 #: The most problems a refusal names; the rest are counted.
 MAX_SHOWN_PROBLEMS = 10
 
@@ -153,7 +159,8 @@ def parsed_json(raw: bytes, *, source: Path) -> object:
 
     Raises:
         InputError: ``raw`` holds more than :data:`MAX_JSON_VALUES` values (the count stops there, so the rest is
-            never looked at), nests deeper than Python parses, or is not UTF-8 or not JSON.
+            never looked at), nests deeper than Python parses, holds an integer of more than
+            :data:`MAX_JSON_INT_DIGITS` digits, or is not UTF-8 or not JSON.
     """
     values = 1
     for token in _JSON_TOKEN.finditer(raw):
@@ -164,11 +171,28 @@ def parsed_json(raw: bytes, *, source: Path) -> object:
             if values > MAX_JSON_VALUES:
                 raise InputError(f"{source} holds more than {MAX_JSON_VALUES} JSON values")
     try:
-        return json.loads(raw.decode("utf-8"))
+        return json.loads(raw.decode("utf-8"), parse_int=_bounded_int)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise InputError(f"{source} is not JSON: {error}") from None
+    except _LongIntegerError:
+        raise InputError(f"{source} holds an integer of more than {MAX_JSON_INT_DIGITS} digits") from None
     except RecursionError:
         raise InputError(f"{source} nests deeper than Python parses JSON") from None
+
+
+class _LongIntegerError(ValueError):
+    """An integer literal longer than :data:`MAX_JSON_INT_DIGITS` digits."""
+
+
+def _bounded_int(literal: str) -> int:
+    """A JSON integer literal as an int, refused past :data:`MAX_JSON_INT_DIGITS` digits before it is converted.
+
+    Raises:
+        _LongIntegerError: the literal has more digits than that.
+    """
+    if len(literal.lstrip("-")) > MAX_JSON_INT_DIGITS:
+        raise _LongIntegerError(literal[:16])
+    return int(literal)
 
 
 def validated(model: type[_Model], data: object, *, source: Path) -> _Model:
