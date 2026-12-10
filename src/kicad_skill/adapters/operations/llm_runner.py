@@ -21,7 +21,13 @@ from typing import TYPE_CHECKING, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from kicad_skill.adapters.claude_code.headless import CLAUDE_REMEDY, AgentRequest, run_agent
+from kicad_skill.adapters.claude_code.headless import (
+    CLAUDE_REMEDY,
+    AgentRequest,
+    ResultSubtype,
+    result_subtype,
+    run_agent,
+)
 from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
@@ -34,7 +40,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AGENT_TIMEOUT",
-    "BUDGET_SUBTYPE",
     "LOG_CHARS",
     "MAX_CALLS",
     "MAX_RUN_CHARS",
@@ -90,10 +95,6 @@ MAX_RUN_CHARS = (
     MAX_CALLS * (NAME_CHARS + TARGET_CHARS) + MAX_CALLS * TARGET_CHARS + NAME_CHARS + RESULT_CHARS + LOG_CHARS
 )
 
-#: The result subtype Claude Code ends a run with when it reached its ``--max-budget-usd`` cap: one of the subtypes
-#: the Agent SDK's result message documents (``error_max_turns``, ``error_during_execution``, ``error_max_budget_usd``,
-#: ``error_max_structured_output_retries``). That it means the cap is read from its name; the docs give no prose.
-BUDGET_SUBTYPE = "error_max_budget_usd"
 
 #: The folder, inside the agent's, where the agent may write; the only place it may.
 PROPOSALS = "proposals"
@@ -240,7 +241,8 @@ class AgentRunData(BaseModel, frozen=True, extra="forbid"):
         turns: the turns it took.
         subtype: the result event's subtype as Claude Code wrote it; ``None`` when there was none.
         is_error: the result event said the run ended in an error.
-        stopped_at_cap: the run was stopped at its cost cap (the subtype is :data:`BUDGET_SUBTYPE`).
+        stopped_at_cap: the run was stopped at its cost cap (the subtype is ``error_max_budget_usd``,
+            :attr:`~kicad_skill.adapters.claude_code.headless.ResultSubtype.MAX_BUDGET`).
         max_usd: the cost cap the run had, US dollars; ``None`` when it had none.
         calls: the calls the agent made, in order, the first :data:`MAX_CALLS`, each target cut to
             :data:`TARGET_CHARS`.
@@ -271,9 +273,14 @@ class AgentRunData(BaseModel, frozen=True, extra="forbid"):
     def _stopped_at_cap_is_the_subtype(self) -> AgentRunData:
         """``stopped_at_cap`` is read from the subtype, so a copy that differs from it (a report edited by hand) is
         refused."""
-        if self.stopped_at_cap != (self.subtype == BUDGET_SUBTYPE):
-            raise ValueError(f"stopped_at_cap must say whether the subtype is {BUDGET_SUBTYPE}")
+        if self.stopped_at_cap != (self.ended is ResultSubtype.MAX_BUDGET):
+            raise ValueError(f"stopped_at_cap must say whether the subtype is {ResultSubtype.MAX_BUDGET.value}")
         return self
+
+    @property
+    def ended(self) -> ResultSubtype | None:
+        """How the run ended, as its subtype says it; ``None`` when it gave none."""
+        return result_subtype(self.subtype)
 
 
 def ended_normally(data: AgentRunData) -> bool:
@@ -282,7 +289,7 @@ def ended_normally(data: AgentRunData) -> bool:
     A logged-out or rate-limited ``claude`` still prints a result (its failure, on stdout) and exits non-zero, so
     the result alone does not say the run worked.
     """
-    success = data.subtype in (None, "success")
+    success = data.ended in (None, ResultSubtype.SUCCESS)
     return data.finished and success and not (data.timed_out or data.is_error) and data.returncode == 0
 
 
@@ -466,7 +473,7 @@ def run_data(run: AgentRun, *, max_usd: float | None) -> AgentRunData:
         turns=run.turns,
         subtype=None if run.subtype is None else run.subtype[:NAME_CHARS],
         is_error=run.is_error,
-        stopped_at_cap=run.subtype == BUDGET_SUBTYPE,
+        stopped_at_cap=result_subtype(run.subtype) is ResultSubtype.MAX_BUDGET,
         max_usd=max_usd,
         calls=calls[:MAX_CALLS],
         calls_cut=max(0, len(calls) - MAX_CALLS),

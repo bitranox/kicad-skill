@@ -23,6 +23,7 @@ import signal
 import subprocess  # nosec B404 - the program and every argument are built here, no shell parses them
 import sys
 from dataclasses import dataclass
+from enum import Enum
 from typing import TYPE_CHECKING, cast
 
 from kicad_skill.adapters.kicad_cli.runner import ToolError, find_tool
@@ -31,7 +32,17 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-__all__ = ["AgentCall", "AgentRequest", "AgentRun", "ParsedStream", "agent_argv", "parse_stream", "run_agent"]
+__all__ = [
+    "AgentCall",
+    "AgentRequest",
+    "AgentRun",
+    "ParsedStream",
+    "ResultSubtype",
+    "agent_argv",
+    "parse_stream",
+    "result_subtype",
+    "run_agent",
+]
 
 #: How to get the ``claude`` command when it is missing.
 CLAUDE_REMEDY = "install Claude Code (https://code.claude.com/docs) and log in once with `claude`"
@@ -45,6 +56,37 @@ LOG_LINES = 20
 # Windows has no process groups by session: a new process group lets taskkill /T reach the tree. The constant
 # exists only on Windows; elsewhere Popen requires creationflags to be 0.
 _NEW_GROUP: int = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+class ResultSubtype(str, Enum):
+    """How a run ended, as the result event's ``subtype`` says it, closed to what this package decides on.
+
+    The Agent SDK's result message documents ``success`` and the error subtypes ``error_max_turns``,
+    ``error_during_execution``, ``error_max_budget_usd`` and ``error_max_structured_output_retries``; that
+    ``error_max_budget_usd`` means the ``--max-budget-usd`` cap is read from its name, the docs give no prose. Only
+    success and the cost cap change what is done, so every other subtype, one Claude Code adds later included, is
+    :attr:`OTHER_ERROR`. The subtype as written is kept beside it for the report.
+    """
+
+    SUCCESS = "success"
+    MAX_BUDGET = "error_max_budget_usd"
+    OTHER_ERROR = "other_error"
+
+
+def result_subtype(subtype: str | None) -> ResultSubtype | None:
+    """``subtype`` as Claude Code wrote it, closed to :class:`ResultSubtype`; ``None`` when there was none.
+
+    Examples:
+        >>> result_subtype("error_max_budget_usd") is ResultSubtype.MAX_BUDGET
+        True
+        >>> result_subtype("error_max_turns") is ResultSubtype.OTHER_ERROR
+        True
+    """
+    if subtype is None:
+        return None
+    if subtype in (ResultSubtype.SUCCESS.value, ResultSubtype.MAX_BUDGET.value):
+        return ResultSubtype(subtype)
+    return ResultSubtype.OTHER_ERROR
 
 
 @dataclass(frozen=True)
