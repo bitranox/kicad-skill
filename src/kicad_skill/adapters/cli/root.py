@@ -19,7 +19,7 @@ from . import safe_console
 from .config_load import load_config, start_logging
 from .constants import CLICK_CONTEXT_SETTINGS
 from .context import apply_traceback_preferences, store_cli_context
-from .lazy_group import LazyGroup
+from .lazy_group import LazyCommand, LazyGroup
 from .typed_click import option, version_option
 
 if TYPE_CHECKING:
@@ -28,12 +28,22 @@ if TYPE_CHECKING:
     from kicad_skill.composition import AppServices
 
 
-#: Commands imported only when they run or help lists them: ``mcp`` imports the MCP SDK, which
-#: every other command would otherwise pay for at start-up.
-LAZY_COMMANDS: dict[str, str] = {
-    "mcp": "kicad_skill.adapters.cli.commands.mcp:cli_mcp",
-    "route": "kicad_skill.adapters.cli.commands.routing:cli_route",
-    "board": "kicad_skill.adapters.cli.commands.routing:cli_board",
+#: Commands imported only when they run or show their own help: ``mcp`` imports the MCP SDK, which
+#: every other command would otherwise pay for at start-up. The root help lists each by its short
+#: help here, which must equal the command's own first help paragraph (tests/test_cli_lazy_mcp.py).
+LAZY_COMMANDS: dict[str, LazyCommand] = {
+    "mcp": LazyCommand(
+        "kicad_skill.adapters.cli.commands.mcp:cli_mcp",
+        "Serve the KiCad tools over MCP on stdin/stdout (register it as `uvx kicad-skill mcp`).",
+    ),
+    "route": LazyCommand(
+        "kicad_skill.adapters.cli.commands.routing:cli_route",
+        "Route a board with KiCadRoutingTools: all nets, named nets, or a component's nets; undo; re-route.",
+    ),
+    "board": LazyCommand(
+        "kicad_skill.adapters.cli.commands.routing:cli_board",
+        "Place, review and edit a board file: place its parts, move or turn them, judge moves, rename a net.",
+    ),
 }
 
 

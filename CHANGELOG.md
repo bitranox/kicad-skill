@@ -281,6 +281,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   reports the passes, the pours, the ground items open after the fill, the ground tracks and, for each heat part,
   its cooling zones' area, all the copper of its tab's net joined to the tab (a pour abutting the cooling zones is
   part of the heatsink) and rule 17's estimate from that joined copper. `--one-pass` keeps the single run.
+- `kicad-skill --help` starts faster: it lists `mcp`, `route` and `board` without importing them (the MCP SDK and the
+  routing code), so the listing no longer loads every command. The help text is unchanged.
 
 ### Fixed
 
