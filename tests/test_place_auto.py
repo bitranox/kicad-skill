@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from click.testing import CliRunner
-from role_fixtures import pad, part
+from role_fixtures import netlist_file, pad, part
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
@@ -18,6 +18,8 @@ from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch
 from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.roles import derive_roles
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -46,6 +48,15 @@ def test_a_board_with_no_part_in_a_block_is_refused_before_the_placer_is_built(t
         place_board_auto(board, request=place_request(PlaceAutoInput(), llm=LlmSettings()), settings=settings)
     assert board.read_bytes() == before
     assert not (tmp_path / "cache").exists()
+
+
+def test_the_netlist_is_read_into_the_request_every_roles_derivation_of_the_run_reads(tmp_path: Path) -> None:
+    net = netlist_file(tmp_path / "b.net", {"R1": "left", "R2": "right"})
+    request = place_request(PlaceAutoInput(netlist=str(net)), llm=LlmSettings())
+    geo = read_board(_board(tmp_path).read_text(encoding="utf-8"))
+    assert derive_roles(geo, netlist=request.order.netlist).blocks == {"R1": "left", "R2": "right"}
+    with pytest.raises(InputError, match="netlist"):
+        place_request(PlaceAutoInput(netlist=str(tmp_path / "missing.net")), llm=LlmSettings())
 
 
 def test_a_board_whose_block_parts_are_all_fixed_is_refused(tmp_path: Path) -> None:

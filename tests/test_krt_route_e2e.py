@@ -28,6 +28,7 @@ from board_fixtures import (
     ring_board,
 )
 from review_agent import judge_line, stand_in
+from role_fixtures import netlist_file
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.labels import place_labels
@@ -38,16 +39,17 @@ from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_m
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.board_score import MoveScore
 from kicad_skill.adapters.operations.board_steer import SteerData, steer_board_routes
+from kicad_skill.adapters.operations.llm_config import LlmSettings
 from kicad_skill.adapters.operations.llm_repair import LlmRepairRequest
 from kicad_skill.adapters.operations.llm_runner import AgentSettings
-from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto
+from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
 from kicad_skill.adapters.operations.proposal import PROPOSAL_CHANGES, ChangeCall, encode_changes
 from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
 from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup
-from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput, SteerInput
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput, PlaceAutoInput, SteerInput
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
@@ -60,6 +62,7 @@ from kicad_skill.domain.placement import FootprintMove, move_footprint
 from kicad_skill.domain.routing.order import OrderRequest
 from kicad_skill.domain.routing.rules import PowerNet, RouteAction, RouteRequest, RouteRules, RouteScope, ScopeKind
 from kicad_skill.domain.routing.steer import KeepOut
+from kicad_skill.domain.schematic.netlist import parse_netlist
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
@@ -663,6 +666,27 @@ def test_place_only_places_every_seed_routes_none_and_writes_the_one_with_the_be
     assert data.labels is not None
     assert data.labels.returncode == 0
     assert outcome.answer.value == ("yes" if (chosen.refused, chosen.lint_errors) == (0, 0) else "no")
+
+
+def test_place_only_keys_its_seeds_with_the_netlist_as_judge_moves_does(krt: KrtSettings, tmp_path: Path) -> None:
+    """The blocks come from the netlist alone; the key place-only reports is judge-moves --netlist's for the board.
+
+    R1 and R4, both fixed in opposite corners, form one block: it spreads over the board whatever the seeds do, so
+    only a key judged with the netlist carries that block's warning.
+    """
+    board = ring_board(tmp_path / "net" / "ring.kicad_pcb")
+    net = netlist_file(board.with_suffix(".net"), {"R1": "far", "R4": "far", "R2": "near", "R3": "near"})
+    args = PlaceAutoInput(netlist=str(net), fixed=("R1", "R4"), seeds="0-1", jobs=2, place_only=True)
+    outcome = place_board_auto(board, request=place_request(args, llm=LlmSettings()), settings=krt)
+    data = outcome.data
+    assert isinstance(data, PlaceData)
+    chosen = next(seed.key for seed in data.seeds if seed.seed == data.chosen)
+    assert chosen is not None
+    written = read_board(board.read_text(encoding="utf-8"))
+    netlist = parse_netlist(net.read_text(encoding="utf-8"))
+    judged = placement_key(written, roles=derive_roles(written, netlist=netlist)).key()
+    assert judged != placement_key(written, roles=derive_roles(written)).key(), "the premise: the netlist counts"
+    assert tuple(chosen.key) == judged
 
 
 def test_place_auto_asked_for_the_llm_repair_reports_it_and_starts_no_agent_on_a_clean_board(

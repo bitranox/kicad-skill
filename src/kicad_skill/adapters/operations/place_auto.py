@@ -88,14 +88,13 @@ from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items,
 from kicad_skill.domain.placement import PlacementError, turn_group
 from kicad_skill.domain.routing.judge import copper_cost, seed_key, traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
-from kicad_skill.domain.schematic.netlist import parse_netlist
 
 if TYPE_CHECKING:
     from kicad_skill.adapters.krt.provision import KrtInstallation
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.adapters.operations.llm_config import LlmSettings
     from kicad_skill.domain.pcb.geometry import BoardGeometry
-    from kicad_skill.domain.pcb.roles import GivenRoles, Roles
+    from kicad_skill.domain.pcb.roles import Roles
     from kicad_skill.domain.routing.order import OrderRequest
     from kicad_skill.domain.write_guard import Decision
 
@@ -134,8 +133,9 @@ class PlaceRequest:
     """What a placement run is given.
 
     Attributes:
-        order: the ordered route's rules and the caller's roles (``roles.toml``), used to route every seed.
-        netlist: the board's ``.net`` (its sheet paths give the blocks); ``None`` when the board carries them.
+        order: the ordered route's rules, the caller's roles (``roles.toml``) and the board's netlist (its sheet
+            paths give the blocks; ``None`` when the board carries them): every seed is routed with them, and every
+            roles derivation of the run, the ``place_only`` key included, reads the roles file and the netlist.
         fixed: references that stay where they are.
         seeds: ``place_simple``'s ``--seeds`` list (``"0-3"``); ``None`` for its default twelve.
         jobs: seeds placed in parallel.
@@ -146,7 +146,6 @@ class PlaceRequest:
     """
 
     order: OrderRequest
-    netlist: str | None = None
     fixed: tuple[str, ...] = ()
     seeds: str | None = None
     jobs: int = 4
@@ -160,22 +159,21 @@ _ROUTING_OPTIONS = ("repair_search", "repair_llm", "llm_model", "llm_max_usd")
 
 
 def place_request(args: PlaceAutoInput, *, llm: LlmSettings) -> PlaceRequest:
-    """The run's request from the CLI's or the MCP tool's arguments, the roles file read when one is named.
+    """The run's request from the CLI's or the MCP tool's arguments, the roles file and the netlist read when named.
 
     ``llm`` is the configuration's ``[llm]`` section; its cap applies unless ``args`` names one.
 
     Raises:
         InputError: ``place_only`` with a routing option set away from its default (nothing would read it), or the
-            roles file is not an existing ``.toml`` file.
+            roles file is not an existing ``.toml`` file, or the netlist not an existing ``.net`` file.
     """
     ignored = [name for name in _ROUTING_OPTIONS if getattr(args, name) != PlaceAutoInput.model_fields[name].default]
     if args.place_only and ignored:
         named = ", ".join(f"--{name.replace('_', '-')} ({name})" for name in ignored)
         raise InputError(f"--place-only (place_only) routes no seed, so it cannot take {named}: nothing would read it")
-    order = order_request(RouteRules(), roles_file=args.roles)
+    order = order_request(RouteRules(), roles_file=args.roles, netlist_file=args.netlist)
     return PlaceRequest(
         order=order,
-        netlist=args.netlist,
         fixed=args.fixed,
         seeds=args.seeds,
         jobs=args.jobs,
@@ -344,10 +342,7 @@ class PlaceData(BaseModel, frozen=True):
 
 def _roles(text: str, request: PlaceRequest) -> tuple[BoardGeometry, Roles]:
     geo = read_board(text)
-    netlist = None
-    if request.netlist is not None:
-        netlist = parse_netlist(read_text(existing_file(request.netlist, suffixes=(".net",), role="netlist")))
-    return geo, derive_roles(geo, netlist=netlist, given=request.order.given)
+    return geo, derive_roles(geo, netlist=request.order.netlist, given=request.order.given)
 
 
 def _fixed(geo: BoardGeometry, roles: Roles, asked: tuple[str, ...]) -> tuple[str, ...]:
@@ -820,25 +815,25 @@ def _seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
 
 
 def placed_only_seed(
-    seed: int, placed: CoolResult, *, traced: tuple[str, ...], grounds: frozenset[str], given: GivenRoles | None
+    seed: int, placed: CoolResult, *, traced: tuple[str, ...], grounds: frozenset[str], order: OrderRequest
 ) -> tuple[PlaceSeedData, bytes]:
     """A ``place_only`` seed: its board with the traced ground outlines, judged by its placement key, and its bytes.
 
-    The key is the one ``board judge-moves`` reports for the board as written (roles from the board and ``given``,
-    the label rules left out, so placing the labels afterwards leaves it as it is); what only routing measures is
-    ``None``.
+    The key is the one ``board judge-moves`` reports for the board as written when it is given the same roles file and
+    netlist (roles from the board, ``order.given`` and ``order.netlist``, the label rules left out, so placing the
+    labels afterwards leaves it as it is); what only routing measures is ``None``.
 
     Args:
         seed: the seed number.
         placed: the seed's board, its electrolytics moved into their window.
         traced: the grounds whose pour outline is traced from their parts (``route all`` pours through them).
         grounds: every ground net.
-        given: the roles from the caller's roles file.
+        order: the caller's roles file (``order.given``) and the board's netlist (``order.netlist``).
     """
     started = time.monotonic()
     poured, outline = with_ground_outlines(placed.text, traced, grounds)
     geo = read_board(poured)
-    key = placement_key(geo, roles=derive_roles(geo, given=given))
+    key = placement_key(geo, roles=derive_roles(geo, netlist=order.netlist, given=order.given))
     result = PlaceSeedData(
         seed=seed,
         unconnected=None,
@@ -879,9 +874,7 @@ class _SeedJudge:
         if not request.place_only:
             return ground_room(self.router, self.again, seed.seed, placed)
         router = self.router
-        return placed_only_seed(
-            seed.seed, placed, traced=router.traced, grounds=router.grounds, given=request.order.given
-        )
+        return placed_only_seed(seed.seed, placed, traced=router.traced, grounds=router.grounds, order=request.order)
 
 
 def _refused(decision: Decision) -> Outcome:

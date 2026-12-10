@@ -59,7 +59,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   a KiCad lock still refuses the write.
 - `board place-auto --place-only` (MCP `place.place_only`): KRT places the seeds and none is routed. Each seed, its
   electrolytics moved out of a hot part's way and its ground outlines traced, is judged by its placement key
-  (`data.seeds[].key`), the seeds are listed best first by that key, and the best legal seed is written with its
+  (`data.seeds[].key`, the key `board judge-moves` reports for it given the same `--roles` and `--netlist`), the seeds are listed best first by that key, and the best legal seed is written with its
   reference labels placed, for a placement review before routing. The answer is `yes` when the written seed's key
   has no refused part and no lint error. A place-only seed's routing fields (`unconnected`, `drc_errors`,
   `track_mm`, `signal_vias`, `cost`) are null. The routed judge across all seeds is what matters: on the pwm SMD

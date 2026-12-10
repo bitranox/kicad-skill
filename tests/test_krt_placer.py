@@ -7,7 +7,7 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
-from role_fixtures import WALLS, board, cap, ic, pad, part
+from role_fixtures import WALLS, board, cap, ic, netlist_file, pad, part
 
 from kicad_skill.adapters.krt.placer import (
     NearPin,
@@ -38,6 +38,7 @@ from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult
 from kicad_skill.domain.routing.order import OrderRequest
+from kicad_skill.domain.schematic.netlist import parse_netlist
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -294,7 +295,9 @@ def test_a_place_only_seed_carries_its_traced_pour_and_the_key_judge_moves_repor
     signal = part("R4", 30, 30, pad("1", 0, 0, "R1_IN"))
     text = board(_gnda("R1", 10, 20), _gnda("R2", 40, 20), _gndd("R3", 25, 5), signal)
     placed = CoolResult(text, ("R1",), ("R2",))
-    record, written = placed_only_seed(4, placed, traced=("GNDA",), grounds=frozenset({"GNDA", "GNDD"}), given=None)
+    record, written = placed_only_seed(
+        4, placed, traced=("GNDA",), grounds=frozenset({"GNDA", "GNDD"}), order=OrderRequest()
+    )
     poured = written.decode("utf-8")
     assert _gnda_zones(poured) == [(("F.Cu",), 1), (("B.Cu",), 1)], "the outline route all pours through"
     assert (record.outside_pour, record.pour_strips, record.pour_split) == ([], 1, False)
@@ -317,11 +320,25 @@ def test_a_place_only_seed_is_keyed_with_the_callers_roles() -> None:
     text = board(ic("U1", 25, 20), cap("C1", 30, 20, "47u", fp_id="Capacitor_SMD:CP_Elec_6.3x7.7", flip=True))
     placed = CoolResult(text, (), ())
     given = GivenRoles(heat_sources=frozenset({"U1"}))
-    plain, _ = placed_only_seed(0, placed, traced=(), grounds=frozenset({"GND"}), given=None)
-    hot, written = placed_only_seed(0, placed, traced=(), grounds=frozenset({"GND"}), given=given)
+    plain, _ = placed_only_seed(0, placed, traced=(), grounds=frozenset({"GND"}), order=OrderRequest())
+    hot, written = placed_only_seed(0, placed, traced=(), grounds=frozenset({"GND"}), order=OrderRequest(given=given))
     assert written.decode("utf-8") == text, "no ground traced, nothing added"
     assert plain.key is not None and hot.key is not None
     assert hot.key.lint_warnings == plain.key.lint_warnings + 1
+
+
+def test_a_place_only_seed_is_keyed_with_the_netlists_blocks(tmp_path: Path) -> None:
+    """The netlist puts R1 and R4 in one block across the board: its warnings are in the key, as in judge-moves'."""
+    text = board(*(part(ref, x, 5, pad("1", 0, 0, f"{ref}_IN")) for ref, x in (("R1", 5), ("R2", 15), ("R4", 45))))
+    net = netlist_file(tmp_path / "b.net", {"R1": "far", "R4": "far", "R2": "near"})
+    netlist = parse_netlist(net.read_text(encoding="utf-8"))
+    record, written = placed_only_seed(
+        0, CoolResult(text, (), ()), traced=(), grounds=frozenset(), order=OrderRequest(netlist=netlist)
+    )
+    geo = read_board(written.decode("utf-8"))
+    assert record.key is not None
+    assert record.key == PlacementKeyData.of(placement_key(geo, roles=derive_roles(geo, netlist=netlist)))
+    assert record.key.lint_warnings > placement_key(geo, roles=derive_roles(geo)).lint_warnings == 0
 
 
 def test_a_part_no_strip_may_join_is_left_outside_the_pour_and_reported() -> None:
