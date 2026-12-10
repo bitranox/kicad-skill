@@ -6,7 +6,8 @@ staged in its own folder, never on the user's board, so the copy's git state is 
 
 * **unrouted** (no track and no via; pours alone do not make a board routed, see
   :func:`~kicad_skill.domain.pcb.placement_key.is_routed`): the moves are applied
-  (:func:`~kicad_skill.domain.pcb.moves.apply_moves`, decoupling caps along) and the copy is compared before and
+  (:func:`~kicad_skill.domain.pcb.moves.apply_moves`, decoupling caps along, a block by name taking the parts the
+  roles before the moves put in it) and the copy is compared before and
   after by the placement key (:func:`~kicad_skill.domain.pcb.placement_key.placement_key`), without KiCad. Each
   side is judged with the roles derived from it, as ``board problems`` derives them for the board it reads: which
   supply pin a cap serves follows the parts' positions, and a key judged with the old roles would miss a cap that
@@ -32,10 +33,16 @@ from pydantic import BaseModel
 from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, applied_moves, apply_board_moves
+from kicad_skill.adapters.operations.board_moves import (
+    MovesData,
+    MovesRequest,
+    applied_moves,
+    apply_board_moves,
+    move_entry,
+)
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
-from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
+from kicad_skill.adapters.operations.routing_inputs import Keep, MoveEntryInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
 
@@ -56,8 +63,8 @@ class JudgeData(BaseModel, frozen=True):
     Attributes:
         board: the copy judged.
         routed: whether the copy held a track or a via, so it was judged routed.
-        requested: the moves as the call named them, in the shape a moves file holds them: what a review's change
-            list takes from the journal.
+        requested: the moves as the call named them, in the shape a moves file holds them (a block by its name,
+            not its parts): what a review's change list takes from the journal.
         moved: every part moved, caps included, in the order the moves named them.
         misfits: moved parts that no longer fit.
         before: the unrouted copy's placement key as it was; ``None`` for a routed copy.
@@ -70,7 +77,7 @@ class JudgeData(BaseModel, frozen=True):
 
     board: str
     routed: bool
-    requested: list[PartMoveInput]
+    requested: list[MoveEntryInput]
     moved: list[str]
     misfits: list[str]
     before: PlacementKeyData | None
@@ -156,9 +163,6 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
     return Outcome(command=_COMMAND, answer=Answer.YES if kept else Answer.NO, data=data)
 
 
-def _requested(request: MovesRequest) -> list[PartMoveInput]:
+def _requested(request: MovesRequest) -> list[MoveEntryInput]:
     """The request's moves as a moves file holds them; each came from one, so each fits its shape."""
-    return [
-        PartMoveInput(reference=move.reference, shift=move.shift, rotate=move.rotate, caps_along=move.caps_along)
-        for move in request.moves
-    ]
+    return [move_entry(move) for move in request.moves]

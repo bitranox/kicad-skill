@@ -20,6 +20,7 @@ from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
 from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData
+from kicad_skill.adapters.operations.board_moves import moves_file, moves_request
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.llm_config import LlmSettings
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, RUNNER_RULES, TARGET_CHARS, JournalEnvelope
@@ -33,8 +34,9 @@ from kicad_skill.adapters.operations.placement_review import (
 )
 from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS, ChangeCall
 from kicad_skill.adapters.operations.results import Answer
-from kicad_skill.adapters.operations.routing_inputs import PartMoveInput, ReviewPlacementInput
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput, ReviewPlacementInput
 from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.moves import BlockMove, PartMove
 from kicad_skill.domain.pcb.placement_key import PlacementKey
 from kicad_skill.domain.pcb.roles import RolesFileError
 
@@ -86,6 +88,20 @@ def test_the_brief_passes_the_netlist_to_every_board_command_that_reads_roles() 
     judge = "kicad-skill board judge-moves p.kicad_pcb --moves proposals/<file>.json --roles roles.toml --netlist p.net"
     assert judge in brief
     assert "its netlist `p.net`" in brief
+
+
+def test_the_brief_shows_the_agent_a_part_move_and_a_block_by_its_name_and_by_its_parts_each_as_judge_moves_reads_it(
+    tmp_path: Path,
+) -> None:
+    """Every JSON example in the brief is an entry ``board judge-moves`` takes, so the agent copies none it refuses."""
+    brief = review_brief("p.kicad_pcb", roles=None, netlist=None, rules="pcb-placement.md")
+    entries: list[dict[str, object]] = [json.loads(found) for found in re.findall(r"`\[?(\{.*?\})\]?`", brief)]
+    assert [next(iter(entry)) for entry in entries] == ["reference", "block", "parts"]
+    listed = tmp_path / "moves.json"
+    listed.write_text(json.dumps(entries), encoding="utf-8")
+    kinds = [type(move) for move in moves_request(moves_file(listed, roles=None, keep=Keep.BETTER)).moves]
+    assert kinds == [PartMove, BlockMove, BlockMove]
+    assert "make room for it with moves of the parts in its way in the same list" in brief
 
 
 def test_the_agent_may_run_the_three_reading_commands_its_judge_and_the_board_help_and_nothing_else() -> None:

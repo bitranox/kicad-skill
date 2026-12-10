@@ -48,8 +48,9 @@ from kicad_skill.adapters.operations.proposal_files import (
 )
 from kicad_skill.adapters.operations.results import RefusedData
 from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
-from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
+from kicad_skill.adapters.operations.routing_inputs import BlockMoveInput, PartMoveInput
 from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.placement_key import PlacementKey
 from kicad_skill.domain.routing.krt import KrtSourceError
 from kicad_skill.domain.write_guard import lock_name
@@ -299,6 +300,32 @@ def test_a_trimmed_list_is_judged_again_and_stored_and_the_board_is_not_written(
     assert stored.record.inputs == proposal.report.inputs
     assert (stored.record.before, stored.record.after) == (data.before, data.after)
     assert data.labels is not None and data.labels.returncode != 0, "the stand-in build has no label tool"
+
+
+#: The netlist's blocks of the four-part board: R1 and R3 on the left, R2 and R4 on the right.
+SIDES = {"R1": "left", "R2": "right", "R3": "left", "R4": "right"}
+
+#: Block ``right`` 20 mm left, then the left parts 5 mm right: each call takes airwire off both nets.
+RIGHT_IN = ChangeCall(moves=(BlockMoveInput(block="right", shift=(-20.0, 0.0)),))
+LEFT_IN = ChangeCall(moves=(BlockMoveInput(parts=("R1", "R3"), shift=(5.0, 0.0)),))
+
+
+@pytest.mark.os_posix
+def test_a_trimmed_list_moves_a_block_by_its_name_through_the_netlist_the_review_read(tmp_path: Path) -> None:
+    """The change list keeps the block's name; judged again, the name takes the parts the netlist puts in it."""
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb, (RIGHT_IN, LEFT_IN), netlist=netlist_file(pcb.with_suffix(".net"), SIDES))
+    assert proposal.changes == (RIGHT_IN, LEFT_IN)
+    _trim(proposal, [RIGHT_IN])
+    data = _apply(proposal, _settings(tmp_path))
+    assert (data.step, data.misfits) == (ApplyStep.REJUDGED, [])
+    stored = read_rejudged(proposal)
+    assert stored is not None
+    placed = {
+        fp.reference: (fp.position.x, fp.position.y)
+        for fp in read_board(stored.board.read_text(encoding="utf-8")).footprints
+    }
+    assert placed == {"R1": (10, 10), "R2": (20, 10), "R3": (10, 30), "R4": (20, 30)}
 
 
 @pytest.mark.os_posix
@@ -557,6 +584,27 @@ def test_a_routed_list_is_moved_whole_then_routed_once_and_judged_by_one_key(
     assert data.after is not None
     assert (data.cumulative, data.misfits) == ([data.after], [])
     assert data.step in {ApplyStep.REJUDGED, ApplyStep.NOT_BETTER}
+
+
+#: R2 (40, 10) and R4 (40, 30) moved as one group 20 mm left: each of nets A and B loses 20 mm of airwire.
+RIGHT_PARTS_IN = ChangeCall(moves=(BlockMoveInput(parts=("R2", "R4"), shift=(-20.0, 0.0)),))
+
+
+@pytest.mark.os_posix
+@pytest.mark.kicad
+@pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing")
+def test_a_routed_block_entry_routes_every_part_of_the_block_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "router.jsonl"
+    monkeypatch.setenv("FAKE_KRT_LOG", str(log))
+    pcb = four_board(tmp_path / "b")
+    proposal = _routed_proposal(pcb, (R2_IN,))
+    data = _rejudged(tmp_path, proposal, [RIGHT_PARTS_IN])
+    undone = _undone_nets(log)
+    assert len(undone) == 1, undone
+    assert set(undone[0]) == {"A", "B"}, "R2's net A and R4's net B: both parts of the block"
+    assert (data.cumulative, data.misfits) == ([data.after], [])
 
 
 @pytest.mark.os_posix

@@ -22,8 +22,11 @@ from kicad_skill.adapters.kicad_cli.runner import run_git
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesRequest, moves_file, moves_request
+from kicad_skill.adapters.operations.llm_runner import read_journal
+from kicad_skill.adapters.operations.placement_review import journal_calls
+from kicad_skill.adapters.operations.proposal import ChangeCall, encode_changes
 from kicad_skill.adapters.operations.results import Answer, RefusedData
-from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
+from kicad_skill.adapters.operations.routing_inputs import BlockMoveInput, Keep, PartMoveInput
 from kicad_skill.composition import build_testing
 from kicad_skill.domain.pcb.geometry import read_board
 
@@ -87,6 +90,61 @@ def test_the_moves_are_reported_as_the_call_named_them_for_the_review_to_take_fr
     moves = [{"reference": "R2", "shift": [-10, -20], "rotate": 90, "caps_along": False}]
     _, data = _judge(_copy(tmp_path, *CROSSED), _request(tmp_path, moves))
     assert data.requested == [PartMoveInput(reference="R2", shift=(-10.0, -20.0), rotate=90.0, caps_along=False)]
+
+
+#: The netlist's blocks: R2 (30, 30) and R4 (30, 10) are ``right``. Their courtyards span y 9..31 about (30, 20), so a
+#: half turn of the block swaps them, and both nets then run straight across without crossing.
+SIDES = {"R1": "left", "R2": "right", "R3": "left", "R4": "right"}
+
+
+def test_a_block_the_netlist_names_turns_as_one_group_and_is_reported_by_its_name(tmp_path: Path) -> None:
+    copy = _copy(tmp_path, *CROSSED)
+    netlist = netlist_file(tmp_path / "copy.net", SIDES)
+    outcome, data = _judge(copy, _request(tmp_path, [{"block": "right", "rotate": 180}], netlist=netlist))
+    assert (outcome.answer.value, data.kept, data.moved, data.misfits) == ("yes", True, ["R2", "R4"], [])
+    assert data.after is not None
+    assert (data.after.crossings, data.after.airwire_mm) == (0, 40.0)
+    assert (_at(copy, "R2"), _at(copy, "R4")) == ((30.0, 10.0), (30.0, 30.0))
+    assert data.requested == [BlockMoveInput(block="right", rotate=180.0)]
+
+
+def test_a_block_given_as_its_parts_needs_no_roles_and_is_reported_as_listed(tmp_path: Path) -> None:
+    copy = _copy(tmp_path, *CROSSED)
+    _, data = _judge(copy, _request(tmp_path, [{"parts": ["R4", "R2"], "rotate": 180}]))
+    assert (data.kept, data.moved) == (True, ["R4", "R2"])
+    assert (_at(copy, "R2"), _at(copy, "R4")) == ((30.0, 10.0), (30.0, 30.0))
+    assert data.requested == [BlockMoveInput(parts=("R4", "R2"), rotate=180.0)]
+
+
+@pytest.mark.parametrize(
+    ("blocks", "problem"),
+    [
+        (SIDES, "the board has no block 'middle'; its blocks are left, right"),
+        (None, "the board names no blocks"),
+    ],
+    ids=["unknown-name", "no-blocks"],
+)
+def test_a_block_the_roles_do_not_name_is_refused_as_input_and_nothing_is_written(
+    tmp_path: Path, blocks: dict[str, str] | None, problem: str
+) -> None:
+    copy = _copy(tmp_path, *CROSSED)
+    before = copy.read_bytes()
+    netlist = None if blocks is None else netlist_file(tmp_path / "copy.net", blocks)
+    request = _request(tmp_path, [{"block": "middle", "shift": [1, 0]}], netlist=netlist)
+    with pytest.raises(InputError, match=problem):
+        judge_board_moves(copy, request, settings=KrtSettings(cache_dir=str(tmp_path / "krt")))
+    assert copy.read_bytes() == before
+
+
+def test_a_kept_block_call_reaches_the_reviews_change_list_through_the_journal_by_its_name(tmp_path: Path) -> None:
+    """The review reads the agent's calls from the journal the command writes: the block stays a block there."""
+    copy = _copy(tmp_path, *CROSSED)
+    netlist = netlist_file(tmp_path / "copy.net", SIDES)
+    assert _cli(tmp_path, copy, [{"block": "right", "rotate": 180}], "--netlist", str(netlist)) == 0
+    envelopes = read_journal(tmp_path / "journal.jsonl", commands=("board judge-moves",))
+    calls = journal_calls(envelopes, copy.resolve())
+    assert calls.kept == (ChangeCall(moves=(BlockMoveInput(block="right", rotate=180.0),)),)
+    assert '"parts"' not in encode_changes(calls.kept).decode("utf-8"), "a block by name is written by its name"
 
 
 def test_a_key_equal_to_the_one_before_is_not_better_and_nothing_is_written(tmp_path: Path) -> None:

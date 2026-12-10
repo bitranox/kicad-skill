@@ -1,7 +1,8 @@
 """Apply a proposed list of part moves to a routed board and judge it: the board is kept only when it got better.
 
 This is the instrument an LLM (or a person) works through when the fixed repairs leave a problem open: the proposal
-says which parts to turn or shift; this applies it exactly (:func:`apply_moves`, decoupling caps along), refuses it
+says which parts, or which blocks of parts, to turn or shift; this applies it exactly (:func:`apply_moves`, decoupling
+caps along, a block's parts named by the board's roles), refuses it
 when a moved part no longer fits, routes every moved part again on a copy (:func:`reroute_part`: their routing
 deleted, the ground outlines traced anew for the new positions, the pours redrawn and repaired), and compares the
 result with the board as it was by the same key place-auto ranks repairs by: unconnected items, DRC errors, ground
@@ -33,10 +34,23 @@ from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard,
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part
 from kicad_skill.adapters.operations.routing import stage_board
-from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput, PartMoveInput
+from kicad_skill.adapters.operations.routing_inputs import (
+    BlockMoveInput,
+    Keep,
+    MoveEntryInput,
+    MovesInput,
+    PartMoveInput,
+)
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.moves import PartMove, apply_moves, decoupling_of, labels_to_place, nearest_fit
+from kicad_skill.domain.pcb.moves import (
+    BlockMove,
+    PartMove,
+    apply_moves,
+    decoupling_of,
+    labels_to_place,
+    nearest_fit,
+)
 from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.placement import PlacementError
 from kicad_skill.domain.routing.judge import traced_grounds
@@ -58,6 +72,7 @@ __all__ = [
     "applied_moves",
     "apply_board_moves",
     "json_file",
+    "move_entry",
     "moves_file",
     "moves_request",
     "nearest_board_fit",
@@ -99,7 +114,7 @@ class MovesData(BaseModel, frozen=True):
 class MovesRequest:
     """The moves to try, the routing order they are routed with, and which result is written."""
 
-    moves: tuple[PartMove, ...]
+    moves: tuple[PartMove | BlockMove, ...]
     order: OrderRequest
     keep: Keep = Keep.BETTER
 
@@ -109,7 +124,8 @@ _MAX_MOVES_FILE = 1 << 20
 
 
 def moves_file(path: str | Path, *, roles: str | None, keep: Keep, netlist: str | None = None) -> MovesInput:
-    """The moves a JSON file lists (``[{"reference": "R1", "rotate": 180, "shift": [0, -4]}, ...]``).
+    """The moves a JSON file lists (``[{"reference": "R1", "rotate": 180, "shift": [0, -4]}, ...]``); an entry may
+    move a block by its name (``{"block": "mcu", "rotate": 90}``) or a group of parts (``{"parts": ["U1", "R3"]}``).
 
     Raises:
         InputError: the file is missing, too large, not JSON, or a move is malformed (one ``field: reason`` per
@@ -135,14 +151,34 @@ def moves_request(args: MovesInput) -> MovesRequest:
         InputError: the roles file is not an existing ``.toml`` file, or a move moves nothing.
     """
     try:
-        moves = tuple(
-            PartMove(move.reference, shift=move.shift, rotate=move.rotate, caps_along=move.caps_along)
-            for move in args.moves
-        )
+        moves = tuple(_domain_move(move) for move in args.moves)
     except PlacementError as error:
         raise InputError(str(error)) from error
     order = order_request(RouteRules(), roles_file=args.roles, netlist_file=args.netlist)
     return MovesRequest(moves=moves, order=order, keep=args.keep)
+
+
+def _domain_move(move: MoveEntryInput) -> PartMove | BlockMove:
+    """The domain's move for one entry of a moves file.
+
+    Raises:
+        PlacementError: the move moves nothing.
+    """
+    if isinstance(move, PartMoveInput):
+        return PartMove(move.reference, shift=move.shift, rotate=move.rotate, caps_along=move.caps_along)
+    return BlockMove(
+        block=move.block, parts=move.parts or (), shift=move.shift, rotate=move.rotate, caps_along=move.caps_along
+    )
+
+
+def move_entry(move: PartMove | BlockMove) -> MoveEntryInput:
+    """``move`` as a moves file holds it: what a judged call reports it named, for a review's change list."""
+    if isinstance(move, PartMove):
+        return PartMoveInput(reference=move.reference, shift=move.shift, rotate=move.rotate, caps_along=move.caps_along)
+    parts = move.parts or None
+    return BlockMoveInput(
+        block=move.block, parts=parts, shift=move.shift, rotate=move.rotate, caps_along=move.caps_along
+    )
 
 
 def apply_board_moves(
@@ -206,15 +242,16 @@ def apply_board_moves(
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
 
 
-def applied_moves(text: str, moves: Sequence[PartMove], roles: Roles) -> AppliedMoves:
-    """``moves`` applied to the board ``text``, each part with its decoupling caps and the fit judged, as ``roles``
-    (the board's) name them (:func:`~kicad_skill.domain.pcb.moves.apply_moves`).
+def applied_moves(text: str, moves: Sequence[PartMove | BlockMove], roles: Roles) -> AppliedMoves:
+    """``moves`` applied to the board ``text``, each part with its decoupling caps, each block by name with its parts,
+    and the fit judged, as ``roles`` (the board's) name them (:func:`~kicad_skill.domain.pcb.moves.apply_moves`).
 
     Raises:
-        InputError: a move names a part the board lacks or cannot move.
+        InputError: a move names a part the board lacks or cannot move, or a block the roles do not name (the message
+            names the blocks they do).
     """
     try:
-        return apply_moves(text, moves, caps=decoupling_of(roles), overhang=roles.overhang)
+        return apply_moves(text, moves, caps=decoupling_of(roles), blocks=roles.blocks, overhang=roles.overhang)
     except PlacementError as error:
         raise InputError(str(error)) from error
 

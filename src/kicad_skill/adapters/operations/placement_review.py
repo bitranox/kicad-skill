@@ -142,7 +142,11 @@ folder. Then run `kicad-skill board problems {board}{roles} --json`. Look at a p
 {board} --x X --y Y{roles} --render PNG --json` and read the PNG; find free spots with `kicad-skill board \
 nearest-fit`. To try a change, write a JSON list of part moves (`[{{"reference": "R1", "rotate": 90, "shift": [0, \
 -4]}}]`) to a new file in `{proposals}/` and judge it with `kicad-skill board judge-moves {board} --moves \
-{proposals}/<file>.json{roles} --json`: the copy is written only when the moves make the placement better \
+{proposals}/<file>.json{roles} --json`. To move a group as one piece, an entry names a block by the name `board \
+area` gives each part's `block` (`{{"block": "mcu", "rotate": 90}}`) or lists its parts (`{{"parts": ["U1", "R3"], \
+"shift": [0, -4]}}`): it turns about the centre of the box around all their courtyards, then shifts, each part's \
+decoupling caps along; make room for it with moves of the parts in its way in the same list. The copy is written \
+only when the moves make the placement better \
 (`data.kept`, with `data.before` and `data.after`), and the kept calls, in order, are what you propose. Keep going \
 while you find moves that make it better; stop when you find none. The copy changes only through \
 `kicad-skill board judge-moves`: change no file in any other way. Report every judged call (the file you sent and \

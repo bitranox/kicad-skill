@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 from mcp_helpers import ToolCall, mcp_session
+from role_fixtures import board as role_board
+from role_fixtures import part
 from test_placement_review_kicad import claude_on_path
 
 from kicad_skill.adapters.kicad_cli.runner import run_git
@@ -139,6 +141,22 @@ def test_routing_and_move_tools_are_refused_on_a_board_open_in_kicad(tmp_path: P
         assert not reply.is_error, reply.text
         assert (reply.envelope["answer"], reply.envelope["data"]["write"]["verdict"]) == ("no", "refuse_locked")
     assert not cache.exists()
+
+
+def test_apply_moves_takes_a_block_entry_and_names_the_boards_blocks_when_it_names_none_of_them(
+    tmp_path: Path,
+) -> None:
+    """The block name goes through the board's roles (here its sheet names) before anything is routed."""
+    board = tmp_path / "b.kicad_pcb"
+    board.write_text(role_board(part("U1", 20, 10, sheet="mcu"), part("R1", 30, 10, sheet="out")), encoding="utf-8")
+    before = board.read_bytes()
+    moves = {"moves": [{"block": "power", "rotate": 90}, {"parts": ["U1", "R1"], "shift": [1, 0]}]}
+    call = ToolCall("board_apply_moves", {"board": str(board), "moves": moves})
+    _, replies = mcp_session([call], errlog=tmp_path / "server.err")
+    assert replies[0].is_error
+    assert "InputError" in replies[0].text
+    assert "the board has no block 'power'; its blocks are mcu, out" in replies[0].text
+    assert board.read_bytes() == before
 
 
 def test_a_bad_route_request_is_a_typed_tool_error(tmp_path: Path) -> None:

@@ -482,11 +482,13 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
     def board_apply_moves(*, board: str, moves: MovesArgs, force: bool = False) -> dict[str, Any]:
         """Apply proposed part moves to a routed board and judge them. Each of moves.moves turns a part about its
         courtyard centre (rotate, degrees counter-clockwise) and then shifts it ([x, y] mm, y down), its decoupling
-        caps along unless caps_along is false; the fit is judged after all moves, and a move leaving a part that
-        does not fit is refused before routing (data.misfits). The moved parts are routed again on a copy, the
-        ground pours drawn anew, and data.before / data.after compare unconnected items, DRC errors, narrowed ground
-        nets and cost; only a better result is written (moves.keep "always" writes it regardless). The answer is yes
-        when the result was written."""
+        caps along unless caps_along is false; an entry naming block (a block as board_area names each part's) or
+        parts (two or more) moves that group as one piece, turned about the centre of the box around all their
+        courtyards. The fit is judged after all moves, and a move leaving a part that does not fit is refused before
+        routing (data.misfits). The moved parts are routed again on a copy, the ground pours drawn anew, and
+        data.before / data.after compare unconnected items, DRC errors, narrowed ground nets and cost; only a better
+        result is written (moves.keep "always" writes it regardless). The answer is yes when the result was
+        written."""
         return _envelope(
             lambda: apply_board_moves(
                 board, moves_request(moves), settings=settings_from_config(krt_section), force=force

@@ -19,7 +19,9 @@ refused rather than half-moved, and so is a locked footprint.
 The turn is about the centre of the footprint's courtyard, taken in the footprint's own frame so
 two quarter turns equal one half turn (fallback: the box around its drawings and pads), or about
 its origin (``Pivot.ORIGIN``), which is what KiCad's rotate does to a footprint: a THT part turns
-about its pad 1. Coordinates are mm, y pointing down, a positive angle counter-clockwise on screen.
+about its pad 1. A group of parts turns as one rigid piece: about the first part's centre (:func:`turn_group`, a
+part and its caps) or about the centre of the box around all their courtyards (:func:`turn_block`). Coordinates are
+mm, y pointing down, a positive angle counter-clockwise on screen.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from kicad_skill.domain.pcb import frame
 from kicad_skill.domain.sexpr import SexprError, Span, spans
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
 __all__ = [
     "FootprintMove",
@@ -42,6 +44,7 @@ __all__ = [
     "PlacementError",
     "move_footprint",
     "shift_group",
+    "turn_block",
     "turn_group",
 ]
 
@@ -240,12 +243,21 @@ def move_footprint(
     return _moved(text, request)
 
 
-def _moved(text: str, request: FootprintMove, *, centre: _Point | None = None) -> MovedFootprint:
-    """The move done on ``text``; ``centre`` is a board point to turn about in place of ``request.about``."""
+def _root(text: str) -> Span:
+    """The board ``text`` parsed.
+
+    Raises:
+        PlacementError: the text does not parse whole.
+    """
     try:
-        root = spans(text)
+        return spans(text)
     except SexprError as error:
         raise PlacementError(f"the board file does not parse whole: {error}") from None
+
+
+def _moved(text: str, request: FootprintMove, *, centre: _Point | None = None) -> MovedFootprint:
+    """The move done on ``text``; ``centre`` is a board point to turn about in place of ``request.about``."""
+    root = _root(text)
     try:
         return _move(text, _find(root, request.reference), request, centre)
     except frame.FrameError as error:
@@ -257,11 +269,16 @@ def _move(text: str, footprint: Span, request: FootprintMove, centre: _Point | N
     before, at = _placement(footprint, request.reference)
     pivot = centre if centre is not None else _pivot(footprint, before, request.about)
     after, motion = _new_placement(before, pivot=pivot, to=request.to, rotate=request.rotate)
-    edits = [(at.start, at.end, _at_text(at, [after.x, after.y, after.angle] if after.angle else [after.x, after.y]))]
-    edits += [*_child_edits(footprint, request.rotate), *_zone_edits(footprint, motion)]
+    edits = _edits(footprint, at, after, motion)
     return MovedFootprint(
         text=_apply(text, edits), reference=request.reference, before=before, after=after, pivot=pivot
     )
+
+
+def _edits(footprint: Span, at: Span, after: Placement, motion: _Motion) -> list[_Edit]:
+    """The edits that put ``footprint`` at ``after``: its ``(at ...)``, its children's angles, its zones' corners."""
+    origin = (at.start, at.end, _at_text(at, [after.x, after.y, after.angle] if after.angle else [after.x, after.y]))
+    return [origin, *_child_edits(footprint, motion.angle), *_zone_edits(footprint, motion)]
 
 
 def turn_group(text: str, reference: str, rotate: float, *, along: Sequence[str] = ()) -> MovedFootprint:
@@ -288,6 +305,66 @@ def turn_group(text: str, reference: str, rotate: float, *, along: Sequence[str]
     for member in along:
         group = _moved(group, FootprintMove(reference=member, rotate=rotate), centre=moved.pivot).text
     return replace(moved, text=group)
+
+
+def turn_block(text: str, references: Sequence[str], rotate: float) -> str:
+    """Turn the parts ``references`` by ``rotate`` degrees as one rigid group about the centre of their joint box.
+
+    The box holds every part's courtyard as it lies on the board (a part without one counts by its drawings and
+    pads, as :func:`move_footprint` finds its centre); each part keeps its place and turn relative to the others. A
+    part named twice is turned once.
+
+    Raises:
+        PlacementError: no part is named, the turn is a whole number of full turns, or a part cannot be moved
+            (missing, ambiguous, locked, holding an unknown item); nothing is turned then.
+
+    Example:
+        >>> board = (
+        ...     '(kicad_pcb (footprint "R" (at 0 0) (property "Reference" "R1") (pad "1" smd (at 0 0)))'
+        ...     ' (footprint "R" (at 4 0) (property "Reference" "R2") (pad "1" smd (at 0 0))))'
+        ... )
+        >>> turned = turn_block(board, ["R1", "R2"], 180)
+        >>> '(footprint "R" (at 4 0 180)' in turned, '(footprint "R" (at 0 0 180)' in turned
+        (True, True)
+    """
+    if not references:
+        raise PlacementError("a block turn names no part")
+    if rotate % _FULL_TURN == 0:
+        raise PlacementError(f"a turn of {rotate:g} degrees leaves every part as it was; nothing to turn")
+    # One parse for the whole group: the edits of different footprints never overlap, so they apply together, and a
+    # block of n parts costs one read of the board rather than n.
+    root = _root(text)
+    try:
+        # Keyed by reference, so a part named twice is found, and turned, once.
+        found = {reference: _find(root, reference) for reference in references}
+        centre = _joint_centre(found)
+        edits = [edit for reference, footprint in found.items() for edit in _turn(footprint, reference, rotate, centre)]
+    except frame.FrameError as error:
+        raise PlacementError(str(error)) from None
+    return _apply(text, edits)
+
+
+def _joint_centre(footprints: Mapping[str, Span]) -> _Point:
+    """The centre of the box around the courtyards of ``footprints`` as they lie on the board, rounded to 1 nm."""
+    points: list[_Point] = []
+    for reference, footprint in footprints.items():
+        placed, _ = _placement(footprint, reference)
+        place = frame.FootprintFrame(origin=(placed.x, placed.y), angle=placed.angle)
+        points += [place.to_board(p) for p in frame.outline_points(footprint)] or [(placed.x, placed.y)]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return (round((min(xs) + max(xs)) / 2, 6), round((min(ys) + max(ys)) / 2, 6))
+
+
+def _turn(footprint: Span, reference: str, rotate: float, centre: _Point) -> list[_Edit]:
+    """The edits turning ``footprint`` by ``rotate`` degrees about the board point ``centre``.
+
+    Raises:
+        PlacementError: the footprint is locked or holds an item this edit cannot place.
+    """
+    _check_movable(footprint, reference)
+    before, at = _placement(footprint, reference)
+    after, motion = _new_placement(before, pivot=centre, to=None, rotate=rotate)
+    return _edits(footprint, at, after, motion)
 
 
 def shift_group(text: str, references: Sequence[str], by: _Point) -> str:

@@ -81,6 +81,10 @@ _KEEP_PARTIAL_HELP = (
     "without it such a result leaves the board as it was."
 )
 _NETLIST_HELP = "The board's .net; its sheet paths name each part's block."
+_MOVES_HELP = (
+    'A JSON list of moves: [{"reference": "R1", "rotate": 180, "shift": [0, -4], "caps_along": true}, ...]; an entry '
+    '{"block": "mcu", ...} or {"parts": ["U1", "R3"], ...} moves a block or those parts as one group.'
+)
 #: review-placement's help, its bounds formatted from the constants that set them.
 _REVIEW_PLACEMENT_HELP = (
     "Let Claude Code (the claude command, logged in) review BOARD's placement and propose part moves beside it.\n\n"
@@ -737,7 +741,7 @@ def cli_board_place_auto(
     "moves_path",
     required=True,
     metavar="FILE",
-    help='A JSON list of moves: [{"reference": "R1", "rotate": 180, "shift": [0, -4], "caps_along": true}, ...].',
+    help=_MOVES_HELP,
 )
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
 @option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP)
@@ -796,7 +800,7 @@ def cli_board_apply_moves(
     "moves_path",
     required=True,
     metavar="FILE",
-    help='A JSON list of moves: [{"reference": "R1", "rotate": 180, "shift": [0, -4], "caps_along": true}, ...].',
+    help=_MOVES_HELP,
 )
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
 @option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP)

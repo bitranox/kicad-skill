@@ -50,7 +50,7 @@ from kicad_skill.adapters.operations.proposal_files import (
     read_capped_json,
 )
 from kicad_skill.adapters.operations.routing import stage_board
-from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
+from kicad_skill.adapters.operations.routing_inputs import MoveEntries
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.polygon import Box, Point
 from kicad_skill.domain.pcb.render import RenderError
@@ -135,13 +135,14 @@ _BOARD_NAME_ADAPTER = TypeAdapter(_BoardName)
 
 
 class ChangeCall(BaseModel, frozen=True, extra="forbid"):
-    """One judged call of the change list: its part moves, applied in order.
+    """One judged call of the change list: its part and block moves, applied in order.
 
     Attributes:
-        moves: the moves, in the shape ``board judge-moves`` and ``board apply-moves`` read them.
+        moves: the moves, in the shape ``board judge-moves`` and ``board apply-moves`` read them, naming at most
+            :data:`~kicad_skill.adapters.operations.routing_inputs.MAX_MOVED_PARTS` parts in all.
     """
 
-    moves: tuple[PartMoveInput, ...] = Field(min_length=1, max_length=MAX_MOVES_PER_CALL)
+    moves: MoveEntries = Field(min_length=1, max_length=MAX_MOVES_PER_CALL)
 
 
 class _ChangeList(BaseModel, frozen=True, extra="forbid"):

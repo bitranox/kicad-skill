@@ -8,10 +8,11 @@ smaller than its via, a move that moves something) apply to both.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import Enum
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Discriminator, Field, StringConstraints, Tag, model_validator
 
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL
 from kicad_skill.domain.placement import FootprintMove, Pivot, PlacementError
@@ -27,6 +28,8 @@ from kicad_skill.domain.routing.rules import (
 )
 
 __all__ = [
+    "MAX_MOVED_PARTS",
+    "BlockMoveInput",
     "DrawInput",
     "DrawLegInput",
     "DrawRouteInput",
@@ -34,6 +37,8 @@ __all__ = [
     "Keep",
     "KeepAwayInput",
     "KeepOutInput",
+    "MoveEntries",
+    "MoveEntryInput",
     "MovesInput",
     "PartMoveInput",
     "PlaceAutoInput",
@@ -235,6 +240,16 @@ class Keep(str, Enum):
 #: The largest shift a move may ask for, in mm, either way: beyond any board this skill is meant for.
 _MAX_SHIFT = 1000.0
 
+_Shift = tuple[
+    Annotated[float, Field(ge=-_MAX_SHIFT, le=_MAX_SHIFT)], Annotated[float, Field(ge=-_MAX_SHIFT, le=_MAX_SHIFT)]
+]
+_Reference = Annotated[str, StringConstraints(min_length=1, max_length=_NAME)]
+
+#: The most parts one list of moves names: a part move and a block named by its name count one each, a block given
+#: as a list counts its parts. With a list of at least two parts, no entry costs more JSON values per part named than
+#: a part move, so a review's longest change list stays under the JSON value cap a part-move list is sized for.
+MAX_MOVED_PARTS = 256
+
 
 class PartMoveInput(BaseModel, frozen=True, extra="forbid"):
     """One part to move, as the CLI's moves file and the MCP tool take it.
@@ -246,12 +261,86 @@ class PartMoveInput(BaseModel, frozen=True, extra="forbid"):
         caps_along: move its decoupling caps with it, as one group.
     """
 
-    reference: Annotated[str, StringConstraints(min_length=1, max_length=_NAME)]
-    shift: tuple[
-        Annotated[float, Field(ge=-_MAX_SHIFT, le=_MAX_SHIFT)], Annotated[float, Field(ge=-_MAX_SHIFT, le=_MAX_SHIFT)]
-    ] = (0.0, 0.0)
+    reference: _Reference
+    shift: _Shift = (0.0, 0.0)
     rotate: float = Field(default=0.0, ge=-360.0, le=360.0)
     caps_along: bool = True
+
+
+def _absent(value: object) -> bool:
+    """Whether a field holds no value, so the moves file it is written to leaves the key out."""
+    return value is None
+
+
+class BlockMoveInput(BaseModel, frozen=True, extra="forbid"):
+    """A group of parts to move as one rigid piece, as the CLI's moves file and the MCP tool take it.
+
+    Attributes:
+        block: a block of the board by its name, as ``board area`` names each part's block (from the netlist's
+            sheets, a roles file's ``[blocks]`` or the board's sheet names); give it or ``parts``.
+        parts: the parts, two or more; give them or ``block``.
+        shift: mm to shift the group by, ``[x, y]`` (y points down on the board).
+        rotate: degrees to turn the group about the centre of the box around all its courtyards, counter-clockwise
+            on screen; the turn comes first.
+        caps_along: move each part's decoupling caps with it.
+    """
+
+    block: _Reference | None = Field(default=None, exclude_if=_absent)
+    parts: tuple[_Reference, ...] | None = Field(
+        default=None, min_length=2, max_length=MAX_MOVED_PARTS, exclude_if=_absent
+    )
+    shift: _Shift = (0.0, 0.0)
+    rotate: float = Field(default=0.0, ge=-360.0, le=360.0)
+    caps_along: bool = True
+
+    @model_validator(mode="after")
+    def _block_or_parts(self) -> BlockMoveInput:
+        """The group is named one way: a block or a list of parts."""
+        if (self.block is None) == (self.parts is None):
+            raise ValueError("name a block or list the parts, one of the two")
+        return self
+
+    @property
+    def named(self) -> int:
+        """How many parts the entry names: one for a block by its name, else the parts listed."""
+        return 1 if self.parts is None else len(self.parts)
+
+
+def _move_kind(value: object) -> str | None:
+    """Which kind of move an entry is, by the key naming what it moves; ``None`` when it names nothing."""
+    if isinstance(value, PartMoveInput):
+        return "part"
+    if isinstance(value, BlockMoveInput):
+        return "block"
+    if isinstance(value, Mapping):
+        if "reference" in value:
+            return "part"
+        if "block" in value or "parts" in value:
+            return "block"
+    return None
+
+
+#: One entry of a moves file: a part by its reference, or a block by its name or its parts.
+MoveEntryInput = Annotated[
+    Annotated[PartMoveInput, Tag("part")] | Annotated[BlockMoveInput, Tag("block")],
+    Discriminator(
+        _move_kind,
+        custom_error_type="move_kind",
+        custom_error_message="a move names a part (reference), a block by its name (block) or its parts (parts)",
+    ),
+]
+
+
+def _named_at_most(moves: tuple[MoveEntryInput, ...]) -> tuple[MoveEntryInput, ...]:
+    """``moves``, refused when they name more than :data:`MAX_MOVED_PARTS` parts in all."""
+    named = sum(1 if isinstance(move, PartMoveInput) else move.named for move in moves)
+    if named > MAX_MOVED_PARTS:
+        raise ValueError(f"the moves name {named} parts in all; at most {MAX_MOVED_PARTS}")
+    return moves
+
+
+#: A list of moves as a moves file and a review's call hold it, in order.
+MoveEntries = Annotated[tuple[MoveEntryInput, ...], AfterValidator(_named_at_most)]
 
 
 class RoleFilesInput(BaseModel, frozen=True, extra="forbid"):
@@ -276,7 +365,7 @@ class MovesInput(BaseModel, frozen=True, extra="forbid"):
         keep: write only a better result, or any.
     """
 
-    moves: tuple[PartMoveInput, ...] = Field(min_length=1, max_length=256)
+    moves: MoveEntries = Field(min_length=1, max_length=256)
     roles: str | None = Field(default=None, max_length=4096)
     netlist: str | None = Field(default=None, max_length=4096)
     keep: Keep = Keep.BETTER

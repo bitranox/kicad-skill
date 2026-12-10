@@ -1,17 +1,27 @@
 """A list of part moves, as an LLM or a person proposes them, applied exactly; the parts that no longer fit are named.
 
 The moves are judged together: one move may make room another needs, so the fit is checked once, after all of them.
-A part's decoupling caps move with it by default, as one rigid group (the user's rule for turns and shifts alike).
+A part's decoupling caps move with it by default, as one rigid group (the user's rule for turns and shifts alike). A
+block move takes a group of parts, a block by its name or the parts it lists, and turns it about the centre of the
+box around all their courtyards.
 """
 
 from __future__ import annotations
 
+import time
+import tracemalloc
+from typing import TYPE_CHECKING
+
 import pytest
 from role_fixtures import board, pad, part
 
+from kicad_skill.adapters.operations.routing_inputs import MAX_MOVED_PARTS as MAX_MOVED
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.moves import PartMove, apply_moves, labels_to_place, nearest_fit
-from kicad_skill.domain.placement import PlacementError
+from kicad_skill.domain.pcb.moves import BlockMove, PartMove, apply_moves, labels_to_place, nearest_fit
+from kicad_skill.domain.placement import PlacementError, turn_block
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 U1 = part("U1", 20, 10, pad("8", -1.5, 0, "VCC", "power_in"), pad("4", 1.5, 0, "GND", "power_in"))
 C1 = part("C1", 20, 13, pad("1", -0.5, 0, "VCC"), pad("2", 0.5, 0, "GND"), value="100n")
@@ -173,3 +183,146 @@ def test_the_labels_to_place_keep_the_moved_parts_order_and_name_a_covered_label
         part("R2", 10, 5), part("R1", 30, 5), _labelled("W1", 30, 12, (0, -7)), _labelled("W5", 10, 12, (20, -7))
     )
     assert labels_to_place(text, ["R2", "R1"]) == ("R2", "R1", "W1", "W5")
+
+
+#: The blocks the roles give U1, C1 and R1: U1 and its cap in ``mcu``, R1 in ``out``.
+BLOCKS = {"U1": "mcu", "C1": "mcu", "R1": "out"}
+
+
+def _pad(text: str, reference: str, number: str) -> tuple[float, float]:
+    found = next(fp for fp in read_board(text).footprints if fp.reference == reference)
+    centre = next(p for p in found.pads if p.number == number).centre
+    return (round(centre.x, 6), round(centre.y, 6))
+
+
+def test_a_block_turns_about_the_centre_of_the_box_around_all_its_courtyards() -> None:
+    """U1's courtyard spans x 18..22, R1's 28..32, both y 9..11: the joint centre is (25, 10). U1's pad 8 lies at
+    (18.5, 10), 6.5 mm left of it; a quarter turn counter-clockwise on screen (y down) puts it 6.5 mm below, at
+    (25, 16.5). Turned about U1's own centre (20, 10), as a part move turns, it would land at (20, 11.5)."""
+    move = BlockMove(parts=("U1", "R1"), rotate=90, caps_along=False)
+    applied = apply_moves(board(U1, C1, R1), [move], caps=CAPS)
+    assert _pad(applied.text, "U1", "8") == (25, 16.5)
+    assert _origin(applied.text, "U1") == (25, 15)
+    assert _origin(applied.text, "R1") == (25, 5)
+    assert _origin(applied.text, "C1") == (20, 13), "caps_along false leaves C1"
+    assert applied.moved == ("U1", "R1")
+
+
+def test_a_blocks_caps_go_along_and_count_in_its_box() -> None:
+    """With C1 along the box is x 18..32, y 9..14, centre (25, 11.5): a half turn swaps the three across it."""
+    applied = apply_moves(board(U1, C1, R1), [BlockMove(parts=("U1", "R1"), rotate=180)], caps=CAPS)
+    assert applied.moved == ("U1", "R1", "C1")
+    assert (_origin(applied.text, "U1"), _origin(applied.text, "R1"), _origin(applied.text, "C1")) == (
+        (30, 13),
+        (20, 13),
+        (30, 10),
+    )
+
+
+def test_a_block_by_name_moves_the_parts_the_roles_put_in_it_and_no_other() -> None:
+    applied = apply_moves(board(U1, C1, R1), [BlockMove(block="mcu", shift=(0, 5))], caps={}, blocks=BLOCKS)
+    assert applied.moved == ("U1", "C1")
+    assert (_origin(applied.text, "U1"), _origin(applied.text, "C1"), _origin(applied.text, "R1")) == (
+        (20, 15),
+        (20, 18),
+        (30, 10),
+    )
+
+
+def test_a_block_the_roles_do_not_name_is_refused_naming_the_blocks_they_do() -> None:
+    with pytest.raises(PlacementError, match="the board has no block 'power'; its blocks are mcu, out"):
+        apply_moves(board(U1, C1, R1), [BlockMove(block="power", shift=(1, 0))], caps={}, blocks=BLOCKS)
+
+
+@pytest.mark.parametrize("blocks", [None, {"U1": "", "C1": "", "R1": ""}], ids=["none-given", "all-unblocked"])
+def test_a_block_by_name_on_a_board_naming_no_blocks_says_where_blocks_come_from(
+    blocks: dict[str, str] | None,
+) -> None:
+    """A part in no block has the block ``""``; that name is no block either."""
+    with pytest.raises(PlacementError, match=r"names no blocks.*pass the board's netlist.*roles file"):
+        apply_moves(board(U1, C1, R1), [BlockMove(block="", shift=(1, 0))], caps={}, blocks=blocks)
+
+
+#: Block moves that name their group both ways or neither, or move it nothing, and the words each refusal carries.
+UNMOVABLE: dict[str, tuple[Callable[[], BlockMove], str]] = {
+    "both": (lambda: BlockMove(block="mcu", parts=("U1", "R1"), shift=(1, 0)), "one of the two"),
+    "neither": (lambda: BlockMove(shift=(1, 0)), "one of the two"),
+    "full-turn": (lambda: BlockMove(block="mcu", rotate=360), "block mcu turns and shifts nothing"),
+    "no-motion": (lambda: BlockMove(parts=("U1", "R1")), "parts U1, R1 turns and shifts nothing"),
+}
+
+
+@pytest.mark.parametrize(("make", "problem"), UNMOVABLE.values(), ids=UNMOVABLE.keys())
+def test_a_block_move_names_its_group_one_way_and_moves_it(make: Callable[[], BlockMove], problem: str) -> None:
+    with pytest.raises(PlacementError, match=problem):
+        make()
+
+
+def test_a_block_holding_a_part_the_board_lacks_is_refused_whole() -> None:
+    with pytest.raises(PlacementError, match="no footprint R9"):
+        apply_moves(board(U1, C1, R1), [BlockMove(parts=("U1", "R9"), rotate=90)], caps=CAPS)
+
+
+@pytest.mark.parametrize(
+    "move", [BlockMove(parts=("U1", "R1"), shift=(1, 0)), BlockMove(parts=("U1", "R1"), rotate=90)]
+)
+def test_a_block_holding_a_locked_part_is_refused_whether_shifted_or_turned(move: BlockMove) -> None:
+    text = board(U1, C1, R1)
+    at = text.index("(at 30 10")
+    locked = text[:at] + "(locked yes) " + text[at:]
+    with pytest.raises(PlacementError, match="R1 is locked"):
+        apply_moves(locked, [move], caps=CAPS)
+
+
+@pytest.mark.parametrize(
+    ("parts", "rotate", "problem"), [((), 90, "names no part"), (("U1",), -720, "nothing to turn")]
+)
+def test_a_block_turn_of_no_part_or_by_whole_turns_is_refused(
+    parts: tuple[str, ...], rotate: float, problem: str
+) -> None:
+    """Refused as a placement error with its reason, not any error the empty or unturned group happens to raise."""
+    with pytest.raises(ValueError) as refused:
+        turn_block(board(U1, C1, R1), parts, rotate)
+    assert (type(refused.value), problem in str(refused.value)) == (PlacementError, True)
+
+
+def test_a_part_named_twice_in_a_block_turn_is_turned_once() -> None:
+    once = turn_block(board(U1, C1, R1), ["U1", "R1"], 90)
+    assert turn_block(board(U1, C1, R1), ["U1", "R1", "U1"], 90) == once
+
+
+def _grid(count: int) -> str:
+    """A board of ``count`` two-pad parts R0, R1, ... in rows of 16."""
+    return board(
+        *(
+            part(f"R{i}", 5 + (i % 16) * 2.5, 5 + (i // 16) * 1.5, pad("1", -1, 0, f"N{i}"), pad("2", 1, 0, f"M{i}"))
+            for i in range(count)
+        )
+    )
+
+
+def _turn_cost(text: str, parts: list[str]) -> tuple[float, int]:
+    """The fastest of three turns of ``parts``, seconds, and the peak memory of one, bytes."""
+    best = float("inf")
+    for _ in range(3):
+        started = time.perf_counter()
+        turn_block(text, parts, 90)
+        best = min(best, time.perf_counter() - started)
+    tracemalloc.start()
+    try:
+        turn_block(text, parts, 90)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    return best, peak
+
+
+def test_a_block_turn_reads_the_board_once_whatever_the_number_of_its_parts() -> None:
+    """On one board of 256 parts, turning 8 times as many parts costs about the same: the board is read once and its
+    text held once, so neither time nor memory follows the part count (a read per part would take about 8 times as
+    long for the larger block)."""
+    text = _grid(MAX_MOVED)
+    few_time, few_peak = _turn_cost(text, [f"R{i}" for i in range(MAX_MOVED // 8)])
+    all_time, all_peak = _turn_cost(text, [f"R{i}" for i in range(MAX_MOVED)])
+    assert all_peak < few_peak * 1.25, (few_peak, all_peak)
+    assert all_time < few_time * 4, (few_time, all_time)

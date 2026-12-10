@@ -13,9 +13,16 @@ from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
 from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
 from kicad_skill.adapters.operations.board_draw import routes_file
-from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
-from kicad_skill.adapters.operations.routing_inputs import Keep, RoleFilesInput
+from kicad_skill.adapters.operations.board_moves import (
+    FitData,
+    move_entry,
+    moves_file,
+    moves_request,
+    nearest_board_fit,
+)
+from kicad_skill.adapters.operations.routing_inputs import MAX_MOVED_PARTS, Keep, RoleFilesInput
 from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.moves import BlockMove, PartMove
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,11 +38,83 @@ def test_a_moves_file_becomes_the_moves_it_lists_in_order(tmp_path: Path) -> Non
     listed = [{"reference": "U1", "rotate": 180}, {"reference": "R3", "shift": [0, -4], "caps_along": False}]
     args = moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.ALWAYS)
     request = moves_request(args)
-    assert [(m.reference, m.shift, m.rotate, m.caps_along) for m in request.moves] == [
-        ("U1", (0.0, 0.0), 180.0, True),
-        ("R3", (0.0, -4.0), 0.0, False),
-    ]
+    assert request.moves == (PartMove("U1", rotate=180.0), PartMove("R3", shift=(0.0, -4.0), caps_along=False))
     assert request.keep is Keep.ALWAYS
+
+
+def test_a_moves_file_moves_a_block_by_its_name_or_by_its_parts_among_part_moves_in_order(tmp_path: Path) -> None:
+    listed = [
+        {"block": "mcu", "rotate": 90},
+        {"reference": "R9", "shift": [1, 0]},
+        {"parts": ["U1", "R3"], "shift": [0, -4], "caps_along": False},
+    ]
+    args = moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.BETTER)
+    assert moves_request(args).moves == (
+        BlockMove(block="mcu", rotate=90.0),
+        PartMove("R9", shift=(1.0, 0.0)),
+        BlockMove(parts=("U1", "R3"), shift=(0.0, -4.0), caps_along=False),
+    )
+
+
+def test_each_move_goes_back_to_the_entry_it_was_read_from(tmp_path: Path) -> None:
+    """What a judged call reports it named (``move_entry``), written out again, is the file's own entry."""
+    listed = [
+        {"block": "mcu", "rotate": 90},
+        {"parts": ["U1", "R3"], "shift": [0, -4]},
+        {"reference": "R9", "rotate": 9},
+    ]
+    args = moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.BETTER)
+    again = [move_entry(move) for move in moves_request(args).moves]
+    assert tuple(again) == args.moves
+    written = [entry.model_dump(mode="json") for entry in again]
+    assert [sorted(entry) for entry in written] == [
+        ["block", "caps_along", "rotate", "shift"],
+        ["caps_along", "parts", "rotate", "shift"],
+        ["caps_along", "reference", "rotate", "shift"],
+    ], "an entry is written with the one key that names its group"
+
+
+#: Block entries a moves file refuses, and the words each refusal carries.
+BAD_BLOCKS: dict[str, tuple[object, str]] = {
+    "both-names": ([{"block": "mcu", "parts": ["U1", "R3"], "rotate": 90}], r"moves\.0\.block: .*one of the two"),
+    "one-part": ([{"parts": ["U1"], "rotate": 90}], r"moves\.0\.block\.parts: Tuple should have at least 2"),
+    "empty-name": ([{"block": "", "rotate": 90}], r"moves\.0\.block\.block: String should have at least 1"),
+    "nothing-named": ([{"rotate": 90, "shift": [0, 1]}], r"moves\.0: a move names a part \(reference\), a block"),
+    "not-an-object": (["R1"], r"moves\.0: a move names a part"),
+    "unknown-key": ([{"block": "mcu", "turn": 90}], r"moves\.0\.block\.turn: Extra inputs"),
+}
+
+
+@pytest.mark.parametrize(("listed", "problem"), BAD_BLOCKS.values(), ids=BAD_BLOCKS.keys())
+def test_a_malformed_block_entry_is_refused_naming_its_field(tmp_path: Path, listed: object, problem: str) -> None:
+    with pytest.raises(InputError, match=problem):
+        moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.BETTER)
+
+
+def test_a_list_naming_more_parts_than_a_call_may_move_is_refused_counting_a_named_block_as_one(
+    tmp_path: Path,
+) -> None:
+    """A named block counts one whatever it holds, a list its parts: the cap bounds what the file spells out."""
+    parts = [f"R{i}" for i in range(MAX_MOVED_PARTS - 1)]
+    at_cap = [{"parts": parts, "shift": [1, 0]}, {"block": "mcu", "shift": [1, 0]}]
+    assert _refusal(tmp_path, at_cap) is None
+    over = [*at_cap, {"reference": "Q1", "shift": [1, 0]}]
+    assert f"the moves name {MAX_MOVED_PARTS + 1} parts in all; at most" in (_refusal(tmp_path, over) or "")
+
+
+def _refusal(tmp_path: Path, listed: object) -> str | None:
+    """Why the moves file holding ``listed`` is refused; ``None`` when it is read."""
+    try:
+        moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.BETTER)
+    except InputError as error:
+        return str(error)
+    return None
+
+
+def test_a_block_entry_that_moves_nothing_is_refused_as_input(tmp_path: Path) -> None:
+    args = moves_file(_file(tmp_path, json.dumps([{"block": "mcu"}])), roles=None, keep=Keep.BETTER)
+    with pytest.raises(InputError, match="block mcu turns and shifts nothing"):
+        moves_request(args)
 
 
 def test_a_file_that_is_not_json_is_refused(tmp_path: Path) -> None:
@@ -58,9 +137,9 @@ def test_a_file_of_more_values_than_any_request_holds_is_refused_before_it_is_pa
 @pytest.mark.parametrize(
     ("listed", "problem"),
     [
-        ([{"reference": "R1", "turn": 90}], r"moves\.0\.turn"),
-        ([{"reference": "R1", "shift": [1]}], r"moves\.0\.shift"),
-        ([{"reference": "R1", "rotate": 720}], r"moves\.0\.rotate"),
+        ([{"reference": "R1", "turn": 90}], r"moves\.0\.part\.turn"),
+        ([{"reference": "R1", "shift": [1]}], r"moves\.0\.part\.shift"),
+        ([{"reference": "R1", "rotate": 720}], r"moves\.0\.part\.rotate"),
         ([], r"moves:"),
         ({"reference": "R1", "rotate": 90}, r"moves:"),
     ],
@@ -98,7 +177,7 @@ def test_the_nearest_fit_answer_goes_back_through_a_moves_file_unchanged(tmp_pat
     assert outcome.data.move is not None
     listed = [outcome.data.move.model_dump(mode="json")]
     (move,) = moves_request(moves_file(_file(tmp_path, json.dumps(listed)), roles=None, keep=Keep.BETTER)).moves
-    assert (move.reference, move.shift, move.rotate) == ("R1", outcome.data.move.shift, outcome.data.move.rotate)
+    assert move == PartMove("R1", shift=outcome.data.move.shift, rotate=outcome.data.move.rotate)
     assert pcb.read_bytes() == before
 
 

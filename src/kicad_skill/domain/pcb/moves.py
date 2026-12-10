@@ -1,8 +1,10 @@
 """Part moves as an LLM or a person proposes them, applied exactly to a board, and the moved parts that no longer fit.
 
 A proposal names parts and what to do with each: turn it about its courtyard centre, shift it, or both (the turn
-first). A part's decoupling caps move with it unless the move says otherwise, as one rigid group: the user's rule
-that caps stay at their pins holds for every move, not only the turns of the ground repair. The fit (courtyard on the
+first). A block move does the same to a group of parts, a block of the board's roles by name or the parts it lists,
+as one rigid piece turned about the centre of the box around all their courtyards. A part's decoupling caps move with
+it unless the move says otherwise, as one rigid group: the user's rule that caps stay at their pins holds for every
+move, not only the turns of the ground repair. The fit (courtyard on the
 board unless the part is meant to overhang the edge, clear of every other part on its side) is judged once, after all
 moves, because one move may clear the spot another needs. The text says what was moved and what does not fit;
 deciding whether to keep it is the caller's.
@@ -17,14 +19,14 @@ from kicad_skill.domain.pcb.geometry import Side, read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
 from kicad_skill.domain.pcb.placer import PlacementSpec, Placer
 from kicad_skill.domain.pcb.polygon import Point, polygons_overlap
-from kicad_skill.domain.placement import PlacementError, shift_group, turn_group
+from kicad_skill.domain.placement import PlacementError, shift_group, turn_block, turn_group
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["AppliedMoves", "PartMove", "apply_moves", "decoupling_of", "labels_to_place", "nearest_fit"]
+__all__ = ["AppliedMoves", "BlockMove", "PartMove", "apply_moves", "decoupling_of", "labels_to_place", "nearest_fit"]
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,36 @@ class PartMove:
 
 
 @dataclass(frozen=True)
+class BlockMove:
+    """A group of parts to move as one rigid piece: ``rotate`` degrees about the centre of the box around all their
+    courtyards (counter-clockwise on screen), then ``shift``.
+
+    The group is the block named ``block`` (each part whose block in the board's roles is that name) or the parts
+    listed in ``parts``, each part's decoupling caps along unless ``caps_along`` is false.
+
+    Raises:
+        PlacementError: the move names a block and lists parts, or neither; or it neither turns nor shifts.
+    """
+
+    block: str | None = None
+    parts: tuple[str, ...] = ()
+    shift: tuple[float, float] = (0.0, 0.0)
+    rotate: float = 0.0
+    caps_along: bool = True
+
+    def __post_init__(self) -> None:
+        if (self.block is None) == (not self.parts):
+            raise PlacementError("a block move names a block or lists parts, one of the two")
+        if self.rotate % 360 == 0 and self.shift == (0, 0):
+            raise PlacementError(f"the move of {self.label} turns and shifts nothing; nothing to move")
+
+    @property
+    def label(self) -> str:
+        """How a message names the group: ``block mcu`` or ``parts U1, R3``."""
+        return f"block {self.block}" if self.block is not None else f"parts {', '.join(self.parts)}"
+
+
+@dataclass(frozen=True)
 class AppliedMoves:
     """The board after the moves, every part moved (caps included, first move first), and those that do not fit."""
 
@@ -55,27 +87,70 @@ class AppliedMoves:
 
 
 def apply_moves(
-    text: str, moves: Sequence[PartMove], *, caps: Mapping[str, tuple[str, ...]], overhang: Collection[str] = ()
+    text: str,
+    moves: Sequence[PartMove | BlockMove],
+    *,
+    caps: Mapping[str, tuple[str, ...]],
+    blocks: Mapping[str, str] | None = None,
+    overhang: Collection[str] = (),
 ) -> AppliedMoves:
     """Apply ``moves`` in order, each part with its decoupling caps from ``caps`` unless the move leaves them.
 
-    A moved part in ``overhang`` (the roles' parts meant to stick out past the edge) fits past the edge
+    A block move by name takes the parts whose block in ``blocks`` (the roles' blocks, by reference) is that name. A
+    moved part in ``overhang`` (the roles' parts meant to stick out past the edge) fits past the edge
     (:func:`~kicad_skill.domain.pcb.lint_support.part_fits`).
 
     Raises:
-        PlacementError: a part is missing, ambiguous or locked, or a move moves nothing; no move is applied then.
+        PlacementError: a part is missing, ambiguous or locked, a block move names a block ``blocks`` lacks (or no
+            ``blocks`` are given), or a move moves nothing; no move is applied then.
     """
     moved: dict[str, None] = {}
     for move in moves:
-        group = (move.reference, *(caps.get(move.reference, ()) if move.caps_along else ()))
+        group = _group(move, caps, blocks)
         if move.rotate % 360:
-            text = turn_group(text, move.reference, move.rotate, along=group[1:]).text
+            text = _turned(text, move, group)
         if move.shift != (0, 0):
             text = shift_group(text, group, move.shift)
         moved.update(dict.fromkeys(group))
     geo = read_board(text)
     misfits = tuple(ref for ref in moved if not part_fits(geo, ref, overhang=overhang))
     return AppliedMoves(text=text, moved=tuple(moved), misfits=misfits)
+
+
+def _group(
+    move: PartMove | BlockMove, caps: Mapping[str, tuple[str, ...]], blocks: Mapping[str, str] | None
+) -> tuple[str, ...]:
+    """The parts ``move`` moves, its own first, then their caps when it takes them along; each part once."""
+    if isinstance(move, PartMove):
+        members: tuple[str, ...] = (move.reference,)
+    else:
+        members = move.parts or _block_members(move.block or "", blocks)
+    along = [cap for member in members for cap in caps.get(member, ())] if move.caps_along else []
+    return tuple(dict.fromkeys((*members, *along)))
+
+
+def _block_members(name: str, blocks: Mapping[str, str] | None) -> tuple[str, ...]:
+    """The parts of block ``name``, in board order.
+
+    Raises:
+        PlacementError: no blocks are given, or none is ``name``; the message names the blocks there are.
+    """
+    known = sorted({block for block in (blocks or {}).values() if block})
+    if not known:
+        raise PlacementError(
+            f"the board names no blocks, so no block {name!r} can move; pass the board's netlist or name the blocks "
+            "under [blocks] in a roles file, or list the parts"
+        )
+    if name not in known:
+        raise PlacementError(f"the board has no block {name!r}; its blocks are {', '.join(known)}")
+    return tuple(ref for ref, block in (blocks or {}).items() if block == name)
+
+
+def _turned(text: str, move: PartMove | BlockMove, group: tuple[str, ...]) -> str:
+    """``group`` turned by ``move``: a part about its own centre with its caps, a block about its joint centre."""
+    if isinstance(move, PartMove):
+        return turn_group(text, move.reference, move.rotate, along=group[1:]).text
+    return turn_block(text, group, move.rotate)
 
 
 def decoupling_of(roles: Roles) -> dict[str, tuple[str, ...]]:

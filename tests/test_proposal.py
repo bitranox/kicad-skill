@@ -69,7 +69,7 @@ from kicad_skill.adapters.operations.proposal_files import (
     input_name,
     proposal_folder,
 )
-from kicad_skill.adapters.operations.routing_inputs import MovesInput, PartMoveInput
+from kicad_skill.adapters.operations.routing_inputs import MAX_MOVED_PARTS, BlockMoveInput, MovesInput, PartMoveInput
 from kicad_skill.domain.pcb.placement_key import PlacementKey
 from kicad_skill.domain.pcb.render import RenderError
 
@@ -316,6 +316,11 @@ def _move(reference: str = "R1") -> dict[str, object]:
     return {"reference": reference, "shift": [1, 0]}
 
 
+def _parts(count: int) -> dict[str, object]:
+    """A block entry listing ``count`` parts."""
+    return {"parts": [f"R{i}" for i in range(count)], "shift": [1, 0]}
+
+
 #: Each damage done to a written proposal, and the words its refusal must carry.
 DAMAGES: list[tuple[Callable[[Path], object], str]] = [
     (lambda f: (f / PROPOSAL_REPORT).unlink(), "report.json is missing"),
@@ -336,11 +341,15 @@ DAMAGES: list[tuple[Callable[[Path], object], str]] = [
     (lambda f: _replace(f, PROPOSAL_CHANGES, '[{"moves": []}]'), "calls.0.moves: Tuple should have at least 1"),
     (
         lambda f: _replace(f, PROPOSAL_CHANGES, json.dumps([{"moves": [{**_move(), "jump": 1}]}])),
-        "calls.0.moves.0.jump: Extra inputs are not permitted",
+        "calls.0.moves.0.part.jump: Extra inputs are not permitted",
     ),
     (
         lambda f: _replace(f, PROPOSAL_CHANGES, json.dumps([{"moves": [_move()] * (MAX_MOVES_PER_CALL + 1)}])),
         f"calls.0.moves: Tuple should have at most {MAX_MOVES_PER_CALL} items",
+    ),
+    (
+        lambda f: _replace(f, PROPOSAL_CHANGES, json.dumps([{"moves": [_parts(MAX_MOVED_PARTS), _move()]}])),
+        f"calls.0.moves: Value error, the moves name {MAX_MOVED_PARTS + 1} parts in all",
     ),
     (
         lambda f: _replace(f, PROPOSAL_CHANGES, json.dumps([{"moves": [_move()]}] * (MAX_CHANGE_CALLS + 1))),
@@ -406,10 +415,29 @@ def test_a_file_over_its_cap_is_refused_after_reading_no_more_than_the_cap_whate
     assert peaks[1] < 20 << 20, "never more than the cap is read"
 
 
-def test_the_longest_list_a_review_writes_reads_back_under_the_cap(tmp_path: Path) -> None:
-    longest = "R" * 256
-    move = PartMoveInput(reference=longest, shift=(-1000.0, -1000.0), rotate=-360.0, caps_along=False)
-    calls = [ChangeCall(moves=(move,) * MAX_MOVES_PER_CALL)] * MAX_CHANGE_CALLS
+_LONGEST = "R" * 256
+_FAR = (-1000.0, -1000.0)
+_PAIR = BlockMoveInput(parts=(_LONGEST,) * 2, shift=_FAR, rotate=-360.0, caps_along=False)
+
+#: The longest call of each shape: as many entries, or as many parts named, as a call may hold, every name as long
+#: as a name may be. A part move and a block by its name cost the most JSON values per part named; a list of parts
+#: costs the most bytes per entry.
+LONGEST_CALLS: dict[str, tuple[PartMoveInput | BlockMoveInput, ...]] = {
+    "part-moves": (PartMoveInput(reference=_LONGEST, shift=_FAR, rotate=-360.0, caps_along=False),)
+    * MAX_MOVES_PER_CALL,
+    "named-blocks": (BlockMoveInput(block=_LONGEST, shift=_FAR, rotate=-360.0, caps_along=False),) * MAX_MOVES_PER_CALL,
+    "part-pairs": (_PAIR,) * (MAX_MOVED_PARTS // 2),
+    "one-long-list": (
+        BlockMoveInput(parts=(_LONGEST,) * MAX_MOVED_PARTS, shift=_FAR, rotate=-360.0, caps_along=False),
+    ),
+}
+
+
+@pytest.mark.parametrize("moves", LONGEST_CALLS.values(), ids=LONGEST_CALLS.keys())
+def test_the_longest_list_a_review_writes_reads_back_under_the_cap(
+    tmp_path: Path, moves: tuple[PartMoveInput | BlockMoveInput, ...]
+) -> None:
+    calls = [ChangeCall(moves=moves)] * MAX_CHANGE_CALLS
     encoded = encode_changes(calls)
     assert len(encoded) <= MAX_CHANGES_BYTES
     folder = _written(tmp_path).folder

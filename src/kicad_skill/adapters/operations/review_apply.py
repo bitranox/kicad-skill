@@ -62,7 +62,7 @@ from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
-from kicad_skill.domain.pcb.moves import AppliedMoves, PartMove
+from kicad_skill.domain.pcb.moves import AppliedMoves, BlockMove, PartMove
 from kicad_skill.domain.pcb.placement_key import placement_key
 
 if TYPE_CHECKING:
@@ -300,17 +300,17 @@ class AppliedCalls:
 def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool, settings: KrtSettings) -> AppliedCalls:
     """Apply ``calls`` (at least one) in order to a fresh copy of the board as ``given``, with no gate per call.
 
-    Each call's moves go onto the board the call before left, each part with its decoupling caps as that board's
-    roles name them (derived as ``board judge-moves`` derives them). An unrouted board is judged by its placement key
-    after each call: a part a call leaves where it does not fit is counted in the key, and a later call may move it
-    clear; one the last call leaves there is named in ``misfits``. A routed board is routed once, after the last
-    call: every part the list moved is routed again
+    Each call's moves go onto the board the call before left, each part with its decoupling caps and each block by
+    name with its parts as that board's roles name them (derived as ``board judge-moves`` derives them). An unrouted
+    board is judged by its placement key after each call: a part a call leaves where it does not fit is counted in
+    the key, and a later call may move it clear; one the last call leaves there is named in ``misfits``. A routed
+    board is routed once, after the last call: every part the list moved is routed again
     (:func:`~kicad_skill.adapters.operations.board_moves.route_moved`, as ``board apply-moves`` routes them) and the
     result scored by ``board apply-moves``' key; a part left where it does not fit is routed too and named in
     ``misfits``.
 
     Raises:
-        InputError: a move names a part the board lacks or cannot move.
+        InputError: a move names a part the board lacks or cannot move, or a block the board's roles do not name.
         KrtSourceError, ToolMissingError, KrtBuildError, ToolError, KicadCliError, ReportError: a routed copy could
             not be routed or checked.
     """
@@ -319,7 +319,7 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
     keys: list[BoardKey] = []
     moved: dict[str, None] = {}
     for call in calls:
-        applied = applied_moves(text, _part_moves(call), roles)
+        applied = applied_moves(text, _moves_of(call), roles)
         text, board = applied.text, read_board(applied.text)
         roles = _roles(board, given)
         moved.update(dict.fromkeys(applied.moved))
@@ -370,7 +370,7 @@ def _files(read: Proposal) -> RoleFilesInput:
     )
 
 
-def _part_moves(call: ChangeCall) -> tuple[PartMove, ...]:
+def _moves_of(call: ChangeCall) -> tuple[PartMove | BlockMove, ...]:
     """``call``'s moves, each checked as a moves file's is.
 
     Raises:
