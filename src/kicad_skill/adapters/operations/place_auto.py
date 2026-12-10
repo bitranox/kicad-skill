@@ -922,6 +922,30 @@ def _refused(decision: Decision) -> Outcome:
     return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
 
 
+class _BestSeed(NamedTuple):
+    """The best seed so far: its rank (:func:`_seed_rank`), its number and the board it leaves."""
+
+    rank: tuple[float, ...]
+    seed: int
+    board: bytes
+
+
+def _judged_seeds(seeds: Sequence[PlacedSeed], judge: _SeedJudge) -> tuple[list[PlaceSeedData], _BestSeed | None]:
+    """Every placed seed judged in order (one the placer left illegal recorded unrouted), and the best that left a
+    board; ``None`` when none did."""
+    judged: list[PlaceSeedData] = []
+    best: _BestSeed | None = None
+    for seed in seeds:
+        if (skipped := unrouted_seed(seed)) is not None:
+            judged.append(skipped)
+            continue
+        result, routed = judge.judged(seed)
+        judged.append(result)
+        if routed is not None and (best is None or _seed_rank(result) < best.rank):
+            best = _BestSeed(_seed_rank(result), seed.seed, routed)
+    return judged, best
+
+
 def place_board_auto(
     board: str | Path, *, request: PlaceRequest, settings: KrtSettings, force: bool = False
 ) -> Outcome:
@@ -954,22 +978,13 @@ def place_board_auto(
     grounds = traced_grounds(geo, roles)
     options = placer_options(request, fixed, board=geo, roles=roles)
     router = _SeedRouter(pcb, request, settings, grounds, frozenset(roles.grounds))
-    judged: list[PlaceSeedData] = []
-    best: tuple[tuple[float, ...], int, bytes] | None = None
     installation = provision(settings).installation
     typed = with_pin_types(text, roles.supply_pins)
     document = groups_document(groups, pcb.name)
     judge = _SeedJudge(router, _Replacer(installation, pcb, document, request, fixed))
     with placed_seeds(installation, pcb, document, options, text=typed) as run:
         steps = [PlacerStepData(tool=s.tool, returncode=s.returncode, log=s.log) for s in run.steps]
-        for seed in run.seeds:
-            if (skipped := unrouted_seed(seed)) is not None:
-                judged.append(skipped)
-                continue
-            result, routed = judge.judged(seed)
-            judged.append(result)
-            if routed is not None and (best is None or _seed_rank(result) < best[0]):
-                best = (_seed_rank(result), seed.seed, routed)
+        judged, best = _judged_seeds(run.seeds, judge)
     data = PlaceData(
         board=str(pcb),
         groups={g.name: list(g.refs) for g in groups},
@@ -984,11 +999,11 @@ def place_board_auto(
     )
     if best is None:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
-    board_text = best[2].decode("utf-8")
-    clean = best[0][:2] == (0, 0)
+    board_text = best.board.decode("utf-8")
+    clean = best.rank[:2] == (0, 0)
     llm: LlmRepairData | None = None
     if request.llm is not None:
-        necked = next(seed.ground_necked for seed in judged if seed.seed == best[1])
+        necked = next(seed.ground_necked for seed in judged if seed.seed == best.seed)
         given = GivenBoard(board_text, frozenset(roles.grounds), necked)
         llm, board_text, clean = llm_step(pcb, given, request=request.llm, clean=clean)
     labelled = label_run(installation, board_text)
@@ -996,11 +1011,11 @@ def place_board_auto(
         done = guarded_write(pcb, labelled.text.encode("utf-8"), force=force)
     except WriteRefusedError as refused:
         return _refused(refused.decision)
-    if (failed := repair_failure(llm, seed=best[1], pcb=pcb)) is not None:
+    if (failed := repair_failure(llm, seed=best.seed, pcb=pcb)) is not None:
         raise failed
     data = data.model_copy(
         update={
-            "chosen": best[1],
+            "chosen": best.seed,
             "labels": labelled.labels,
             "llm": llm,
             "write": write_data(done.decision, done.summary),
