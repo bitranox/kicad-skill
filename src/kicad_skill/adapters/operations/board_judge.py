@@ -132,6 +132,14 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
     moved = read_board(applied.text)
     before = placement_key(geo, roles=roles)
     after = placement_key(moved, roles=request.order.roles(moved))
+    kept = not applied.misfits and after.key() < before.key()
+    write = None
+    if kept:
+        try:
+            done = guarded_write(pcb, applied.text.encode("utf-8"), force=True)
+        except WriteRefusedError as refused:
+            return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
+        write = write_data(done.decision, done.summary)
     data = JudgeData(
         board=str(pcb),
         routed=False,
@@ -141,17 +149,11 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
         before=PlacementKeyData.of(before),
         after=PlacementKeyData.of(after),
         moves=None,
-        kept=False,
-        seconds=0.0,
+        kept=kept,
+        write=write,
+        seconds=_since(started),
     )
-    if applied.misfits or after.key() >= before.key():
-        return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
-    try:
-        done = guarded_write(pcb, applied.text.encode("utf-8"), force=True)
-    except WriteRefusedError as refused:
-        return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
-    update = {"kept": True, "write": write_data(done.decision, done.summary), "seconds": _since(started)}
-    return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
+    return Outcome(command=_COMMAND, answer=Answer.YES if kept else Answer.NO, data=data)
 
 
 def _requested(request: MovesRequest) -> list[PartMoveInput]:

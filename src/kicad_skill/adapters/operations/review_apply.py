@@ -219,10 +219,11 @@ def _write(call: _Call, stored: _Stored, *, force: bool) -> Outcome:
         done = guarded_write(call.target, content, force=force)
     except WriteRefusedError as refused:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
-    data = _data(call, ApplyStep.WRITTEN, keys=stored.keys)
     rejudged = str(stored.board) if stored.rejudged else None
-    update = {"write": write_data(done.decision, done.summary), "rejudged": rejudged}
-    return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
+    extras = _Extras(write=write_data(done.decision, done.summary), rejudged=rejudged)
+    return Outcome(
+        command=_COMMAND, answer=Answer.YES, data=_data(call, ApplyStep.WRITTEN, keys=stored.keys, extras=extras)
+    )
 
 
 def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
@@ -238,11 +239,10 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     installation = provision(settings).installation
     applied = apply_all(given, read.changes, routed=routed, settings=settings)
     keys = applied.trail
-    misfits = {"misfits": list(applied.misfits)}
     # User decision: a list that ends with a part that does not fit is never stored, routed or not; the routed key
     # does not count a misfit at all, and the placement key counts it but can still come out better.
     if applied.misfits or not keys.better():
-        data = _data(call, ApplyStep.NOT_BETTER, keys=keys).model_copy(update=misfits)
+        data = _data(call, ApplyStep.NOT_BETTER, keys=keys, extras=_Extras(misfits=applied.misfits))
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data)
     if applied.labelled is not None:
         labelled = applied.labelled
@@ -261,15 +261,14 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
         cumulative=keys.cumulative,
     )
     stored = write_rejudged(read, record, board)
-    data = _data(call, ApplyStep.REJUDGED, keys=keys)
-    update = {"labels": labels, "rejudged": str(stored.board), **misfits}
-    return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update=update))
+    extras = _Extras(misfits=applied.misfits, labels=labels, rejudged=str(stored.board))
+    return Outcome(command=_COMMAND, answer=Answer.NO, data=_data(call, ApplyStep.REJUDGED, keys=keys, extras=extras))
 
 
 def _answer(call: _Call, step: ApplyStep, *, changed: list[str] | None = None) -> Outcome:
     """A ``no`` for ``step``: nothing written and nothing stored."""
-    data = _data(call, step, keys=None)
-    return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"changed": changed or []}))
+    extras = _Extras(changed=() if changed is None else tuple(changed))
+    return Outcome(command=_COMMAND, answer=Answer.NO, data=_data(call, step, keys=None, extras=extras))
 
 
 @dataclass(frozen=True)
@@ -380,7 +379,18 @@ def _roles(board: BoardGeometry, given: ReviewInputs) -> Roles:
     return given.order.roles(board)
 
 
-def _data(call: _Call, step: ApplyStep, *, keys: KeyTrail | None) -> ApplyReviewData:
+@dataclass(frozen=True)
+class _Extras:
+    """What a step puts in the call's data beyond its keys; each field as :class:`ApplyReviewData` describes it."""
+
+    changed: tuple[str, ...] = ()
+    misfits: tuple[str, ...] = ()
+    labels: LabelData | None = None
+    rejudged: str | None = None
+    write: WriteData | None = None
+
+
+def _data(call: _Call, step: ApplyStep, *, keys: KeyTrail | None, extras: _Extras) -> ApplyReviewData:
     """The call's data, the keys those of what it wrote or stored."""
     read = call.read
     return ApplyReviewData(
@@ -389,14 +399,14 @@ def _data(call: _Call, step: ApplyStep, *, keys: KeyTrail | None) -> ApplyReview
         step=step,
         trimmed=read.trimmed,
         calls=len(read.changes),
-        changed=[],
-        misfits=[],
+        changed=list(extras.changed),
+        misfits=list(extras.misfits),
         routed=read.report.routed,
         before=None if keys is None else keys.before,
         after=None if keys is None else keys.after,
         cumulative=[] if keys is None else list(keys.cumulative),
-        labels=None,
-        rejudged=None,
-        write=None,
+        labels=extras.labels,
+        rejudged=extras.rejudged,
+        write=extras.write,
         seconds=round(time.monotonic() - call.started, 1),
     )
