@@ -41,7 +41,7 @@ from pydantic import BaseModel
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, guarded_write
 from kicad_skill.adapters.krt.provision import provision
-from kicad_skill.adapters.operations.board_moves import moves_request, place_moved_labels, route_moved
+from kicad_skill.adapters.operations.board_moves import applied_moves, moves_request, place_moved_labels, route_moved
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, PlacementKeyData, board_score
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
@@ -60,10 +60,9 @@ from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
-from kicad_skill.domain.pcb.moves import AppliedMoves, PartMove, apply_moves, decoupling_of
+from kicad_skill.domain.pcb.moves import AppliedMoves, PartMove
 from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
 from kicad_skill.domain.pcb.roles import derive_roles
-from kicad_skill.domain.placement import PlacementError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -317,10 +316,7 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
     keys: list[BoardKey] = []
     moved: dict[str, None] = {}
     for call in calls:
-        try:
-            applied = apply_moves(text, _part_moves(call), caps=decoupling_of(roles), overhang=roles.overhang)
-        except PlacementError as error:
-            raise InputError(str(error)) from error
+        applied = applied_moves(text, _part_moves(call), roles)
         text, board = applied.text, read_board(applied.text)
         roles = _roles(board, given)
         moved.update(dict.fromkeys(applied.moved))

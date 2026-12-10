@@ -31,16 +31,14 @@ from pydantic import BaseModel
 
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
+from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, applied_moves, apply_board_moves
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.moves import apply_moves, decoupling_of
 from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
 from kicad_skill.domain.pcb.roles import derive_roles
-from kicad_skill.domain.placement import PlacementError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -132,10 +130,7 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
     given, netlist = request.order.given, request.order.netlist
     roles = derive_roles(geo, netlist=netlist, given=given)
-    try:
-        applied = apply_moves(text, request.moves, caps=decoupling_of(roles), overhang=roles.overhang)
-    except PlacementError as error:
-        raise InputError(str(error)) from error
+    applied = applied_moves(text, request.moves, roles)
     moved = read_board(applied.text)
     before = placement_key(geo, roles=roles)
     after = placement_key(moved, roles=derive_roles(moved, netlist=netlist, given=given))

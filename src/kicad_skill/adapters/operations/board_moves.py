@@ -41,6 +41,8 @@ from kicad_skill.domain.routing.judge import traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.domain.pcb.moves import AppliedMoves
     from kicad_skill.domain.pcb.roles import Roles
@@ -52,6 +54,7 @@ __all__ = [
     "FitData",
     "MovesData",
     "MovesRequest",
+    "applied_moves",
     "apply_board_moves",
     "json_file",
     "moves_file",
@@ -227,10 +230,7 @@ def apply_board_moves(
     geo = read_board(text)
     roles = derive_roles(geo, netlist=request.order.netlist, given=request.order.given)
     grounds = frozenset(roles.grounds)
-    try:
-        applied = apply_moves(text, request.moves, caps=decoupling_of(roles), overhang=roles.overhang)
-    except PlacementError as error:
-        raise InputError(str(error)) from error
+    applied = applied_moves(text, request.moves, roles)
     before = board_score(pcb, text.encode("utf-8"), grounds, necked=[])
     data = MovesData(
         board=str(pcb),
@@ -262,6 +262,19 @@ def apply_board_moves(
         "seconds": _since(started),
     }
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
+
+
+def applied_moves(text: str, moves: Sequence[PartMove], roles: Roles) -> AppliedMoves:
+    """``moves`` applied to the board ``text``, each part with its decoupling caps and the fit judged, as ``roles``
+    (the board's) name them (:func:`~kicad_skill.domain.pcb.moves.apply_moves`).
+
+    Raises:
+        InputError: a move names a part the board lacks or cannot move.
+    """
+    try:
+        return apply_moves(text, moves, caps=decoupling_of(roles), overhang=roles.overhang)
+    except PlacementError as error:
+        raise InputError(str(error)) from error
 
 
 def route_moved(
