@@ -399,6 +399,28 @@ def write_proposal(
         KicadCliError, RenderError: a board could not be drawn.
         OSError: a file could not be written.
     """
+    files = _proposal_files(report, changes, board)
+    (folder / PROPOSAL_CHANGES).write_bytes(files.changes)
+    (folder / report.board).write_bytes(files.judged)
+    _render_both(folder, board, render)
+    (folder / PROPOSAL_REPORT).write_bytes(files.report)
+    return Proposal(folder=folder, report=report, changes=tuple(changes), changes_sha256=report.changes_sha256)
+
+
+class _ProposalFiles(NamedTuple):
+    """The bytes a proposal is written with: its change list, its judged board, its report."""
+
+    changes: bytes
+    judged: bytes
+    report: bytes
+
+
+def _proposal_files(report: ProposalReport, changes: Sequence[ChangeCall], board: ReviewedBoard) -> _ProposalFiles:
+    """The bytes of the proposal's files, each checked against the report before anything is written.
+
+    Raises:
+        ValueError: as :func:`write_proposal` says.
+    """
     encoded = encode_changes(changes)
     if hashlib.sha256(encoded).hexdigest() != report.changes_sha256:
         raise ValueError("the report's changes_sha256 is not the digest of the change list it is written with")
@@ -408,15 +430,16 @@ def write_proposal(
     report_bytes = report.model_dump_json(indent=2).encode("utf-8") + b"\n"
     if len(report_bytes) > MAX_REPORT_BYTES:
         raise ValueError(f"the report is {len(report_bytes)} bytes, larger than the {MAX_REPORT_BYTES} it is read with")
-    (folder / PROPOSAL_CHANGES).write_bytes(encoded)
-    (folder / report.board).write_bytes(judged)
+    return _ProposalFiles(encoded, judged, report_bytes)
+
+
+def _render_both(folder: Path, board: ReviewedBoard, render: BoardRender) -> None:
+    """The board as given and as judged, each drawn whole into ``folder``, each from a copy beside its project."""
     with tempfile.TemporaryDirectory(prefix="kicad_skill_proposal_") as tmp:
         for name, text in ((RENDER_BEFORE, board.before), (RENDER_AFTER, board.judged)):
             staged = Path(tmp) / name
             staged.mkdir()
             render(stage_board(board.path, staged, text), _board_box(text), folder / name, mark_centre=False)
-    (folder / PROPOSAL_REPORT).write_bytes(report_bytes)
-    return Proposal(folder=folder, report=report, changes=tuple(changes), changes_sha256=report.changes_sha256)
 
 
 def _board_box(text: str) -> tuple[float, float, float, float]:

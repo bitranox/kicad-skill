@@ -83,7 +83,7 @@ from kicad_skill.adapters.operations.proposal import (
 from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
-from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.geometry import BoardGeometry, read_board
 from kicad_skill.domain.pcb.moves import labels_to_place
 from kicad_skill.domain.pcb.placement_key import is_routed
 from kicad_skill.domain.pcb.roles import given_roles_from_toml
@@ -273,6 +273,7 @@ class ReviewInputs:
     Attributes:
         pcb: the board file.
         text: the board as read.
+        board: ``text`` parsed, once for every reader of the review.
         roles: the roles file as read, its bytes with its name and sha256; ``None`` when none was given.
         order: the roles the judge reads, from the roles file and the netlist.
         inputs: the board, its project files that exist, the roles file and the netlist, each with its sha256.
@@ -281,10 +282,16 @@ class ReviewInputs:
 
     pcb: Path
     text: str
+    board: BoardGeometry
     roles: SideFile | None
     order: OrderRequest
     inputs: tuple[InputFile, ...]
     netlist: SideFile | None = None
+
+    @property
+    def routed(self) -> bool:
+        """Whether the board as read holds a track or a via."""
+        return is_routed(self.board)
 
     @property
     def roles_name(self) -> str | None:
@@ -371,31 +378,48 @@ def review_placement(
         trail = review.judged.trail
         if not review.judged.calls or trail is None:
             shutil.rmtree(folder)
-            data = _data(given, request, review, proposal=None, started=started)
-            return Outcome(command=_COMMAND, answer=Answer.NO, data=data)
-        report = ProposalReport(
-            board=given.pcb.name,
-            inputs=given.inputs,
-            routed=review.routed,
-            before=trail.before,
-            after=trail.after,
-            cumulative=trail.cumulative,
-            stale_outlines=tuple(_stale_outlines(review)),
-            roles=given.roles_name,
-            netlist=given.netlist_name,
-            judged_sha256=hashlib.sha256(review.stored.encode("utf-8")).hexdigest(),
-            changes_sha256=changes_digest(review.judged.calls),
-            run=review.run,
-            model=request.settings.model,
-            created=created,
-        )
+            return Outcome(command=_COMMAND, answer=Answer.NO, data=_data(given, request, review, started=started))
+        written = _Written(folder, trail, tuple(_stale_outlines(review)))
+        report = _report(given, review, written, model=request.settings.model, created=created)
         reviewed = ReviewedBoard(path=given.pcb, before=given.text, judged=review.stored)
         write_proposal(folder, report=report, changes=review.judged.calls, board=reviewed)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
-    data = _data(given, request, review, proposal=folder, started=started)
+    data = _data(given, request, review, written=written, started=started)
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data)
+
+
+@dataclass(frozen=True)
+class _Written:
+    """A proposal as written: its folder, the keys of its calls, and the ground outlines its stored board carries
+    as place-auto drew them (:func:`_stale_outlines`, read once for the report and the data)."""
+
+    folder: Path
+    trail: KeyTrail
+    stale_outlines: tuple[str, ...]
+
+
+def _report(
+    given: ReviewInputs, review: _Review, written: _Written, *, model: str, created: datetime
+) -> ProposalReport:
+    """The proposal's ``report.json``."""
+    return ProposalReport(
+        board=given.pcb.name,
+        inputs=given.inputs,
+        routed=review.routed,
+        before=written.trail.before,
+        after=written.trail.after,
+        cumulative=written.trail.cumulative,
+        stale_outlines=written.stale_outlines,
+        roles=given.roles_name,
+        netlist=given.netlist_name,
+        judged_sha256=hashlib.sha256(review.stored.encode("utf-8")).hexdigest(),
+        changes_sha256=changes_digest(review.judged.calls),
+        run=review.run,
+        model=model,
+        created=created,
+    )
 
 
 def read_inputs(board: str | Path, files: RoleFilesInput = _NO_FILES) -> ReviewInputs:
@@ -421,7 +445,8 @@ def read_inputs(board: str | Path, files: RoleFilesInput = _NO_FILES) -> ReviewI
         netlist=None if netlist is None else parse_netlist(_decoded(netlist.content)),
     )
     inputs += [side.input for side in (roles, netlist) if side is not None]
-    return ReviewInputs(pcb, _decoded(content), roles, order, tuple(inputs), netlist=netlist)
+    text = _decoded(content)
+    return ReviewInputs(pcb, text, read_board(text), roles, order, tuple(inputs), netlist=netlist)
 
 
 @dataclass(frozen=True)
@@ -462,9 +487,8 @@ def _review(
     if (failed := never_worked(run, journaled=calls.judged, work=f"{JUDGE_COMMAND} call")) is not None:
         raise failed
     judged = judge_again(given, calls.kept[:MAX_CHANGE_CALLS], settings=settings)
-    routed = is_routed(read_board(given.text))
-    stored = labelled_board(installation, judged, routed=routed)
-    return _Review(run=run, calls=calls, judged=judged, routed=routed, labels=stored.labels, stored=stored.text)
+    stored = labelled_board(installation, judged, routed=given.routed)
+    return _Review(run=run, calls=calls, judged=judged, routed=given.routed, labels=stored.labels, stored=stored.text)
 
 
 def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunData, JournalCalls]:
@@ -562,23 +586,23 @@ def _stale_outlines(review: _Review) -> list[str]:
 
 
 def _data(
-    given: ReviewInputs, request: ReviewRequest, review: _Review, *, proposal: Path | None, started: float
+    given: ReviewInputs, request: ReviewRequest, review: _Review, *, written: _Written | None = None, started: float
 ) -> ReviewData:
-    """The review's data; without a proposal no key, label or outline is reported."""
-    trail = review.judged.trail if proposal is not None else None
+    """The review's data; without a proposal ``written`` no key, label or outline is reported."""
+    trail = None if written is None else written.trail
     return ReviewData(
         board=str(given.pcb),
         routed=review.routed,
         model=request.settings.model,
         judged=review.calls.judged,
         kept=len(review.calls.kept),
-        proposed=len(review.judged.calls) if proposal is not None else 0,
+        proposed=0 if written is None else len(review.judged.calls),
         before=None if trail is None else trail.before,
         after=None if trail is None else trail.after,
         cumulative=[] if trail is None else list(trail.cumulative),
-        labels=review.labels if proposal is not None else None,
-        stale_outlines=_stale_outlines(review) if proposal is not None else [],
-        proposal=None if proposal is None else str(proposal),
+        labels=None if written is None else review.labels,
+        stale_outlines=[] if written is None else list(written.stale_outlines),
+        proposal=None if written is None else str(written.folder),
         run=review.run,
         seconds=seconds_since(started),
     )

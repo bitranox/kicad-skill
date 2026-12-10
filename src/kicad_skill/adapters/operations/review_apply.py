@@ -48,6 +48,7 @@ from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
 from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
 from kicad_skill.adapters.operations.proposal import (
     PROPOSAL_REPORT,
+    Rejudged,
     RejudgedRecord,
     changed_inputs,
     drop_rejudged,
@@ -61,7 +62,7 @@ from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFiles
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
 from kicad_skill.domain.pcb.moves import AppliedMoves, PartMove
-from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
+from kicad_skill.domain.pcb.placement_key import placement_key
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -247,22 +248,25 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     if applied.labelled is not None:
         labelled = applied.labelled
     else:
-        labelled = labelled_board(
-            installation, JudgedCalls(read.changes, keys, applied.moved, applied.text), routed=False
-        )
-    labels, board = labelled.labels, labelled.text
+        judged = JudgedCalls(read.changes, keys, applied.moved, applied.text)
+        labelled = labelled_board(installation, judged, routed=False)
+    stored = _store(read, given, labelled.text, keys)
+    extras = _Extras(misfits=applied.misfits, labels=labelled.labels, rejudged=str(stored.board))
+    return Outcome(command=_COMMAND, answer=Answer.NO, data=_data(call, ApplyStep.REJUDGED, keys=keys, extras=extras))
+
+
+def _store(read: Proposal, given: ReviewInputs, board: str, keys: KeyTrail) -> Rejudged:
+    """The re-judged ``board`` stored in the proposal for ``--accept``, with what it was judged from and by."""
     record = RejudgedRecord(
         changes_sha256=read.changes_sha256,
         inputs=given.inputs,
         board_sha256=hashlib.sha256(board.encode("utf-8")).hexdigest(),
-        routed=routed,
+        routed=given.routed,
         before=keys.before,
         after=keys.after,
         cumulative=keys.cumulative,
     )
-    stored = write_rejudged(read, record, board)
-    extras = _Extras(misfits=applied.misfits, labels=labels, rejudged=str(stored.board))
-    return Outcome(command=_COMMAND, answer=Answer.NO, data=_data(call, ApplyStep.REJUDGED, keys=keys, extras=extras))
+    return write_rejudged(read, record, board)
 
 
 def _answer(call: _Call, step: ApplyStep, *, changed: list[str] | None = None) -> Outcome:
@@ -309,7 +313,7 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
         KrtSourceError, ToolMissingError, KrtBuildError, ToolError, KicadCliError, ReportError: a routed copy could
             not be routed or checked.
     """
-    text, board = given.text, read_board(given.text)
+    text, board = given.text, given.board
     before_roles = roles = _roles(board, given)
     keys: list[BoardKey] = []
     moved: dict[str, None] = {}
@@ -324,7 +328,7 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
     left = AppliedMoves(text=text, moved=tuple(moved), misfits=misfits)
     if routed:
         return _routed_once(given, left, before_roles, settings=settings)
-    before = PlacementKeyData.of(placement_key(read_board(given.text), roles=before_roles))
+    before = PlacementKeyData.of(placement_key(given.board, roles=before_roles))
     return AppliedCalls(trail=KeyTrail(before, tuple(keys)), moved=left.moved, misfits=left.misfits, text=text)
 
 
@@ -346,7 +350,7 @@ def _routed(read: Proposal, given: ReviewInputs) -> bool:
     Raises:
         InputError: the report's ``routed`` is not what the board holds.
     """
-    routed = is_routed(read_board(given.text))
+    routed = given.routed
     if routed != read.report.routed:
         holds = "holds a track or a via" if routed else "holds no track and no via"
         raise InputError(
