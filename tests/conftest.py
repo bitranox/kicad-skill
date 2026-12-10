@@ -170,6 +170,17 @@ def deterministic_cli_output(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("FORCE_COLOR", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def no_design_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep a schematic review's two variables out of every test, unless the test sets them itself.
+
+    ``Schematic.write`` reads ``KICAD_SKILL_SHEET_CHANGES`` and ``KICAD_SKILL_DESIGN_OUT``; exported in the shell
+    that runs the suite (or by a judge that runs it), they would send every design write of every test elsewhere.
+    """
+    monkeypatch.delenv("KICAD_SKILL_SHEET_CHANGES", raising=False)
+    monkeypatch.delenv("KICAD_SKILL_DESIGN_OUT", raising=False)
+
+
 def _layer_config_file(target: str, redirected_root: Path) -> Path:
     """Return where ``target``'s ``config.toml`` lives under ``redirected_root``, its directory created.
 

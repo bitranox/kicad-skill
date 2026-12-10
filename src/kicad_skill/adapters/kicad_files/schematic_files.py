@@ -4,25 +4,54 @@ Each write also sets the label offset ratio in the ``.kicad_pro`` named like the
 design's root) beside it, creating a minimal one when there is none: KiCad reads that ratio from
 the project of the schematic it opens, and without it draws a hierarchical label's text against
 its flag (see ``domain.schematic.project_settings``).
+
+A design's write (:meth:`Schematic.write`, never :meth:`Sheet.write`) applies a change list when there is one:
+the file named by ``KICAD_SKILL_SHEET_CHANGES``, else ``sheet-changes.json`` beside the root
+(:mod:`~kicad_skill.adapters.kicad_files.sheet_changes`), and writes ``drag-receipt.json``
+(:mod:`~kicad_skill.adapters.kicad_files.drag_receipt`) beside its output. ``KICAD_SKILL_DESIGN_OUT`` sends the
+whole write into another folder: a review's judge sets it, so its runs never touch the real sheets.
 """
 
 from __future__ import annotations
 
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from kicad_skill.adapters.kicad_files.drag_receipt import receipt_of, write_receipt
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, find_locks
+from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, read_sheet_changes
 from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolLibrary
 from kicad_skill.adapters.kicad_files.text_files import read_text, write_if_changed
 from kicad_skill.domain.schematic import hierarchy, sheet
+from kicad_skill.domain.schematic.changes import LabelMove, apply_changes
 from kicad_skill.domain.schematic.netlist import Netlist, parse_netlist
 from kicad_skill.domain.schematic.project_settings import project_text
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Mapping, Sequence
 
+    from kicad_skill.domain.schematic.changes import ChangedDesign, ChangeOutcome, SheetChange
     from kicad_skill.domain.schematic.symbols import SymbolLibrary as AnySymbolLibrary
 
-__all__ = ["Schematic", "Sheet", "read_netlist"]
+__all__ = [
+    "DESIGN_OUT_VARIABLE",
+    "SHEET_CHANGES_VARIABLE",
+    "ChangeListError",
+    "Schematic",
+    "Sheet",
+    "read_netlist",
+]
+
+#: The environment variable naming a change list to apply instead of the ``sheet-changes.json`` beside the root.
+SHEET_CHANGES_VARIABLE = "KICAD_SKILL_SHEET_CHANGES"
+
+#: The environment variable naming an existing folder a design's write goes into instead of the root's own folder.
+DESIGN_OUT_VARIABLE = "KICAD_SKILL_DESIGN_OUT"
+
+_LOG = logging.getLogger(__name__)
 
 
 def read_netlist(path: Path) -> Netlist:
@@ -59,7 +88,8 @@ class Sheet(sheet.Sheet):
 
         The ``.kicad_pro`` of the same name beside it gets the label offset ratio (created when
         missing, every other setting kept); both files are cleared with the guard before either
-        is written.
+        is written. A single sheet reads no change list: ``sheet-changes.json`` and the
+        ``KICAD_SKILL_*`` variables are a design's (:meth:`Schematic.write`).
 
         Args:
             path: the ``.kicad_sch`` to write.
@@ -115,31 +145,155 @@ class Schematic(hierarchy.SchematicBase[Sheet]):
         named like the root gets the label offset ratio (created when missing, every other
         setting kept), cleared and written with the sheets.
 
+        A change list is applied first when there is one: the file ``KICAD_SKILL_SHEET_CHANGES``
+        names, else ``sheet-changes.json`` beside ``path``. It is applied to a copy, so this
+        design never changes and a second write applies it once again, not twice. A stale entry
+        (its part or label is not where it says) is skipped and logged as a warning.
+        ``drag-receipt.json`` beside the written root lists every entry's outcome and the lint
+        before and after. With ``KICAD_SKILL_DESIGN_OUT`` set (an existing folder), every file
+        goes there instead of beside ``path``, the ``.kicad_pro`` made from the one beside
+        ``path`` (so its settings, ERC included, carry over); a refused entry is put back and
+        listed in the receipt, and the rest is written. Without it, a refused entry stops the
+        write: the receipt is written beside ``path``, no sheet is, and :class:`ChangeListError`
+        names the entry to delete from the list. With neither a list nor the variable, the
+        write is exactly as without this feature, and no receipt is written.
+
         Args:
             path: the root ``.kicad_sch``; the child sheets go into its folder.
             force: overwrite tracked files with uncommitted changes (``.bak`` files keep them).
 
         Returns:
-            The paths of the design's sheet files, the root first (not the project file).
+            The paths of the design's sheet files written, the root first (not the project
+            file); in ``KICAD_SKILL_DESIGN_OUT`` when it is set.
 
         Raises:
             SheetError: ``problems()`` is not empty; nothing is written then.
-            ValueError: ``path``'s name is malformed or is the file of a child sheet, or the
-                ``.kicad_pro`` beside it is not a KiCad project file; nothing is written then.
+            ChangeListError: an entry of the list is refused at a real write; only the receipt
+                is written.
+            InputError: the change list is missing, too large or malformed; nothing is written.
+            ValueError: ``path``'s name is malformed or is the file of a child sheet, the
+                ``.kicad_pro`` beside it is not a KiCad project file, a ``KICAD_SKILL_*``
+                variable is set but empty, or ``KICAD_SKILL_DESIGN_OUT`` is not an existing
+                folder; nothing is written then.
             WriteRefusedError: the guard refused a file; nothing was written.
         """
-        sheets = {path.parent / name: text for name, text in self.text_files(path.name).items()}
-        files = sheets | _project(path)
-        _clear(path, _changed(files), force=force)
-        for target, text in files.items():
-            write_if_changed(target, text, force=force)
+        target = _target(path, os.environ)
+        changed = self._with_changes(path, target)
+        if changed is not None and changed.refused and target.changes is not None and not target.judged:
+            receipt = write_receipt(path.parent, receipt_of(changed, written=()))
+            raise ChangeListError(target.changes, changed.refused, receipt)
+        design = self if changed is None else changed.design
+        sheets = {target.out / name: text for name, text in design.text_files(path.name).items()}
+        files = sheets | _project(path, into=target.out)
+        _clear(target.out / path.name, _changed(files), force=force)
+        for file, text in files.items():
+            write_if_changed(file, text, force=force)
+        if changed is not None:
+            write_receipt(target.out, receipt_of(changed, written=[p.name for p in sheets]))
         return list(sheets)
 
+    def _with_changes(self, path: Path, target: _Target) -> ChangedDesign[Sheet] | None:
+        """This design with the change list applied; ``None`` when there is no list and no judge's folder."""
+        if target.changes is None and not target.judged:
+            return None
+        changes = () if target.changes is None else read_sheet_changes(target.changes)
+        changed = apply_changes(self, changes, root_file=path.name)
+        for outcome in changed.stale:
+            _LOG.warning(
+                "%s: entry %d (%s) is stale and skipped: %s",
+                target.changes,
+                outcome.index,
+                _named(outcome.change),
+                outcome.detail,
+            )
+        return changed
 
-def _project(sheet: Path) -> dict[Path, str]:
-    """The ``.kicad_pro`` named like ``sheet`` beside it, with the text it gets: the label offset ratio set."""
+
+class ChangeListError(ValueError):
+    """A real write stopped by its change list: entries whose move would damage the drawing.
+
+    Attributes:
+        changes: the change list.
+        refused: the refused entries, in list order.
+        receipt: the receipt written beside the root, listing every entry's outcome.
+    """
+
+    def __init__(self, changes: Path, refused: Sequence[ChangeOutcome], receipt: Path) -> None:
+        self.changes = changes
+        self.refused = tuple(refused)
+        self.receipt = receipt
+        one = len(self.refused) == 1
+        named = "; ".join(_refused(o) for o in self.refused)
+        super().__init__(
+            f"{changes}: {len(self.refused)} {'entry' if one else 'entries'} refused, no sheet written: {named}. "
+            f"Delete {'it' if one else 'them'} from {changes} and write again; {receipt} lists every entry"
+        )
+
+
+@dataclass(frozen=True)
+class _Target:
+    """Where a design's write reads its change list and writes its files.
+
+    Attributes:
+        changes: the change list to apply, ``None`` for none.
+        out: the folder the files go into.
+        judged: ``KICAD_SKILL_DESIGN_OUT`` is set: a judge's write, which puts refused entries back and goes on.
+    """
+
+    changes: Path | None
+    out: Path
+    judged: bool
+
+
+def _variable(env: Mapping[str, str], name: str) -> str | None:
+    """The value of ``name``, ``None`` when unset; refused when set but empty, which would otherwise read as unset.
+
+    Raises:
+        ValueError: ``name`` is set to an empty value.
+    """
+    value = env.get(name)
+    if value == "":
+        raise ValueError(f"{name} is set but empty; unset it or name a path")
+    return value
+
+
+def _target(root: Path, env: Mapping[str, str]) -> _Target:
+    """The change list and the output folder of a design's write to ``root``, from ``env``.
+
+    Raises:
+        ValueError: a variable is set but empty, or ``KICAD_SKILL_DESIGN_OUT`` is not an existing folder.
+    """
+    named = _variable(env, SHEET_CHANGES_VARIABLE)
+    beside = root.parent / SHEET_CHANGES
+    changes = Path(named) if named is not None else (beside if beside.is_file() else None)
+    out = _variable(env, DESIGN_OUT_VARIABLE)
+    if out is None:
+        return _Target(changes, root.parent, judged=False)
+    if not Path(out).is_dir():
+        raise ValueError(f"{DESIGN_OUT_VARIABLE} names {out}, which is not an existing folder")
+    return _Target(changes, Path(out), judged=True)
+
+
+def _named(change: SheetChange) -> str:
+    if isinstance(change, LabelMove):
+        return f"label {change.net} on {change.sheet}"
+    return f"move of {change.ref} unit {change.unit} on {change.sheet}"
+
+
+def _refused(outcome: ChangeOutcome) -> str:
+    reason = outcome.refusal.value if outcome.refusal is not None else "refused"
+    return f"entry {outcome.index} ({_named(outcome.change)}) {reason}: {outcome.detail}"
+
+
+def _project(sheet: Path, *, into: Path | None = None) -> dict[Path, str]:
+    """The ``.kicad_pro`` named like ``sheet``, in ``into`` (default: beside it), with the text it gets.
+
+    The text is the project beside ``sheet`` (every setting kept) with the label offset ratio set, or a minimal one
+    when there is none; a judge's write into another folder so gets the same settings as a real write.
+    """
     pro = sheet.with_suffix(".kicad_pro")
-    return {pro: project_text(read_text(pro) if pro.is_file() else None, name=pro.name)}
+    target = pro if into is None else into / pro.name
+    return {target: project_text(read_text(pro) if pro.is_file() else None, name=pro.name)}
 
 
 def _changed(files: dict[Path, str]) -> list[Path]:
