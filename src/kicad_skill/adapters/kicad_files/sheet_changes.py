@@ -1,4 +1,4 @@
-"""The change-list file ``sheet-changes.json``: moves of symbols and labels on a generator's finished sheets.
+"""The change-list file ``sheet-changes.json``: moves and turns on a generator's finished sheets.
 
 A generator draws its design the same way every run; the list beside its root records the moves a person or a
 review made on top of that drawing, and ``Schematic.write`` applies it
@@ -6,12 +6,14 @@ review made on top of that drawing, and ``Schematic.write`` applies it
 
     {"changes": [
       {"kind": "move", "sheet": "mcu.kicad_sch", "ref": "R2", "unit": 1, "from": [76.2, 50.8], "dx": 2.54, "dy": 0},
-      {"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], "dx": 2.54, "dy": 0}
+      {"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], "dx": 2.54, "dy": 0},
+      {"kind": "turn", "sheet": "mcu.kicad_sch", "ref": "R8", "unit": 1, "from": [101.6, 76.2], "angle": 90}
     ]}
 
 ``sheet`` is a sheet's bare file name (the root's own file for the root sheet), ``from`` where the generator puts
-the symbol's origin or the label, ``dx`` and ``dy`` the shift in mm (y down). Every number lies on the 1.27 mm
-grid within +-1000 mm; ``unit`` defaults to 1. The reader refuses, before the list reaches the drawing, a file
+the symbol's origin or the label, ``dx`` and ``dy`` the shift in mm (y down), ``angle`` a turn counterclockwise
+about the symbol's origin (90, 180 or 270). Every coordinate and shift lies on the 1.27 mm grid within +-1000 mm;
+``unit`` defaults to 1. The reader refuses, before the list reaches the drawing, a file
 larger than :data:`MAX_SHEET_CHANGES_BYTES`, more JSON values than the shared cap, more than
 :data:`MAX_SHEET_CHANGES` entries (counted before any entry is looked at), an unknown ``kind`` or key, a text
 longer than :data:`MAX_TEXT` characters or holding a control character, a ``sheet`` that is a path, and a number
@@ -27,7 +29,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias, cast
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
 
 from kicad_skill.adapters.input_files import capped_json, validated
-from kicad_skill.domain.schematic.changes import LabelMove, SymbolMove
+from kicad_skill.domain.schematic.changes import LabelMove, SymbolMove, SymbolTurn
 from kicad_skill.domain.schematic.geometry import key, on_grid
 
 if TYPE_CHECKING:
@@ -42,6 +44,7 @@ __all__ = [
     "MAX_SHEET_CHANGES_BYTES",
     "MAX_TEXT",
     "SHEET_CHANGES",
+    "AnyEntry",
     "EntryKey",
     "LabelEntry",
     "LabelKey",
@@ -50,6 +53,7 @@ __all__ = [
     "SheetChangesFile",
     "SheetFile",
     "SymbolKey",
+    "TurnEntry",
     "change_of",
     "encode_sheet_changes",
     "entry_key",
@@ -154,8 +158,31 @@ class LabelEntry(BaseModel, frozen=True, extra="forbid", serialize_by_alias=True
     dy: _Mm
 
 
+class TurnEntry(BaseModel, frozen=True, extra="forbid", serialize_by_alias=True):
+    """Turn unit ``unit`` of part ``ref`` on ``sheet``, whose origin the generator puts at ``from``, by ``angle``.
+
+    Attributes:
+        kind: ``turn``.
+        sheet: the sheet's file name; the root's own file for the root sheet.
+        ref: the part's reference.
+        unit: the unit, 1 for a single-unit part.
+        from_: the symbol's origin where the generator puts it (``from`` in the file).
+        angle: degrees counterclockwise about the origin: 90, 180 or 270.
+    """
+
+    kind: Literal["turn"] = "turn"
+    sheet: SheetFile
+    ref: _Text
+    unit: Annotated[int, Field(strict=True, ge=1, le=MAX_TEXT)] = 1
+    from_: tuple[_Mm, _Mm] = Field(alias="from")
+    angle: Literal[90, 180, 270]
+
+
 #: One entry of the list, told apart by its ``kind``.
-SheetChangeEntry: TypeAlias = Annotated[MoveEntry | LabelEntry, Field(discriminator="kind")]
+SheetChangeEntry: TypeAlias = Annotated[MoveEntry | LabelEntry | TurnEntry, Field(discriminator="kind")]
+
+#: Any one entry, as :func:`change_of` takes it.
+AnyEntry: TypeAlias = MoveEntry | LabelEntry | TurnEntry
 
 
 class SheetChangesFile(BaseModel, frozen=True, extra="forbid"):
@@ -191,7 +218,7 @@ class SymbolKey:
         unit: the unit.
     """
 
-    kind: Literal["move"]
+    kind: Literal["move", "turn"]
     sheet: str
     ref: str
     unit: int
@@ -222,7 +249,7 @@ class LabelKey:
 EntryKey: TypeAlias = SymbolKey | LabelKey
 
 
-def entry_key(entry: MoveEntry | LabelEntry) -> EntryKey:
+def entry_key(entry: AnyEntry) -> EntryKey:
     """What ``entry`` moves: a list holds at most one entry per key (D-M3-11).
 
     The review proposes only lists with one entry per key, and ``schematic apply-review`` merges by it and refuses a
@@ -239,28 +266,34 @@ def entry_key(entry: MoveEntry | LabelEntry) -> EntryKey:
         >>> entry_key(move)
         SymbolKey(kind='move', sheet='a.kicad_sch', ref='R1', unit=1)
     """
-    if isinstance(entry, MoveEntry):
+    if isinstance(entry, (MoveEntry, TurnEntry)):
         return SymbolKey(entry.kind, entry.sheet, entry.ref, entry.unit)
     return LabelKey(entry.sheet, entry.net, key(entry.from_))
 
 
-def change_of(entry: MoveEntry | LabelEntry) -> SheetChange:
+def change_of(entry: AnyEntry) -> SheetChange:
     """The domain's change for one entry of the file."""
     at = key(entry.from_)
+    if isinstance(entry, TurnEntry):
+        return SymbolTurn(entry.sheet, entry.ref, entry.unit, at, entry.angle)
     dx, dy = key((entry.dx, entry.dy))
     if isinstance(entry, MoveEntry):
         return SymbolMove(entry.sheet, entry.ref, entry.unit, at, dx, dy)
     return LabelMove(entry.sheet, entry.net, at, dx, dy)
 
 
-def entry_of(change: SheetChange) -> MoveEntry | LabelEntry:
+def entry_of(change: SheetChange) -> AnyEntry:
     """The file's entry for one change; numbers rounded to 0.001 mm, so ``3.8100000000000005`` is written ``3.81``.
 
     Raises:
         ValidationError: the change does not fit the file (a name too long, a number out of range).
     """
-    at, shift = key(change.at), key((change.dx, change.dy))
-    common = {"sheet": change.sheet, "from": list(at), "dx": shift[0], "dy": shift[1]}
+    at = list(key(change.at))
+    if isinstance(change, SymbolTurn):
+        turn = {"kind": "turn", "sheet": change.sheet, "ref": change.ref, "unit": change.unit, "angle": change.angle}
+        return TurnEntry.model_validate({**turn, "from": at})
+    shift = key((change.dx, change.dy))
+    common = {"sheet": change.sheet, "from": at, "dx": shift[0], "dy": shift[1]}
     if isinstance(change, SymbolMove):
         return MoveEntry.model_validate({"kind": "move", "ref": change.ref, "unit": change.unit, **common})
     return LabelEntry.model_validate({"kind": "label", "net": change.net, **common})

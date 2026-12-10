@@ -72,8 +72,7 @@ from kicad_skill.adapters.kicad_cli.render import schematic_pdf
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.sheet_changes import (
     SHEET_CHANGES,
-    LabelEntry,
-    MoveEntry,
+    AnyEntry,
     SheetChangeEntry,
     SheetFile,
     entry_key,
@@ -122,6 +121,7 @@ from kicad_skill.adapters.operations.schematic_proposal import (
     schematic_inputs,
     write_schematic_proposal,
 )
+from kicad_skill.domain.schematic.reroute import TURN_LENGTH_FACTOR, TURN_MAX_PINS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -188,11 +188,18 @@ _GENERATOR_FILE_FORMAT = (
 #: one text and nothing else of the brief.
 ENTRY_KINDS = (
     'a symbol move `{"kind": "move", "sheet": "top.kicad_sch", "ref": "R2", "unit": 1, "from": [76.2, 50.8], '
-    '"dx": 2.54, "dy": 0}` (`unit` 1 for a single-unit part) and a label move `{"kind": "label", "sheet": '
-    '"top.kicad_sch", "net": "MID", "from": [63.5, 50.8], "dx": 2.54, "dy": 0}` (a label, hierarchical label or '
-    "power symbol; one on a wire's middle may only slide along that wire). A list holds at most one entry for a "
-    "part's unit (its `sheet`, `ref` and `unit`) and one for a label (its `sheet`, `net` and `from`): a list with "
-    "two for one is never proposed"
+    '"dx": 2.54, "dy": 0}` (`unit` 1 for a single-unit part), a symbol turn `{"kind": "turn", "sheet": '
+    '"top.kicad_sch", "ref": "R2", "unit": 1, "from": [76.2, 50.8], "angle": 90}` (counterclockwise about the '
+    "symbol's origin, which stays where it is: 90, 180 or 270; the part's wires are deleted and routed again; the "
+    "turn is refused when it adds a lint error, a wire crossing or a stretch of wire 1.27 mm beside another, when "
+    f"its new wires are {TURN_LENGTH_FACTOR:g} times as long as the deleted ones or longer and the lint (errors, "
+    "then warnings, then crossings) does not get lower, when the part has more than "
+    f"{TURN_MAX_PINS} wired pins, or when the turns of the list have used up its route search budget; a "
+    "turn listed after a move of its unit names in `from` where that move put the "
+    'origin) and a label move `{"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], '
+    '"dx": 2.54, "dy": 0}` (a label, hierarchical label or power symbol; one on a wire\'s middle may only slide '
+    "along that wire). A list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`) "
+    "and one entry for a label (its `sheet`, `net` and `from`): a list with two for one is never proposed"
 )
 
 _BRIEF = """You review how readable a KiCad schematic is, with the `kicad-skill` command line. A generator \
@@ -710,7 +717,7 @@ def _review(given: _Given, request: SchematicReviewRequest, *, tools: SchematicT
     return _Review(before=before, run=run, calls=calls, after=after)
 
 
-def _one_entry_per_key(entries: Sequence[MoveEntry | LabelEntry]) -> bool:
+def _one_entry_per_key(entries: Sequence[AnyEntry]) -> bool:
     """Whether no two of ``entries`` move the same thing (one entry per key, D-M3-11)."""
     return len({entry_key(entry) for entry in entries}) == len(entries)
 

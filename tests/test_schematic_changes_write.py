@@ -30,7 +30,15 @@ from kicad_skill.adapters.kicad_files.drag_receipt import (
     receipt_of,
     write_receipt,
 )
-from kicad_skill.domain.schematic.changes import ChangedDesign, ChangeOutcome, ChangeStatus, LintKey, Refusal
+from kicad_skill.adapters.kicad_files.sheet_changes import TurnEntry
+from kicad_skill.domain.schematic.changes import (
+    ChangedDesign,
+    ChangeOutcome,
+    ChangeStatus,
+    LintKey,
+    Refusal,
+    SymbolTurn,
+)
 from kicad_skill.domain.schematic.geometry import GRID
 from kicad_skill.domain.schematic.project_settings import project_text
 from kicad_skill.schematic import (
@@ -188,6 +196,19 @@ def test_a_refused_entry_stops_a_real_write_naming_it_and_writes_only_the_receip
     assert message.endswith(f". Delete it from {changes} and write again; {tmp_path / RECEIPT} lists every entry")
     assert [o.index for o in stopped.value.refused] == [1]
     assert (stopped.value.changes, stopped.value.receipt) == (changes, tmp_path / RECEIPT)
+
+
+def test_a_refused_turn_is_named_as_a_turn_and_its_receipt_entry_reads_back_as_one(
+    library: SymbolLibrary, tmp_path: Path
+) -> None:
+    changes = _list(tmp_path, [SymbolTurn(TOP, "R2", 1, R2_AT, 90)])
+    with pytest.raises(ChangeListError) as stopped:
+        chain(library).write(tmp_path / TOP)
+    assert f": entry 0 (turn of R2 unit 1 on {TOP}) turn-too-long: it draws " in str(stopped.value)
+    assert str(stopped.value).startswith(f"{changes}: 1 entry refused")
+    (refused,) = _receipt(tmp_path).refused
+    turn = {"kind": "turn", "sheet": TOP, "ref": "R2", "unit": 1, "from": list(R2_AT), "angle": 90}
+    assert (refused.entry, refused.reason) == (TurnEntry.model_validate(turn), Refusal.TURN_TOO_LONG)
 
 
 def test_a_refused_entry_leaves_the_sheets_of_an_earlier_write_as_they_were(

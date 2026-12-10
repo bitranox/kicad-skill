@@ -42,6 +42,7 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     LabelEntry,
     LabelKey,
     MoveEntry,
+    SheetChangesFile,
     SymbolKey,
     entry_key,
 )
@@ -101,6 +102,7 @@ from kicad_skill.adapters.operations.schematic_review import (
     stage_review,
 )
 from kicad_skill.composition import build_testing
+from kicad_skill.domain.schematic.reroute import TURN_LENGTH_FACTOR
 
 if TYPE_CHECKING:
     from kicad_skill.adapters.operations.results import Outcome
@@ -182,7 +184,7 @@ def kept(*entries: dict[str, Any], is_kept: bool = True, workspace: str = "") ->
     in ``workspace``) and kept them (or not)."""
     data = SchematicJudgeData(
         workspace=workspace,
-        changes=tuple(MoveEntry.model_validate(entry) for entry in entries),
+        changes=SheetChangesFile.model_validate({"changes": list(entries)}).changes,
         before=CROWDED,
         after=CLEAN,
         kept=is_kept,
@@ -268,8 +270,16 @@ def test_the_brief_names_the_judge_the_check_the_rules_page_the_drawing_and_the_
 def test_the_entry_kinds_are_told_in_one_place_that_the_brief_holds_whole() -> None:
     brief = review_brief(STAGED)
     assert brief.count(ENTRY_KINDS) == 1
-    assert brief.count('"kind":') == ENTRY_KINDS.count('"kind":') == 2, "no kind is named outside ENTRY_KINDS"
+    assert brief.count('"kind":') == ENTRY_KINDS.count('"kind":') == 3, "no kind is named outside ENTRY_KINDS"
     assert '{"changes": [...]}' in brief, "the template's braces are written as braces"
+
+
+def test_the_brief_tells_the_turn_s_length_rule_as_the_user_chose_it() -> None:
+    long_turn = (
+        f"its new wires are {TURN_LENGTH_FACTOR:g} times as long as the deleted ones or longer and the lint (errors, "
+        "then warnings, then crossings) does not get lower"
+    )
+    assert long_turn in ENTRY_KINDS
 
 
 def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
@@ -500,6 +510,22 @@ def test_a_kept_list_moving_one_thing_twice_is_passed_over_for_the_last_one_that
     assert keys == {SymbolKey("move", TOP, "R2", 1), LabelKey(TOP, "MID", (63.5, 50.8))}
     noisy = LabelEntry.model_validate({**label, "from": [63.5000000001, 50.8]})
     assert entry_key(noisy) == entry_key(LabelEntry.model_validate(label)), "a label's place is keyed on the grid"
+
+
+def turn_r2(angle: int = 90) -> dict[str, Any]:
+    """R2 turned by ``angle`` about its origin, as a change list holds it."""
+    return {"kind": "turn", "sheet": TOP, "ref": "R2", "unit": 1, "from": move(0)["from"], "angle": angle}
+
+
+def test_a_kept_list_turning_one_unit_twice_is_passed_over_and_a_move_and_a_turn_are_two_keys(tmp_path: Path) -> None:
+    twice = kept(move(2), turn_r2(90), turn_r2(180))
+    for name, first, after in [("a", move(12), CROWDED), ("b", move(2), CLEAN)]:
+        data = review_data(run_review(design(tmp_path / name), [kept(first), twice]))
+        assert (data.kept, data.entries, data.after) == (2, 1, after), name
+    moved, turned = (
+        entry_key(entry) for entry in SheetChangesFile.model_validate({"changes": [move(2), turn_r2()]}).changes
+    )
+    assert (moved, turned) == (SymbolKey("move", TOP, "R2", 1), SymbolKey("turn", TOP, "R2", 1))
 
 
 def test_a_kept_list_no_better_on_its_re_judge_than_the_drawing_as_approved_is_not_proposed(tmp_path: Path) -> None:

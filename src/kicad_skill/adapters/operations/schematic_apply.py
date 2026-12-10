@@ -56,9 +56,8 @@ from kicad_skill.adapters.kicad_files.guarded_write import check_write, find_loc
 from kicad_skill.adapters.kicad_files.sheet_changes import (
     MAX_SHEET_CHANGES,
     SHEET_CHANGES,
+    AnyEntry,
     EntryKey,
-    LabelEntry,
-    MoveEntry,
     SheetChangeEntry,
     entry_key,
     entry_of,
@@ -163,7 +162,7 @@ class SchematicApplyData(BaseModel, frozen=True):
     seconds: float
 
 
-def _keyed(entries: Sequence[MoveEntry | LabelEntry], *, where: str) -> dict[EntryKey, int]:
+def _keyed(entries: Sequence[AnyEntry], *, where: str) -> dict[EntryKey, int]:
     """Each entry's key with its index in ``entries``.
 
     Raises:
@@ -181,9 +180,7 @@ def _keyed(entries: Sequence[MoveEntry | LabelEntry], *, where: str) -> dict[Ent
     return seen
 
 
-def merge_entries(
-    approved: Sequence[MoveEntry | LabelEntry], changes: Sequence[MoveEntry | LabelEntry]
-) -> tuple[MoveEntry | LabelEntry, ...]:
+def merge_entries(approved: Sequence[AnyEntry], changes: Sequence[AnyEntry]) -> tuple[AnyEntry, ...]:
     """``changes`` merged into the ``approved`` list by key (D-M3-11), never two entries of one key.
 
     Every approved entry stays where it is, replaced by the entry of ``changes`` with its key when there is one;
@@ -194,6 +191,7 @@ def merge_entries(
             :data:`~kicad_skill.adapters.kicad_files.sheet_changes.MAX_SHEET_CHANGES` entries.
 
     Example:
+        >>> from kicad_skill.adapters.kicad_files.sheet_changes import MoveEntry
         >>> def move(ref: str, dx: float) -> MoveEntry:
         ...     fields = {"kind": "move", "sheet": "top.kicad_sch", "ref": ref, "from": [0, 0], "dx": dx, "dy": 0}
         ...     return MoveEntry.model_validate(fields)
@@ -237,7 +235,7 @@ class _Stored:
 class _Extras:
     """What a step puts in the call's data; each field as :class:`SchematicApplyData` describes it."""
 
-    changes: tuple[MoveEntry | LabelEntry, ...] = ()
+    changes: tuple[AnyEntry, ...] = ()
     changed: tuple[str, ...] = ()
     stale: tuple[ReceiptEntry, ...] = ()
     refused: tuple[ReceiptEntry, ...] = ()
@@ -295,7 +293,7 @@ def apply_schematic_review(
     return _rejudge(call, approved, merged, checks=checks)
 
 
-def _approved(root: Path) -> tuple[MoveEntry | LabelEntry, ...]:
+def _approved(root: Path) -> tuple[AnyEntry, ...]:
     """The entries of the ``sheet-changes.json`` beside ``root``; none when there is no such file.
 
     Raises:
@@ -449,7 +447,7 @@ def _rejudge_current(call: _Call, *, checks: DrawingChecks, reproduced: bool | N
 class _Written:
     """The list a write puts beside the root: its entries and their bytes."""
 
-    entries: tuple[MoveEntry | LabelEntry, ...]
+    entries: tuple[AnyEntry, ...]
     listed: bytes
 
 
@@ -485,9 +483,7 @@ def _write(call: _Call, stored: _Stored, written: _Written, *, force: bool) -> O
     return Outcome(command=COMMAND, answer=Answer.YES, data=_data(call, SchematicApplyStep.WRITTEN, extras))
 
 
-def _judged(
-    call: _Call, entries: Sequence[MoveEntry | LabelEntry], *, work: Path, checks: DrawingChecks
-) -> SchematicJudged:
+def _judged(call: _Call, entries: Sequence[AnyEntry], *, work: Path, checks: DrawingChecks) -> SchematicJudged:
     """``entries`` judged as the review's judge does, the list in ``work/list/``, the sheets in ``work/out/``."""
     staged, out = work / "list", work / "out"
     staged.mkdir(parents=True)
@@ -499,8 +495,8 @@ def _judged(
 
 def _rejudge(
     call: _Call,
-    approved: tuple[MoveEntry | LabelEntry, ...],
-    merged: tuple[MoveEntry | LabelEntry, ...],
+    approved: tuple[AnyEntry, ...],
+    merged: tuple[AnyEntry, ...],
     *,
     checks: DrawingChecks,
     reproduced: bool | None = None,

@@ -96,7 +96,7 @@ from kicad_skill.adapters.operations.schematic_proposal import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
-    from kicad_skill.adapters.kicad_files.sheet_changes import LabelEntry
+    from kicad_skill.adapters.kicad_files.sheet_changes import AnyEntry
 
 pytestmark = pytest.mark.os_agnostic
 
@@ -870,6 +870,6 @@ def test_a_run_of_more_sheets_than_a_proposal_stores_is_refused_before_any_is_re
 
 
 def test_the_change_list_bytes_are_those_of_sheet_changes_for_the_same_entries() -> None:
-    entries: tuple[MoveEntry | LabelEntry, ...] = (*KEPT, *OTHER)
+    entries: tuple[AnyEntry, ...] = (*KEPT, *OTHER)
     assert encode_entries(entries) == encode_sheet_changes(tuple(change_of(e) for e in entries))
     assert re.fullmatch(r"[0-9a-f]{64}", entries_digest(entries))

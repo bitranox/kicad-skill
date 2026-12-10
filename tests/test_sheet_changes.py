@@ -23,12 +23,13 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     LabelEntry,
     MoveEntry,
     SheetChangesFile,
+    TurnEntry,
     change_of,
     encode_sheet_changes,
     entry_of,
     read_sheet_changes,
 )
-from kicad_skill.domain.schematic.changes import LabelMove, SymbolMove
+from kicad_skill.domain.schematic.changes import LabelMove, SymbolMove, SymbolTurn
 from kicad_skill.domain.schematic.geometry import GRID
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
 TOP = "top.kicad_sch"
 MOVE = {"kind": "move", "sheet": TOP, "ref": "R2", "unit": 1, "from": [76.2, 50.8], "dx": 2.54, "dy": 0}
 LABEL = {"kind": "label", "sheet": "mcu.kicad_sch", "net": "MID", "from": [63.5, 50.8], "dx": -1.27, "dy": 0}
+TURN = {"kind": "turn", "sheet": TOP, "ref": "R2", "unit": 1, "from": [76.2, 50.8], "angle": 90}
 #: An astral character: JSON's longest escape (a surrogate pair, 12 bytes) for one character of a name.
 WIDE = chr(0x1F600)
 
@@ -66,6 +68,7 @@ def test_a_list_written_by_the_encoder_reads_back_as_the_same_changes(tmp_path: 
         SymbolMove(TOP, "R2", 1, (76.2 + 2 * GRID, 50.8 - GRID), 3 * GRID, 0.0),  # float noise: 78.74000000000001
         LabelMove("mcu.kicad_sch", "~{RESET}", (63.5, 50.8), 2 * GRID, -GRID),
         SymbolMove(TOP, "U1", 2, (101.6, 50.8), 0.0, -4 * GRID),
+        SymbolTurn(TOP, "R8", 1, (101.6 + GRID, 76.2), 270),
     ]
     path = (tmp_path / SHEET_CHANGES).resolve()
     path.write_bytes(encode_sheet_changes(changes))
@@ -73,10 +76,13 @@ def test_a_list_written_by_the_encoder_reads_back_as_the_same_changes(tmp_path: 
     assert written["changes"][0] == {"kind": "move", "sheet": TOP, "ref": "R2", "unit": 1, "from": [78.74, 49.53],
                                      "dx": 3.81, "dy": 0.0}  # fmt: skip
     assert written["changes"][1]["kind"] == "label"
+    assert written["changes"][3] == {"kind": "turn", "sheet": TOP, "ref": "R8", "unit": 1, "from": [102.87, 76.2],
+                                     "angle": 270}  # fmt: skip
     assert _read(path) == (
         SymbolMove(TOP, "R2", 1, (78.74, 49.53), 3.81, 0.0),
         LabelMove("mcu.kicad_sch", "~{RESET}", (63.5, 50.8), 2.54, -1.27),
         SymbolMove(TOP, "U1", 2, (101.6, 50.8), 0.0, -5.08),
+        SymbolTurn(TOP, "R8", 1, (102.87, 76.2), 270),
     )
 
 
@@ -88,10 +94,13 @@ def test_an_empty_list_is_a_valid_list(tmp_path: Path) -> None:
 def test_each_kind_of_entry_maps_to_its_change_and_back() -> None:
     move = MoveEntry.model_validate(MOVE)
     label = LabelEntry.model_validate(LABEL)
+    turn = TurnEntry.model_validate(TURN)
     assert change_of(move) == SymbolMove(TOP, "R2", 1, (76.2, 50.8), 2.54, 0.0)
     assert change_of(label) == LabelMove("mcu.kicad_sch", "MID", (63.5, 50.8), -1.27, 0.0)
+    assert change_of(turn) == SymbolTurn(TOP, "R2", 1, (76.2, 50.8), 90)
     assert entry_of(change_of(move)) == move
     assert entry_of(change_of(label)) == label
+    assert entry_of(change_of(turn)) == turn
 
 
 def test_a_move_entry_without_a_unit_moves_unit_1(tmp_path: Path) -> None:
@@ -110,7 +119,13 @@ def test_a_move_entry_without_a_unit_moves_unit_1(tmp_path: Path) -> None:
         ({**MOVE, "dx": "2.54"}, "changes.0.move.dx: Input should be a valid number"),
         ({**MOVE, "unit": 0}, "changes.0.move.unit: Input should be greater than or equal to 1"),
         ({**MOVE, "unit": 1.0}, "changes.0.move.unit: Input should be a valid integer"),
-        ({**MOVE, "kind": "turn"}, "changes.0: Input tag 'turn' found using 'kind' does not match"),
+        ({**MOVE, "kind": "spin"}, "changes.0: Input tag 'spin' found using 'kind' does not match"),
+        ({**TURN, "angle": 45}, "changes.0.turn.angle: Input should be 90, 180 or 270"),
+        ({**TURN, "angle": "90"}, "changes.0.turn.angle: Input should be 90, 180 or 270"),
+        ({**TURN, "dx": 0}, "changes.0.turn.dx: Extra inputs are not permitted"),
+        ({**TURN, "from": [76.2, 50.0]}, "changes.0.turn.from.1: Value error, must lie on the 1.27 mm grid"),
+        ({**TURN, "unit": 0}, "changes.0.turn.unit: Input should be greater than or equal to 1"),
+        ({k: v for k, v in TURN.items() if k != "angle"}, "changes.0.turn.angle: Field required"),
         ({k: v for k, v in MOVE.items() if k != "kind"}, "changes.0: Unable to extract tag using discriminator"),
         ({**MOVE, "angle": 90}, "changes.0.move.angle: Extra inputs are not permitted"),
         ({**LABEL, "unit": 1}, "changes.0.label.unit: Extra inputs are not permitted"),
@@ -140,6 +155,12 @@ def test_a_move_entry_without_a_unit_moves_unit_1(tmp_path: Path) -> None:
         "unit-0",
         "unit-not-an-integer",
         "unknown-kind",
+        "turn-by-45",
+        "turn-angle-as-text",
+        "turn-with-a-shift",
+        "turn-from-off-grid",
+        "turn-unit-0",
+        "turn-without-angle",
         "no-kind",
         "extra-key",
         "label-extra-key",

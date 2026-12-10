@@ -49,8 +49,7 @@ from kicad_skill.adapters.kicad_files.drag_receipt import RECEIPT
 from kicad_skill.adapters.kicad_files.sheet_changes import (
     MAX_SHEET_CHANGES_BYTES,
     SHEET_CHANGES,
-    LabelEntry,
-    MoveEntry,
+    AnyEntry,
     SheetChangeEntry,
     SheetChangesFile,
     SheetFile,
@@ -444,7 +443,7 @@ def changed_schematic_inputs(proposal: SchematicProposal) -> list[str]:
     return changed + [name for name in present if name not in named]
 
 
-def encode_entries(entries: Sequence[MoveEntry | LabelEntry]) -> bytes:
+def encode_entries(entries: Sequence[AnyEntry]) -> bytes:
     """``changes.json`` as a review writes it: ``entries`` in the shape of ``sheet-changes.json``.
 
     The bytes are those :func:`~kicad_skill.adapters.kicad_files.sheet_changes.encode_sheet_changes` writes for the
@@ -457,7 +456,7 @@ def encode_entries(entries: Sequence[MoveEntry | LabelEntry]) -> bytes:
     return SheetChangesFile(changes=tuple(entries)).model_dump_json(indent=2).encode("utf-8") + b"\n"
 
 
-def entries_digest(entries: Sequence[MoveEntry | LabelEntry]) -> str:
+def entries_digest(entries: Sequence[AnyEntry]) -> str:
     """The SHA-256 of ``changes.json`` as :func:`encode_entries` writes it: what the report records."""
     return hashlib.sha256(encode_entries(entries)).hexdigest()
 
@@ -508,7 +507,7 @@ def write_schematic_proposal(
     folder: Path,
     *,
     report: SchematicReport,
-    changes: Sequence[MoveEntry | LabelEntry],
+    changes: Sequence[AnyEntry],
     drawing: ReviewedDrawing,
     render: SchematicRender = schematic_pdf,
 ) -> SchematicProposal:

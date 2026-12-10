@@ -34,9 +34,8 @@ from kicad_skill.adapters.kicad_files.drag_receipt import MAX_RECEIPT_BYTES, REC
 from kicad_skill.adapters.kicad_files.sheet_changes import (
     MAX_SHEET_CHANGES,
     SHEET_CHANGES,
-    LabelEntry,
+    AnyEntry,
     LabelKey,
-    MoveEntry,
     SheetChangesFile,
     SymbolKey,
     entry_key,
@@ -106,7 +105,7 @@ APPROVED = (move(12), IN_LEFT)
 KEPT = (move(2), IN_LEFT)
 
 
-def entries(*raw: dict[str, Any]) -> tuple[MoveEntry | LabelEntry, ...]:
+def entries(*raw: dict[str, Any]) -> tuple[AnyEntry, ...]:
     """``raw`` as a change list's entries."""
     return SheetChangesFile.model_validate({"changes": list(raw)}).changes
 
@@ -305,6 +304,21 @@ def test_a_label_s_key_is_its_net_and_where_the_generator_puts_it_a_move_s_its_p
     assert len(merged) == 4, "another place or another unit is another key: added, nothing replaced"
 
 
+def turn(angle: int = 90) -> dict[str, Any]:
+    """R2 turned by ``angle`` about its origin, as a change list holds it."""
+    return {"kind": "turn", "sheet": TOP, "ref": "R2", "unit": 1, "from": move(0)["from"], "angle": angle}
+
+
+def test_a_turn_is_its_own_key_beside_the_move_of_its_unit_and_replaces_only_a_turn() -> None:
+    added = attempt(lambda: merge_entries(entries(move(12)), entries(turn(90))))
+    assert added == entries(move(12), turn(90)), "a turn never replaces the move of its unit"
+    merged = merge_entries(entries(move(12), turn(90)), entries(move(2), turn(180)))
+    assert merged == entries(move(2), turn(180)), "each replaced the approved entry of its own kind"
+    outcome = attempt(lambda: merge_entries(entries(IN_LEFT), entries(turn(90), move(2), turn(180))))
+    assert isinstance(outcome, InputError), outcome
+    assert f"changes.json holds two entries for the turn of R2 unit 1 on {TOP} (entries 0 and 2)" in str(outcome)
+
+
 def test_a_label_s_place_is_keyed_on_the_grid_so_float_noise_names_the_same_label() -> None:
     noisy = {**IN_LEFT, "from": [38.1000000001, 50.8], "dx": 1.27}
     merged = merge_entries(entries(IN_LEFT), entries(noisy))
@@ -321,7 +335,7 @@ def test_two_entries_of_one_key_in_either_list_are_refused_naming_both(side: str
     assert f"{where} holds two entries for the move of R2 unit 1 on {TOP} (entries 0 and 2)" in str(outcome)
 
 
-def _labels(count: int, *, row: float) -> tuple[MoveEntry | LabelEntry, ...]:
+def _labels(count: int, *, row: float) -> tuple[AnyEntry, ...]:
     return entries(*({**IN_LEFT, "net": f"N{index}", "from": [round(index * 1.27, 2), row]} for index in range(count)))
 
 

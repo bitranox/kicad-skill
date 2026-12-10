@@ -48,6 +48,7 @@ __all__ = [
     "Severity",
     "SheetBoxView",
     "SheetGeometry",
+    "cuts",
     "field_box",
     "label_box",
     "lint_design",
@@ -304,7 +305,7 @@ def _segment_box(a: Point, b: Point) -> Box:
     return min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])
 
 
-def _cuts(a: Point, b: Point, box: Box) -> bool:
+def cuts(a: Point, b: Point, box: Box) -> bool:
     """True when the straight segment a-b enters the inside of ``box`` (running along its edge does not)."""
     x0, y0, x1, y1 = _segment_box(a, b)
     bx0, by0, bx1, by1 = box
@@ -510,14 +511,14 @@ def _through_body(layout: SheetGeometry) -> list[Finding]:
     found: list[Finding] = []
     for part in layout.parts:
         for a, b in layout.wires:
-            if part.outline is not None and _cuts(a, b, part.outline) and not _leads_out(part, a, b):
+            if part.outline is not None and cuts(a, b, part.outline) and not _leads_out(part, a, b):
                 where = key(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
                 message = f"the wire {_pos(a)}-{_pos(b)} runs through the body of {part.ref}"
                 found.append(Finding("wire-through-body", "error", message, where))
         found += _over_pins(part, layout.wires)
     for sheet in layout.sheets:
         for a, b in layout.wires:
-            if _cuts(a, b, sheet.box):
+            if cuts(a, b, sheet.box):
                 where = key(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
                 message = f"the wire {_pos(a)}-{_pos(b)} runs through the sheet symbol {sheet.name}"
                 found.append(Finding("wire-through-body", "error", message, where))
@@ -583,7 +584,7 @@ def _text_overlap(layout: SheetGeometry) -> list[Finding]:
         found += [
             Finding("text-overlap", "warning", f"{t.what} overlaps the wire {_pos(a)}-{_pos(b)}", t.at)
             for a, b in layout.wires
-            if _cuts(a, b, t.box)
+            if cuts(a, b, t.box)
         ]
     return found + _wires_through_labels(layout)
 
@@ -602,7 +603,7 @@ def _wires_through_labels(layout: SheetGeometry) -> list[Finding]:
         found += [
             Finding("text-overlap", "warning", f"label {lab.name} overlaps the wire {_pos(a)}-{_pos(b)}", lab.at)
             for a, b in layout.wires
-            if not _own_line(lab, a, b) and _cuts(a, b, box)
+            if not _own_line(lab, a, b) and cuts(a, b, box)
         ]
     return found
 
