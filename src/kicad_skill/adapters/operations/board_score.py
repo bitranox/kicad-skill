@@ -8,6 +8,7 @@ of :func:`~kicad_skill.domain.pcb.placement_key.placement_key`, as reported.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, model_validator
@@ -21,7 +22,7 @@ if TYPE_CHECKING:
 
     from kicad_skill.domain.pcb.placement_key import PlacementKey
 
-__all__ = ["MoveScore", "PlacementKeyData", "board_score"]
+__all__ = ["BoardKey", "KeyTrail", "MoveScore", "PlacementKeyData", "board_score"]
 
 
 class MoveScore(BaseModel, frozen=True, extra="forbid"):
@@ -42,6 +43,10 @@ class MoveScore(BaseModel, frozen=True, extra="forbid"):
     def key(self) -> tuple[int, int, int, float]:
         """Lower is better: unconnected, then errors, then narrowed grounds, then cost."""
         return (self.unconnected, self.drc_errors, len(self.ground_necked), round(self.cost, 3))
+
+    def rank(self) -> tuple[float, ...]:
+        """The order keys are compared by, lower better, whatever their kind: :meth:`key`."""
+        return self.key()
 
 
 class PlacementKeyData(BaseModel, frozen=True, extra="forbid"):
@@ -82,6 +87,37 @@ class PlacementKeyData(BaseModel, frozen=True, extra="forbid"):
             airwire_mm=key.airwire_mm,
             key=list(key.key()),
         )
+
+    def rank(self) -> tuple[float, ...]:
+        """The order keys are compared by, lower better, whatever their kind: the five fields of ``key``."""
+        return tuple(self.key)
+
+
+#: A board's key: a routed board's (:class:`MoveScore`) or an unrouted one's (:class:`PlacementKeyData`).
+BoardKey = PlacementKeyData | MoveScore
+
+
+@dataclass(frozen=True)
+class KeyTrail:
+    """A board's key before a list of calls and after each of them, all of one kind.
+
+    Attributes:
+        before: the key before the first call.
+        cumulative: the key after each call, in order (a routed list's one key, after it was routed once); at least
+            one.
+    """
+
+    before: BoardKey
+    cumulative: tuple[BoardKey, ...]
+
+    @property
+    def after(self) -> BoardKey:
+        """The key after the last call."""
+        return self.cumulative[-1]
+
+    def better(self) -> bool:
+        """Whether the list ends better than it began; an equal key is not better."""
+        return self.after.rank() < self.before.rank()
 
 
 def board_score(pcb: Path, content: bytes, grounds: frozenset[str], *, necked: list[str]) -> MoveScore:

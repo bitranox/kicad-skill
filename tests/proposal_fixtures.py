@@ -100,14 +100,15 @@ def proposal_beside(
     )
     given = read_inputs(pcb, files)
     judged = judge_again(given, calls, settings=KrtSettings(cache_dir=str(pcb.parent / "no-router")))
-    assert judged.calls == tuple(calls) and judged.before is not None, "the fixture's premise: every call is better"
+    trail = judged.trail
+    assert judged.calls == tuple(calls) and trail is not None, "the fixture's premise: every call is better"
     report = ProposalReport(
         board=pcb.name,
         inputs=given.inputs,
         routed=False,
-        before=judged.before,
-        after=judged.cumulative[-1],
-        cumulative=judged.cumulative,
+        before=trail.before,
+        after=trail.after,
+        cumulative=trail.cumulative,
         roles=given.roles_name,
         netlist=given.netlist_name,
         judged_sha256=hashlib.sha256(judged.text.encode("utf-8")).hexdigest(),

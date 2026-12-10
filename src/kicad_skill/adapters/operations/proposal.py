@@ -35,7 +35,7 @@ from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, model_validat
 
 from kicad_skill.adapters.kicad_cli.render import render_window
 from kicad_skill.adapters.operations.board_moves import parsed_json, validated
-from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import MAX_RUN_CHARS, AgentRunData
 from kicad_skill.adapters.operations.routing import stage_board
@@ -60,7 +60,6 @@ __all__ = [
     "REJUDGED_RECORD",
     "RENDER_AFTER",
     "RENDER_BEFORE",
-    "BoardKey",
     "BoardRender",
     "ChangeCall",
     "InputFile",
@@ -142,8 +141,6 @@ _SHA256 = r"^[0-9a-f]{64}$"
 #: A board's file name inside the proposal folder: no separator, no drive or stream colon, no control character.
 _BOARD_NAME = r"^[^/\\:\x00-\x1f]+\.kicad_pcb$"
 
-BoardKey = PlacementKeyData | MoveScore
-
 
 class ChangeCall(BaseModel, frozen=True, extra="forbid"):
     """One judged call of the change list: its part moves, applied in order.
@@ -221,6 +218,11 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
         ``after`` is the last of ``cumulative``."""
         _check_keys(self.after, self.cumulative, before=self.before, routed=self.routed)
         return self
+
+    @property
+    def trail(self) -> KeyTrail:
+        """The key before the first call and after each."""
+        return KeyTrail(self.before, self.cumulative)
 
     @model_validator(mode="after")
     def _board_and_roles_are_inputs(self) -> ProposalReport:
@@ -481,6 +483,11 @@ class RejudgedRecord(BaseModel, frozen=True, extra="forbid"):
         """Every key is of the kind ``routed`` says, and ``after`` is the last of ``cumulative``."""
         _check_keys(self.after, self.cumulative, before=self.before, routed=self.routed)
         return self
+
+    @property
+    def trail(self) -> KeyTrail:
+        """The key before the first call and after each."""
+        return KeyTrail(self.before, self.cumulative)
 
 
 @dataclass(frozen=True)

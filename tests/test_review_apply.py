@@ -23,7 +23,7 @@ from role_fixtures import netlist_file
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import run_git
 from kicad_skill.adapters.krt.settings import KrtSettings
-from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.board_score import BoardKey, MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
 from kicad_skill.adapters.operations.proposal import (
@@ -31,7 +31,6 @@ from kicad_skill.adapters.operations.proposal import (
     PROPOSAL_REPORT,
     REJUDGED_FOLDER,
     REJUDGED_RECORD,
-    BoardKey,
     ChangeCall,
     InputFile,
     Proposal,
@@ -249,8 +248,9 @@ def test_a_trimmed_list_is_judged_again_and_stored_and_the_board_is_not_written(
     assert (data.step, data.trimmed, data.calls, data.write) == (ApplyStep.REJUDGED, True, 1, None)
     assert pcb.read_bytes() == before
     expected = judge_again(read_inputs(pcb), [R2_IN], settings=_settings(tmp_path))
-    assert (data.before, data.cumulative) == (expected.before, list(expected.cumulative))
-    assert data.after == expected.cumulative[-1] != proposal.report.after
+    assert expected.trail is not None
+    assert (data.before, data.cumulative) == (expected.trail.before, list(expected.trail.cumulative))
+    assert data.after == expected.trail.cumulative[-1] != proposal.report.after
     stored = read_rejudged(proposal)
     assert stored is not None
     assert data.rejudged == str(stored.board) == str(proposal.folder / REJUDGED_FOLDER / pcb.name)

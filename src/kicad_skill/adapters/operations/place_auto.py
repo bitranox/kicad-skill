@@ -814,7 +814,7 @@ def _seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     Both start with what makes a board unusable (refused misfits and lint errors; unconnected items and DRC errors),
     so the written seed is clean when the first two are zero.
     """
-    return tuple(seed.key.key) if seed.key is not None else _rank(seed)
+    return seed.key.rank() if seed.key is not None else _rank(seed)
 
 
 def placed_only_seed(

@@ -55,7 +55,7 @@ from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import moves_request
-from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
 from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,
@@ -212,9 +212,9 @@ class ReviewData(BaseModel, frozen=True):
     judged: int
     kept: int
     proposed: int
-    before: PlacementKeyData | MoveScore | None
-    after: PlacementKeyData | MoveScore | None
-    cumulative: list[PlacementKeyData | MoveScore]
+    before: BoardKey | None
+    after: BoardKey | None
+    cumulative: list[BoardKey]
     labels: LabelData | None
     stale_outlines: list[str]
     proposal: str | None
@@ -303,15 +303,13 @@ class JudgedCalls:
 
     Attributes:
         calls: the calls judged better, in order, up to the first that was not.
-        before: the key before the first call; ``None`` when none was judged better.
-        cumulative: the key after each call judged better.
+        trail: the key before the first call and after each call judged better; ``None`` when none was.
         moved: every part those calls moved, each once.
         text: the board after them.
     """
 
     calls: tuple[ChangeCall, ...] = ()
-    before: PlacementKeyData | MoveScore | None = None
-    cumulative: tuple[PlacementKeyData | MoveScore, ...] = ()
+    trail: KeyTrail | None = None
     moved: tuple[str, ...] = ()
     text: str = ""
 
@@ -370,7 +368,8 @@ def review_placement(
     folder = proposal_folder(given.pcb, created)
     try:
         review = _review(given, request, settings=settings, installation=installation)
-        if not review.judged.calls or review.judged.before is None:
+        trail = review.judged.trail
+        if not review.judged.calls or trail is None:
             shutil.rmtree(folder)
             data = _data(given, request, review, proposal=None, started=started)
             return Outcome(command=_COMMAND, answer=Answer.NO, data=data)
@@ -378,9 +377,9 @@ def review_placement(
             board=given.pcb.name,
             inputs=given.inputs,
             routed=review.routed,
-            before=review.judged.before,
-            after=review.judged.cumulative[-1],
-            cumulative=review.judged.cumulative,
+            before=trail.before,
+            after=trail.after,
+            cumulative=trail.cumulative,
             stale_outlines=tuple(_stale_outlines(review)),
             roles=given.roles_name,
             netlist=given.netlist_name,
@@ -522,8 +521,8 @@ def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: K
     if not calls:
         return JudgedCalls(text=given.text)
     kept: list[ChangeCall] = []
-    keys: list[PlacementKeyData | MoveScore] = []
-    before: PlacementKeyData | MoveScore | None = None
+    keys: list[BoardKey] = []
+    before: BoardKey | None = None
     moved: dict[str, None] = {}
     with agent_workspace() as workspace:
         staged = stage_board(given.pcb, workspace.folder, given.text)
@@ -538,10 +537,11 @@ def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: K
             kept.append(call)
             moved.update(dict.fromkeys(data.moved))
         text = read_text(staged)
-    return JudgedCalls(calls=tuple(kept), before=before, cumulative=tuple(keys), moved=tuple(moved), text=text)
+    trail = None if before is None else KeyTrail(before, tuple(keys))
+    return JudgedCalls(calls=tuple(kept), trail=trail, moved=tuple(moved), text=text)
 
 
-def _keys(data: JudgeData) -> tuple[PlacementKeyData | MoveScore, PlacementKeyData | MoveScore]:
+def _keys(data: JudgeData) -> tuple[BoardKey, BoardKey]:
     """A kept call's key before and after: an unrouted copy's placement keys, a routed copy's routed ones."""
     if data.moves is not None and data.moves.after is not None:
         return data.moves.before, data.moves.after
@@ -588,17 +588,17 @@ def _data(
     given: ReviewInputs, request: ReviewRequest, review: _Review, *, proposal: Path | None, started: float
 ) -> ReviewData:
     """The review's data; without a proposal no key, label or outline is reported."""
-    judged = review.judged if proposal is not None else JudgedCalls()
+    trail = review.judged.trail if proposal is not None else None
     return ReviewData(
         board=str(given.pcb),
         routed=review.routed,
         model=request.settings.model,
         judged=review.calls.judged,
         kept=len(review.calls.kept),
-        proposed=len(judged.calls),
-        before=judged.before,
-        after=judged.cumulative[-1] if judged.cumulative else None,
-        cumulative=list(judged.cumulative),
+        proposed=len(review.judged.calls) if proposal is not None else 0,
+        before=None if trail is None else trail.before,
+        after=None if trail is None else trail.after,
+        cumulative=[] if trail is None else list(trail.cumulative),
         labels=review.labels if proposal is not None else None,
         stale_outlines=_stale_outlines(review) if proposal is not None else [],
         proposal=None if proposal is None else str(proposal),

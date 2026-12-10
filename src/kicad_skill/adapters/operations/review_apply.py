@@ -42,12 +42,11 @@ from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, guarded_write
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_moves import moves_request, place_moved_labels, route_moved
-from kicad_skill.adapters.operations.board_score import PlacementKeyData, board_score
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, PlacementKeyData, board_score
 from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.place_auto import LabelData
 from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
 from kicad_skill.adapters.operations.proposal import (
-    BoardKey,
     RejudgedRecord,
     changed_inputs,
     drop_rejudged,
@@ -135,21 +134,12 @@ class ApplyReviewData(BaseModel, frozen=True):
 
 
 @dataclass(frozen=True)
-class _Keys:
-    """The keys of what was written or stored: before, after, and after each call."""
-
-    before: BoardKey
-    after: BoardKey
-    cumulative: tuple[BoardKey, ...]
-
-
-@dataclass(frozen=True)
 class _Stored:
     """A board stored in the proposal folder, the sha256 it was judged with, its keys, and whether it is a re-judge."""
 
     board: Path
     sha256: str
-    keys: _Keys
+    keys: KeyTrail
     rejudged: bool = False
 
 
@@ -195,7 +185,7 @@ def apply_review(proposal: str | Path, *, settings: KrtSettings, accept: bool = 
     if read.trimmed:
         return _rejudge(call, settings=settings)
     report = read.report
-    stored = _Stored(read.board, report.judged_sha256, _Keys(report.before, report.after, report.cumulative))
+    stored = _Stored(read.board, report.judged_sha256, report.trail)
     return _write(call, stored, force=force)
 
 
@@ -210,8 +200,7 @@ def _accept(call: _Call, *, force: bool) -> Outcome:
         return _answer(call, ApplyStep.CHANGED_AGAIN)
     if record.inputs != read.report.inputs:
         return _answer(call, ApplyStep.STORED_CHANGED)
-    keys = _Keys(record.before, record.after, record.cumulative)
-    board = _Stored(stored.board, record.board_sha256, keys, rejudged=True)
+    board = _Stored(stored.board, record.board_sha256, record.trail, rejudged=True)
     return _write(call, board, force=force)
 
 
@@ -248,13 +237,13 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     installation = provision(settings).installation
     given = read_inputs(call.target, _files(read))
     applied = apply_all(given, read.changes, routed=routed, settings=settings)
-    keys = _Keys(applied.before, applied.cumulative[-1], applied.cumulative)
+    keys = applied.trail
     misfits = {"misfits": list(applied.misfits)}
     # The routed key (unconnected, DRC errors, copper) does not count a part on another part; the placement key does.
-    if (routed and applied.misfits) or _rank(keys.after) >= _rank(keys.before):
+    if (routed and applied.misfits) or not keys.better():
         data = _data(call, ApplyStep.NOT_BETTER, keys=keys).model_copy(update=misfits)
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data)
-    judged = JudgedCalls(read.changes, applied.before, applied.cumulative, applied.moved, applied.text)
+    judged = JudgedCalls(read.changes, keys, applied.moved, applied.text)
     labels, board = labelled_board(installation, judged, routed=routed)
     record = RejudgedRecord(
         changes_sha256=read.changes_sha256,
@@ -266,7 +255,6 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
         cumulative=keys.cumulative,
     )
     stored = write_rejudged(read, record, board)
-    keys = _Keys(record.before, record.after, record.cumulative)
     data = _data(call, ApplyStep.REJUDGED, keys=keys)
     update = {"labels": labels, "rejudged": str(stored.board), **misfits}
     return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update=update))
@@ -283,16 +271,14 @@ class AppliedCalls:
     """A change list applied whole: the keys, the parts it moved and left where they do not fit, the board after it.
 
     Attributes:
-        before: the board's key as given.
-        cumulative: an unrouted board's key after each call, in order; a routed board's one key, after every part
-            the list moved was routed again.
+        trail: the board's key as given, then an unrouted board's key after each call, in order; a routed board's
+            one key, after every part the list moved was routed again.
         moved: every part the calls moved, each once.
         misfits: the moved parts that do not fit on the board the list leaves.
         text: the board after them; a routed board routed, its moved parts' labels placed again.
     """
 
-    before: BoardKey
-    cumulative: tuple[BoardKey, ...]
+    trail: KeyTrail
     moved: tuple[str, ...]
     misfits: tuple[str, ...]
     text: str
@@ -332,7 +318,7 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
     if routed:
         return _routed_once(given, left, before_roles, settings=settings)
     before = PlacementKeyData.of(placement_key(read_board(given.text), roles=before_roles))
-    return AppliedCalls(before=before, cumulative=tuple(keys), moved=left.moved, misfits=left.misfits, text=text)
+    return AppliedCalls(trail=KeyTrail(before, tuple(keys)), moved=left.moved, misfits=left.misfits, text=text)
 
 
 def _routed_once(given: ReviewInputs, left: AppliedMoves, roles: Roles, *, settings: KrtSettings) -> AppliedCalls:
@@ -340,7 +326,7 @@ def _routed_once(given: ReviewInputs, left: AppliedMoves, roles: Roles, *, setti
     before = board_score(given.pcb, given.text.encode("utf-8"), frozenset(roles.grounds), necked=[])
     after, routed = route_moved(given.pcb, left, roles, order=given.order, settings=settings)
     _, text = place_moved_labels(settings, routed.decode("utf-8"), left.moved)
-    return AppliedCalls(before=before, cumulative=(after,), moved=left.moved, misfits=left.misfits, text=text)
+    return AppliedCalls(trail=KeyTrail(before, (after,)), moved=left.moved, misfits=left.misfits, text=text)
 
 
 def _files(read: Proposal) -> RoleFilesInput:
@@ -367,12 +353,7 @@ def _roles(board: BoardGeometry, given: ReviewInputs) -> Roles:
     return derive_roles(board, netlist=given.order.netlist, given=given.order.given)
 
 
-def _rank(key: BoardKey) -> tuple[float, ...]:
-    """A key's order, lower better: a placement key's five fields, or a routed key's."""
-    return tuple(key.key) if isinstance(key, PlacementKeyData) else key.key()
-
-
-def _data(call: _Call, step: ApplyStep, *, keys: _Keys | None) -> ApplyReviewData:
+def _data(call: _Call, step: ApplyStep, *, keys: KeyTrail | None) -> ApplyReviewData:
     """The call's data, the keys those of what it wrote or stored."""
     read = call.read
     return ApplyReviewData(
