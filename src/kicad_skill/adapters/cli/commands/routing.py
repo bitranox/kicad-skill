@@ -644,7 +644,8 @@ def cli_board_nearest_fit(*, board: str, reference: str, x: float, y: float, jso
     "warnings, airwire crossings, airwire length) and the best is written, ground outlines traced. The routed judge "
     "across all seeds matters: on the pwm SMD board the seeds' routed scores ranged from 549 to 1130, so a "
     "placement-only pick can choose a seed that routes worse. Refused with --repair-search, --repair-llm, "
-    "--llm-model and --llm-max-usd.",
+    "--llm-model or --llm-max-usd set away from their defaults (one given at its default changes nothing and is "
+    "taken).",
 )
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
@@ -884,14 +885,14 @@ def cli_board_review_placement(
 def cli_board_apply_review(*, proposal: str, accept: bool, force: bool, json_out: bool, json_bare: bool) -> None:
     """Write the board a placement review proposed in the folder PROPOSAL (from board review-placement).
 
-    Refused when the board, its project files or the roles file changed since the review (they are named). With
-    changes.json as the review wrote it, the judged board stored in PROPOSAL is written as it is. With calls removed,
-    reordered or edited, the first call applies what is left, every call in order on a fresh copy of the board, and
-    judges the list as a whole: when it ends better than the board as it is, the result is stored in PROPOSAL and the
-    answer is no with its keys (step rejudged), writing nothing; when it ends no better, the keys are shown and
-    nothing is stored (step not-better). A routed board takes every call's moves first and is routed once; a part
-    it leaves where it does not fit is named and nothing is stored. Run it again with --accept to write the stored
-    board (refused if changes.json changed again). The answer is yes when the board was written.
+    Refused when the board, its project files, the roles file or the netlist changed since the review (they are
+    named). With changes.json as the review wrote it, the judged board stored in PROPOSAL is written as it is. With
+    calls removed, reordered or edited, the first call applies what is left, every call in order on a fresh copy of
+    the board, and judges the list as a whole: when it ends better than the board as it is, the result is stored in
+    PROPOSAL and the answer is no with its keys (step rejudged), writing nothing; when it ends no better, the keys
+    are shown and nothing is stored (step not-better). A routed board takes every call's moves first and is routed
+    once; a part it leaves where it does not fit is named and nothing is stored. Run it again with --accept to write
+    the stored board (refused if changes.json changed again). The answer is yes when the board was written.
 
     \f
     Example:

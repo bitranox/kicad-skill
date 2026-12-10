@@ -221,6 +221,14 @@ def test_the_review_help_states_when_the_agent_stops_and_how_long_a_routed_re_ju
     assert "--netlist" in text
 
 
+def test_the_apply_review_help_names_the_netlist_among_the_inputs_it_checks() -> None:
+    assert "the roles file or the netlist changed since the review" in _help("apply-review")
+
+
+def test_the_place_only_help_says_only_a_routing_option_away_from_its_default_is_refused() -> None:
+    assert "--llm-max-usd set away from their defaults" in _help("place-auto")
+
+
 @pytest.mark.parametrize("command", ["review-placement", "place-auto"])
 def test_the_cost_cap_help_names_its_configured_default_without_a_number(command: str) -> None:
     text = _help(command)

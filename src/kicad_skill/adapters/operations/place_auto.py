@@ -31,7 +31,9 @@
    window as in step 2, gets the ground pour outlines step 3 traces (``route all`` pours through them later) and
    is judged by its placement key, as ``board judge-moves`` judges an unrouted board
    (:func:`placed_only_seed`); the best key is written as in step 5, with no ground repair and no LLM step. The
-   routing options are refused with it (:func:`place_request`): nothing would read them.
+   routing options set away from their defaults are refused with it (:func:`place_request`): nothing would read
+   them. One given at its default value is taken, since it asks for nothing a run without it would not do, and the
+   CLI hands every option's value over, so a default given cannot be told from one left out.
 """
 
 from __future__ import annotations

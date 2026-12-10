@@ -53,6 +53,13 @@ def test_the_llm_tools_state_their_bounds_from_the_constants_and_name_the_config
         assert ", 10)" not in text[name]
 
 
+def test_apply_review_names_the_netlist_and_place_only_its_refusal_as_the_cli_does(tmp_path: Path) -> None:
+    tools, _ = mcp_session([], errlog=tmp_path / "server.err")
+    text = {tool.name: " ".join((tool.description or "").split()) for tool in tools}
+    assert "the roles file or the netlist changed since the review" in text["board_apply_review"]
+    assert "llm_max_usd set away from their defaults" in text["board_place_auto"]
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="git missing")
 def test_writes_over_mcp_go_through_the_guard(tmp_path: Path) -> None:
     source = tmp_path / "a.net"

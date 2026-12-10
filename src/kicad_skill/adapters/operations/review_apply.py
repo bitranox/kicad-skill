@@ -2,8 +2,9 @@
 
 A proposal folder (:mod:`~kicad_skill.adapters.operations.proposal`) lies beside its board, so the board is the
 folder's sibling named in the report. Before anything else every input the review read (the board, its project
-files, the roles file) must still hold the sha256 the report recorded: the moves are relative, so on a board that
-changed since (routed, edited, another board put in its place) they would put parts where nobody judged them.
+files, the roles file, the netlist) must still hold the sha256 the report recorded: the moves are relative, so on a
+board that changed since (routed, edited, another board put in its place) they would put parts where nobody judged
+them.
 
 * **Untrimmed** (``changes.json`` holds the bytes the review wrote, its sha256 the report's): the judged board
   stored in the folder is written as it is, through the write guard, so what was judged is what is written and a

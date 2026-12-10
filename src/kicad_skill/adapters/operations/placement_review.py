@@ -351,8 +351,8 @@ def review_placement(
         ``yes`` with the proposal folder in ``data.proposal`` when a proposal was written, else ``no``.
 
     Raises:
-        InputError: ``board`` or the roles file is missing, or the proposal folder exists already or cannot be
-            created.
+        InputError: ``board``, the roles file or the netlist is missing or of the wrong kind, or the proposal folder
+            exists already or cannot be created.
         RolesFileError: the roles file is not TOML or names a role that does not exist.
         ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter or in its scripts folder, is
             missing; or a tool the router build needs.
