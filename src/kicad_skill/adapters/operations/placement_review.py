@@ -49,7 +49,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
@@ -58,6 +58,7 @@ from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import moves_request
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
+from kicad_skill.adapters.operations.judge_journal import FirstKept, JudgeCalls, read_judge_calls
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,
     TARGET_CHARS,
@@ -65,10 +66,10 @@ from kicad_skill.adapters.operations.llm_runner import (
     AgentRunError,
     AgentSettings,
     JournalEnvelope,
-    JournalError,
     agent_ready,
     agent_workspace,
     fence,
+    iter_journal,
     never_worked,
     review_with_llm,
     stage_side_files,
@@ -100,7 +101,7 @@ from kicad_skill.domain.routing.order import OrderRequest
 from kicad_skill.domain.schematic.netlist import parse_netlist
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
     from pathlib import Path
 
     from kicad_skill.adapters.krt.provision import KrtInstallation
@@ -111,7 +112,6 @@ if TYPE_CHECKING:
 __all__ = [
     "JUDGE_COMMAND",
     "READING_VERBS",
-    "JournalCalls",
     "JudgedCalls",
     "ReviewData",
     "ReviewInputs",
@@ -172,29 +172,6 @@ class ReviewRequest:
     def files(self) -> RoleFilesInput:
         """The roles file and the netlist the review reads."""
         return RoleFilesInput(roles=self.roles_file, netlist=self.netlist_file)
-
-
-@dataclass(frozen=True)
-class JournalCalls:
-    """The agent's ``board judge-moves`` calls on its copy, as the journal holds them.
-
-    Attributes:
-        judged: how many calls the journal holds that did not name another file, kept or not.
-        kept: the calls its judge kept, in order, each with the moves it judged.
-        errored: how many of the ``judged`` calls could not run: their envelope carries an error.
-        first_error: the first such call's error, ``<type>: <message>`` cut to the length a run keeps of a target;
-            ``None`` when none could not run.
-    """
-
-    judged: int
-    kept: tuple[ChangeCall, ...]
-    errored: int = 0
-    first_error: str | None = None
-
-    @property
-    def none_ran(self) -> bool:
-        """Whether there was a call and every one ended in an error: the judge decided nothing."""
-        return self.judged > 0 and self.errored == self.judged
 
 
 class ReviewData(BaseModel, frozen=True):
@@ -265,37 +242,23 @@ def agent_rules() -> tuple[str, ...]:
     return fence((*(f"Bash(kicad-skill board {verb} *)" for verb in verbs), "Bash(kicad-skill board --help)"))
 
 
-def journal_calls(envelopes: Sequence[JournalEnvelope], copy: Path) -> JournalCalls:
+def journal_calls(envelopes: Iterable[JournalEnvelope], copy: Path) -> JudgeCalls[ChangeCall]:
     """The ``board judge-moves`` calls on ``copy`` (a resolved path) among ``envelopes``, and those its judge kept.
 
-    A kept call answered yes with :class:`~kicad_skill.adapters.operations.board_judge.JudgeData` saying so. A
-    refused call (its data a ``RefusedData``), one that could not run and one whose data does not read as
-    ``JudgeData`` are judged but not kept. A call whose data names another file, such as a board the agent wrote
-    under ``proposals/``, is not counted at all. The calls that could not run (an error in their envelope) are
-    counted, the first one's error kept.
+    Read by the reviews' shared reader (:func:`~kicad_skill.adapters.operations.judge_journal.read_judge_calls`). A
+    kept call answered yes with :class:`~kicad_skill.adapters.operations.board_judge.JudgeData` saying so. A refused
+    call (its data a ``RefusedData``), one that could not run and one whose data does not read as ``JudgeData`` are
+    judged but not kept. A call whose data names another file, such as a board the agent wrote under
+    ``proposals/``, is not counted at all. The first :data:`~kicad_skill.adapters.operations.proposal.MAX_CHANGE_CALLS`
+    kept calls are held, each with the moves it judged, and every kept call is counted.
     """
-    judged = 0
-    kept: list[ChangeCall] = []
-    errors: list[JournalError] = []
-    for envelope in envelopes:
-        try:
-            data = JudgeData.model_validate(envelope.data)
-        except ValidationError:
-            data = None
-        if data is not None and data.board != str(copy):
-            continue
-        judged += 1
-        errors += [] if envelope.error is None else [envelope.error]
-        if data is not None and data.kept and envelope.answer is Answer.YES:
-            kept.append(ChangeCall(moves=tuple(data.requested)))
-    first = None if not errors else _error_text(errors[0])
-    return JournalCalls(judged=judged, kept=tuple(kept), errored=len(errors), first_error=first)
-
-
-def _error_text(error: JournalError) -> str:
-    """``<type>: <message>`` (the message alone when the type is empty), cut to :data:`TARGET_CHARS`."""
-    text = f"{error.type}: {error.message}" if error.type else error.message
-    return text[:TARGET_CHARS]
+    return read_judge_calls(
+        envelopes,
+        model=JudgeData,
+        ours=lambda data: data.board == str(copy),
+        kept=lambda data: ChangeCall(moves=tuple(data.requested)) if data.kept else None,
+        policy=FirstKept[ChangeCall](limit=MAX_CHANGE_CALLS),
+    )
 
 
 @dataclass(frozen=True)
@@ -358,7 +321,7 @@ class _Review:
     """One review before its proposal is written: the agent's run, its calls, and their judging here."""
 
     run: AgentRunData
-    calls: JournalCalls
+    calls: JudgeCalls[ChangeCall]
     judged: JudgedCalls
     routed: bool
     labels: LabelData | None
@@ -527,13 +490,16 @@ def _review(
             f"all {calls.judged} of the agent's {JUDGE_COMMAND} calls ended in an error, so nothing was judged; "
             f"the first: {calls.first_error}"
         )
-    judged = judge_again(given, calls.kept[:MAX_CHANGE_CALLS], settings=settings)
+    judged = judge_again(given, calls.kept, settings=settings)
     stored = labelled_board(installation, judged, routed=given.routed)
     return _Review(run=run, calls=calls, judged=judged, routed=given.routed, labels=stored.labels, stored=stored.text)
 
 
-def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunData, JournalCalls]:
-    """Stage the copy, the roles file and the rules page, run the agent on them, and read its calls back."""
+def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunData, JudgeCalls[ChangeCall]]:
+    """Stage the copy, the roles file and the rules page, run the agent on them, and read its calls back.
+
+    The journal is read as a stream while the workspace still holds it, so no list of every call is kept.
+    """
     with agent_workspace() as workspace:
         staged = stage_board(given.pcb, workspace.folder, given.text)
         sides = stage_side_files(
@@ -546,9 +512,10 @@ def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunDat
             prompt=review_brief(staged.name, roles=sides.roles, netlist=sides.netlist, rules=sides.rules),
             allowed=agent_rules(),
             settings=request.settings,
-            commands=(JUDGE_COMMAND,),
+            commands=(),  # the judge's calls are streamed below, never held as a list
         )
-        return run.data, journal_calls(run.envelopes, staged.resolve())
+        calls = journal_calls(iter_journal(workspace.journal, commands=(JUDGE_COMMAND,)), staged.resolve())
+        return run.data, calls
 
 
 def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: KrtSettings) -> JudgedCalls:
@@ -636,7 +603,7 @@ def _data(
         routed=review.routed,
         model=request.settings.model,
         judged=review.calls.judged,
-        kept=len(review.calls.kept),
+        kept=review.calls.kept_count,
         proposed=0 if written is None else len(review.judged.calls),
         before=None if trail is None else trail.before,
         after=None if trail is None else trail.after,

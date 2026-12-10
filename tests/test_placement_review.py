@@ -139,6 +139,19 @@ def test_the_first_error_message_is_cut_to_the_length_a_run_keeps_of_a_target() 
     assert len(calls.first_error) == TARGET_CHARS
 
 
+def test_the_first_kept_calls_up_to_the_proposal_s_cap_are_held_and_every_kept_call_is_counted() -> None:
+    envelopes = (
+        _envelope(Answer.YES, _judged(kept=True, moves=(R1,) * (1 + i % 2))) for i in range(MAX_CHANGE_CALLS + 3)
+    )
+    calls = journal_calls(envelopes, Path(COPY))
+    assert (calls.judged, calls.kept_count, len(calls.kept)) == (
+        MAX_CHANGE_CALLS + 3,
+        MAX_CHANGE_CALLS + 3,
+        MAX_CHANGE_CALLS,
+    )
+    assert calls.kept[:2] == (ChangeCall(moves=(R1,)), ChangeCall(moves=(R1, R1)))
+
+
 def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
     configured = LlmSettings(max_usd=3.0)
     request = review_request(ReviewPlacementInput(roles="r.toml", llm_model="sonnet"), llm=configured)

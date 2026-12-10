@@ -1,8 +1,9 @@
-"""The read commands: ``version``, ``erc``, ``drc``, ``netlist export``/``same`` and ``schematic check``.
+"""The read commands: ``version``, ``erc``, ``drc``, ``netlist export``/``same``, ``schematic check``; the judge.
 
 Each command runs one shared operation (:mod:`kicad_skill.adapters.operations`) and prints its
 outcome through :mod:`..output`; exit 0 means yes/clean, 1 no/violations/refused, 2 could not run.
-``drc --refill-zones --save-board`` writes the board, through the write guard.
+``drc --refill-zones --save-board`` writes the board, through the write guard. ``schematic judge-changes`` runs a
+schematic review's generator and writes only into the review's workspace.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from kicad_skill.adapters.operations import (
     run_erc,
 )
 from kicad_skill.adapters.operations import refill_zones as save_refilled_board
+from kicad_skill.adapters.operations.schematic_judge import COMMAND, judge_changes
 from kicad_skill.domain.check.report import Severity
 
 from ..constants import CLICK_CONTEXT_SETTINGS
@@ -187,7 +189,7 @@ def cli_netlist_same(*, first: str, second: str, json_out: bool, json_bare: bool
 
 @click.group("schematic", context_settings=CLICK_CONTEXT_SETTINGS)
 def cli_schematic() -> None:
-    """Check a schematic.
+    """Check a schematic, or judge a schematic review's change list.
 
     \f
     Example:
@@ -225,3 +227,39 @@ def cli_schematic_check(*, schematic: str, netlist: str | None, fail_on: str, js
     """
     action = partial(check_schematic, schematic, netlist=netlist, fail_on=Severity(fail_on))
     run_operation("schematic check", output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_schematic.command("judge-changes", context_settings=CLICK_CONTEXT_SETTINGS)
+@option(
+    "--changes",
+    "changes_path",
+    required=True,
+    metavar="FILE",
+    help='A change list: {"changes": [{"kind": "move", "sheet": "top.kicad_sch", "ref": "R2", "unit": 1, '
+    '"from": [76.2, 50.8], "dx": 2.54, "dy": 0}, {"kind": "label", ...}]}.',
+)
+@output_options
+def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare: bool) -> None:
+    """Judge a schematic review's change list: run the generator with it and keep it when the drawing got better.
+
+    The schematic review's judging command, run in the review's workspace: schematic-setup.json there names the
+    generator, the real root sheet, the board's netlist and the approved list; judge-best.json the key to beat
+    (judged here from the approved list when missing). The generator writes into a temporary folder; a generator
+    that writes the real sheets is refused. The key, lowest best: entries refused or stale (plus one when the
+    sheets join other pins than the board's netlist), ERC errors, lint errors, lint warnings, crossings. A better
+    list is kept as proposals/best-changes.json with its sheets under proposals/best/; the answer is yes when it was
+    kept.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["schematic", "judge-changes", "--changes", "changes.json", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    action = partial(judge_changes, changes_path)
+    run_operation(COMMAND, output_mode(json_out=json_out, json_bare=json_bare), action)

@@ -34,7 +34,7 @@ from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MAX_USD, DEFA
 from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE, Answer
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Generator, Sequence
+    from collections.abc import Collection, Generator, Iterator, Sequence
 
     from kicad_skill.adapters.claude_code.headless import AgentRun
 
@@ -63,6 +63,7 @@ __all__ = [
     "agent_workspace",
     "ended_normally",
     "fence",
+    "iter_journal",
     "never_worked",
     "read_journal",
     "review_with_llm",
@@ -400,22 +401,36 @@ def _envelope(line: bytes, commands: Collection[str]) -> JournalEnvelope | None:
     return envelope if envelope.command in commands else None
 
 
-def read_journal(path: Path, *, commands: Collection[str]) -> list[JournalEnvelope]:
-    """The envelopes of ``commands`` in the journal, in order; none when no such command wrote one.
+def iter_journal(path: Path, *, commands: Collection[str]) -> Iterator[JournalEnvelope]:
+    """The envelopes of ``commands`` in the journal, in order, read as they are asked for; none without the file.
 
-    The journal is read a line at a time and only the envelopes kept are held, so the commands a step does not
-    judge (the agent's reading commands, often most of a run) cost no memory however long the run was. Only ``\\n``
-    ends a line: the writer leaves U+2028, U+2029 and U+0085 unescaped inside strings, and a text-mode split would
-    cut such an envelope in two; a ``\\r`` left before the ``\\n`` is JSON whitespace. A command stopped at the
-    timeout can leave its line cut mid-character: the broken bytes are replaced, so that line is skipped and every
-    whole one is kept, rather than the run being lost to a decode error.
+    The journal is read a line at a time and each envelope is handed on as it is read, so a caller that holds what
+    it needs of each (a count, the latest kept list) takes no memory for the rest however long the run was. Only
+    ``\\n`` ends a line: the writer leaves U+2028, U+2029 and U+0085 unescaped inside strings, and a text-mode split
+    would cut such an envelope in two; a ``\\r`` left before the ``\\n`` is JSON whitespace. A command stopped at
+    the timeout can leave its line cut mid-character: the broken bytes are replaced, so that line is skipped and
+    every whole one is read, rather than the run being lost to a decode error. The file must still be there when
+    the envelopes are asked for: read them inside the :func:`agent_workspace` block.
     """
+    if not commands:
+        return
     try:
         stream = path.open("rb")
     except FileNotFoundError:
-        return []
+        return
     with stream:
-        return [envelope for envelope in (_envelope(line, commands) for line in stream) if envelope is not None]
+        for line in stream:
+            if (envelope := _envelope(line, commands)) is not None:
+                yield envelope
+
+
+def read_journal(path: Path, *, commands: Collection[str]) -> list[JournalEnvelope]:
+    """The envelopes of ``commands`` in the journal, in order, all held (:func:`iter_journal` reads them).
+
+    The commands a step does not judge (the agent's reading commands, often most of a run) cost no memory however
+    long the run was; the envelopes of ``commands`` are all held.
+    """
+    return list(iter_journal(path, commands=commands))
 
 
 def review_with_llm(
@@ -433,7 +448,9 @@ def review_with_llm(
         prompt: the step's brief.
         allowed: the step's permission rules; the runner's own are added after them.
         settings: model, cost cap, timeout and agent program.
-        commands: the commands whose envelopes the step judges (``board apply-moves``); the rest are not kept.
+        commands: the commands whose envelopes the run holds for the step (``board apply-moves``); the rest are
+            not kept. A step that judges many calls passes none and reads them with :func:`iter_journal` inside
+            the :func:`agent_workspace` block, so it holds only what it keeps of each.
 
     Returns:
         How the run went, and the envelopes of ``commands`` the run's commands appended to the journal, in order.
