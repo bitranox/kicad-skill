@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-10
+
 ### Added
 
 - `board review-placement BOARD [--roles FILE] [--netlist FILE] [--llm-model M] [--llm-max-usd USD]` (MCP
