@@ -114,7 +114,7 @@ def test_an_untrimmed_list_writes_the_stored_judged_board_byte_for_byte(tmp_path
     assert not (proposal.folder / REJUDGED_FOLDER).exists()
 
 
-_SAME_CALLS = {
+_SAME_CALLS: dict[str, Callable[[bytes], bytes]] = {
     "crlf": lambda raw: raw.replace(b"\n", b"\r\n"),
     "no-last-line-end": lambda raw: raw.rstrip(b"\n"),
     "reindented": lambda raw: json.dumps(json.loads(raw), indent=4).encode("utf-8"),
