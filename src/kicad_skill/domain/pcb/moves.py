@@ -3,8 +3,9 @@
 A proposal names parts and what to do with each: turn it about its courtyard centre, shift it, or both (the turn
 first). A part's decoupling caps move with it unless the move says otherwise, as one rigid group: the user's rule
 that caps stay at their pins holds for every move, not only the turns of the ground repair. The fit (courtyard on the
-board, clear of every other part on its side) is judged once, after all moves, because one move may clear the spot
-another needs. The text says what was moved and what does not fit; deciding whether to keep it is the caller's.
+board unless the part is meant to overhang the edge, clear of every other part on its side) is judged once, after all
+moves, because one move may clear the spot another needs. The text says what was moved and what does not fit;
+deciding whether to keep it is the caller's.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from kicad_skill.domain.pcb.polygon import Point, polygons_overlap
 from kicad_skill.domain.placement import PlacementError, shift_group, turn_group
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from kicad_skill.domain.pcb.roles import Roles
 
@@ -53,8 +54,13 @@ class AppliedMoves:
     misfits: tuple[str, ...]
 
 
-def apply_moves(text: str, moves: Sequence[PartMove], *, caps: Mapping[str, tuple[str, ...]]) -> AppliedMoves:
+def apply_moves(
+    text: str, moves: Sequence[PartMove], *, caps: Mapping[str, tuple[str, ...]], overhang: Collection[str] = ()
+) -> AppliedMoves:
     """Apply ``moves`` in order, each part with its decoupling caps from ``caps`` unless the move leaves them.
+
+    A moved part in ``overhang`` (the roles' parts meant to stick out past the edge) fits past the edge
+    (:func:`~kicad_skill.domain.pcb.lint_support.part_fits`).
 
     Raises:
         PlacementError: a part is missing, ambiguous or locked, or a move moves nothing; no move is applied then.
@@ -68,7 +74,8 @@ def apply_moves(text: str, moves: Sequence[PartMove], *, caps: Mapping[str, tupl
             text = shift_group(text, group, move.shift)
         moved.update(dict.fromkeys(group))
     geo = read_board(text)
-    return AppliedMoves(text=text, moved=tuple(moved), misfits=tuple(ref for ref in moved if not part_fits(geo, ref)))
+    misfits = tuple(ref for ref in moved if not part_fits(geo, ref, overhang=overhang))
+    return AppliedMoves(text=text, moved=tuple(moved), misfits=misfits)
 
 
 def decoupling_of(roles: Roles) -> dict[str, tuple[str, ...]]:

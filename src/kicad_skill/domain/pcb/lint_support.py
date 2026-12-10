@@ -15,7 +15,7 @@ from kicad_skill.domain.pcb.geometry import FootprintView, PadView, Side
 from kicad_skill.domain.pcb.polygon import polygon_inside, polygons_overlap
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.polygon import Point, Polygon
@@ -163,14 +163,16 @@ def courtyards_overlap(first: FootprintView, second: FootprintView) -> bool:
     return any(polygons_overlap(a, b) for a in first.courtyards for b in second.courtyards)
 
 
-def part_fits(board: BoardGeometry, reference: str) -> bool:
+def part_fits(board: BoardGeometry, reference: str, *, overhang: Collection[str] = ()) -> bool:
     """Whether ``reference``'s courtyard lies wholly on the board and clear of every other part on its side.
 
-    ``False`` for a part the board lacks or one with no courtyard to judge.
+    A part in ``overhang`` (meant to stick out past the edge: the roles' overhang) need not lie on the board, as
+    ``courtyard-outside-board`` exempts it; it must still stand clear of the others. ``False`` for a part the board
+    lacks or one with no courtyard to judge.
     """
     footprint = next((fp for fp in board.footprints if fp.reference == reference), None)
     if footprint is None or not footprint.courtyards:
         return False
-    if not all(on_board(piece, board) for piece in footprint.courtyards):
+    if reference not in overhang and not all(on_board(piece, board) for piece in footprint.courtyards):
         return False
     return not any(courtyards_overlap(footprint, other) for other in board.footprints if other is not footprint)

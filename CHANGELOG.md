@@ -49,8 +49,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   keys (step `rejudged`); when it ends no better (an equal key included), the keys are shown and nothing is stored
   (step `not-better`). An unrouted copy is judged after each call and counts a part a call leaves where it does not
   fit in its key. A routed copy takes every call's moves first and is then routed once, every part the list moved
-  routed again, and that end result is judged (one key in `data.cumulative`): a part it leaves where it does not fit
-  is named in `data.misfits` and the result is not stored, its key shown all the same (step `not-better`). The
+  routed again, and that end result is judged (one key in `data.cumulative`). On either, a part the list leaves
+  where it does not fit (a part meant to overhang the edge may stand past it) is named in `data.misfits` and the
+  result is not stored, its keys shown all the same (step `not-better`). The
   second call,
   with `--accept` (MCP `accept: true`), writes exactly that stored board, refused when `changes.json` changed again
   since. A call that writes nothing answers `no`, and `data.step` says what it did: `rejudged`, `inputs-changed`,

@@ -133,7 +133,7 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
     given, netlist = request.order.given, request.order.netlist
     roles = derive_roles(geo, netlist=netlist, given=given)
     try:
-        applied = apply_moves(text, request.moves, caps=decoupling_of(roles))
+        applied = apply_moves(text, request.moves, caps=decoupling_of(roles), overhang=roles.overhang)
     except PlacementError as error:
         raise InputError(str(error)) from error
     moved = read_board(applied.text)

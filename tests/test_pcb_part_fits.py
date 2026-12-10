@@ -30,3 +30,12 @@ def test_a_part_past_the_board_edge_does_not_fit() -> None:
 
 def test_a_part_the_board_lacks_does_not_fit() -> None:
     assert not part_fits(read_board(board(part("R1", 30, 20))), "J5")
+
+
+def test_a_part_meant_to_stick_out_past_the_edge_fits_as_the_placement_key_exempts_it() -> None:
+    """The roles' overhang exempts a part from the board edge, as ``courtyard-outside-board`` does."""
+    assert part_fits(read_board(board(part("J5", 1, 20))), "J5", overhang={"J5"})
+
+
+def test_a_part_meant_to_stick_out_still_does_not_fit_on_another_part() -> None:
+    assert not part_fits(read_board(board(part("J5", 1, 20), part("R1", 3, 20))), "J5", overhang={"J5"})

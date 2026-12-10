@@ -229,7 +229,7 @@ def apply_board_moves(
     roles = derive_roles(geo, netlist=request.order.netlist, given=request.order.given)
     grounds = frozenset(roles.grounds)
     try:
-        applied = apply_moves(text, request.moves, caps=decoupling_of(roles))
+        applied = apply_moves(text, request.moves, caps=decoupling_of(roles), overhang=roles.overhang)
     except PlacementError as error:
         raise InputError(str(error)) from error
     before = board_score(pcb, text.encode("utf-8"), grounds, necked=[])

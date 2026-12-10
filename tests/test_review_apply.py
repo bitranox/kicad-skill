@@ -18,7 +18,7 @@ from click.testing import CliRunner
 from kicad_fixtures import HAVE_KICAD_CLI
 from krt_fixtures import fake_build
 from proposal_fixtures import NOW, R2_IN, R2_OUT, R4_IN, R4_OUT, RUN, four_board, proposal_beside, render_stub
-from role_fixtures import netlist_file
+from role_fixtures import board, netlist_file, pad, part
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.kicad_cli.runner import run_git
@@ -413,6 +413,30 @@ def test_a_list_that_ends_no_better_shows_its_keys_and_stores_nothing(
     assert (data.step, data.calls, data.rejudged, data.labels) == (ApplyStep.NOT_BETTER, len(calls), None, None)
     assert _airwires([data.before, *data.cumulative]) == lengths
     assert data.after == data.cumulative[-1]
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+    assert pcb.read_bytes() == before
+
+
+@pytest.mark.os_posix
+def test_an_unrouted_list_that_ends_with_a_part_on_another_shows_its_key_names_it_and_stores_nothing(
+    tmp_path: Path,
+) -> None:
+    """User decision: a list ending with any part that does not fit is not stored, routed or not. R3 and R4 overlap on
+    the board as given; the list clears them and puts R2 on R1 instead: the key is better (one overlap either way,
+    25 mm less airwire), yet R2 does not fit."""
+    folder = tmp_path / "b"
+    folder.mkdir()
+    pcb = folder / "p.kicad_pcb"
+    parts = (("R1", 10, "A", 10), ("R2", 40, "A", 10), ("R3", 10, "B", 30), ("R4", 12, "B", 30))
+    pcb.write_text(board(*(part(ref, x, y, pad("1", 0, 0, net)) for ref, x, net, y in parts)), encoding="utf-8")
+    pcb.with_suffix(".kicad_pro").write_text("{}\n", encoding="utf-8")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb, (R2_IN,))
+    moves = (PartMoveInput(reference="R2", shift=(-28.0, 0.0)), PartMoveInput(reference="R4", shift=(3.0, 0.0)))
+    _trim(proposal, [ChangeCall(moves=moves)])
+    data = _apply(proposal, _settings(tmp_path))
+    assert (data.step, data.misfits, data.rejudged, data.labels) == (ApplyStep.NOT_BETTER, ["R2"], None, None)
+    assert _airwires([data.before, *data.cumulative]) == [32.0, 7.0], "the key alone would have stored it"
     assert not (proposal.folder / REJUDGED_FOLDER).exists()
     assert pcb.read_bytes() == before
 

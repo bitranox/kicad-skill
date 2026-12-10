@@ -16,11 +16,11 @@ them.
   the moved parts' labels are placed again, the result is stored in the folder
   (:func:`~kicad_skill.adapters.operations.proposal.write_rejudged`) and the answer is ``no`` with its keys
   (``rejudged``); when it ends no better (an equal key included), its keys are shown and nothing is stored
-  (``not-better``). An unrouted copy is judged by its placement key after each call, a misfit counted in it. A
-  routed copy takes every call's moves first and is then routed once, every part the list moved routed again, and
-  that end result is judged (user decision on final review finding 2): a part the list leaves where it does not fit
-  is named (``data.misfits``) and keeps the result from being stored, its key shown all the same (``not-better``),
-  since the routed key does not count a misfit. An empty list has nothing to judge. Then ``--accept`` writes
+  (``not-better``). An unrouted copy is judged by its placement key after each call. A routed copy takes every
+  call's moves first and is then routed once, every part the list moved routed again, and that end result is judged
+  (user decision on final review finding 2). On either, a part the list leaves where it does not fit is named
+  (``data.misfits``) and keeps the result from being stored, its keys shown all the same (``not-better``; user
+  decision on dedicated review R3.1). An empty list has nothing to judge. Then ``--accept`` writes
   exactly the stored board, refused when ``changes.json`` changed again since, when the stored board or the inputs
   it was judged from are not the ones recorded, or when nothing is stored.
 
@@ -102,8 +102,7 @@ class ApplyReviewData(BaseModel, frozen=True):
         trimmed: whether ``changes.json`` changed since the review wrote it.
         calls: the calls ``changes.json`` holds now.
         changed: the inputs whose sha256 differs from the report's, or that are missing (``inputs-changed``).
-        misfits: the parts a trimmed list moved that it leaves where they do not fit (``rejudged`` on an unrouted
-            board, whose key counts them; ``not-better``); else empty.
+        misfits: the parts a trimmed list moved that it leaves where they do not fit (``not-better``); else empty.
         routed: whether the board was judged routed.
         before: the board's key before the calls written, stored, or judged no better (``not-better``); ``None``
             when none were.
@@ -239,8 +238,9 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     applied = apply_all(given, read.changes, routed=routed, settings=settings)
     keys = applied.trail
     misfits = {"misfits": list(applied.misfits)}
-    # The routed key (unconnected, DRC errors, copper) does not count a part on another part; the placement key does.
-    if (routed and applied.misfits) or not keys.better():
+    # User decision: a list that ends with a part that does not fit is never stored, routed or not; the routed key
+    # does not count a misfit at all, and the placement key counts it but can still come out better.
+    if applied.misfits or not keys.better():
         data = _data(call, ApplyStep.NOT_BETTER, keys=keys).model_copy(update=misfits)
         return Outcome(command=_COMMAND, answer=Answer.NO, data=data)
     judged = JudgedCalls(read.changes, keys, applied.moved, applied.text)
@@ -290,7 +290,8 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
     Each call's moves go onto the board the call before left, each part with its decoupling caps as that board's
     roles name them (derived as ``board judge-moves`` derives them). An unrouted board is judged by its placement key
     after each call: a part a call leaves where it does not fit is counted in the key, and a later call may move it
-    clear. A routed board is routed once, after the last call: every part the list moved is routed again
+    clear; one the last call leaves there is named in ``misfits``. A routed board is routed once, after the last
+    call: every part the list moved is routed again
     (:func:`~kicad_skill.adapters.operations.board_moves.route_moved`, as ``board apply-moves`` routes them) and the
     result scored by ``board apply-moves``' key; a part left where it does not fit is routed too and named in
     ``misfits``.
@@ -306,7 +307,7 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
     moved: dict[str, None] = {}
     for call in calls:
         try:
-            applied = apply_moves(text, _part_moves(call), caps=decoupling_of(roles))
+            applied = apply_moves(text, _part_moves(call), caps=decoupling_of(roles), overhang=roles.overhang)
         except PlacementError as error:
             raise InputError(str(error)) from error
         text, board = applied.text, read_board(applied.text)
@@ -314,7 +315,8 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
         moved.update(dict.fromkeys(applied.moved))
         if not routed:
             keys.append(PlacementKeyData.of(placement_key(board, roles=roles)))
-    left = AppliedMoves(text=text, moved=tuple(moved), misfits=tuple(ref for ref in moved if not part_fits(board, ref)))
+    misfits = tuple(ref for ref in moved if not part_fits(board, ref, overhang=roles.overhang))
+    left = AppliedMoves(text=text, moved=tuple(moved), misfits=misfits)
     if routed:
         return _routed_once(given, left, before_roles, settings=settings)
     before = PlacementKeyData.of(placement_key(read_board(given.text), roles=before_roles))

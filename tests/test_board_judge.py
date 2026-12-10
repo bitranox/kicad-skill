@@ -22,7 +22,7 @@ from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesRequest, moves_file, moves_request
 from kicad_skill.adapters.operations.inputs import InputError
-from kicad_skill.adapters.operations.results import RefusedData
+from kicad_skill.adapters.operations.results import Answer, RefusedData
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.composition import build_testing
 from kicad_skill.domain.pcb.geometry import read_board
@@ -156,6 +156,16 @@ def test_the_roles_file_reaches_the_key(tmp_path: Path) -> None:
     assert plain.before is not None
     assert given.before is not None
     assert (plain.before.refused, given.before.refused) == (1, 0)
+
+
+def test_a_part_the_roles_file_lets_overhang_is_judged_by_the_key_once_moved_along_the_edge(tmp_path: Path) -> None:
+    """R1 sticks out past the right edge on purpose; moving it nearer R2 shortens net A's airwire. The key exempts
+    it from the edge, so the fit does too: the move is judged better and written, not refused as a misfit."""
+    roles = tmp_path / "roles.toml"
+    roles.write_text('overhang = ["R1"]\n', encoding="utf-8")
+    copy = _copy(tmp_path, part("R1", 49, 20, pad("1", 0, 0, "A")), *CROSSED[1:])
+    outcome, data = _judge(copy, _request(tmp_path, [{"reference": "R1", "shift": [0, 5]}], roles=roles))
+    assert (data.misfits, data.kept, outcome.answer) == ([], True, Answer.YES)
 
 
 def test_the_netlist_reaches_the_key_on_both_sides(tmp_path: Path) -> None:
