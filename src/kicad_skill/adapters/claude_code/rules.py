@@ -29,7 +29,8 @@ def placement_rules() -> str:
     Raises:
         RulesPageMissingError: the package carries no copy and no checkout lies around it.
     """
-    packaged = resources.files("kicad_skill").joinpath("rules", RULES_PAGE)
+    # One part per joinpath: Traversable.joinpath takes several parts only from Python 3.11 on.
+    packaged = resources.files("kicad_skill").joinpath("rules").joinpath(RULES_PAGE)
     if packaged.is_file():
         return packaged.read_text(encoding="utf-8")
     if _CHECKOUT_PAGE.is_file():
