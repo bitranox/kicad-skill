@@ -20,8 +20,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   is written beside the board and the answer is `yes` with its path (`data.proposal`): `changes.json` (one list of
   moves per judged call; delete a call to reject it), the judged board under the board's own file name (on an
   unrouted board the moved parts' reference labels placed again), `before.png` and `after.png` (the whole board as
-  given and as judged), and `report.json` (the sha256 of the board, its project files, the roles file and the
-  netlist, and their names (`roles`, `netlist`); the key before, after and after each call; the agent's run, the
+  given and as judged, both in one window holding the outline and every part, one past the edge included), and
+  `report.json` (the sha256 of the board, its project files, the roles file and the netlist, and their names (`roles`, `netlist`); the key before, after and after each call; the agent's run, the
   model and the time; the sha256 of the judged board and of `changes.json`). The run is bounded so `report.json`
   stays under the 6.9 MiB it is read with, a cap sized from those bounds (at most 500 calls and 500 denials kept, the
   rest counted in `calls_cut` and `denials_cut`, each target cut to 1000 characters), and a report over that size is
@@ -53,9 +53,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   (step `not-better`). An unrouted copy is judged after each call and counts a part a call leaves where it does not
   fit in its key. A routed copy takes every call's moves first and is then routed once, every part the list moved
   routed again, and that end result is judged (one key in `data.cumulative`). On either, a part the list leaves
-  where it does not fit (a part meant to overhang the edge may stand past it) is named in `data.misfits` and the
-  result is not stored, its keys shown all the same (step `not-better`). The
-  second call,
+  where it does not fit (a part meant to overhang the edge may stand past it, but not wholly off the board) is named
+  in `data.misfits` and the result is not stored, its keys shown all the same (step `not-better`). The second call,
   with `--accept` (MCP `accept: true`), writes exactly that stored board, refused when `changes.json` changed again
   since. A call that writes nothing answers `no`, and `data.step` says what it did: `rejudged`, `inputs-changed`,
   `stored-changed`, `empty`, `not-better`, `nothing-to-accept` or `changed-again` (`written` when it wrote

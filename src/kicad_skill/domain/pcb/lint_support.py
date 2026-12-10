@@ -166,13 +166,22 @@ def courtyards_overlap(first: FootprintView, second: FootprintView) -> bool:
 def part_fits(board: BoardGeometry, reference: str, *, overhang: Collection[str] = ()) -> bool:
     """Whether ``reference``'s courtyard lies wholly on the board and clear of every other part on its side.
 
-    A part in ``overhang`` (meant to stick out past the edge: the roles' overhang) need not lie on the board, as
-    ``courtyard-outside-board`` exempts it; it must still stand clear of the others. ``False`` for a part the board
-    lacks or one with no courtyard to judge.
+    A part in ``overhang`` (meant to stick out past the edge: the roles' overhang) need not lie wholly on the board,
+    as ``courtyard-outside-board`` exempts it, but its courtyard must still share area with the outline: sticking out
+    is not leaving the board. It must still stand clear of the others. ``False`` for a part the board lacks or one
+    with no courtyard to judge.
     """
     footprint = next((fp for fp in board.footprints if fp.reference == reference), None)
     if footprint is None or not footprint.courtyards:
         return False
-    if reference not in overhang and not all(on_board(piece, board) for piece in footprint.courtyards):
+    if reference in overhang:
+        if not any(_overlaps_board(piece, board) for piece in footprint.courtyards):
+            return False
+    elif not all(on_board(piece, board) for piece in footprint.courtyards):
         return False
     return not any(courtyards_overlap(footprint, other) for other in board.footprints if other is not footprint)
+
+
+def _overlaps_board(polygon: Polygon, board: BoardGeometry) -> bool:
+    """Shares area with the outline (never, without an outline)."""
+    return board.outline is not None and polygons_overlap(polygon, board.outline)

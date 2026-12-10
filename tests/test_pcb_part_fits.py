@@ -39,3 +39,14 @@ def test_a_part_meant_to_stick_out_past_the_edge_fits_as_the_placement_key_exemp
 
 def test_a_part_meant_to_stick_out_still_does_not_fit_on_another_part() -> None:
     assert not part_fits(read_board(board(part("J5", 1, 20), part("R1", 3, 20))), "J5", overhang={"J5"})
+
+
+def test_a_part_meant_to_stick_out_does_not_fit_wholly_off_the_board() -> None:
+    """Overhanging is sticking out past the edge, not leaving the board: the courtyard must still share board area."""
+    assert not part_fits(read_board(board(part("J5", 40, -10))), "J5", overhang={"J5"})
+    assert not part_fits(read_board(board(part("J5", -2, 20))), "J5", overhang={"J5"}), "touching the edge from outside"
+
+
+def test_a_part_meant_to_stick_out_does_not_fit_on_a_board_without_an_outline() -> None:
+    bare = "(kicad_pcb (version 20260206)\n" + part("J5", 1, 20) + "\n)\n"
+    assert not part_fits(read_board(bare), "J5", overhang={"J5"})

@@ -473,28 +473,35 @@ def _proposal_files(report: ProposalReport, changes: Sequence[ChangeCall], board
 
 
 def _render_both(folder: Path, board: ReviewedBoard, render: BoardRender) -> None:
-    """The board as given and as judged, each drawn whole into ``folder``, each from a copy beside its project."""
+    """The board as given and as judged, each drawn whole into ``folder``, each from a copy beside its project.
+
+    Both are drawn in one window (:func:`_board_box` of both), so the two pictures line up part for part.
+    """
+    box = _board_box(board.before, board.judged)
     with tempfile.TemporaryDirectory(prefix="kicad_skill_proposal_") as tmp:
         for name, text in ((RENDER_BEFORE, board.before), (RENDER_AFTER, board.judged)):
             staged = Path(tmp) / name
             staged.mkdir()
-            render(stage_board(board.path, staged, text), _board_box(text), folder / name, mark_centre=False)
+            render(stage_board(board.path, staged, text), box, folder / name, mark_centre=False)
 
 
-def _board_box(text: str) -> tuple[float, float, float, float]:
-    """The window a whole-board render shows: the outline's box, else every courtyard's, with a margin.
+def _board_box(*texts: str) -> tuple[float, float, float, float]:
+    """The window a whole-board render shows: the outline's box and every courtyard's, of each board, with a margin.
+
+    A part may stand past the edge (an overhang part, or one a move put there), so the outline alone could crop it
+    out of the picture the user judges the proposal by.
 
     Raises:
-        RenderError: the board has neither an outline nor a part.
+        RenderError: no board has an outline or a part.
     """
-    geo = read_board(text)
-    if geo.outline is not None:
-        box = geo.outline.box
-    elif geo.footprints:
-        corners = [fp.courtyard_box for fp in geo.footprints]
-        box = Box.around(Point(x, y) for c in corners for x, y in ((c.x0, c.y0), (c.x1, c.y1)))
-    else:
+    corners: list[Box] = []
+    for text in texts:
+        geo = read_board(text)
+        corners += [] if geo.outline is None else [geo.outline.box]
+        corners += [fp.courtyard_box for fp in geo.footprints]
+    if not corners:
         raise RenderError("the board has no outline and no part to draw")
+    box = Box.around(Point(x, y) for c in corners for x, y in ((c.x0, c.y0), (c.x1, c.y1)))
     return (box.x0 - _RENDER_MARGIN, box.y0 - _RENDER_MARGIN, box.x1 + _RENDER_MARGIN, box.y1 + _RENDER_MARGIN)
 
 

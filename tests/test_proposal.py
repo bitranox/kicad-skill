@@ -223,6 +223,23 @@ def test_a_board_without_an_outline_is_drawn_around_its_courtyards_and_one_with_
     assert not (folder / PROPOSAL_REPORT).exists()
 
 
+def test_both_pictures_show_one_window_that_holds_the_outline_and_every_courtyard_of_either_board(
+    tmp_path: Path,
+) -> None:
+    """A part standing past the edge (an overhang part, say) is in the picture, and before and after line up."""
+    pcb = tmp_path / "p.kicad_pcb"
+    out = board(part("R1", 10, 10, pad("1", 0, 0, "A")), part("R2", 60, 20, pad("1", 0, 0, "A")))
+    drawer = _Drawer()
+    write_proposal(
+        proposal_folder(pcb, NOW),
+        report=_report(judged_sha256=_sha(out)),
+        changes=CALLS,
+        board=ReviewedBoard(pcb, BEFORE, out),
+        render=drawer,
+    )
+    assert [box for _, _, box in drawer.drawn] == [(-2.0, -2.0, 64.0, 42.0)] * 2, "R2's courtyard reaches x 62"
+
+
 def test_the_change_list_is_written_as_the_report_records_it(tmp_path: Path) -> None:
     written = _written(tmp_path)
     raw = (written.folder / PROPOSAL_CHANGES).read_bytes()

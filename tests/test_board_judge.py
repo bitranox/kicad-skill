@@ -168,6 +168,25 @@ def test_a_part_the_roles_file_lets_overhang_is_judged_by_the_key_once_moved_alo
     assert (data.misfits, data.kept, outcome.answer) == ([], True, Answer.YES)
 
 
+def test_a_part_the_roles_file_lets_overhang_moved_wholly_off_the_board_is_a_misfit_and_not_kept(
+    tmp_path: Path,
+) -> None:
+    """Moving R1 off the board above R2 uncrosses net A from net B, so the key alone would call it better."""
+    roles = tmp_path / "roles.toml"
+    roles.write_text('overhang = ["R1"]\n', encoding="utf-8")
+    parts = (
+        part("R1", 10, 20, pad("1", 0, 0, "A")),
+        part("R2", 40, 20, pad("1", 0, 0, "A")),
+        part("R3", 25, 5, pad("1", 0, 0, "B")),
+        part("R4", 25, 35, pad("1", 0, 0, "B")),
+    )
+    copy = _copy(tmp_path, *parts)
+    before = copy.read_bytes()
+    outcome, data = _judge(copy, _request(tmp_path, [{"reference": "R1", "shift": [30, -30]}], roles=roles))
+    assert (data.misfits, data.kept, outcome.answer) == (["R1"], False, Answer.NO)
+    assert copy.read_bytes() == before
+
+
 def test_the_netlist_reaches_the_key_on_both_sides(tmp_path: Path) -> None:
     """Its sheet paths put all four parts in one block, spread over the board: one lint warning before and after."""
     net = netlist_file(tmp_path / "p.net", dict.fromkeys(("R1", "R2", "R3", "R4"), "ring"))
