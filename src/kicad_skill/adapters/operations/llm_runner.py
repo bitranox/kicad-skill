@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from kicad_skill.adapters.claude_code.headless import CLAUDE_REMEDY, AgentRequest, run_agent
+from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MAX_USD, DEFAULT_LLM_MODEL
 from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE, Answer
@@ -38,8 +39,10 @@ __all__ = [
     "MAX_CALLS",
     "MAX_RUN_CHARS",
     "NAME_CHARS",
+    "NETLIST_NAME",
     "PROPOSALS",
     "RESULT_CHARS",
+    "ROLES_NAME",
     "RUNNER_RULES",
     "TARGET_CHARS",
     "AgentCallData",
@@ -49,6 +52,7 @@ __all__ = [
     "JournalEnvelope",
     "JournalError",
     "LlmRun",
+    "StagedFiles",
     "Workspace",
     "agent_ready",
     "agent_workspace",
@@ -58,6 +62,7 @@ __all__ = [
     "read_journal",
     "review_with_llm",
     "run_data",
+    "stage_side_files",
 ]
 
 #: Seconds before a run of any LLM step is stopped: the arms test's longest LLM repair took 701 s.
@@ -169,6 +174,43 @@ class Workspace:
 
     folder: Path
     journal: Path
+
+
+#: The roles file's name in the agent's folder.
+ROLES_NAME = "roles.toml"
+
+#: The netlist's name in the agent's folder.
+NETLIST_NAME = "board.net"
+
+
+@dataclass(frozen=True)
+class StagedFiles:
+    """The names the agent's brief gives the files staged beside its copy of the board.
+
+    Attributes:
+        roles: the roles file's name; ``None`` when none was staged.
+        netlist: the netlist's name; ``None`` when none was staged.
+        rules: the placement rules page's name.
+    """
+
+    roles: str | None
+    netlist: str | None
+    rules: str
+
+
+def stage_side_files(workspace: Workspace, *, roles: bytes | None, netlist: bytes | None) -> StagedFiles:
+    """The roles file and the netlist (each as read, when given) and the placement rules page written into the
+    agent's folder, under the names its brief gives them."""
+    if roles is not None:
+        (workspace.folder / ROLES_NAME).write_bytes(roles)
+    if netlist is not None:
+        (workspace.folder / NETLIST_NAME).write_bytes(netlist)
+    (workspace.folder / RULES_PAGE).write_text(placement_rules(), encoding="utf-8")
+    return StagedFiles(
+        roles=None if roles is None else ROLES_NAME,
+        netlist=None if netlist is None else NETLIST_NAME,
+        rules=RULES_PAGE,
+    )
 
 
 class AgentCallData(BaseModel, frozen=True, extra="forbid"):

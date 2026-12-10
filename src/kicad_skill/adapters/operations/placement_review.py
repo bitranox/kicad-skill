@@ -47,7 +47,6 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
-from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.provision import provision
@@ -66,6 +65,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     fence,
     never_worked,
     review_with_llm,
+    stage_side_files,
 )
 from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard, label_run
 from kicad_skill.adapters.operations.proposal import (
@@ -129,12 +129,6 @@ JUDGE_COMMAND = "board judge-moves"
 
 #: The board commands the agent may run besides its judge; each only reads the copy.
 READING_VERBS = ("problems", "area", "nearest-fit")
-
-#: The roles file's name in the agent's folder.
-ROLES_NAME = "roles.toml"
-
-#: The netlist's name in the agent's folder.
-NETLIST_NAME = "board.net"
 
 _BRIEF = """You review the placement of a KiCad board with the `kicad-skill` command line. You work in the current \
 folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
@@ -477,25 +471,19 @@ def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunDat
     """Stage the copy, the roles file and the rules page, run the agent on them, and read its calls back."""
     with agent_workspace() as workspace:
         staged = stage_board(given.pcb, workspace.folder, given.text)
-        roles = _stage_side(workspace.folder, ROLES_NAME, None if given.roles is None else given.roles.content)
-        netlist = _stage_side(workspace.folder, NETLIST_NAME, None if given.netlist is None else given.netlist.content)
-        (workspace.folder / RULES_PAGE).write_text(placement_rules(), encoding="utf-8")
+        sides = stage_side_files(
+            workspace,
+            roles=None if given.roles is None else given.roles.content,
+            netlist=None if given.netlist is None else given.netlist.content,
+        )
         run = review_with_llm(
             workspace,
-            prompt=review_brief(staged.name, roles=roles, netlist=netlist, rules=RULES_PAGE),
+            prompt=review_brief(staged.name, roles=sides.roles, netlist=sides.netlist, rules=sides.rules),
             allowed=agent_rules(),
             settings=request.settings,
             commands=(JUDGE_COMMAND,),
         )
         return run.data, journal_calls(run.envelopes, staged.resolve())
-
-
-def _stage_side(folder: Path, name: str, content: bytes | None) -> str | None:
-    """``content`` written as ``name`` in the agent's ``folder``; the name the agent passes, or ``None`` for none."""
-    if content is None:
-        return None
-    (folder / name).write_bytes(content)
-    return name
 
 
 def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: KrtSettings) -> JudgedCalls:

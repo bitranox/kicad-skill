@@ -24,14 +24,13 @@ them, and ``max_usd`` and ``timeout`` bound the run itself.
 
 from __future__ import annotations
 
-import shutil
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ValidationError
 
-from kicad_skill.adapters.claude_code.rules import RULES_PAGE, placement_rules
 from kicad_skill.adapters.operations.board_problems import ProblemsData, list_board_problems
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
 from kicad_skill.adapters.operations.llm_runner import (
@@ -44,6 +43,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     fence,
     never_worked,
     review_with_llm,
+    stage_side_files,
 )
 from kicad_skill.adapters.operations.results import Answer
 from kicad_skill.adapters.operations.routing import stage_board
@@ -52,7 +52,6 @@ from kicad_skill.domain.pcb.geometry import read_board
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
 
 __all__ = [
@@ -78,12 +77,6 @@ READING_VERBS = ("problems", "area", "nearest-fit")
 
 #: The most writing calls the brief allows, refused ones included.
 WRITE_BUDGET = 6
-
-#: The roles file's name in the agent's folder.
-ROLES_NAME = "roles.toml"
-
-#: The netlist's name in the agent's folder.
-NETLIST_NAME = "board.net"
 
 _BRIEF = """You repair a placed and routed KiCad board with the `kicad-skill` command line. You work in the current \
 folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
@@ -250,14 +243,8 @@ def llm_ready(request: LlmRepairRequest) -> None:
     agent_ready(request.settings)
 
 
-def _stage(folder: Path, pcb: Path, text: str, request: LlmRepairRequest) -> Path:
-    staged = stage_board(pcb, folder, text)
-    if request.roles_file is not None:
-        shutil.copyfile(request.roles_file, folder / ROLES_NAME)
-    if request.netlist_file is not None:
-        shutil.copyfile(request.netlist_file, folder / NETLIST_NAME)
-    (folder / RULES_PAGE).write_text(placement_rules(), encoding="utf-8")
-    return staged
+def _read(path: str | None) -> bytes | None:
+    return None if path is None else Path(path).read_bytes()
 
 
 def _errors(staged: Path, request: LlmRepairRequest) -> int:
@@ -292,14 +279,13 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
     """
     started = time.monotonic()
     with agent_workspace() as workspace:
-        staged = _stage(workspace.folder, pcb, given.text, request)
+        staged = stage_board(pcb, workspace.folder, given.text)
+        sides = stage_side_files(workspace, roles=_read(request.roles_file), netlist=_read(request.netlist_file))
         errors = _errors(staged, request)
         if not errors:
             return LlmRepairData(ran=False, errors_before=0, model=request.settings.model), None
         before = board_score(staged, given.text.encode("utf-8"), given.grounds, necked=given.necked)
-        roles = None if request.roles_file is None else ROLES_NAME
-        netlist = None if request.netlist_file is None else NETLIST_NAME
-        prompt = repair_brief(staged.name, roles=roles, netlist=netlist, rules=RULES_PAGE)
+        prompt = repair_brief(staged.name, roles=sides.roles, netlist=sides.netlist, rules=sides.rules)
         run = review_with_llm(
             workspace, prompt=prompt, allowed=agent_rules(), settings=request.settings, commands=WRITING_COMMANDS
         )
