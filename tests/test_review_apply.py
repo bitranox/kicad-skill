@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import shutil
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -139,6 +140,7 @@ def _git(repo: Path, *args: str) -> None:
     assert run_git([*config, "-c", "core.hooksPath=/dev/null", *args], cwd=repo).returncode == 0
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="git missing")
 def test_a_tracked_board_with_uncommitted_changes_is_written_only_with_force(tmp_path: Path) -> None:
     pcb = four_board(tmp_path / "b")
     _git(pcb.parent, "init", "-q")
