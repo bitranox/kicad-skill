@@ -204,7 +204,8 @@ where parts go.
    routes the moved parts once, so a part one call puts on another and a later call moves clear stops nothing. On
    either board, a part the list leaves where it does not fit is named in `data.misfits`, and nothing is stored.
    `kicad-skill board apply-review FOLDER --accept` (MCP `accept: true`) then writes that stored board. A board,
-   project file, roles file or netlist changed since the review is refused (`data.changed` names it). The review
+   project file, roles file or netlist changed since the review, or a project file added since, is refused
+   (`data.changed` names it). The review
    spends at most `--llm-max-usd` US dollars (default: `[llm] max_usd` in the configuration) and stops at its
    timeout (an hour) or at that cap, proposing what it reached (`data.run.timed_out`, `data.run.stopped_at_cap`);
    an agent that ends with an error before any judged call (a `claude` not logged in) is an error, never a `no`. On

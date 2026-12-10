@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
 from kicad_skill.adapters.kicad_cli.render import render_window
+from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.board_moves import parsed_json, validated
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.inputs import InputError
@@ -76,6 +77,7 @@ __all__ = [
     "encode_changes",
     "file_sha256",
     "input_name",
+    "project_files",
     "proposal_folder",
     "read_proposal",
     "read_rejudged",
@@ -361,11 +363,19 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def project_files(board: Path) -> list[Path]:
+    """The board's project files that exist as files now (``.kicad_pro``, ``.kicad_dru``): a review's inputs."""
+    candidates = (board.with_suffix(suffix) for suffix in PROJECT_SUFFIXES if suffix != board.suffix)
+    return [path for path in candidates if path.is_file()]
+
+
 def changed_inputs(proposal: Proposal, board_dir: Path) -> list[str]:
-    """The input files of ``proposal`` that are missing from ``board_dir`` or differ from what the review read.
+    """The input files of ``proposal`` that are missing from ``board_dir`` or differ from what the review read, then
+    the board's project files there that the review did not read (created since).
 
     A file that cannot be read counts as changed: the moves are relative, so they must not be applied to a design
-    whose state is not known.
+    whose state is not known. A project file created since is a change too: a re-judge reads it as an input, so
+    ``--accept`` would refuse every re-judge as made from other inputs than the review's.
     """
     changed: list[str] = []
     for entry in proposal.report.inputs:
@@ -375,7 +385,9 @@ def changed_inputs(proposal: Proposal, board_dir: Path) -> list[str]:
             same = False
         if not same:
             changed.append(entry.name)
-    return changed
+    named = {entry.name for entry in proposal.report.inputs}
+    added = project_files(board_dir / proposal.report.board)
+    return changed + [path.name for path in added if path.name not in named]
 
 
 class BoardRender(Protocol):

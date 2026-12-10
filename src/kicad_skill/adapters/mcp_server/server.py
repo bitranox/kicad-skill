@@ -409,15 +409,15 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
     def board_apply_review(*, proposal: str, accept: bool = False, force: bool = False) -> dict[str, Any]:
         """Write the board a placement review proposed in the folder proposal (from board_review_placement), through
         the write guard. Refused when the board, its project files, the roles file or the netlist changed since
-        the review (data.changed names them). With the calls in changes.json as the review wrote them (other line
-        ends or spacing change none), the judged board stored in the folder is written as it is (answer yes). With
-        calls removed, reordered or edited, a call without accept applies what is left, every call in order on a
-        fresh copy, and judges the list as a whole: when it ends better than the board as it is, the result is stored
-        in the folder and the answer is no with data.step "rejudged" and its keys, writing nothing; when it ends no
-        better, data.step is "not-better" with its keys and nothing is stored. A routed board takes every call's
-        moves first and is routed once. A part the list leaves where it does not fit is named in data.misfits and
-        nothing is stored, routed or not. A call with accept=true then writes the stored board (refused when
-        changes.json changed again). data.step says what the call did."""
+        the review, or a project file was added (data.changed names them). With the calls in changes.json as the
+        review wrote them (other line ends or spacing change none), the judged board stored in the folder is written
+        as it is (answer yes). With calls removed, reordered or edited, a call without accept applies what is left,
+        every call in order on a fresh copy, and judges the list as a whole: when it ends better than the board as it
+        is, the result is stored in the folder and the answer is no with data.step "rejudged" and its keys, writing
+        nothing; when it ends no better, data.step is "not-better" with its keys and nothing is stored. A routed board
+        takes every call's moves first and is routed once. A part the list leaves where it does not fit is named in
+        data.misfits and nothing is stored, routed or not. A call with accept=true then writes the stored board
+        (refused when changes.json changed again). data.step says what the call did."""
         return _envelope(
             lambda: apply_review(proposal, settings=settings_from_config(krt_section), accept=accept, force=force)
         )

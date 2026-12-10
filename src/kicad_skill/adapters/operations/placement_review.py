@@ -51,7 +51,6 @@ from pydantic import BaseModel, ValidationError
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.provision import provision
-from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import moves_request
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
@@ -79,6 +78,7 @@ from kicad_skill.adapters.operations.proposal import (
     check_board_name,
     file_sha256,
     input_name,
+    project_files,
     proposal_folder,
     write_proposal,
 )
@@ -438,9 +438,8 @@ def read_inputs(board: str | Path, files: RoleFilesInput = _NO_FILES) -> ReviewI
     """
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
     content = pcb.read_bytes()
-    projects = [pcb.with_suffix(suffix) for suffix in PROJECT_SUFFIXES if suffix != pcb.suffix]
     inputs = [InputFile(name=pcb.name, sha256=hashlib.sha256(content).hexdigest())]
-    inputs += [InputFile(name=p.name, sha256=file_sha256(p)) for p in projects if p.is_file()]
+    inputs += [InputFile(name=p.name, sha256=file_sha256(p)) for p in project_files(pcb)]
     roles = _side_file(files.roles, pcb, suffix=".toml", role="roles file")
     netlist = _side_file(files.netlist, pcb, suffix=".net", role="netlist")
     order = OrderRequest(

@@ -251,6 +251,19 @@ def test_inputs_are_checked_before_accept_and_before_a_trimmed_list_is_judged(tm
     assert not (proposal.folder / REJUDGED_FOLDER).exists()
 
 
+@pytest.mark.parametrize("accept", [False, True], ids=["rejudge", "accept"])
+def test_a_project_file_added_since_the_review_is_named_on_every_path(tmp_path: Path, accept: bool) -> None:
+    """A re-judge would read the new rules file, so --accept would refuse it as stored-changed after every re-judge:
+    it is named up front instead, and no re-judge is stored."""
+    pcb = four_board(tmp_path / "b")
+    proposal = proposal_beside(pcb)
+    _trim(proposal, [R2_IN])
+    pcb.with_suffix(".kicad_dru").write_text("(version 1)\n", encoding="utf-8")
+    data = _apply(proposal, _no_router(tmp_path), accept=accept)
+    assert (data.step, data.changed) == (ApplyStep.INPUTS_CHANGED, ["p.kicad_dru"])
+    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+
+
 def test_a_damaged_proposal_is_an_input_error(tmp_path: Path) -> None:
     pcb = four_board(tmp_path / "b")
     proposal = proposal_beside(pcb)

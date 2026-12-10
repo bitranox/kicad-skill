@@ -547,6 +547,20 @@ def test_the_inputs_that_changed_since_the_review_are_named(tmp_path: Path) -> N
     assert changed_inputs(proposal, folder)[0] == "p.kicad_pcb", "a folder in a file's place has changed"
 
 
+def test_a_project_file_of_the_board_added_since_the_review_is_named(tmp_path: Path) -> None:
+    """The review would have read it (as its inputs), so a re-judge reads it too: the design is not the one judged."""
+    folder = tmp_path / "board"
+    folder.mkdir()
+    (folder / "p.kicad_pcb").write_text(BEFORE, encoding="utf-8")
+    inputs = (InputFile(name="p.kicad_pcb", sha256=file_sha256(folder / "p.kicad_pcb")),)
+    proposal = Proposal(folder=folder / "p.review", report=_report(inputs=inputs), changes=CALLS, changes_sha256="")
+    (folder / "q.kicad_dru").write_text("(version 1)\n", encoding="utf-8")
+    (folder / "p.kicad_pro").mkdir()
+    assert changed_inputs(proposal, folder) == [], "another board's rules, and a folder no review reads as a file"
+    (folder / "p.kicad_dru").write_text("(version 1)\n", encoding="utf-8")
+    assert changed_inputs(proposal, folder) == ["p.kicad_dru"]
+
+
 @contextmanager
 def _fed_pipe(path: Path) -> Generator[None]:
     """A named pipe in place of ``path``, fed ``[]`` by a writer waiting for a reader; the writer is let go after.

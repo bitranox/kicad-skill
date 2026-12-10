@@ -42,7 +42,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   board the re-judge routes each kept call's moved parts again: up to 32 calls, each router run up to 1800 s.
 - `board apply-review PROPOSAL [--accept] [--force]` (MCP `board_apply_review` with `proposal`, `accept` and
   `force`): writes the board a placement review proposed, through the write guard. Refused when the board, its
-  project files, the roles file or the netlist changed since the review (`data.changed` names them). With the calls
+  project files, the roles file or the netlist changed since the review, or a project file (`.kicad_pro`,
+  `.kicad_dru`) was added, which a judge would now read (`data.changed` names them). With the calls
   in `changes.json` as the review wrote them (the file saved again with other line ends or spacing is not trimmed:
   `data.trimmed` compares the calls), the judged board stored in the folder is written as it is (a routed board is
   not routed again). With calls removed, reordered or edited it takes two calls. The first applies every call
