@@ -80,7 +80,7 @@ from kicad_skill.adapters.operations.proposal import (
     proposal_folder,
     write_proposal,
 )
-from kicad_skill.adapters.operations.results import Answer, Outcome
+from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
@@ -580,5 +580,5 @@ def _data(
         stale_outlines=_stale_outlines(review) if proposal is not None else [],
         proposal=None if proposal is None else str(proposal),
         run=review.run,
-        seconds=round(time.monotonic() - started, 1),
+        seconds=seconds_since(started),
     )

@@ -56,7 +56,7 @@ from kicad_skill.adapters.operations.proposal import (
     read_rejudged,
     write_rejudged,
 )
-from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import part_fits
@@ -408,5 +408,5 @@ def _data(call: _Call, step: ApplyStep, *, keys: KeyTrail | None, extras: _Extra
         labels=extras.labels,
         rejudged=extras.rejudged,
         write=extras.write,
-        seconds=round(time.monotonic() - call.started, 1),
+        seconds=seconds_since(call.started),
     )

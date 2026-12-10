@@ -45,7 +45,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     review_with_llm,
     stage_side_files,
 )
-from kicad_skill.adapters.operations.results import Answer
+from kicad_skill.adapters.operations.results import Answer, seconds_since
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
@@ -302,7 +302,7 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         run=run.data,
     )
     if final == given.text:
-        return data.model_copy(update={"seconds": round(time.monotonic() - started, 1)}), None
+        return data.model_copy(update={"seconds": seconds_since(started)}), None
     after = board_score(pcb, final.encode("utf-8"), given.grounds, necked=_necked(writes, given.necked))
     rewired = _rewired(given.text, final)
     better = after.key() < before.key()
@@ -310,6 +310,6 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         "after": after,
         "kept": better and not rewired,
         "refused": f"pad nets changed: {', '.join(rewired)}" if better and rewired else "",
-        "seconds": round(time.monotonic() - started, 1),
+        "seconds": seconds_since(started),
     }
     return data.model_copy(update=update), final if better and not rewired else None

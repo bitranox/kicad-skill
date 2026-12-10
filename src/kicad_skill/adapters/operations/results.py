@@ -7,6 +7,7 @@ the form the operation used (resolved, absolute).
 
 from __future__ import annotations
 
+import time
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -43,6 +44,7 @@ __all__ = [
     "VersionData",
     "WriteData",
     "groups_out",
+    "seconds_since",
     "write_data",
 ]
 
@@ -274,3 +276,8 @@ class JobsetData(BaseModel, frozen=True):
     returncode: int | None
     log: str
     board_write: WriteData | None = None
+
+
+def seconds_since(started: float) -> float:
+    """Seconds since ``started`` (a :func:`time.monotonic` reading), to a tenth, as every report gives them."""
+    return round(time.monotonic() - started, 1)

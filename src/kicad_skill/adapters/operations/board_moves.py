@@ -27,7 +27,7 @@ from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
 from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard, label_run, with_ground_outlines
-from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import Keep, MovesInput, PartMoveInput
@@ -243,12 +243,16 @@ def apply_board_moves(
         seconds=0.0,
     )
     if applied.misfits:
-        return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+        return Outcome(
+            command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": seconds_since(started)})
+        )
     after, routed = route_moved(pcb, applied, roles, order=request.order, settings=settings)
     keep = request.keep is Keep.ALWAYS or after.key() < before.key()
     data = data.model_copy(update={"after": after})
     if not keep:
-        return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+        return Outcome(
+            command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": seconds_since(started)})
+        )
     # Labels touch only the Reference text, never copper, so the board judged above is the board written.
     labelled = place_moved_labels(settings, routed.decode("utf-8"), applied.moved)
     try:
@@ -259,7 +263,7 @@ def apply_board_moves(
         "kept": True,
         "labels": labelled.labels,
         "write": write_data(done.decision, done.summary),
-        "seconds": _since(started),
+        "seconds": seconds_since(started),
     }
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
 
@@ -324,10 +328,6 @@ def route_moved(
 def place_moved_labels(settings: KrtSettings, text: str, moved: tuple[str, ...]) -> LabelledBoard:
     """The reference labels of the ``moved`` parts, and of the parts whose labels they now cover, placed again."""
     return label_run(provision(settings).installation, text, refs=labels_to_place(text, moved))
-
-
-def _since(started: float) -> float:
-    return round(time.monotonic() - started, 1)
 
 
 class FitData(BaseModel, frozen=True):

@@ -34,7 +34,7 @@ from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, applied_moves, apply_board_moves
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.inputs import existing_file
-from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
@@ -118,7 +118,7 @@ def _judge_routed(pcb: Path, request: MovesRequest, *, settings: KrtSettings, st
         after=None,
         moves=moves,
         kept=moves.kept,
-        seconds=_since(started),
+        seconds=seconds_since(started),
     )
     return Outcome(command=_COMMAND, answer=outcome.answer, data=data)
 
@@ -151,7 +151,7 @@ def _judge_unrouted(pcb: Path, text: str, geo: BoardGeometry, request: MovesRequ
         moves=None,
         kept=kept,
         write=write,
-        seconds=_since(started),
+        seconds=seconds_since(started),
     )
     return Outcome(command=_COMMAND, answer=Answer.YES if kept else Answer.NO, data=data)
 
@@ -162,7 +162,3 @@ def _requested(request: MovesRequest) -> list[PartMoveInput]:
         PartMoveInput(reference=move.reference, shift=move.shift, rotate=move.rotate, caps_along=move.caps_along)
         for move in request.moves
     ]
-
-
-def _since(started: float) -> float:
-    return round(time.monotonic() - started, 1)

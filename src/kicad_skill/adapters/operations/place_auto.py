@@ -69,7 +69,7 @@ from kicad_skill.adapters.operations.llm_repair import (
     repair_with_llm,
 )
 from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSettings
-from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part, route_board_ordered
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch
@@ -524,7 +524,7 @@ class _SeedRouter:
             pour_strips=run.outline.joined,
             pour_split=run.outline.split,
             cost=round(cost.cost, 1),
-            seconds=round(time.monotonic() - run.started, 1),
+            seconds=seconds_since(run.started),
             illegal=[],
             moved_to_window=list(run.placed.moved),
             outside_window=list(run.placed.stuck),
@@ -882,7 +882,7 @@ def placed_only_seed(
         track_mm=None,
         signal_vias=None,
         cost=None,
-        seconds=round(time.monotonic() - started, 1),
+        seconds=seconds_since(started),
         outside_pour=list(outline.left_out),
         pour_strips=outline.joined,
         pour_split=outline.split,
@@ -998,7 +998,9 @@ def place_board_auto(
         seconds=0.0,
     )
     if best is None:
-        return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+        return Outcome(
+            command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": seconds_since(started)})
+        )
     board_text = best.board.decode("utf-8")
     clean = best.rank[:2] == (0, 0)
     llm: LlmRepairData | None = None
@@ -1019,7 +1021,7 @@ def place_board_auto(
             "labels": labelled.labels,
             "llm": llm,
             "write": write_data(done.decision, done.summary),
-            "seconds": _since(started),
+            "seconds": seconds_since(started),
         }
     )
     return Outcome(command=_COMMAND, answer=Answer.YES if clean else Answer.NO, data=data)
@@ -1049,7 +1051,3 @@ def repair_failure(llm: LlmRepairData | None, *, seed: int, pcb: Path) -> AgentR
     if llm is None or not llm.failed:
         return None
     return AgentRunError(f"{llm.failed}; the chosen seed {seed} was written to {pcb} without the LLM repair")
-
-
-def _since(started: float) -> float:
-    return round(time.monotonic() - started, 1)

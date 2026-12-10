@@ -22,7 +22,7 @@ from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.board_moves import json_file, validated
 from kicad_skill.adapters.operations.board_score import MoveScore, board_score
 from kicad_skill.adapters.operations.inputs import InputError, existing_file
-from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, write_data
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.route_order import order_request
 from kicad_skill.adapters.operations.routing import drc_summary, stage_board
 from kicad_skill.adapters.operations.routing_inputs import DrawInput, DrawRouteInput, Keep
@@ -121,12 +121,14 @@ def draw_board_routes(board: str | Path, args: DrawInput, *, force: bool = False
         seconds=0.0,
     )
     if args.keep is not Keep.ALWAYS and not after.key() < before.key():
-        return Outcome(command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": _since(started)}))
+        return Outcome(
+            command=_COMMAND, answer=Answer.NO, data=data.model_copy(update={"seconds": seconds_since(started)})
+        )
     try:
         done = guarded_write(pcb, refilled, force=force)
     except WriteRefusedError as refused:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
-    update = {"kept": True, "write": write_data(done.decision, done.summary), "seconds": _since(started)}
+    update = {"kept": True, "write": write_data(done.decision, done.summary), "seconds": seconds_since(started)}
     return Outcome(command=_COMMAND, answer=Answer.YES, data=data.model_copy(update=update))
 
 
@@ -145,7 +147,3 @@ def _items(routes: tuple[DrawRouteInput, ...]) -> list[str]:
         except DrawError as error:
             raise InputError(f"net {route.net}: {error}") from error
     return items
-
-
-def _since(started: float) -> float:
-    return round(time.monotonic() - started, 1)
