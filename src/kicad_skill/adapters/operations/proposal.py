@@ -217,8 +217,9 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
 
     @model_validator(mode="after")
     def _one_kind_of_key(self) -> ProposalReport:
-        """Every key is of the kind ``routed`` says: a routed board's keys and a placement key never compare."""
-        _check_key_kinds((self.before, self.after, *self.cumulative), routed=self.routed)
+        """Every key is of the kind ``routed`` says (a routed board's keys and a placement key never compare), and
+        ``after`` is the last of ``cumulative``."""
+        _check_keys(self.after, self.cumulative, before=self.before, routed=self.routed)
         return self
 
     @model_validator(mode="after")
@@ -233,15 +234,17 @@ class ProposalReport(BaseModel, frozen=True, extra="forbid"):
         return self
 
 
-def _check_key_kinds(keys: Sequence[BoardKey], *, routed: bool) -> None:
-    """Refuse ``keys`` unless every one is of the kind ``routed`` says.
+def _check_keys(after: BoardKey, cumulative: Sequence[BoardKey], *, before: BoardKey, routed: bool) -> None:
+    """Refuse the keys unless every one is of the kind ``routed`` says and ``after`` is the last of ``cumulative``.
 
     Raises:
-        ValueError: a key of the other kind.
+        ValueError: a key of the other kind, or an ``after`` that is not the last key after each call.
     """
     kind = MoveScore if routed else PlacementKeyData
-    if any(type(key) is not kind for key in keys):
+    if any(type(key) is not kind for key in (before, after, *cumulative)):
         raise ValueError(f"routed is {str(routed).lower()}, so every key must be a {kind.__name__}")
+    if after != cumulative[-1]:
+        raise ValueError("after must be the last of cumulative, the key after the last call")
 
 
 @dataclass(frozen=True)
@@ -475,8 +478,8 @@ class RejudgedRecord(BaseModel, frozen=True, extra="forbid"):
 
     @model_validator(mode="after")
     def _one_kind_of_key(self) -> RejudgedRecord:
-        """Every key is of the kind ``routed`` says."""
-        _check_key_kinds((self.before, self.after, *self.cumulative), routed=self.routed)
+        """Every key is of the kind ``routed`` says, and ``after`` is the last of ``cumulative``."""
+        _check_keys(self.after, self.cumulative, before=self.before, routed=self.routed)
         return self
 
 

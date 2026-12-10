@@ -283,6 +283,11 @@ def _edit_report(folder: Path, **update: object) -> None:
     _replace(folder, PROPOSAL_REPORT, json.dumps({**report, **update}))
 
 
+_RUN_JSON = RUN.model_dump(mode="json")
+_LIGHT = MoveScore(unconnected=0, drc_errors=0, ground_necked=[], cost=1.0).model_dump()
+_HEAVY_EXTRA = {**MoveScore(unconnected=1, drc_errors=0, ground_necked=[], cost=1.0).model_dump(), "extra": 1}
+
+
 def _move(reference: str = "R1") -> dict[str, object]:
     return {"reference": reference, "shift": [1, 0]}
 
@@ -318,6 +323,22 @@ DAMAGES: list[tuple[Callable[[Path], object], str]] = [
         f"calls: Tuple should have at most {MAX_CHANGE_CALLS} items",
     ),
     (lambda f: (f / "p.kicad_pcb").unlink(), "holds no judged board p.kicad_pcb"),
+    (lambda f: _edit_report(f, before={**_key(1, 40.0).model_dump(), "extra": 1}), "Extra inputs are not permitted"),
+    (lambda f: _edit_report(f, before={**_key(1, 40.0).model_dump(), "key": [9, 9, 9, 9, 9]}), "key must be"),
+    (lambda f: _edit_report(f, after=_key(0, 5.0).model_dump()), "after must be the last of cumulative"),
+    (
+        lambda f: _edit_report(f, routed=True, before=_HEAVY_EXTRA, after=_LIGHT, cumulative=[_LIGHT]),
+        "Extra inputs are not permitted",
+    ),
+    (lambda f: _edit_report(f, run={**_RUN_JSON, "extra": 1}), "run.extra: Extra inputs are not permitted"),
+    (
+        lambda f: _edit_report(
+            f, run={**_RUN_JSON, "calls": [{"tool": "Bash", "target": "x", "failed": None, "x": 1}]}
+        ),
+        "run.calls.0.x: Extra inputs are not permitted",
+    ),
+    (lambda f: _edit_report(f, run={**_RUN_JSON, "stopped_at_cap": True}), "stopped_at_cap"),
+    (lambda f: _edit_report(f, run={**_RUN_JSON, "subtype": "error_max_budget_usd"}), "stopped_at_cap"),
 ]
 
 
@@ -627,6 +648,16 @@ REJUDGE_DAMAGES: list[tuple[Callable[[Path], object], str]] = [
     ),
     (lambda f: _replace(f, REJUDGED_RECORD, _record().model_dump_json()[:-1] + ',"extra":1}'), "extra: Extra inputs"),
     (lambda f: _replace(f, REJUDGED_RECORD, " " * (MAX_REJUDGED_BYTES + 1)), "larger than"),
+    (
+        lambda f: _replace(f, REJUDGED_RECORD, _record().model_dump_json().replace('"after":{', '"after":{"x":1,')),
+        "Extra inputs are not permitted",
+    ),
+    (
+        lambda f: _replace(
+            f, REJUDGED_RECORD, json.dumps({**_record().model_dump(mode="json"), "after": _key(0, 1.0).model_dump()})
+        ),
+        "after must be the last of cumulative",
+    ),
 ]
 
 

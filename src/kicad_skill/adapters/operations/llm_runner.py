@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from kicad_skill.adapters.claude_code.headless import CLAUDE_REMEDY, AgentRequest, run_agent
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, find_tool
@@ -171,7 +171,7 @@ class Workspace:
     journal: Path
 
 
-class AgentCallData(BaseModel, frozen=True):
+class AgentCallData(BaseModel, frozen=True, extra="forbid"):
     """One call the agent made, as its stream reported it.
 
     Attributes:
@@ -185,7 +185,7 @@ class AgentCallData(BaseModel, frozen=True):
     failed: bool | None
 
 
-class AgentRunData(BaseModel, frozen=True):
+class AgentRunData(BaseModel, frozen=True, extra="forbid"):
     """How the agent's run went, as its stream and its exit reported it.
 
     Every text and list is bounded, so a report holding it stays under its read cap however long the run.
@@ -224,6 +224,14 @@ class AgentRunData(BaseModel, frozen=True):
     denials_cut: int = Field(ge=0)
     result: str = Field(max_length=RESULT_CHARS)
     log: str = Field(max_length=LOG_CHARS)
+
+    @model_validator(mode="after")
+    def _stopped_at_cap_is_the_subtype(self) -> AgentRunData:
+        """``stopped_at_cap`` is read from the subtype, so a copy that differs from it (a report edited by hand) is
+        refused."""
+        if self.stopped_at_cap != (self.subtype == BUDGET_SUBTYPE):
+            raise ValueError(f"stopped_at_cap must say whether the subtype is {BUDGET_SUBTYPE}")
+        return self
 
 
 def ended_normally(data: AgentRunData) -> bool:

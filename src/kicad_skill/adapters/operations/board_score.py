@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from kicad_skill.adapters.operations.routing import routed_drc
 from kicad_skill.domain.pcb.geometry import read_board
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 __all__ = ["MoveScore", "PlacementKeyData", "board_score"]
 
 
-class MoveScore(BaseModel, frozen=True):
+class MoveScore(BaseModel, frozen=True, extra="forbid"):
     """How a board stands: what place-auto ranks repairs by.
 
     Attributes:
@@ -44,7 +44,7 @@ class MoveScore(BaseModel, frozen=True):
         return (self.unconnected, self.drc_errors, len(self.ground_necked), round(self.cost, 3))
 
 
-class PlacementKeyData(BaseModel, frozen=True):
+class PlacementKeyData(BaseModel, frozen=True, extra="forbid"):
     """An unrouted board's placement key, as reported.
 
     Attributes:
@@ -62,6 +62,14 @@ class PlacementKeyData(BaseModel, frozen=True):
     crossings: int
     airwire_mm: float
     key: list[float]
+
+    @model_validator(mode="after")
+    def _key_is_the_fields(self) -> PlacementKeyData:
+        """``key`` copies the five fields, so a copy that differs from them (a report edited by hand) is refused."""
+        fields = [self.refused, self.lint_errors, self.lint_warnings, self.crossings, self.airwire_mm]
+        if self.key != fields:
+            raise ValueError(f"key must be the five fields in the order they are compared, {fields}")
+        return self
 
     @classmethod
     def of(cls, key: PlacementKey) -> PlacementKeyData:
