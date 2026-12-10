@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import rich_click as click
 
+from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_draw import draw_board_routes, routes_file
 from kicad_skill.adapters.operations.board_judge import judge_board_moves
@@ -29,11 +30,13 @@ from kicad_skill.adapters.operations.board_moves import (
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.board_steer import steer_board_routes, steer_file
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.placement_review import review_placement, review_request
 from kicad_skill.adapters.operations.pour_check import check_pours
+from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS
 from kicad_skill.adapters.operations.review_apply import apply_review
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
@@ -78,6 +81,20 @@ _KEEP_PARTIAL_HELP = (
     "without it such a result leaves the board as it was."
 )
 _NETLIST_HELP = "The board's .net; its sheet paths name each part's block."
+#: review-placement's help, its bounds formatted from the constants that set them.
+_REVIEW_PLACEMENT_HELP = (
+    "Let Claude Code (the claude command, logged in) review BOARD's placement and propose part moves beside it.\n\n"
+    "The agent works on a copy of BOARD and judges each list of moves it proposes with board judge-moves. The calls "
+    "its judge kept are judged again here, in order, on a fresh copy; when they make the placement better, a folder "
+    "<name>.review-<YYYYmmdd-HHMMSS> is written beside BOARD: changes.json (the moves, one list per judged call; "
+    "delete a call to reject it), report.json (keys before, after and after each call, the agent's calls and cost), "
+    "the judged board and before/after pictures. BOARD itself is never written: board apply-review writes it. The "
+    "answer is yes when a proposal was written, no when no move made the placement better.\n\n"
+    f"The agent stops at its timeout ({AGENT_TIMEOUT:.0f} s) or at its cost cap and proposes what it reached; an agent "
+    "that ends with an error before any judged call (not logged in, for one) is an error, exit 2. On a routed board "
+    f"the re-judge routes each kept call's moved parts again: up to {MAX_CHANGE_CALLS} kept calls, each router run up "
+    f"to {ROUTE_TIMEOUT:.0f} s, so it can take far longer than the agent."
+)
 _REROUTE_HELP = (
     "Delete the scope's tracks and vias first, then route it again (after moving a part, or with new rules)."
 )
@@ -814,7 +831,7 @@ def cli_board_judge_moves(
     run_operation("board judge-moves", output_mode(json_out=json_out, json_bare=json_bare), action)
 
 
-@cli_board.command("review-placement", context_settings=CLICK_CONTEXT_SETTINGS)
+@cli_board.command("review-placement", help=_REVIEW_PLACEMENT_HELP, context_settings=CLICK_CONTEXT_SETTINGS)
 @argument("board")
 @option("--roles", "roles_file", default=None, metavar="FILE", help="A roles.toml naming grounds, heat parts, blocks.")
 @option("--netlist", default=None, metavar="FILE", help=_NETLIST_HELP + " Every board command the agent runs reads it.")
@@ -836,21 +853,8 @@ def cli_board_review_placement(
     json_out: bool,
     json_bare: bool,
 ) -> None:
-    """Let Claude Code (the claude command, logged in) review BOARD's placement and propose part moves beside it.
+    """Let Claude Code review BOARD's placement and propose part moves beside it (help: ``_REVIEW_PLACEMENT_HELP``).
 
-    The agent works on a copy of BOARD and judges each list of moves it proposes with board judge-moves. The calls
-    its judge kept are judged again here, in order, on a fresh copy; when they make the placement better, a folder
-    <name>.review-<YYYYmmdd-HHMMSS> is written beside BOARD: changes.json (the moves, one list per judged call; delete
-    a call to reject it), report.json (keys before, after and after each call, the agent's calls and cost), the
-    judged board and before/after pictures. BOARD itself is never written: board apply-review writes it. The answer
-    is yes when a proposal was written, no when no move made the placement better.
-
-    The agent stops at its timeout (3600 s) or at its cost cap and proposes what it reached; an agent that ends
-    with an error before any judged call (not logged in, for one) is an error, exit 2. On a routed board the
-    re-judge routes each kept call's moved parts again: up to 32 kept calls, each router run up to 1800 s, so it
-    can take far longer than the agent.
-
-    \f
     Example:
         >>> import json
         >>> from click.testing import CliRunner

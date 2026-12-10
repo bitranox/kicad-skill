@@ -23,6 +23,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from kicad_skill import __init__conf__
+from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.operations import (
     check_netlist_same,
     check_schematic,
@@ -43,11 +44,13 @@ from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.board_steer import steer_board_routes
 from kicad_skill.adapters.operations.llm_config import llm_settings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.net_rename import rename_board_net
 from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.placement_review import review_placement, review_request
 from kicad_skill.adapters.operations.pour_check import check_pours
+from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS
 from kicad_skill.adapters.operations.review_apply import apply_review
 from kicad_skill.adapters.operations.route_order import order_request, route_board_ordered
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
@@ -127,6 +130,20 @@ _READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_
 _WRITE_OUTPUTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True)
 _WRITE_DESIGN = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False)
 _WRITE_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False)
+
+#: board_review_placement's text, its bounds formatted from the constants that set them.
+_REVIEW_PLACEMENT_TEXT = (
+    "Let Claude Code (the claude command, logged in) review a board's placement on a copy and propose part moves: "
+    "each list it judges with board judge-moves and keeps is judged again on a fresh copy, and when they make the "
+    "placement better a folder <name>.review-<YYYYmmdd-HHMMSS> is written beside the board with changes.json (one "
+    "list of moves per judged call), report.json, the judged board and before/after pictures. The board is never "
+    "written; data.proposal names the folder (answer yes), or no move made it better (answer no, nothing written). "
+    "review.roles names a roles.toml and review.netlist the board's .net, which every board command the agent runs "
+    "reads; the run spends at most review.llm_max_usd (default: [llm] max_usd in the configuration). The agent stops "
+    f"at its timeout ({AGENT_TIMEOUT:.0f} s) or at that cap and proposes what it reached; one that ends with an error "
+    "before any judged call is an error. On a routed board the re-judge routes each kept call's moved parts again: "
+    f"up to {MAX_CHANGE_CALLS} kept calls, each router run up to {ROUTE_TIMEOUT:.0f} s."
+)
 
 FailOn = Literal["error", "warning"]
 
@@ -373,18 +390,9 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_sec
             )
         )
 
-    @server.tool(annotations=_WRITE_NEW)
+    @server.tool(annotations=_WRITE_NEW, description=_REVIEW_PLACEMENT_TEXT)
     def board_review_placement(*, board: str, review: ReviewArgs | None = None) -> dict[str, Any]:
-        """Let Claude Code (the claude command, logged in) review a board's placement on a copy and propose part
-        moves: each list it judges with board judge-moves and keeps is judged again on a fresh copy, and when they
-        make the placement better a folder <name>.review-<YYYYmmdd-HHMMSS> is written beside the board with
-        changes.json (one list of moves per judged call), report.json, the judged board and before/after pictures.
-        The board is never written; data.proposal names the folder (answer yes), or no move made it better (answer
-        no, nothing written). review.roles names a roles.toml and review.netlist the board's .net, which every
-        board command the agent runs reads; the run spends at most review.llm_max_usd (default: [llm] max_usd in
-        the configuration). The agent stops at its timeout (3600 s) or at that cap and proposes what it reached; one
-        that ends with an error before any judged call is an error. On a routed board the re-judge routes each kept
-        call's moved parts again: up to 32 kept calls, each router run up to 1800 s."""
+        """Review a board's placement with Claude Code; the tool's text is ``_REVIEW_PLACEMENT_TEXT``."""
         args = ReviewArgs() if review is None else review
         return _envelope(
             lambda: review_placement(
