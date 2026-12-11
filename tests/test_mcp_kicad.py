@@ -31,6 +31,7 @@ from proposal_fixtures import four_board, proposal_beside
 from role_fixtures import netlist_file
 from test_placement_review_kicad import claude_on_path
 from test_route_operation import routed_board_file
+from test_schematic_apply import proposal_at
 from test_schematic_judge import STAND_IN
 from test_schematic_review_kicad import reviewed_design
 
@@ -111,6 +112,7 @@ def _calls(small: Path, real: Path, tmp_path: Path) -> list[ToolCall]:
         ToolCall("board_review_placement", {"board": str(small)}),
         ToolCall("board_apply_review", {"proposal": str(proposal_beside(four_board(tmp_path / "apply")).folder)}),
         _schematic_review_call(tmp_path / "schematic"),
+        ToolCall("schematic_apply_review", {"proposal": str(proposal_at(tmp_path / "sch-apply").folder)}),
     ]
 
 
@@ -159,6 +161,27 @@ def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
     assert run["args"][run["args"].index("--track-width") + 1] == "0.3"
 
 
+def _assert_reviews(by_call: dict[str, ToolReply], small: Path, tmp_path: Path) -> None:
+    """Both reviews ran up to their agent, the stand-in claude on PATH, which judged nothing; the schematic review
+    ran the generator with the approved list first; both apply tools write their proposal."""
+    reviewed = by_call["board_review_placement"].envelope
+    assert (reviewed["answer"], reviewed["data"]["judged"], reviewed["data"]["proposal"]) == ("no", 0, None)
+    assert not any(path.name.startswith("p.review-") for path in small.parent.iterdir())
+    schematic = by_call["schematic_review"].envelope
+    assert (schematic["answer"], schematic["data"]["judged"], schematic["data"]["proposal"]) == ("no", 0, None)
+    assert schematic["data"]["before"]["lint_errors"] == 3, "the generator ran with the approved list"
+    applied = by_call["board_apply_review"].envelope
+    assert (applied["answer"], applied["data"]["step"], applied["data"]["write"]["verdict"]) == (
+        "yes",
+        "written",
+        "allow_with_backup",
+    )
+    apply_folder = Path(applied["data"]["proposal"])
+    assert (tmp_path / "apply" / "p.kicad_pcb").read_bytes() == (apply_folder / "p.kicad_pcb").read_bytes()
+    schematic_applied = by_call["schematic_apply_review"].envelope
+    assert (schematic_applied["answer"], schematic_applied["data"]["step"]) == ("yes", "written")
+
+
 def _assert_repair_reads(by_call: dict[str, ToolReply], tmp_path: Path) -> None:
     """The tools an LLM reads before it repairs a board: the area, its picture, the nearest fit, the problems."""
     area = by_call["board_area"].envelope
@@ -171,17 +194,6 @@ def _assert_repair_reads(by_call: dict[str, ToolReply], tmp_path: Path) -> None:
     assert (fit["answer"], fit["data"]["move"]["reference"]) == ("yes", "R2")
     problems = by_call["board_problems"].envelope["data"]
     assert problems["errors"] == sum(p["severity"] == "error" for p in problems["problems"])
-
-
-def _assert_reviews(by_call: dict[str, ToolReply], small: Path) -> None:
-    """Both reviews ran up to their agent, the stand-in claude on PATH, which judged nothing; the schematic review
-    ran the generator with the approved list first."""
-    reviewed = by_call["board_review_placement"].envelope
-    assert (reviewed["answer"], reviewed["data"]["judged"], reviewed["data"]["proposal"]) == ("no", 0, None)
-    assert not any(path.name.startswith("p.review-") for path in small.parent.iterdir())
-    schematic = by_call["schematic_review"].envelope
-    assert (schematic["answer"], schematic["data"]["judged"], schematic["data"]["proposal"]) == ("no", 0, None)
-    assert schematic["data"]["before"]["lint_errors"] == 3, "the generator ran with the approved list"
 
 
 def _sheet_violations(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -227,15 +239,7 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     assert (real.parent / "fab" / f"{REAL_BOARD_STEM}_CPL_JLC.csv").is_file()
     assert by_call["jobset_run"].envelope["answer"] == "yes"
     _assert_repair_reads(by_call, tmp_path)
-    _assert_reviews(by_call, small)
-    applied = by_call["board_apply_review"].envelope
-    assert (applied["answer"], applied["data"]["step"], applied["data"]["write"]["verdict"]) == (
-        "yes",
-        "written",
-        "allow_with_backup",
-    )
-    apply_folder = Path(applied["data"]["proposal"])
-    assert (tmp_path / "apply" / "p.kicad_pcb").read_bytes() == (apply_folder / "p.kicad_pcb").read_bytes()
+    _assert_reviews(by_call, small, tmp_path)
     refill = by_call["drc_refill"].envelope["data"]["refill"]
     assert refill["verdict"] == "allow_with_backup"
     assert (small.parent / "p.kicad_pcb.bak").is_file()

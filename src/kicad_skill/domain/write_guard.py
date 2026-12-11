@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from pathlib import PurePath
 
 __all__ = [
+    "CHANGE_LISTS",
     "DESIGN_SUFFIXES",
     "LIBRARY_TABLES",
     "PROJECT_SUFFIXES",
@@ -64,6 +65,10 @@ PROJECT_SUFFIXES = frozenset({".kicad_sch", ".kicad_pcb", ".kicad_pro", ".kicad_
 #: A project's library tables: design files without a suffix, read and written with the project,
 #: so the project's lock covers them too.
 LIBRARY_TABLES = frozenset({"fp-lib-table", "sym-lib-table"})
+
+#: The change list a design's write applies to a generator's sheets (``sheet_changes.SHEET_CHANGES``): a person's
+#: record of moves, protected as a design file is, though KiCad never opens it.
+CHANGE_LISTS = frozenset({"sheet-changes.json"})
 
 
 class GitState(str, Enum):
@@ -165,16 +170,16 @@ class ChangeSummary:
 
 
 def is_design_file(path: PurePath) -> bool:
-    """True for KiCad design files, which the guard protects: the design suffixes and the library tables.
+    """True for the files the guard protects: the design suffixes, the library tables and the change list.
 
     Example:
         >>> from pathlib import PurePath
         >>> is_design_file(PurePath("a.kicad_pcb")), is_design_file(PurePath("fp-lib-table"))
         (True, True)
-        >>> is_design_file(PurePath("a-F_Cu.gtl"))
-        False
+        >>> is_design_file(PurePath("sheet-changes.json")), is_design_file(PurePath("a-F_Cu.gtl"))
+        (True, False)
     """
-    return path.suffix in DESIGN_SUFFIXES or path.name in LIBRARY_TABLES
+    return path.suffix in DESIGN_SUFFIXES or path.name in LIBRARY_TABLES or path.name in CHANGE_LISTS
 
 
 def is_project_file(path: PurePath) -> bool:

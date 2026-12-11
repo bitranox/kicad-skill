@@ -64,6 +64,7 @@ from kicad_skill.adapters.operations.routing_inputs import (
     RouteRequestInput,
     SteerInput,
 )
+from kicad_skill.adapters.operations.schematic_apply import apply_schematic_review
 from kicad_skill.adapters.operations.schematic_review import (
     GENERATOR_FILE,
     ReviewSchematicToolInput,
@@ -110,6 +111,7 @@ WRITE_TOOLS = (
     "board_place_auto",
     "board_review_placement",
     "board_apply_review",
+    "schematic_apply_review",
     "board_apply_moves",
     "board_draw_routes",
     "board_steer_routes",
@@ -331,6 +333,24 @@ def _register_design_tools(server: MCPServer[Any]) -> None:
         return _envelope(
             lambda: refill_zones(board, schematic_parity=schematic_parity, fail_on=Severity(fail_on), force=force)
         )
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def schematic_apply_review(*, proposal: str, accept: bool = False, force: bool = False) -> dict[str, Any]:
+        """Write what a schematic review proposed in the folder proposal beside the root sheet, through the write
+        guard. Refused when a sheet, the root's project, the sheet-changes.json beside the root, the approved list,
+        the netlist or a file of the generator's command changed since the review, or one was added beside the root
+        (data.changed names them). changes.json is merged into the sheet-changes.json beside the root, an entry
+        replacing the one that moves the same part or label. With the entries as the review wrote them and a merge
+        that changes none, the judged sheets, their project, the merged list and the receipt are written (answer
+        yes), once the generator, run again with the list they were judged with, writes the same files byte for
+        byte (data.reproduced); when it does not, or when the stored key's only refusals are stale entries, the
+        list is judged again as below. Otherwise a call without accept runs the generator with the merged list and
+        judges it again (entries it finds stale are dropped, data.stale, and the rest judged once more): when
+        nothing is refused and it ends better than the drawing as approved, the result is stored and the answer is
+        no with data.step "rejudged" and its key; otherwise data.step is "refused" or "not-better" and nothing is
+        stored. A call with accept=true then writes the stored result (refused when changes.json changed again;
+        judged again and stored for the next accept when the generator no longer draws it)."""
+        return _envelope(lambda: apply_schematic_review(proposal, accept=accept, force=force))
 
 
 def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_section: object) -> None:

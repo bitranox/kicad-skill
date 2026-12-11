@@ -1,0 +1,587 @@
+"""``schematic apply-review``: write what a schematic review proposed, once the user has looked at it.
+
+A schematic proposal folder (:mod:`~kicad_skill.adapters.operations.schematic_proposal`) lies beside the real root
+sheet its report names. Before anything else every input the review read (the sheets in the root's folder, the
+root's project, ``sheet-changes.json`` beside the root, the approved list, the netlist, the generator's files) must
+still hold the SHA-256 the report recorded, and no sheet, project or list may have been added beside the root: the
+entries are relative to the generator's output, so on a design that changed since they would move parts nobody
+judged (:func:`~kicad_skill.adapters.operations.schematic_proposal.changed_schematic_inputs`).
+
+The list the review kept (``changes.json``, perhaps trimmed by the user) is merged into the ``sheet-changes.json``
+beside the root by what each entry moves (D-M3-11, :func:`merge_entries`): an entry replaces the one of the same
+key, a new key is added at the end, an entry of the list beside the root that the proposal does not name stays.
+
+* **As judged** (``changes.json`` holds the entries the review wrote, other spacing or line ends aside, and the
+  merge changes none of them): the judged files stored in the proposal are written as they are, through the write
+  guard, so what was judged is what is written: the sheets, the root's project, ``sheet-changes.json`` (the
+  entries the stored receipt lists as applied) and the receipt, last. Before that the generator runs once with the
+  list about to be written, as its next real write will, and must write the same files byte for byte
+  (:func:`_reproduces`): the inputs' hashes cover the generator's script, not a module it
+  imports, so an edited module would otherwise put sheets beside the root that the generator no longer draws. When
+  it does not, the list is judged again as in the next point (``data.reproduced`` false). A stored key whose only
+  refusals are stale entries (none refused, the netlist the same) is judged again too: its stale entries are
+  dropped and reported, the rest judged once more (user decision on lens finding F9, "Drop stale, re-judge rest").
+* **Anything else** (entries removed, reordered or edited, or a merge that changes the list): two calls (user
+  decision D3). The first judges the merged list again as a whole (generator, netlist, ERC, the receipt's lint; no
+  LLM). An entry the generator's receipt lists as stale (its part or label is not where it says) is dropped and
+  reported, and the rest is judged once more (user decision on lens finding F9, "Drop stale, re-judge rest"). When
+  the result has nothing refused and a key lower than the approved drawing's (the report's ``before``), it is
+  stored in the proposal and the answer is ``no`` with its key (``rejudged``); otherwise its key is shown and
+  nothing is stored (``refused``, ``not-better``). Then ``--accept`` writes exactly the stored result, refused
+  when ``changes.json`` changed again since, when the inputs it was judged from are not the review's, or when
+  nothing is stored. ``--accept`` proves the stored files reproduce first, as the first path does; when they do
+  not, ``changes.json`` is judged again, the fresh result replaces the stored one (answer ``no``, ``rejudged``,
+  ``data.reproduced`` false), and a further ``--accept`` writes that.
+
+Every write goes through the write guard, every file cleared before any is written: a KiCad lock on the root sheet
+refuses them all, and a tracked file with uncommitted changes (``sheet-changes.json`` included) is refused unless
+``force``. A refusal writes nothing.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import tempfile
+import time
+from dataclasses import dataclass, replace
+from enum import Enum
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import InputError, parsed_json, validated
+from kicad_skill.adapters.kicad_files.drag_receipt import MAX_RECEIPT_BYTES, RECEIPT, DragReceipt, ReceiptEntry
+from kicad_skill.adapters.kicad_files.guarded_write import check_write, find_locks, guarded_write
+from kicad_skill.adapters.kicad_files.sheet_changes import (
+    MAX_SHEET_CHANGES,
+    SHEET_CHANGES,
+    EntryKey,
+    LabelEntry,
+    MoveEntry,
+    SheetChangeEntry,
+    entry_key,
+    entry_of,
+    read_sheet_changes,
+)
+from kicad_skill.adapters.operations.proposal_files import file_sha256
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.schematic_judge import (
+    KICAD_CHECKS,
+    SchematicKey,
+    judge_sheet_changes,
+    run_generator,
+)
+from kicad_skill.adapters.operations.schematic_proposal import (
+    SchematicRejudgedRecord,
+    changed_schematic_inputs,
+    drop_schematic_rejudged,
+    encode_entries,
+    judged_files,
+    read_schematic_proposal,
+    read_schematic_rejudged,
+    setup_path,
+    write_schematic_rejudged,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from kicad_skill.adapters.operations.schematic_judge import DrawingChecks, SchematicJudged
+    from kicad_skill.adapters.operations.schematic_proposal import SchematicProposal, StoredFile
+    from kicad_skill.domain.write_guard import Decision
+
+__all__ = [
+    "COMMAND",
+    "SchematicApplyData",
+    "SchematicApplyStep",
+    "apply_schematic_review",
+    "merge_entries",
+]
+
+#: The command's name, as its envelope carries it.
+COMMAND = "schematic apply-review"
+
+
+class SchematicApplyStep(str, Enum):
+    """What one ``schematic apply-review`` call did; only ``written`` wrote the design, only ``rejudged`` stored."""
+
+    WRITTEN = "written"
+    REJUDGED = "rejudged"
+    INPUTS_CHANGED = "inputs-changed"
+    STORED_CHANGED = "stored-changed"
+    UNCHANGED = "unchanged"
+    REFUSED = "refused"
+    NOT_BETTER = "not-better"
+    NOTHING_TO_ACCEPT = "nothing-to-accept"
+    CHANGED_AGAIN = "changed-again"
+
+
+class SchematicApplyData(BaseModel, frozen=True):
+    """What ``schematic apply-review`` did.
+
+    Attributes:
+        proposal: the proposal folder.
+        root: the real root sheet it applies to, as the report's setup names it.
+        step: what this call did.
+        trimmed: whether the entries ``changes.json`` holds differ from those the review wrote.
+        entries: how many entries ``changes.json`` holds now.
+        changes: the list written (``written``: the entries the stored receipt lists as applied), or the list
+            judged last (``rejudged``, ``refused``, ``not-better``: the merge, its stale entries dropped), or the
+            merge (``unchanged``); else empty.
+        changed: the inputs whose SHA-256 differs from the report's, that are missing, or that were added beside
+            the root (``inputs-changed``); else empty.
+        stale: the entries dropped as stale before the last judge, each with what was found.
+        refused: the entries the last judge (or the stored receipt) refused, each with the reason.
+        netlist_same: whether the judged sheets join the board netlist's pins; ``None`` when nothing was judged.
+        before: the approved drawing's key, as the review judged it; ``None`` when no key is shown.
+        after: the key of what was written, stored or judged; ``None`` when none was.
+        rejudged: the folder of the stored re-judge (``rejudged``, and ``written`` from it with ``--accept``);
+            else ``None``.
+        reproduced: whether the generator, run now with the list the stored files were judged with, wrote them
+            byte for byte: ``True`` on ``written``, ``False`` when it did not and the list was judged again
+            instead; ``None`` when no stored files were about to be written.
+        writes: each file written, in order (``written``); else empty.
+        seconds: wall time.
+    """
+
+    proposal: str
+    root: str
+    step: SchematicApplyStep
+    trimmed: bool
+    entries: int
+    changes: tuple[SheetChangeEntry, ...]
+    changed: tuple[str, ...]
+    stale: tuple[ReceiptEntry, ...]
+    refused: tuple[ReceiptEntry, ...]
+    netlist_same: bool | None
+    before: SchematicKey | None
+    after: SchematicKey | None
+    rejudged: str | None
+    reproduced: bool | None
+    writes: tuple[WriteData, ...]
+    seconds: float
+
+
+def _keyed(entries: Sequence[MoveEntry | LabelEntry], *, where: str) -> dict[EntryKey, int]:
+    """Each entry's key with its index in ``entries``.
+
+    Raises:
+        InputError: two entries share a key.
+    """
+    seen: dict[EntryKey, int] = {}
+    for index, entry in enumerate(entries):
+        key = entry_key(entry)
+        if key in seen:
+            raise InputError(
+                f"{where} holds two entries for {key} (entries {seen[key]} and {index}); apply-review replaces "
+                "entries by what they move, so keep one of them"
+            )
+        seen[key] = index
+    return seen
+
+
+def merge_entries(
+    approved: Sequence[MoveEntry | LabelEntry], changes: Sequence[MoveEntry | LabelEntry]
+) -> tuple[MoveEntry | LabelEntry, ...]:
+    """``changes`` merged into the ``approved`` list by key (D-M3-11), never two entries of one key.
+
+    Every approved entry stays where it is, replaced by the entry of ``changes`` with its key when there is one;
+    the entries of ``changes`` with a key the approved list lacks follow, in their order.
+
+    Raises:
+        InputError: either list holds two entries of one key, or the merge holds more than
+            :data:`~kicad_skill.adapters.kicad_files.sheet_changes.MAX_SHEET_CHANGES` entries.
+
+    Example:
+        >>> def move(ref: str, dx: float) -> MoveEntry:
+        ...     fields = {"kind": "move", "sheet": "top.kicad_sch", "ref": ref, "from": [0, 0], "dx": dx, "dy": 0}
+        ...     return MoveEntry.model_validate(fields)
+        >>> merged = merge_entries([move("R1", 1.27), move("R2", 2.54)], [move("R2", 5.08), move("R3", 1.27)])
+        >>> [(entry.ref, entry.dx) for entry in merged]
+        [('R1', 1.27), ('R2', 5.08), ('R3', 1.27)]
+    """
+    by_key = _keyed(changes, where="changes.json")
+    approved_keys = _keyed(approved, where=SHEET_CHANGES)
+    kept = (changes[by_key[key]] if key in by_key else approved[index] for key, index in approved_keys.items())
+    added = (changes[index] for key, index in by_key.items() if key not in approved_keys)
+    merged = (*kept, *added)
+    if len(merged) > MAX_SHEET_CHANGES:
+        raise InputError(
+            f"the merged list would hold {len(merged)} entries, more than {MAX_SHEET_CHANGES}: remove entries from "
+            "changes.json or from the sheet-changes.json beside the root"
+        )
+    return merged
+
+
+@dataclass(frozen=True)
+class _Call:
+    """One call: the proposal as read, the real root sheet, and when the call started."""
+
+    read: SchematicProposal
+    root: Path
+    started: float
+
+
+@dataclass(frozen=True)
+class _Stored:
+    """Files stored in the proposal, their folder, the key they were judged with, and whether they are a re-judge."""
+
+    folder: Path
+    files: tuple[StoredFile, ...]
+    key: SchematicKey
+    rejudged: bool = False
+
+
+@dataclass(frozen=True)
+class _Extras:
+    """What a step puts in the call's data; each field as :class:`SchematicApplyData` describes it."""
+
+    changes: tuple[MoveEntry | LabelEntry, ...] = ()
+    changed: tuple[str, ...] = ()
+    stale: tuple[ReceiptEntry, ...] = ()
+    refused: tuple[ReceiptEntry, ...] = ()
+    netlist_same: bool | None = None
+    before: SchematicKey | None = None
+    after: SchematicKey | None = None
+    rejudged: str | None = None
+    reproduced: bool | None = None
+    writes: tuple[WriteData, ...] = ()
+
+
+def apply_schematic_review(
+    proposal: str | Path, *, accept: bool = False, force: bool = False, checks: DrawingChecks = KICAD_CHECKS
+) -> Outcome:
+    """Write what the schematic review in the folder ``proposal`` proposed, or judge a changed list again.
+
+    See the module text for the two paths.
+
+    Args:
+        proposal: the proposal folder.
+        accept: write the re-judge an earlier call stored for ``changes.json`` as it is now.
+        force: overwrite tracked files with uncommitted changes (``.bak`` files keep them); a KiCad lock refuses
+            whatever it says.
+        checks: the checks of a re-judged drawing that need KiCad (the netlist kicad-cli exports, its ERC).
+
+    Returns:
+        ``yes`` when the design was written; ``no`` with ``data.step`` saying why not, a list judged again and
+        stored (``rejudged``) included, or with the write guard's refusal (``RefusedData``).
+
+    Raises:
+        InputError: the folder is not a schematic proposal, or a file in it is missing, too large, malformed or
+            changed since it was stored; the root's folder cannot be listed or now holds more sheets than a review
+            reads; ``changes.json`` or the ``sheet-changes.json`` beside the root holds two entries of one key, or
+            their merge too many.
+        GeneratorError: the generator could not produce a drawing, for a re-judge or the check that it reproduces
+            the stored files.
+        KicadCliError, ReportError: kicad-cli could not export the netlist or check the re-judged sheets.
+        WriteRefusedError: KiCad opened the design between the guard's check of every file and the write; the
+            files before the refused one are written.
+        OSError: a file could not be read or written, or a re-judge could not be stored or removed.
+    """
+    started = time.monotonic()
+    read = read_schematic_proposal(proposal)
+    call = _Call(read, setup_path(read.report.setup, read.report.setup.root), started)
+    changed = changed_schematic_inputs(read)
+    if changed:
+        return _answer(call, SchematicApplyStep.INPUTS_CHANGED, _Extras(changed=tuple(changed)))
+    if accept:
+        return _accept(call, force=force, checks=checks)
+    approved = _approved(call.root)
+    merged = merge_entries(approved, read.changes)
+    if not read.trimmed and merged == read.changes:
+        report = read.report
+        return _write_reproduced(call, _Stored(read.judged, report.judged, report.after), force=force, checks=checks)
+    return _rejudge(call, approved, merged, checks=checks)
+
+
+def _approved(root: Path) -> tuple[MoveEntry | LabelEntry, ...]:
+    """The entries of the ``sheet-changes.json`` beside ``root``; none when there is no such file.
+
+    Raises:
+        InputError: the file is too large or malformed.
+    """
+    path = root.parent / SHEET_CHANGES
+    if not path.is_file():
+        return ()
+    return tuple(entry_of(change) for change in read_sheet_changes(path))
+
+
+def _accept(call: _Call, *, force: bool, checks: DrawingChecks) -> Outcome:
+    """Write the stored re-judge when it is the one of ``changes.json`` as it is now and of the review's inputs."""
+    read = call.read
+    stored = read_schematic_rejudged(read)
+    if stored is None:
+        return _answer(call, SchematicApplyStep.NOTHING_TO_ACCEPT, _Extras())
+    record = stored.record
+    if record.changes_sha256 != read.changes_sha256:
+        return _answer(call, SchematicApplyStep.CHANGED_AGAIN, _Extras())
+    if record.inputs != read.report.inputs:
+        return _answer(call, SchematicApplyStep.STORED_CHANGED, _Extras())
+    stored_rejudge = _Stored(stored.folder, record.judged, record.after, rejudged=True)
+    return _write_reproduced(call, stored_rejudge, force=force, checks=checks)
+
+
+def _contents(stored: _Stored) -> dict[str, bytes]:
+    """Each stored file's bytes by name.
+
+    Every one was checked against its SHA-256 a moment before, when the proposal (or its re-judge) was read.
+
+    Raises:
+        OSError: a file cannot be read.
+    """
+    return {file.name: (stored.folder / file.name).read_bytes() for file in stored.files}
+
+
+def _receipt(raw: bytes, source: Path) -> DragReceipt:
+    """The stored receipt ``raw`` (read from ``source``), within the receipt's byte cap.
+
+    Raises:
+        InputError: it is larger than the cap, not JSON or not a receipt.
+    """
+    if len(raw) > MAX_RECEIPT_BYTES:
+        raise InputError(f"{source} is larger than {MAX_RECEIPT_BYTES} bytes")
+    return validated(DragReceipt, parsed_json(raw, source=source), source=source)
+
+
+@dataclass(frozen=True)
+class _Target:
+    """One file to write beside the real root: its path, its bytes and their SHA-256."""
+
+    path: Path
+    data: bytes
+    sha256: str
+
+
+def _targets(folder: Path, contents: dict[str, bytes], listed: bytes) -> list[_Target]:
+    """The files to write into ``folder``: the stored ones but the receipt, the list, then the receipt."""
+    named = [(name, data) for name, data in contents.items() if name != RECEIPT]
+    ordered = [*named, (SHEET_CHANGES, listed), (RECEIPT, contents[RECEIPT])]
+    return [_Target(folder / name, data, hashlib.sha256(data).hexdigest()) for name, data in ordered]
+
+
+def _holds(target: _Target) -> bool:
+    """Whether the file at ``target.path`` holds ``target.data`` already; a file that cannot be read does not."""
+    try:
+        return file_sha256(target.path) == target.sha256
+    except OSError:
+        return False
+
+
+def _first_refusal(root: Path, changed: Sequence[_Target], *, force: bool) -> Decision | None:
+    """The guard's refusal of the first of ``changed`` it refuses; a lock on ``root`` refuses them all."""
+    if changed and find_locks(root):
+        return check_write(root, force=force)
+    for target in changed:
+        decision = check_write(target.path, force=force)
+        if not decision.allowed:
+            return decision
+    return None
+
+
+def _stale_only(key: SchematicKey, receipt: DragReceipt) -> bool:
+    """Whether every refusal ``key`` counts is a stale entry of ``receipt``.
+
+    The key counts the refused entries, the stale ones and one more for sheets joining other pins than the netlist,
+    so a count equal to the stale entries' means none was refused and the netlist is the same.
+    """
+    return bool(receipt.stale) and key.refused == len(receipt.stale)
+
+
+def _reproduces(call: _Call, stored: _Stored, listed: bytes) -> bool:
+    """Whether the generator, run now with the list ``listed``, writes the ``stored`` files byte for byte.
+
+    ``listed`` is the list a write puts beside the root (the entries the stored receipt lists as applied; a stored
+    key that counts no refusal has no other), so this is the generator's next real write. The files compared are
+    those a proposal stores of a judged run (the sheets the receipt names, the root's project, the receipt):
+    exactly the files a write puts beside the root, each by its SHA-256, so none is held.
+
+    Raises:
+        GeneratorError: the generator could not produce a drawing.
+        ValueError: it now writes more sheets than a proposal stores.
+        OSError: the temporary folder or a file in it could not be written or read.
+    """
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_apply_") as tmp:
+        staged, out = Path(tmp, "list"), Path(tmp, "out")
+        staged.mkdir()
+        out.mkdir()
+        path = staged / SHEET_CHANGES
+        path.write_bytes(listed)
+        run = run_generator(call.read.report.setup, changes=path, out=out)
+        return judged_files(run) == stored.files
+
+
+def _write_reproduced(call: _Call, stored: _Stored, *, force: bool, checks: DrawingChecks) -> Outcome:
+    """Write the ``stored`` files when nothing is refused and the generator still draws them; else judge again.
+
+    Raises:
+        InputError: the stored receipt is larger than its cap, not JSON or not a receipt, or a list judged again
+            holds two entries of one key.
+        GeneratorError: the generator could not produce a drawing.
+        KicadCliError, ReportError: kicad-cli could not check a drawing judged again.
+        WriteRefusedError: the guard refused a file after all were cleared; the files before it are written.
+        OSError: a file cannot be read or written, or a re-judge could not be stored or removed.
+    """
+    path = stored.folder / RECEIPT
+    with path.open("rb") as stream:
+        receipt = _receipt(stream.read(MAX_RECEIPT_BYTES + 1), path)
+    if _stale_only(stored.key, receipt):
+        return _rejudge_current(call, checks=checks, reproduced=None)
+    if stored.key.refused:
+        rejudged = str(stored.folder) if stored.rejudged else None
+        shown = _Extras(before=call.read.report.before, after=stored.key, refused=receipt.refused, rejudged=rejudged)
+        return _answer(call, SchematicApplyStep.REFUSED, shown)
+    applied = tuple(entry.entry for entry in receipt.applied)
+    listed = encode_entries(applied)
+    if not _reproduces(call, stored, listed):
+        return _rejudge_current(call, checks=checks, reproduced=False)
+    return _write(call, stored, _Written(applied, listed), force=force)
+
+
+def _rejudge_current(call: _Call, *, checks: DrawingChecks, reproduced: bool | None) -> Outcome:
+    """``changes.json`` merged into the list beside the root again, and that judged again (:func:`_rejudge`)."""
+    approved = _approved(call.root)
+    merged = merge_entries(approved, call.read.changes)
+    return _rejudge(call, approved, merged, checks=checks, reproduced=reproduced)
+
+
+@dataclass(frozen=True)
+class _Written:
+    """The list a write puts beside the root: its entries and their bytes."""
+
+    entries: tuple[MoveEntry | LabelEntry, ...]
+    listed: bytes
+
+
+def _write(call: _Call, stored: _Stored, written: _Written, *, force: bool) -> Outcome:
+    """Write the ``stored`` files and the list they were judged with beside the real root, through the guard.
+
+    Every file that would change is cleared first, so a refusal writes nothing; a file already holding its bytes
+    is left alone. The list is the entries the stored receipt lists as applied: what the judged sheets show.
+
+    Raises:
+        WriteRefusedError: the guard refused a file after all were cleared (KiCad opened the design in between);
+            the files before it are written.
+        OSError: a stored file cannot be read, or a file cannot be written.
+    """
+    contents = _contents(stored)
+    rejudged = str(stored.folder) if stored.rejudged else None
+    changed = [t for t in _targets(call.root.parent, contents, written.listed) if not _holds(t)]
+    refusal = _first_refusal(call.root, changed, force=force)
+    if refusal is not None:
+        return Outcome(command=COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refusal)))
+    writes: list[WriteData] = []
+    for target in changed:
+        done = guarded_write(target.path, target.data, force=force)
+        writes.append(write_data(done.decision, done.summary))
+    extras = _Extras(
+        changes=written.entries,
+        before=call.read.report.before,
+        after=stored.key,
+        rejudged=rejudged,
+        reproduced=True,
+        writes=tuple(writes),
+    )
+    return Outcome(command=COMMAND, answer=Answer.YES, data=_data(call, SchematicApplyStep.WRITTEN, extras))
+
+
+def _judged(
+    call: _Call, entries: Sequence[MoveEntry | LabelEntry], *, work: Path, checks: DrawingChecks
+) -> SchematicJudged:
+    """``entries`` judged as the review's judge does, the list in ``work/list/``, the sheets in ``work/out/``."""
+    staged, out = work / "list", work / "out"
+    staged.mkdir(parents=True)
+    out.mkdir()
+    listed = staged / SHEET_CHANGES
+    listed.write_bytes(encode_entries(entries))
+    return judge_sheet_changes(call.read.report.setup, listed, out=out, checks=checks)
+
+
+def _rejudge(
+    call: _Call,
+    approved: tuple[MoveEntry | LabelEntry, ...],
+    merged: tuple[MoveEntry | LabelEntry, ...],
+    *,
+    checks: DrawingChecks,
+    reproduced: bool | None = None,
+) -> Outcome:
+    """Judge ``merged`` whole (its stale entries dropped and the rest judged once more); store it when better.
+
+    ``reproduced`` goes into the data as it is: ``False`` when stored files that did not reproduce led here.
+
+    Raises:
+        GeneratorError: the generator could not produce a drawing.
+        KicadCliError, ReportError: kicad-cli could not export the netlist or check the sheets.
+        OSError: the re-judge could not be stored or removed.
+    """
+    read = call.read
+    drop_schematic_rejudged(read)
+    if merged == approved:
+        return _answer(call, SchematicApplyStep.UNCHANGED, _Extras(changes=merged, reproduced=reproduced))
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_apply_") as tmp:
+        judged = _judged(call, merged, work=Path(tmp, "merged"), checks=checks)
+        stale = judged.run.receipt.stale
+        dropped = {entry.index for entry in stale}
+        rest = tuple(entry for index, entry in enumerate(merged) if index not in dropped)
+        if rest == approved:
+            unchanged = _Extras(changes=rest, stale=stale, reproduced=reproduced)
+            return _answer(call, SchematicApplyStep.UNCHANGED, unchanged)
+        if stale:
+            judged = _judged(call, rest, work=Path(tmp, "rest"), checks=checks)
+        shown = _Extras(
+            changes=rest,
+            stale=stale,
+            refused=judged.run.receipt.refused,
+            netlist_same=judged.netlist_same,
+            before=read.report.before,
+            after=judged.key,
+            reproduced=reproduced,
+        )
+        return _stored_when_better(call, judged, shown)
+
+
+def _stored_when_better(call: _Call, judged: SchematicJudged, shown: _Extras) -> Outcome:
+    """Store the re-judge ``judged`` in the proposal when nothing is refused and its key beats the approved one.
+
+    Raises:
+        OSError: it could not be stored.
+    """
+    read = call.read
+    key = judged.key
+    if key.refused:
+        return _answer(call, SchematicApplyStep.REFUSED, shown)
+    if key.key() >= read.report.before.key():
+        return _answer(call, SchematicApplyStep.NOT_BETTER, shown)
+    record = SchematicRejudgedRecord(
+        changes_sha256=read.changes_sha256, inputs=read.report.inputs, after=key, judged=judged_files(judged.run)
+    )
+    stored = write_schematic_rejudged(read, record, judged.run)
+    return _answer(call, SchematicApplyStep.REJUDGED, replace(shown, rejudged=str(stored.folder)))
+
+
+def _answer(call: _Call, step: SchematicApplyStep, extras: _Extras) -> Outcome:
+    """A ``no`` for ``step``: nothing written."""
+    return Outcome(command=COMMAND, answer=Answer.NO, data=_data(call, step, extras))
+
+
+def _data(call: _Call, step: SchematicApplyStep, extras: _Extras) -> SchematicApplyData:
+    """The call's data."""
+    read = call.read
+    return SchematicApplyData(
+        proposal=str(read.folder),
+        root=str(call.root),
+        step=step,
+        trimmed=read.trimmed,
+        entries=len(read.changes),
+        changes=extras.changes,
+        changed=extras.changed,
+        stale=extras.stale,
+        refused=extras.refused,
+        netlist_same=extras.netlist_same,
+        before=extras.before,
+        after=extras.after,
+        rejudged=extras.rejudged,
+        reproduced=extras.reproduced,
+        writes=extras.writes,
+        seconds=seconds_since(call.started),
+    )

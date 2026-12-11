@@ -4,7 +4,8 @@ Each command runs one shared operation (:mod:`kicad_skill.adapters.operations`) 
 outcome through :mod:`..output`; exit 0 means yes/clean, 1 no/violations/refused, 2 could not run.
 ``drc --refill-zones --save-board`` writes the board, through the write guard. ``schematic judge-changes`` runs a
 schematic review's generator and writes only into the review's workspace; ``schematic review`` runs that review and
-writes only its proposal folder.
+writes only its proposal folder; ``schematic apply-review`` writes what a review proposed beside the root sheet,
+through the write guard.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from kicad_skill.adapters.operations import (
 from kicad_skill.adapters.operations import refill_zones as save_refilled_board
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
+from kicad_skill.adapters.operations.schematic_apply import COMMAND as APPLY_REVIEW
+from kicad_skill.adapters.operations.schematic_apply import apply_schematic_review
 from kicad_skill.adapters.operations.schematic_judge import COMMAND, judge_changes
 from kicad_skill.adapters.operations.schematic_review import COMMAND as REVIEW_COMMAND
 from kicad_skill.adapters.operations.schematic_review import (
@@ -344,3 +347,47 @@ def cli_schematic_review(
         return review_schematic(root, schematic_review_request(args, llm=llm_settings(llm_section)))
 
     run_operation(REVIEW_COMMAND, output_mode(json_out=json_out, json_bare=json_bare), action)
+
+
+@cli_schematic.command("apply-review", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("proposal")
+@option(
+    "--accept",
+    is_flag=True,
+    default=False,
+    help="Write the drawing an earlier call judged and stored for changes.json as it is now.",
+)
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json_out: bool, json_bare: bool) -> None:
+    """Write what a schematic review proposed in the folder PROPOSAL beside the root sheet.
+
+    Refused when a sheet, the root's project, the sheet-changes.json beside the root, the approved list, the
+    netlist or a file the generator's command names changed since the review, or a sheet, project or list was added
+    beside the root (they are named). changes.json is merged into the sheet-changes.json beside the root by what
+    each entry moves: an entry replaces the one of the same part (or the same label), never adds a second. With
+    the entries as the review wrote them and a merge that changes none of them, the judged sheets stored in
+    PROPOSAL, their project, the merged list and the receipt are written as they are, once the generator, run
+    again with the list they were judged with, writes the same files byte for byte (data.reproduced); when it does
+    not, or when the only refusals the stored key counts are stale entries, the list is judged again as below
+    instead. Otherwise the first call
+    runs the generator with the merged list and judges it again (netlist, ERC, lint; entries the generator finds
+    stale are dropped and the rest judged once more): when nothing is refused and it ends better than the drawing
+    as approved, the result is stored in PROPOSAL and the answer is no with its key (step rejudged); otherwise the
+    key is shown and nothing is stored (step refused or not-better). Run it again with --accept to write the stored
+    result (refused if changes.json changed again; judged again and stored for the next --accept when the generator
+    no longer draws it). The answer is yes when the design was written.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> args = ["schematic", "apply-review", "notes.txt", "--json-bare"]
+        >>> result = CliRunner().invoke(cli, args, obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    action = partial(apply_schematic_review, proposal, accept=accept, force=force)
+    run_operation(APPLY_REVIEW, output_mode(json_out=json_out, json_bare=json_bare), action)

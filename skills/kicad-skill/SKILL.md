@@ -41,7 +41,8 @@ CLI command and MCP tool names: `version`, `erc`, `drc`, `netlist same` / `netli
 `board draw-routes` / `board_draw_routes`, `board steer-routes` / `board_steer_routes`,
 `board pour-check` / `board_pour_check`, `board review-placement` / `board_review_placement`,
 `board apply-review` / `board_apply_review`, `board judge-moves` (CLI only: the review's judge),
-`schematic review` / `schematic_review`, and `schematic judge-changes` (CLI only: its judge).
+`schematic review` / `schematic_review`, `schematic apply-review` / `schematic_apply_review`, and
+`schematic judge-changes` (CLI only: its judge).
 The MCP `route` tool takes `request: {scope: all|nets|components, names,
 reroute, rules: {track_width, clearance, via_size, via_drill, power_nets, escalation,
 rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`, `names` and

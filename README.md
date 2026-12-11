@@ -136,7 +136,8 @@ unless you pass `--force`.
 `drc_refill`, `route_setup`, `route`, `route_undo`, `footprint_move`, `net_rename`,
 `board_place_auto`, `board_review_placement`, `board_apply_review`, `board_problems`, `board_area`,
 `board_area_render`, `board_nearest_fit`, `board_pour_check`, `board_apply_moves`,
-`board_draw_routes`, `board_steer_routes` and `schematic_review`. Each one runs the same
+`board_draw_routes`, `board_steer_routes`, `schematic_review` and `schematic_apply_review`. Each
+one runs the same
 operation as its CLI command and returns the same envelope. Writes go through the same guard. The
 read-only tools say so in their annotations.
 
