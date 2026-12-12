@@ -11622,6 +11622,8 @@ Task 23 rewrites the design's section 3 to match, and the tasks build the new be
   no 1.27 mm parallel runs; otherwise the part stays unturned and the reason is reported (never a fallback to
   dragging). Pin limit stays at your 6 pins."), for parts with up to six wired pins (Q2 re-asked: "Up to 6 pins,
   search capped (Recommended)").
+  The length bound was refined by the user's Q6 answer (below, D-M3-18): a turn past 1.5x is kept when the
+  design's lint (errors, warnings, crossings) goes strictly down.
 - A label on a wire's middle has no stub end to take along (Q4: "Slide along its own wire (Recommended)": "The label
   may move only along the wire it sits on; a move off it is refused.").
 - A refused entry stops a real write (Q1: "Refuse the whole write (Recommended)": "The generator stops with a typed
@@ -11642,38 +11644,42 @@ Order: the pipeline is built on symbol and label moves first (Tasks 13-19), then
 on boards extend it (Tasks 20-22), the docs (Task 23), the real run (Task 24, its own go).
 
 **Plan run.** Every task below was built as a commit in a scratch clone of this worktree at 6f95f0f and its text was
-generated from that commit (never retyped); the chain is kept as `m3draft/clone-afbe0f6.bundle` (`git fetch
-<bundle> m3:m3` onto 6f95f0f; tip afbe0f6, Tasks 13-23 one commit each). Each task text replays onto its parent into a
-tree identical to its commit (11 of 11, re-run by the controller at the final parents), and a planted one-character
-change makes the replay differ (11 of 11, run by the drafters at the final parents). Drafting ran in lanes (13-18 in order; 19, 20-21 and 22 drafted beside
-them on earlier parents, then cherry-picked onto Task 18 in the final order and drafted again against their new
-parents); from Task 17 on no two drafters shared a working clone while one of them ran a suite, and each lane ran an editable venv of
-its own clone, because the plan venv held a stale kicad_skill 0.5.0 that child processes imported (F23). Which run
-proves what: the static gate (ruff, ruff format, pyright for Linux, Windows and Darwin, pyright against the 3.10
-floor, lint-imports) plus each task's own test files passed at every one of the 11 commits, checked out one at a time
-on a pristine clone with its own editable venv that no drafter touched (11 of 11 GATE rc=0); the whole suite ran
-there once at afbe0f6: 3033 passed, 36 skipped (the same 36 the integration run at d35d065 listed as environmental: no real THT board path set, os_windows
-and os_macos marks, no free-threaded interpreter, orjson not installed). The mutation batteries (`m3draft/arms-<N>.json`, mutation_arm.py, baseline green
-first and last) ran per task at its final commit from a worktree of its own: Task 13 41 of 41 KILLED (one arm
-dropped as equivalent), 14 31/31, 15 31/31, 16 51/51, 17 52/52, 18 44/44, 19 36/36, 20 55/55, 21 59/59, 22 26/26,
-426 of 426 killed on an assertion; Task 23 changes no behaviour (its one test change was proven RED). Earlier
-per-drafter suite runs are not counted as proof; one of them (Task 15's, at 7884293) overlapped another drafter's
-uncommitted edits. What the run found and folded in: premises F14-F26 and decisions D-M3-14 to D-M3-17 in the
-decomposition (the import cycle that moved the JSON caps to `adapters/input_files.py`; M2's capped reader holding the
-whole cap; the receipt as the primary detector of a generator that ignores the out folder; the generator's working
-folder; the write guard not protecting `sheet-changes.json`; one key function carrying the kind; a block's own frame
-going with it; the CLI taking the generator as trailing arguments), and defects one task's draft found in another's
-(a turn routed among the wires from before the turn, a block's own tee read as new, two key functions disagreeing on
-labels), each fixed in the task that owns the code and pinned by a test.
+generated from that commit (never retyped); the chain is kept as `m3draft/clone-c545b4d.bundle` (`git fetch
+<bundle> m3:m3` onto 6f95f0f; tip c545b4d, Tasks 13-23 one commit each: 13 ab23ea3, 14 9abec3d, 15 8b5be40, 16
+70a1620, 17 be7cc33, 18 63059e7, 19 810ebaf, 20 3d59a34, 21 41dca7f, 22 50c3e81, 23 c545b4d). The chain was drafted
+once (tip afbe0f6, kept as `clone-afbe0f6.bundle` with the earlier texts under `m3draft/pre-amend/`) and then amended
+after the lens review and the user's answers below: each amendment went into the commit of the task that owns the
+code, and every later task was rebased onto it. Changed in that round: Tasks 14, 16, 17, 18, 19, 20, 21 and 23 (code,
+tests, battery arms and text), Task 22 (rebased; its prose follows the moved key records) and Task 24 (its STOP and
+check steps); Tasks 13 and 15 are unchanged (Task 15's commit was rebased, its text is byte-identical). Each task
+text replays onto its parent into a tree identical to its commit, and a planted change makes the replay differ (11 of
+11 each, re-run by the controller at the final parents). The lanes ran apart: each had its own clone and an editable
+venv of that clone, because the plan venv holds a stale kicad_skill 0.5.0 that child processes import (F23), and no
+two drafters shared a working clone while one ran a suite. Which run proves what: the static gate (ruff, ruff format,
+pyright for Linux, Windows and Darwin, pyright against the 3.10 floor, lint-imports) plus each task's own test files
+passed at every one of the 11 commits, checked out one at a time on a pristine clone with its own editable venv that
+no drafter touched (11 of 11 GATE rc=0); the whole suite ran there once at c545b4d: 3104 passed, 36 skipped (all
+environmental: no real THT board path set, os_windows and os_macos marks, no free-threaded interpreter, orjson not
+installed). The mutation batteries (`m3draft/arms-<N>.json`, mutation_arm.py, baseline green first and last) ran per
+task at its final commit from a worktree of its own: Task 13 41 of 41 KILLED (one arm dropped as equivalent), 14
+35/35, 15 31/31, 16 74/74, 17 53/53, 18 60/60, 19 44/44, 20 70/70, 21 70/70, 22 26/26, 504 of 504 killed on an
+assertion; Task 23 changes no behaviour (its one test change was proven RED). Every new or changed test was first run
+RED against the code before its amendment. What the runs found and folded in: premises F14-F38 and decisions D-M3-14
+to D-M3-27 in the decomposition, among them two false premises of the lens review (F27, F28), the root cause of a
+suite failure in Task 16's hang test (F29: a fixed 5 s clock bound under memory pressure, now an exit-event wait), a
+float boundary at exactly 1.5x (F31), and the re-measured pwm figures under the Q6 rule (F32: no pwm turn lowers the
+lint, so its 22 of 39 too-long turns stay refused).
 
 **User answers after the plan run (2026-12-11).** Block frame (D-M3-14): "Frame moves with its block
-(Recommended)": "As built." Q7: "Trailing words (Recommended)": "As built." Q6 changes Task 20: first answer
-"if it makes a net routable what was not routable before, that wins - otherwise 1", re-asked as a checkable rule
-and answered "Over 1.5x only if the sheet gets cleaner (Recommended)": "A turn whose drawn wires stay under 1.5x
-the deleted ones is kept as built; a longer one is kept only when the sheet's lint count (errors, then warnings,
-then crossings) gets strictly lower. The parallel-run and no-new-error checks still apply." Tasks 20 and 23 below
-still show the plain 1.5x rule; the amendment round after the lens review rewrites them (code, tests, battery arm,
-docs) and replays them like every other task.
+(Recommended)": "As built." Q7: "Trailing words (Recommended)": "As built." Q6: first answer "if it makes a net
+routable what was not routable before, that wins - otherwise 1", re-asked as a checkable rule and answered "Over 1.5x
+only if the sheet gets cleaner (Recommended)": "A turn whose drawn wires stay under 1.5x the deleted ones is kept as
+built; a longer one is kept only when the sheet's lint count (errors, then warnings, then crossings) gets strictly
+lower. The parallel-run and no-new-error checks still apply." (built in Task 20, reaching Task 21's block turns, told
+in Task 23; D-M3-18). Lens L6, what the MCP `schematic_review` tool may run: "Only the project's own generator
+(Recommended)": "The MCP tool takes no command: it reads the generator from a small file you commit beside the root
+sheet (e.g. the pwm SMD one names 'python attiny/schematic.py smd'); without that file the tool refuses." (built in
+Task 18 as `schematic-generator.json`; the CLI keeps the trailing words; D-M3-20).
 
 ### Task 13: the change pass on finished sheets: symbol and label moves
 
@@ -13415,21 +13421,29 @@ The import-linter contracts would have allowed it (adapters may import adapters)
 the caller-input checks move one level down, to `adapters/input_files.py`, which imports only the standard
 library and pydantic: `InputError`, `existing_file`, `output_file` (from `operations/inputs.py`), `parsed_json`,
 `validated` and the three caps (from `board_moves.py`), plus `capped_json(path, *, role, max_bytes)`, the old
-`json_file` with the cap as a parameter. `operations/inputs.py` and `board_moves.py` re-export every moved name
-(their `__all__` unchanged), so no caller and no test changes; `InputError` is the same class object. The one
-visible difference is the module a traceback names, `kicad_skill.adapters.input_files.InputError`, which the
-moved doctest shows. While moving it, the shared reader gains one guard: it takes the size from the open file and
-reads one byte past it, so a file that grows between the size check and the read is refused ("grew while it was
-read") instead of being read past its cap, and the read buffer is the file's size rather than the cap (with a
-plain `read(cap + 1)` every read allocated 2 MiB, which hid the per-entry memory the test of Step 1 measures).
+`json_file` with the cap as a parameter. No module re-exports a moved name: every caller, in `src` and in the
+tests, imports it from `kicad_skill.adapters.input_files`, `operations/inputs.py` is deleted (nothing was left in
+it), `operations/__init__.py` no longer names `InputError` (no caller imported it from there), and `board_moves.py`
+imports the caps only for its own use, its `__all__` without them. `InputError` is one class object; a traceback
+names `kicad_skill.adapters.input_files.InputError`, which the moved doctest shows. While moving it, the shared
+reader gains one guard, in a function of its own, `capped_bytes(stream, *, source, max_bytes)`: it takes the size
+from the open file and reads one byte past it, so a file that grows between the size check and the read is refused
+("grew while it was read") instead of being read past its cap, and the read buffer is the file's size rather than
+the cap (with a plain `read(cap + 1)` every read allocated 2 MiB, which hid the per-entry memory the test of Step 1
+measures). `capped_json` reads through it, and Task 17's proposal reader reuses it. Its test makes the race real:
+a file object whose `read` appends a byte to the file on disk after the size was taken (`io.FileIO` subclassed in
+the test, handed in at `capped_bytes`'s stream parameter; nothing of kicad_skill is patched).
 
 **Files:**
 - Create: `src/kicad_skill/adapters/input_files.py`, `src/kicad_skill/adapters/kicad_files/sheet_changes.py`,
-  `tests/test_sheet_changes.py` (no KiCad needed: it runs on every CI machine)
-- Modify (whole file): `src/kicad_skill/adapters/operations/inputs.py` (a re-export of the moved checks)
+  `tests/test_sheet_changes.py`, `tests/test_input_files.py` (no KiCad needed: they run on every CI machine)
+- Delete: `src/kicad_skill/adapters/operations/inputs.py` (everything in it moved)
 - Modify (replacements below): `src/kicad_skill/adapters/operations/board_moves.py` (the moved code removed,
-  imported back from `input_files`), `src/kicad_skill/adapters/__init__.py` and
-  `src/kicad_skill/adapters/kicad_files/__init__.py` (their module lists)
+  imported from `input_files` for its own use), `src/kicad_skill/adapters/operations/__init__.py` (`InputError`
+  no longer named), `src/kicad_skill/adapters/__init__.py` and `src/kicad_skill/adapters/kicad_files/__init__.py`
+  (their module lists), and every module and test that imported a moved name from `operations.inputs`,
+  `operations.board_moves` or `operations` (the import line changed to `kicad_skill.adapters.input_files`, a
+  docstring's reference with it)
 - Create (scratch, not committed): `<scratchpad>/arms-14.json`
 
 **Interfaces:**
@@ -13439,11 +13453,14 @@ plain `read(cap + 1)` every read allocated 2 MiB, which hid the per-entry memory
   `on_grid(p) -> bool`); M2's JSON caps, moved here unchanged (`parsed_json(raw, *, source) -> object`,
   `validated(model, data, *, source) -> model`, `MAX_JSON_VALUES = 1 << 16`, `MAX_JSON_INT_DIGITS = 4300`,
   `MAX_SHOWN_PROBLEMS = 10`).
-- Produces (`kicad_skill.adapters.input_files`; the operations keep importing them from `operations.inputs` and
-  `operations.board_moves`):
+- Produces (`kicad_skill.adapters.input_files`, the only module that names them; every later task imports them
+  from here, never from `operations.inputs`, which is gone, or `operations.board_moves`):
   - `class InputError(ValueError)`; `existing_file(path, *, suffixes, role) -> Path`; `output_file(path, *, role)
     -> Path` (moved unchanged)
   - `MAX_JSON_VALUES`, `MAX_JSON_INT_DIGITS`, `MAX_SHOWN_PROBLEMS`, `parsed_json`, `validated` (moved unchanged)
+  - `capped_bytes(stream: IO[bytes], *, source: Path, max_bytes: int) -> bytes`: the bytes of an open file, never
+    more than `max_bytes + 1` read; raises `InputError` when the file is larger than `max_bytes` or grew while it
+    was read
   - `capped_json(path: str | Path, *, role: str, max_bytes: int) -> tuple[Path, object]`: raises `InputError`
     when the file is missing or not a `.json`, larger than `max_bytes`, grew while it was read, or not JSON within
     `parsed_json`'s caps. `board_moves.json_file(path, *, role)` is now `capped_json(..., max_bytes=1 << 20)`.
@@ -13489,7 +13506,10 @@ plain `read(cap + 1)` every read allocated 2 MiB, which hid the per-entry memory
 
 **STOP conditions** - stop and report rather than improvise, if:
 - `operations/inputs.py` or `board_moves.py` does not hold the quoted text of a replacement;
-- `import kicad_skill.schematic` fails after Step 3 (an import cycle back through `adapters.operations`);
+- after Step 3 a `grep -rn "operations.inputs\|operations import InputError" src tests` finds a line (a caller
+  left on a module that no longer holds the name);
+- `import kicad_skill.schematic`, `kicad_skill.adapters.mcp_server.server` or `kicad_skill.adapters.cli` fails
+  after Step 3 (an import cycle back through `adapters.operations`);
 - an arm of the battery survives;
 - a step's verification fails twice after one reasonable fix attempt.
 
@@ -13509,9 +13529,11 @@ from __future__ import annotations
 
 import json
 import tracemalloc
+from collections import deque
 from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import ValidationError
 
 from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
 from kicad_skill.adapters.kicad_files.sheet_changes import (
@@ -13521,6 +13543,7 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     SHEET_CHANGES,
     LabelEntry,
     MoveEntry,
+    SheetChangesFile,
     change_of,
     encode_sheet_changes,
     entry_of,
@@ -13695,6 +13718,13 @@ def test_a_list_one_entry_over_the_cap_is_refused_by_its_length_before_any_entry
     assert MAX_SHEET_CHANGES == 256
 
 
+def test_an_over_long_list_built_from_another_iterable_is_refused_by_the_models_bound() -> None:
+    """The length check sees lists and tuples; a deque passes it, and the field's own bound refuses it."""
+    with pytest.raises(ValidationError) as refused:
+        SheetChangesFile.model_validate({"changes": deque([LABEL] * (MAX_SHEET_CHANGES + 1))})
+    assert [e["type"] for e in refused.value.errors()] == ["too_long"]
+
+
 def test_a_list_at_the_cap_is_read(tmp_path: Path) -> None:
     path = _file(tmp_path, {"changes": [MOVE] * MAX_SHEET_CHANGES})
     assert _read(path) == (SymbolMove(TOP, "R2", 1, (76.2, 50.8), 2.54, 0.0),) * MAX_SHEET_CHANGES
@@ -13774,20 +13804,112 @@ def test_reading_holds_a_bounded_amount_per_entry(tmp_path: Path) -> None:
     assert (large - small) / (MAX_SHEET_CHANGES - 32) < 4096, (small, large)
 ```
 
+`tests/test_input_files.py` (new file; the capped read, with a file that grows on disk between the size check and
+the read):
+
+```python
+"""The capped read every caller-passed JSON file goes through: a file that grows while it is read is refused.
+
+The file here is a real file in ``tmp_path``; what makes it grow is a second handle appending to it after the reader
+took its size, which is what another process writing the file at that moment does. Nothing of kicad_skill is
+patched: the open file is handed to :func:`capped_bytes`, the read every capped JSON reader makes.
+"""
+
+from __future__ import annotations
+
+import io
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.input_files import InputError, capped_bytes, capped_json
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+class _GrowsWhenRead(io.FileIO):
+    """A real file another writer appends one byte to after its size was taken, just before it is read."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path, "rb")
+        self.path = path
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        with self.path.open("ab") as writer:
+            writer.write(b" ")
+        return super().read(size) or b""
+
+
+def _attempt(path: Path, *, grows: bool, max_bytes: int = 1024) -> bytes | Exception:
+    """What the capped read of ``path`` returns or raises; a growing file when ``grows``."""
+    stream = _GrowsWhenRead(path) if grows else io.FileIO(path, "rb")
+    with stream:
+        try:
+            return capped_bytes(stream, source=path, max_bytes=max_bytes)
+        except InputError as refused:
+            return refused
+
+
+def test_a_file_that_grows_after_its_size_was_taken_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "list.json"
+    path.write_bytes(b'{"changes": []}')
+    outcome = _attempt(path, grows=True)
+    assert isinstance(outcome, InputError), outcome
+    assert str(outcome) == f"{path} grew while it was read"
+    assert path.read_bytes() == b'{"changes": []} '  # the growth really happened on disk
+
+
+def test_a_file_that_does_not_grow_is_read_whole(tmp_path: Path) -> None:
+    path = tmp_path / "list.json"
+    path.write_bytes(b'{"changes": []}')
+    assert _attempt(path, grows=False) == b'{"changes": []}'
+
+
+def test_a_file_over_the_cap_is_refused_before_it_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "list.json"
+    path.write_bytes(b"[" + b" " * 20 + b"]")
+    outcome = _attempt(path, grows=True, max_bytes=21)
+    assert isinstance(outcome, InputError), outcome
+    assert str(outcome) == f"{path} is larger than 21 bytes"
+    assert path.stat().st_size == 22  # refused by its size: the read that grows the file never ran
+
+
+def test_a_file_at_the_cap_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "list.json"
+    path.write_bytes(b"[" + b" " * 19 + b"]")
+    assert _attempt(path, grows=False, max_bytes=21) == b"[" + b" " * 19 + b"]"
+
+
+def test_capped_json_reads_through_the_capped_read(tmp_path: Path) -> None:
+    path = (tmp_path / "list.json").resolve()
+    path.write_bytes(b'{"changes": []}')
+    assert capped_json(path, role="change list", max_bytes=15) == (path, {"changes": []})
+    try:
+        capped_json(path, role="change list", max_bytes=14)
+    except InputError as refused:
+        assert str(refused) == f"{path} is larger than 14 bytes"
+    else:
+        raise AssertionError("a file one byte over the cap was read")
+```
+
 - [ ] **Step 2: Run the tests to see them fail**
 
-- `.venv/bin/python -m pytest tests/test_sheet_changes.py -q`: collection error `ModuleNotFoundError: No module
-  named 'kicad_skill.adapters.input_files'`
+- `.venv/bin/python -m pytest tests/test_sheet_changes.py tests/test_input_files.py -q`: collection error
+  `ModuleNotFoundError: No module named 'kicad_skill.adapters.input_files'`
 
 The assertion-level RED was measured on this task's code with `sheet_changes.py` stubbed to no-ops (the models
 without fields or checks, `read_sheet_changes` returning `()`, `encode_sheet_changes` returning `b""`,
 `change_of`/`entry_of` returning `None`): `42 failed`, every one on an assertion (`assert` / `AssertionError`
-for 41, `DID NOT RAISE ValueError` for the encoder's refusal); none at import or collection.
+for 41, `DID NOT RAISE ValueError` for the encoder's refusal); none at import or collection. With
+`capped_bytes` stubbed to return `b""`, `tests/test_input_files.py` gave 4 failed on an assertion (the grown file,
+the whole read, the over-cap refusal, the at-cap read) and 1 passed (`capped_json` through the capped read, which
+the battery's "capped_json reads around the capped read" arm kills). The deque test of `test_sheet_changes.py`
+passes before the implementation is complete: it pins the field bound the battery arm "the model's own length
+bound dropped" removes.
 
 - [ ] **Step 3: Implement**
 
 `src/kicad_skill/adapters/input_files.py` (new file; the checks moved from `operations/inputs.py` and
-`board_moves.py`, plus `capped_json`):
+`board_moves.py`, plus `capped_bytes` and `capped_json`):
 
 ```python
 """Files a caller passes, checked before anything reads them: the path's kind, then the JSON's size, values and model.
@@ -13805,7 +13927,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import TypeVar
+from typing import IO, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -13814,6 +13936,7 @@ __all__ = [
     "MAX_JSON_VALUES",
     "MAX_SHOWN_PROBLEMS",
     "InputError",
+    "capped_bytes",
     "capped_json",
     "existing_file",
     "output_file",
@@ -13890,11 +14013,29 @@ def output_file(path: str | Path, *, role: str) -> Path:
     return resolved
 
 
+def capped_bytes(stream: IO[bytes], *, source: Path, max_bytes: int) -> bytes:
+    """The bytes of the open file ``stream`` (``source``); never more than ``max_bytes + 1`` bytes are read.
+
+    The size is taken from the open file and the read asks for one byte more than it: a file that grew in between
+    (another process writing it, or a procfs file, whose size reads as 0) is refused rather than read past its size,
+    and the read buffer is the file's size, not the cap.
+
+    Raises:
+        InputError: the file is larger than ``max_bytes``, or grew while it was read.
+    """
+    size = os.fstat(stream.fileno()).st_size
+    if size > max_bytes:
+        raise InputError(f"{source} is larger than {max_bytes} bytes")
+    raw = stream.read(size + 1)
+    if len(raw) > size:
+        raise InputError(f"{source} grew while it was read")
+    return raw
+
+
 def capped_json(path: str | Path, *, role: str, max_bytes: int) -> tuple[Path, object]:
     """The JSON a ``.json`` file holds, and the file; never more than ``max_bytes + 1`` bytes are read.
 
-    The size is taken from the open file and the read asks for one byte more than it: a file that grew in between
-    is refused rather than read past its size, and the read buffer is the file's size, not the cap.
+    The bytes are read by :func:`capped_bytes`.
 
     Raises:
         InputError: the file is missing or not a ``.json``, larger than ``max_bytes``, grew while it was read, or
@@ -13902,12 +14043,7 @@ def capped_json(path: str | Path, *, role: str, max_bytes: int) -> tuple[Path, o
     """
     source = existing_file(path, suffixes=(".json",), role=role)
     with source.open("rb") as stream:
-        size = os.fstat(stream.fileno()).st_size
-        if size > max_bytes:
-            raise InputError(f"{source} is larger than {max_bytes} bytes")
-        raw = stream.read(size + 1)
-    if len(raw) > size:
-        raise InputError(f"{source} grew while it was read")
+        raw = capped_bytes(stream, source=source, max_bytes=max_bytes)
     return source, parsed_json(raw, source=source)
 
 
@@ -13971,23 +14107,7 @@ def validated(model: type[_Model], data: object, *, source: Path) -> _Model:
         raise InputError(f"{source}: {'; '.join(problems)}") from None
 ```
 
-`src/kicad_skill/adapters/operations/inputs.py` (whole file, replacing it):
-
-```python
-"""Paths a caller passes, checked before anything runs: resolved, present, and of the expected kind.
-
-The CLI and the MCP server both take paths from outside (a shell, an MCP client), so neither may
-hand kicad-cli a file that is not the KiCad file the operation expects. The checks live in
-:mod:`kicad_skill.adapters.input_files`, where the file adapters reach them too; the operations
-import them from here.
-"""
-
-from __future__ import annotations
-
-from kicad_skill.adapters.input_files import InputError, existing_file, output_file
-
-__all__ = ["InputError", "existing_file", "output_file"]
-```
+Delete `src/kicad_skill/adapters/operations/inputs.py`.
 
 In `src/kicad_skill/adapters/operations/board_moves.py`, replace:
 
@@ -14030,13 +14150,9 @@ from typing import TYPE_CHECKING, NamedTuple
 from pydantic import BaseModel
 
 from kicad_skill.adapters.input_files import (
-    MAX_JSON_INT_DIGITS,
-    MAX_JSON_VALUES,
-    MAX_SHOWN_PROBLEMS,
     InputError,
     capped_json,
     existing_file,
-    parsed_json,
     validated,
 )
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
@@ -14051,6 +14167,36 @@ from kicad_skill.adapters.operations.route_order import PartReroute, order_reque
 In `src/kicad_skill/adapters/operations/board_moves.py`, replace:
 
 ```text
+    from kicad_skill.domain.routing.order import OrderRequest
+
+__all__ = [
+    "MAX_JSON_INT_DIGITS",
+    "MAX_JSON_VALUES",
+    "MAX_SHOWN_PROBLEMS",
+    "FitData",
+    "MovesData",
+    "MovesRequest",
+```
+
+with:
+
+```text
+    from kicad_skill.domain.routing.order import OrderRequest
+
+__all__ = [
+    "FitData",
+    "MovesData",
+    "MovesRequest",
+```
+
+In `src/kicad_skill/adapters/operations/board_moves.py`, replace:
+
+```text
+    "moves_file",
+    "moves_request",
+    "nearest_board_fit",
+    "parsed_json",
+    "place_moved_labels",
     "route_moved",
     "validated",
 ]
@@ -14064,8 +14210,11 @@ _COMMAND = "board apply-moves"
 with:
 
 ```text
+    "moves_file",
+    "moves_request",
+    "nearest_board_fit",
+    "place_moved_labels",
     "route_moved",
-    "validated",
 ]
 
 _COMMAND = "board apply-moves"
@@ -14200,6 +14349,52 @@ with:
 def moves_request(args: MovesInput) -> MovesRequest:
 ```
 
+In `src/kicad_skill/adapters/operations/__init__.py`, replace:
+
+```text
+from __future__ import annotations
+
+from .checks import check_netlist_same, check_schematic, kicad_version, run_drc, run_erc
+from .inputs import InputError
+from .placement import move_board_footprint
+from .results import Answer, Outcome, Skipped
+from .routing import route_board, route_setup, settings_from_config
+```
+
+with:
+
+```text
+from __future__ import annotations
+
+from .checks import check_netlist_same, check_schematic, kicad_version, run_drc, run_erc
+from .placement import move_board_footprint
+from .results import Answer, Outcome, Skipped
+from .routing import route_board, route_setup, settings_from_config
+```
+
+In `src/kicad_skill/adapters/operations/__init__.py`, replace:
+
+```text
+
+__all__ = [
+    "Answer",
+    "InputError",
+    "Outcome",
+    "Skipped",
+    "check_netlist_same",
+```
+
+with:
+
+```text
+
+__all__ = [
+    "Answer",
+    "Outcome",
+    "Skipped",
+    "check_netlist_same",
+```
+
 In `src/kicad_skill/adapters/__init__.py`, replace:
 
 ```text
@@ -14221,6 +14416,1043 @@ with:
 """
 
 from __future__ import annotations
+```
+
+Every caller of a moved name now imports it from `kicad_skill.adapters.input_files` (the import sorted by ruff):
+
+In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
+
+```text
+
+import rich_click as click
+
+from kicad_skill.adapters.operations import (
+    check_netlist_same,
+    check_schematic,
+```
+
+with:
+
+```text
+
+import rich_click as click
+
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.operations import (
+    check_netlist_same,
+    check_schematic,
+```
+
+In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
+
+```text
+    run_erc,
+)
+from kicad_skill.adapters.operations import refill_zones as save_refilled_board
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.domain.check.report import Severity
+
+from ..constants import CLICK_CONTEXT_SETTINGS
+```
+
+with:
+
+```text
+    run_erc,
+)
+from kicad_skill.adapters.operations import refill_zones as save_refilled_board
+from kicad_skill.domain.check.report import Severity
+
+from ..constants import CLICK_CONTEXT_SETTINGS
+```
+
+In `src/kicad_skill/adapters/operations/board_area.py`, replace:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_cli.render import render_window
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.inputs import InputError, existing_file, output_file
+from kicad_skill.adapters.operations.results import Answer, Outcome
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import InputError, existing_file, output_file
+from kicad_skill.adapters.kicad_cli.render import render_window
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.results import Answer, Outcome
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
+```
+
+In `src/kicad_skill/adapters/operations/board_draw.py`, replace:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.board_moves import json_file, validated
+from kicad_skill.adapters.operations.board_score import MoveScore, board_score
+from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing import drc_summary, stage_board
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import InputError, existing_file, validated
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.board_moves import json_file
+from kicad_skill.adapters.operations.board_score import MoveScore, board_score
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing import drc_summary, stage_board
+```
+
+In `src/kicad_skill/adapters/operations/board_judge.py`, replace:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, applied_moves, apply_board_moves
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.inputs import existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
+from kicad_skill.domain.pcb.geometry import read_board
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, applied_moves, apply_board_moves
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
+from kicad_skill.domain.pcb.geometry import read_board
+```
+
+In `src/kicad_skill/adapters/operations/board_problems.py`, replace:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
+from kicad_skill.adapters.operations.inputs import existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
+from kicad_skill.adapters.operations.results import Answer, Outcome
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
+```
+
+In `src/kicad_skill/adapters/operations/board_steer.py`, replace:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.krt.router import run_on_copy, stage_copy
+from kicad_skill.adapters.operations.board_moves import json_file, validated
+from kicad_skill.adapters.operations.board_score import MoveScore, board_score
+from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing import drc_summary, stage_board
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import InputError, existing_file, validated
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.krt.router import run_on_copy, stage_copy
+from kicad_skill.adapters.operations.board_moves import json_file
+from kicad_skill.adapters.operations.board_score import MoveScore, board_score
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.route_order import order_request
+from kicad_skill.adapters.operations.routing import drc_summary, stage_board
+```
+
+In `src/kicad_skill/adapters/operations/checks.py`, replace:
+
+```text
+"""The read operations the CLI and the MCP server share: version, ERC, DRC, netlist comparison.
+
+Each takes the paths a caller passed, checks them (:mod:`.inputs`), runs KiCad's own tools and
+returns an :class:`~.results.Outcome`. ``fail_on`` decides which violations make the answer
+``no``: ``error`` counts errors only, ``warning`` counts errors and warnings; exclusions,
+ignored and informational items never do.
+```
+
+with:
+
+```text
+"""The read operations the CLI and the MCP server share: version, ERC, DRC, netlist comparison.
+
+Each takes the paths a caller passed, checks them (:mod:`kicad_skill.adapters.input_files`), runs KiCad's own tools and
+returns an :class:`~.results.Outcome`. ``fail_on`` decides which violations make the answer
+``no``: ``error`` counts errors only, ``warning`` counts errors and warnings; exclusions,
+ignored and informational items never do.
+```
+
+In `src/kicad_skill/adapters/operations/checks.py`, replace:
+
+```text
+
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.kicad_cli.checks import drc, erc, schematic_netlist
+from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli, run_kicad_cli
+from kicad_skill.adapters.kicad_files.schematic_files import read_netlist
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.results import (
+    Answer,
+    DrcData,
+```
+
+with:
+
+```text
+
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.input_files import InputError, existing_file
+from kicad_skill.adapters.kicad_cli.checks import drc, erc, schematic_netlist
+from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli, run_kicad_cli
+from kicad_skill.adapters.kicad_files.schematic_files import read_netlist
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.results import (
+    Answer,
+    DrcData,
+```
+
+In `src/kicad_skill/adapters/operations/llm_config.py`, replace:
+
+```text
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from kicad_skill.adapters.operations.inputs import InputError
+
+__all__ = ["DEFAULT_LLM_MAX_USD", "DEFAULT_LLM_MODEL", "LLM_SECTION", "LlmSettings", "llm_settings"]
+
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from kicad_skill.adapters.input_files import InputError
+
+__all__ = ["DEFAULT_LLM_MAX_USD", "DEFAULT_LLM_MODEL", "LLM_SECTION", "LlmSettings", "llm_settings"]
+
+```
+
+In `src/kicad_skill/adapters/operations/net_rename.py`, replace:
+
+```text
+
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.inputs import existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing_results import NetRenameData
+from kicad_skill.domain.net_rename import rename_net
+```
+
+with:
+
+```text
+
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing_results import NetRenameData
+from kicad_skill.domain.net_rename import rename_net
+```
+
+In `src/kicad_skill/adapters/operations/place_auto.py`, replace:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.labels import place_labels
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import InputError, existing_file
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.labels import place_labels
+```
+
+In `src/kicad_skill/adapters/operations/place_auto.py`, replace:
+
+```text
+)
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.llm_repair import (
+    GivenBoard,
+    LlmRepairData,
+```
+
+with:
+
+```text
+)
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.llm_repair import (
+    GivenBoard,
+    LlmRepairData,
+```
+
+In `src/kicad_skill/adapters/operations/placement.py`, replace:
+
+```text
+
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.inputs import existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing_results import MoveData, PlacementData
+from kicad_skill.domain.placement import Placement, move_footprint
+```
+
+with:
+
+```text
+
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing_results import MoveData, PlacementData
+from kicad_skill.domain.placement import Placement, move_footprint
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+
+from pydantic import BaseModel, Field, ValidationError
+
+from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
+from kicad_skill.adapters.operations.board_moves import moves_request
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
+from kicad_skill.adapters.operations.inputs import existing_file
+from kicad_skill.adapters.operations.llm_runner import (
+    PROPOSALS,
+    TARGET_CHARS,
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel, Field, ValidationError
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
+from kicad_skill.adapters.operations.board_moves import moves_request
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
+from kicad_skill.adapters.operations.llm_runner import (
+    PROPOSALS,
+    TARGET_CHARS,
+```
+
+In `src/kicad_skill/adapters/operations/pour_check.py`, replace:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_cli.checks import drc, refill_and_check
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.inputs import existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, Skipped
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.pour_check import (
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_cli.checks import drc, refill_and_check
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.results import Answer, Outcome, Skipped
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.pour_check import (
+```
+
+In `src/kicad_skill/adapters/operations/proposal.py`, replace:
+
+```text
+The user may edit ``changes.json`` (that is how a change is rejected) and anyone may edit the rest, so
+:func:`read_proposal` and :func:`read_rejudged` read the JSON files as untrusted input: each behind a byte cap
+checked as it is read, every count capped, every file name checked to stay inside the folder, and every problem a
+typed :class:`~kicad_skill.adapters.operations.inputs.InputError`.
+"""
+
+from __future__ import annotations
+```
+
+with:
+
+```text
+The user may edit ``changes.json`` (that is how a change is rejected) and anyone may edit the rest, so
+:func:`read_proposal` and :func:`read_rejudged` read the JSON files as untrusted input: each behind a byte cap
+checked as it is read, every count capped, every file name checked to stay inside the folder, and every problem a
+typed :class:`~kicad_skill.adapters.input_files.InputError`.
+"""
+
+from __future__ import annotations
+```
+
+In `src/kicad_skill/adapters/operations/proposal.py`, replace:
+
+```text
+
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
+
+from kicad_skill.adapters.kicad_cli.render import render_window
+from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
+from kicad_skill.adapters.operations.board_moves import parsed_json, validated
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_runner import MAX_RUN_CHARS, AgentRunData
+from kicad_skill.adapters.operations.routing import stage_board
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
+```
+
+with:
+
+```text
+
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
+
+from kicad_skill.adapters.input_files import InputError, parsed_json, validated
+from kicad_skill.adapters.kicad_cli.render import render_window
+from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.llm_runner import MAX_RUN_CHARS, AgentRunData
+from kicad_skill.adapters.operations.routing import stage_board
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
+```
+
+In `src/kicad_skill/adapters/operations/proposal.py`, replace:
+
+```text
+    Raises:
+        InputError: the file is missing, not a regular file or unreadable, larger than ``cap`` bytes, holds more
+            values than any file a review writes, nests too deep, or is not UTF-8 or not JSON
+            (:func:`~kicad_skill.adapters.operations.board_moves.parsed_json`).
+    """
+    if not path.is_file():
+        raise InputError(f"{path} is missing or not a regular file")
+```
+
+with:
+
+```text
+    Raises:
+        InputError: the file is missing, not a regular file or unreadable, larger than ``cap`` bytes, holds more
+            values than any file a review writes, nests too deep, or is not UTF-8 or not JSON
+            (:func:`~kicad_skill.adapters.input_files.parsed_json`).
+    """
+    if not path.is_file():
+        raise InputError(f"{path} is missing or not a regular file")
+```
+
+In `src/kicad_skill/adapters/operations/review_apply.py`, replace:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, guarded_write
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_moves import applied_moves, moves_request, place_moved_labels, route_moved
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, PlacementKeyData, board_score
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
+from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+```
+
+with:
+
+```text
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, guarded_write
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.board_moves import applied_moves, moves_request, place_moved_labels, route_moved
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, PlacementKeyData, board_score
+from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
+from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+```
+
+In `src/kicad_skill/adapters/operations/route_order.py`, replace:
+
+```text
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.guarded_write import check_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.krt.router import RoutedBoard, run_on_copy, stage_copy
+from kicad_skill.adapters.operations.inputs import InputError, existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing import RouteRun, finish_route
+from kicad_skill.adapters.operations.routing_results import CoolingData, OrderData, PassData
+```
+
+with:
+
+```text
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from kicad_skill.adapters.input_files import InputError, existing_file
+from kicad_skill.adapters.kicad_cli.checks import refill_and_check
+from kicad_skill.adapters.kicad_files.guarded_write import check_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.krt.router import RoutedBoard, run_on_copy, stage_copy
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing import RouteRun, finish_route
+from kicad_skill.adapters.operations.routing_results import CoolingData, OrderData, PassData
+```
+
+In `src/kicad_skill/adapters/operations/routing.py`, replace:
+
+```text
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+from kicad_skill.adapters.kicad_cli.checks import drc
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES, route_copy
+from kicad_skill.adapters.krt.settings import SECTION, krt_settings
+from kicad_skill.adapters.operations.inputs import existing_file
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing_results import (
+    DrcSummary,
+```
+
+with:
+
+```text
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_cli.checks import drc
+from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES, route_copy
+from kicad_skill.adapters.krt.settings import SECTION, krt_settings
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
+from kicad_skill.adapters.operations.routing_results import (
+    DrcSummary,
+```
+
+In `src/kicad_skill/adapters/operations/writes.py`, replace:
+
+```text
+import tempfile
+from pathlib import Path
+
+from kicad_skill.adapters.kicad_cli.checks import drc, schematic_netlist
+from kicad_skill.adapters.kicad_cli.fab_export import FabOptions, RenderQuality, export_fab
+from kicad_skill.adapters.kicad_cli.jlc_files import export_jlc_assembly
+```
+
+with:
+
+```text
+import tempfile
+from pathlib import Path
+
+from kicad_skill.adapters.input_files import existing_file, output_file
+from kicad_skill.adapters.kicad_cli.checks import drc, schematic_netlist
+from kicad_skill.adapters.kicad_cli.fab_export import FabOptions, RenderQuality, export_fab
+from kicad_skill.adapters.kicad_cli.jlc_files import export_jlc_assembly
+```
+
+In `src/kicad_skill/adapters/operations/writes.py`, replace:
+
+```text
+from kicad_skill.adapters.kicad_files.schematic_files import read_netlist
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.checks import drc_data
+from kicad_skill.adapters.operations.inputs import existing_file, output_file
+from kicad_skill.adapters.operations.results import (
+    Answer,
+    BomData,
+```
+
+with:
+
+```text
+from kicad_skill.adapters.kicad_files.schematic_files import read_netlist
+from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.checks import drc_data
+from kicad_skill.adapters.operations.results import (
+    Answer,
+    BomData,
+```
+
+In `tests/test_board_draw_kicad.py`, replace:
+
+```text
+import pytest
+from board_fixtures import needs_cli_and_footprints, ring_board
+
+from kicad_skill.adapters.operations.board_draw import DrawData, draw_board_routes
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.routing_inputs import DrawInput, DrawLegInput, DrawRouteInput
+from kicad_skill.domain.pcb.geometry import read_board
+
+```
+
+with:
+
+```text
+import pytest
+from board_fixtures import needs_cli_and_footprints, ring_board
+
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.operations.board_draw import DrawData, draw_board_routes
+from kicad_skill.adapters.operations.routing_inputs import DrawInput, DrawLegInput, DrawRouteInput
+from kicad_skill.domain.pcb.geometry import read_board
+
+```
+
+In `tests/test_board_judge.py`, replace:
+
+```text
+
+from kicad_skill.adapters.cli.output import JOURNAL_VARIABLE
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import run_git
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
+from kicad_skill.adapters.operations.board_moves import MovesRequest, moves_file, moves_request
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.results import Answer, RefusedData
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
+from kicad_skill.composition import build_testing
+```
+
+with:
+
+```text
+
+from kicad_skill.adapters.cli.output import JOURNAL_VARIABLE
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.kicad_cli.runner import run_git
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
+from kicad_skill.adapters.operations.board_moves import MovesRequest, moves_file, moves_request
+from kicad_skill.adapters.operations.results import Answer, RefusedData
+from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
+from kicad_skill.composition import build_testing
+```
+
+In `tests/test_board_moves_input.py`, replace:
+
+```text
+from role_fixtures import board, netlist_file, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
+from kicad_skill.adapters.operations.board_draw import routes_file
+from kicad_skill.adapters.operations.board_moves import (
+    MAX_JSON_VALUES,
+    FitData,
+    moves_file,
+    moves_request,
+    nearest_board_fit,
+)
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.routing_inputs import Keep, RoleFilesInput
+from kicad_skill.composition import build_testing
+
+```
+
+with:
+
+```text
+from role_fixtures import board, netlist_file, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
+from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
+from kicad_skill.adapters.operations.board_draw import routes_file
+from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
+from kicad_skill.adapters.operations.routing_inputs import Keep, RoleFilesInput
+from kicad_skill.composition import build_testing
+
+```
+
+In `tests/test_board_steer_input.py`, replace:
+
+```text
+import pytest
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_steer import steer_board_routes, steer_file
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.routing_inputs import Keep, SteerInput
+
+if TYPE_CHECKING:
+```
+
+with:
+
+```text
+import pytest
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_steer import steer_board_routes, steer_file
+from kicad_skill.adapters.operations.routing_inputs import Keep, SteerInput
+
+if TYPE_CHECKING:
+```
+
+In `tests/test_llm_config.py`, replace:
+
+```text
+import pytest
+from toml_files import read_toml
+
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_config import (
+    DEFAULT_LLM_MAX_USD,
+    DEFAULT_LLM_MODEL,
+```
+
+with:
+
+```text
+import pytest
+from toml_files import read_toml
+
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.operations.llm_config import (
+    DEFAULT_LLM_MAX_USD,
+    DEFAULT_LLM_MODEL,
+```
+
+In `tests/test_operation_fail_on.py`, replace:
+
+```text
+
+import pytest
+
+from kicad_skill.adapters.operations.checks import failing_count
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.check import DrcReport, Severity, Violation
+
+REPORT = DrcReport(
+```
+
+with:
+
+```text
+
+import pytest
+
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.operations.checks import failing_count
+from kicad_skill.check import DrcReport, Severity, Violation
+
+REPORT = DrcReport(
+```
+
+In `tests/test_place_auto.py`, replace:
+
+```text
+from role_fixtures import netlist_file, pad, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_config import LlmSettings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
+from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
+```
+
+with:
+
+```text
+from role_fixtures import netlist_file, pad, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.llm_config import LlmSettings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
+from kicad_skill.adapters.operations.place_auto import place_board_auto, place_request
+```
+
+In `tests/test_placement_review.py`, replace:
+
+```text
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
+from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_judge import JudgeData
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_config import LlmSettings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, RUNNER_RULES, TARGET_CHARS, JournalEnvelope
+from kicad_skill.adapters.operations.placement_review import (
+```
+
+with:
+
+```text
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
+from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_judge import JudgeData
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.llm_config import LlmSettings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, RUNNER_RULES, TARGET_CHARS, JournalEnvelope
+from kicad_skill.adapters.operations.placement_review import (
+```
+
+In `tests/test_placement_review_kicad.py`, replace:
+
+```text
+from role_fixtures import filled, netlist_file
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import ToolError
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSettings
+from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
+from kicad_skill.adapters.operations.proposal import (
+```
+
+with:
+
+```text
+from role_fixtures import filled, netlist_file
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.kicad_cli.runner import ToolError
+from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSettings
+from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
+from kicad_skill.adapters.operations.proposal import (
+```
+
+In `tests/test_proposal.py`, replace:
+
+```text
+import pytest
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.operations.board_moves import (
+    MAX_JSON_INT_DIGITS,
+    MAX_JSON_VALUES,
+    MAX_SHOWN_PROBLEMS,
+    parsed_json,
+)
+from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.llm_runner import (
+    LOG_CHARS,
+    MAX_CALLS,
+```
+
+with:
+
+```text
+import pytest
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.input_files import (
+    MAX_JSON_INT_DIGITS,
+    MAX_JSON_VALUES,
+    MAX_SHOWN_PROBLEMS,
+    InputError,
+    parsed_json,
+)
+from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.llm_runner import (
+    LOG_CHARS,
+    MAX_CALLS,
+```
+
+In `tests/test_review_apply.py`, replace:
+
+```text
+from role_fixtures import board, netlist_file, pad, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.kicad_cli.runner import run_git
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_score import BoardKey, MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+    PROPOSAL_CHANGES,
+```
+
+with:
+
+```text
+from role_fixtures import board, netlist_file, pad, part
+
+from kicad_skill.adapters.cli.root import cli
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.kicad_cli.runner import run_git
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.board_score import BoardKey, MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+    PROPOSAL_CHANGES,
+```
+
+In `tests/test_route_order_operation.py`, replace:
+
+```text
+import pytest
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations.results import Answer, RefusedData
+from kicad_skill.adapters.operations.route_order import route_board_ordered
+from kicad_skill.domain.routing.order import OrderRequest
+```
+
+with:
+
+```text
+import pytest
+from role_fixtures import board, pad, part
+
+from kicad_skill.adapters.input_files import InputError
+from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.operations.results import Answer, RefusedData
+from kicad_skill.adapters.operations.route_order import route_board_ordered
+from kicad_skill.domain.routing.order import OrderRequest
 ```
 
 `src/kicad_skill/adapters/kicad_files/sheet_changes.py` (new file):
@@ -14388,6 +15620,9 @@ class SheetChangesFile(BaseModel, frozen=True, extra="forbid"):
         changes: at most :data:`MAX_SHEET_CHANGES` entries; none is a valid list.
     """
 
+    # The length check below sees a list or tuple, which is all JSON and this module's encoder hand it. A caller
+    # building the model in Python can pass another iterable (a deque, a generator) that it lets through; this
+    # bound refuses such a one after its entries were validated.
     changes: tuple[SheetChangeEntry, ...] = Field(max_length=MAX_SHEET_CHANGES)
 
     @field_validator("changes", mode="before")
@@ -14468,13 +15703,14 @@ with:
 
 - [ ] **Step 4: Run the tests to see them pass**
 
-Run: `.venv/bin/python -m pytest tests/test_sheet_changes.py tests/test_board_moves_input.py tests/test_proposal.py
-tests/test_board_judge.py tests/test_board_steer_input.py src/kicad_skill/adapters/input_files.py
-src/kicad_skill/adapters/operations/inputs.py src/kicad_skill/adapters/kicad_files/sheet_changes.py
+Run: `.venv/bin/python -m pytest tests/test_sheet_changes.py tests/test_input_files.py
+tests/test_board_moves_input.py tests/test_proposal.py tests/test_board_judge.py tests/test_board_steer_input.py
+src/kicad_skill/adapters/input_files.py src/kicad_skill/adapters/kicad_files/sheet_changes.py
 src/kicad_skill/adapters/operations/board_moves.py -q`
-Expected: every test passes (measured on this task's code: `tests/test_sheet_changes.py` 42 passed, no skip, the
-moved doctest of `existing_file` passed, and the M2 tests of the moved caps unchanged and green). Then
-`.venv/bin/python -c "import kicad_skill.schematic"` exits 0.
+Expected: every test passes (measured on this task's code: `tests/test_sheet_changes.py` 43 passed and
+`tests/test_input_files.py` 5 passed, no skip, the moved doctest of `existing_file` passed, and the M2 tests of
+the moved caps green with only their import lines changed). Then `.venv/bin/python -c "import
+kicad_skill.schematic, kicad_skill.adapters.mcp_server.server, kicad_skill.adapters.cli"` exits 0.
 
 - [ ] **Step 5: Mutation battery**
 
@@ -14483,7 +15719,8 @@ moved doctest of `existing_file` passed, and the M2 tests of the moved caps unch
 ```json
 {
  "tests": [
-  "tests/test_sheet_changes.py"
+  "tests/test_sheet_changes.py",
+  "tests/test_input_files.py"
  ],
  "arms": [
   {
@@ -14657,8 +15894,8 @@ moved doctest of `existing_file` passed, and the M2 tests of the moved caps unch
   {
    "label": "byte cap not checked",
    "file": "src/kicad_skill/adapters/input_files.py",
-   "old": "        if size > max_bytes:\n            raise",
-   "new": "        if False:\n            raise"
+   "old": "    if size > max_bytes:\n        raise",
+   "new": "    if False:\n        raise"
   },
   {
    "label": "JSON value count skipped",
@@ -14671,26 +15908,49 @@ moved doctest of `existing_file` passed, and the M2 tests of the moved caps unch
    "file": "src/kicad_skill/adapters/kicad_files/sheet_changes.py",
    "old": "role=\"change list\"",
    "new": "role=\"moves file\""
+  },
+  {
+   "label": "a file that grew is read",
+   "file": "src/kicad_skill/adapters/input_files.py",
+   "old": "    if len(raw) > size:\n        raise",
+   "new": "    if False:\n        raise"
+  },
+  {
+   "label": "the read asks for no byte past the size",
+   "file": "src/kicad_skill/adapters/input_files.py",
+   "old": "raw = stream.read(size + 1)",
+   "new": "raw = stream.read(size)"
+  },
+  {
+   "label": "capped_json reads around the capped read",
+   "file": "src/kicad_skill/adapters/input_files.py",
+   "old": "raw = capped_bytes(stream, source=source, max_bytes=max_bytes)",
+   "new": "raw = stream.read()"
+  },
+  {
+   "label": "the model's own length bound dropped",
+   "file": "src/kicad_skill/adapters/kicad_files/sheet_changes.py",
+   "old": "Field(max_length=MAX_SHEET_CHANGES)",
+   "new": "Field()"
   }
  ]
 }
 ```
 
 Run: `.venv/bin/python /home/srvadmin/.claude/plugins/cache/bitranox-skills/bitranox/12.2.4/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-14.json --timeout 300 --log-dir <scratchpad>/arms-14-logs`
-Expected: baseline green first and last, every arm KILLED on an assertion. Measured on this task's code: 31 of 31
-KILLED, none by error. Not an arm: the `grew while it was read` refusal, which only a writer racing the read can
-reach (no deterministic test; it narrows nothing the byte cap does not already bound), and `Field(max_length=
-MAX_SHEET_CHANGES)` on `changes`, which the length validator before it makes unreachable from a JSON file (kept
-for the model's schema).
+Expected: baseline green first and last, every arm KILLED on an assertion. Measured on this task's code: 35 of 35
+KILLED, none by error. The `grew while it was read` refusal is an arm ("a file that grew is read"), killed by the
+growing file of `tests/test_input_files.py`. `Field(max_length=MAX_SHEET_CHANGES)` on `changes` is reachable, and
+is an arm too: the length validator before it sees a list or tuple only, so a caller building the model in Python
+from a deque or a generator of 257 entries reaches the field's bound (`too_long`), which
+`test_an_over_long_list_built_from_another_iterable_is_refused_by_the_models_bound` pins.
 
 - [ ] **Step 6: Gate and commit**
 
 Gate as in Global Constraints; on `ALL GATES PASSED`, write the message to a file in its own command, then
-`git add src/kicad_skill/adapters/__init__.py src/kicad_skill/adapters/input_files.py
-src/kicad_skill/adapters/kicad_files/__init__.py src/kicad_skill/adapters/kicad_files/sheet_changes.py
-src/kicad_skill/adapters/operations/board_moves.py src/kicad_skill/adapters/operations/inputs.py
-tests/test_sheet_changes.py` and `git commit -F <file>`. Subject: `Change list file: sheet-changes.json read and
-written within caps`.
+`git add -A src tests`, check that `git status --short` lists exactly the 39 files named in this task (4 new, 1
+deleted, 34 changed) and nothing else, and `git commit -F <file>`. Subject: `Change list file: sheet-changes.json
+read and written within caps`.
 
 ### Task 15: `Schematic.write` applies the list and writes the receipt
 
@@ -16133,7 +17393,10 @@ the APPROVED list applied). Its model is M2's `board judge-moves` (`adapters/ope
 written only when better; and the agent runner's process handling (`adapters/claude_code/headless.py:56-58,
 270-320`): its own session (on Windows a process group), killed as a tree on timeout.
 
-A call reads `./schematic-setup.json` (the generator's argv and working folder, the real root, the board's
+A call first refuses a workspace at or under the `proposals/` folder of a folder holding `schematic-setup.json`
+(any folder above it counts), naming the path, before it reads any file there: the agent writes under
+`proposals/`, and a setup of its own there would run a program of its choosing. It then reads
+`./schematic-setup.json` (the generator's argv and working folder, the real root, the board's
 netlist, the approved list, a timeout) and `./judge-best.json` (the key to beat) from its working folder, both
 beside `proposals/` (the only folder the agent may write; the review stages both in Task 18). It reads the
 candidate list within Task 14's caps and stages it, re-encoded as read, in a fresh temporary folder, so what is
@@ -16145,8 +17408,9 @@ receipt and its protocol 1; then asks kicad-cli whether the judged sheets join t
 (`check_netlist_same`) and counts their ERC errors (the ERC adapter, the project's severities: Task 15 makes the
 judge's `.kicad_pro` from the real one). The key, lowest best: `refused` (the receipt's refused plus stale
 entries, plus one for a netlist that differs), ERC errors, then the receipt's `lint_after` errors, warnings and
-crossings. A list whose key is strictly lower than the best is kept: `proposals/best-changes.json`, its judged
-sheets, project and receipt under `proposals/best/` (replaced whole), and its key in `judge-best.json`.
+crossings. A list whose key is strictly lower than the best and whose judged sheets join the board netlist's pins is
+kept: `proposals/best-changes.json`, its judged sheets, project and receipt under `proposals/best/` (replaced
+whole), and its key in `judge-best.json`.
 
 What this task decides (the questions the decomposition leaves open):
 
@@ -16167,6 +17431,19 @@ What this task decides (the questions the decomposition leaves open):
   `LOG_BYTES` (8192) are read, the last `LOG_LINES` (20) lines kept for the typed error: memory does not grow with
   what the generator prints, and a grandchild holding the file open cannot hang the judge the way a held pipe hangs
   `communicate()` after a Windows `taskkill`.
+- **A list that changes what is connected is never kept**, whatever its key. The netlist mismatch adds only 1 to
+  `refused`, so without this rule a list that drops 2 stale entries of the approved list (key `refused=2`) but
+  breaks the netlist (`refused=1`) would beat it. The judge exposes the fact on both levels: `SchematicJudged.
+  netlist_same` and `SchematicJudgeData.netlist_same`; refusing such a list at review level is Task 18's.
+- **The workspace check comes before everything**: `judge_changes` resolves the workspace and walks it and every
+  folder above it; one named `proposals` whose parent holds `schematic-setup.json` refuses the call with
+  `ProposalsWorkspaceError` (an `InputError`, attribute `path`), before the setup or the candidate is read and before
+  any generator runs. A folder named `proposals` with no setup beside it is a workspace like any other.
+- **A receipt that does not read names both versions**: when the receipt speaks another protocol, or protocol 1 in
+  a shape this judge refuses, the judge reads only its `kicad_skill` field (a lenient model, other keys ignored) and,
+  when that version differs from its own, adds "written by kicad_skill X, this judge runs kicad_skill Y" to the
+  error; with one version on both sides the message names none. A generator that exits non-zero wrote no receipt
+  (one that cannot read the staged list fails before writing), so that error names the judge's version only.
 - **The order of the checks after a run**: the real folder first (whatever way the run ended, as a hung generator
   may have half-written it), then the timeout, the exit code, the receipt's presence, its protocol, its model, and
   that its first written file is the setup root's name.
@@ -16175,27 +17452,46 @@ What this task decides (the questions the decomposition leaves open):
   only changed files); it is still refused, by its missing receipt (tested).
 - **Errors are typed**, one class each under `GeneratorError(RuntimeError)` (carrying `log`): failed (could not
   start, non-zero exit, another root), timeout, real folder written (carrying `files`), receipt missing, receipt of
-  another protocol. A malformed candidate, setup, best key or receipt is `InputError`. `run_operation` turns each
-  into exit 2 and a journaled error envelope, which Task 18's reading counts (M2 F3).
-- **The journal reading lives here**: `judge_calls(envelopes, workspace)` mirrors M2's
-  `placement_review.journal_calls` (calls in the workspace, the kept lists in order, the errored count and the
-  first error), so the data's shape and its reader are tested together; Task 18 calls it.
+  another protocol. A malformed candidate, setup, best key or receipt is `InputError`, a workspace under
+  `proposals/` its subclass `ProposalsWorkspaceError`. `run_operation` turns each into exit 2 and a journaled error
+  envelope, which Task 18's reading counts (M2 F3).
+- **One journal reader for both reviews**, `adapters/operations/judge_journal.py`: `read_judge_calls(envelopes, *,
+  model, ours, kept, policy)` takes the judge's data model, which calls are the review's own (the board copy, the
+  workspace), what a kept call carries and a policy for the kept calls it holds, and has the one `error_text`.
+  `placement_review.journal_calls` (M2) and this task's `judge_calls` are both three-line calls of it. Before the
+  board review moved onto it, its reader's behaviour was pinned: its existing journal tests (which calls count, which
+  are kept, the errored count and the first error cut to a target's length) and the KiCad test that counts
+  `MAX_CHANGE_CALLS + 1` kept calls and proposes `MAX_CHANGE_CALLS` pass unchanged, and one test is added for the cap
+  and the count. The two private `_error_text` copies are gone.
+- **The journal is read as a stream**: `llm_runner.iter_journal(path, *, commands)` hands on each envelope as it is
+  read (`read_journal` is `list(iter_journal(...))`, for the few callers that judge a handful of writes), and the
+  shared reader consumes it once, holding the counts, the first error and only what its policy keeps: the board
+  review the first `MAX_CHANGE_CALLS` kept calls (`FirstKept`, as before: it proposes at most that many) with every
+  kept call counted (`kept_count`, the review's `kept`), the schematic review only the latest kept list a check
+  accepts (`LatestKept`; each kept list beat the one before it; Task 18 passes its one-entry-per-key check). No list
+  of every judge call is held: a review asks `review_with_llm` for no envelopes and reads the journal itself inside
+  the workspace block, while the file is there.
 - **The refusal tests take the outcome with `attempt`** (the call's return value or the exception it raised) and
   assert its type and message, rather than `pytest.raises`: a mutant raising the wrong error then fails an
   assertion instead of erroring (the first battery had 9 arms "KILLED BY ERROR" this way).
 - **A link planted under `proposals/`** (where the kept list or folder goes) is removed, never followed.
 - **The CLI command sits in the `schematic` group** (`adapters/cli/commands/kicad_checks.py`), imported eagerly as
-  the group is: the module adds about 6 ms to the CLI's import (`llm_runner` for the journal types; the drag
-  receipt, change list and checks modules were already loaded). M2's `proposal.file_sha256` is not imported for
+  the group is: the module adds about 6 ms to the CLI's import (`llm_runner` for the journal types, and
+  `judge_journal`, which imports nothing `llm_runner` does not; the drag receipt, change list and checks modules
+  were already loaded). M2's `proposal.file_sha256` is not imported for
   the hash check: `proposal` pulls the router and the renderer (65 ms, 58 modules); the module hashes with a
   four-line reader of its own.
 
 **Files:**
-- Create: `src/kicad_skill/adapters/operations/schematic_judge.py`, `tests/stand_in_generator.py` (the stand-in
-  generator, a script run as a subprocess, not a test module), `tests/test_schematic_judge.py` (no KiCad),
-  `tests/test_schematic_judge_kicad.py` (`needs_kicad_cli`)
+- Create: `src/kicad_skill/adapters/operations/schematic_judge.py`,
+  `src/kicad_skill/adapters/operations/judge_journal.py` (the reviews' shared journal reader),
+  `tests/stand_in_generator.py` (the stand-in generator, a script run as a subprocess, not a test module),
+  `tests/test_schematic_judge.py` (no KiCad), `tests/test_schematic_judge_kicad.py` (`needs_kicad_cli`),
+  `tests/test_judge_journal.py` (no KiCad)
 - Modify (replacements below): `src/kicad_skill/adapters/cli/commands/kicad_checks.py` (docstrings, one import, the
-  command)
+  command), `src/kicad_skill/adapters/operations/llm_runner.py` (`iter_journal`; `read_journal` built on it),
+  `src/kicad_skill/adapters/operations/placement_review.py` (`journal_calls` on the shared reader, the journal
+  streamed), `tests/test_placement_review.py` (one test added; no assertion of an existing test changed)
 - Create (scratch, not committed): `<scratchpad>/arms-16.json`
 
 **Interfaces:**
@@ -16209,7 +17505,8 @@ What this task decides (the questions the decomposition leaves open):
   `Schematic.write`'s behaviour under them: a judge's write always writes a receipt, refused entries put back);
   M1/M2's `adapters.operations.checks` (`check_netlist_same(a, b) -> Outcome`, `failing_count(report, fail_on)`),
   `adapters.kicad_cli.checks.erc(schematic) -> ErcReport`, `adapters.operations.llm_runner` (`PROPOSALS`,
-  `TARGET_CHARS`, `JournalEnvelope`, `JournalError`, and in the KiCad test `read_journal`),
+  `TARGET_CHARS`, `JournalEnvelope`, `JournalError`, `read_journal`), M2's `placement_review.journal_calls` and
+  `proposal.MAX_CHANGE_CALLS`, `ChangeCall`,
   `adapters.operations.results` (`Answer`, `Outcome`, `seconds_since`, `JOURNAL_VARIABLE`), `domain.check.report.
   Severity`; the CLI's `run_operation`, `output_mode`, `output_options`, `option`, `CLICK_CONTEXT_SETTINGS`.
 - Produces (`kicad_skill.adapters.operations.schematic_judge`; Task 17 takes `SchematicKey` and `GeneratorSetup`,
@@ -16240,8 +17537,8 @@ What this task decides (the questions the decomposition leaves open):
   - `class SchematicJudgeData(BaseModel, frozen=True)`: `workspace: str`, `changes: tuple[SheetChangeEntry, ...]`,
     `before`, `after: SchematicKey`, `kept: bool`, `applied: int`, `stale`, `refused: tuple[ReceiptEntry, ...]`,
     `netlist_same: bool`, `best: str | None`, `seconds: float`
-  - `@dataclass(frozen=True) class JudgeCalls`: `judged: int`, `kept: tuple[tuple[SheetChangeEntry, ...], ...]`,
-    `errored: int = 0`, `first_error: str | None = None`
+  - `class ProposalsWorkspaceError(InputError)`: `ProposalsWorkspaceError(message: str, *, path: Path)`, attribute
+    `path` (the workspace, resolved)
   - `read_setup(path: Path) -> GeneratorSetup` (raises `InputError`); `read_best(workspace: Path) -> JudgeBest |
     None` (raises `InputError`); `write_best(workspace: Path, best: JudgeBest) -> Path`
   - `run_generator(setup: GeneratorSetup, *, changes: Path, out: Path) -> GeneratorRun` (raises `InputError`: `out`
@@ -16251,20 +17548,47 @@ What this task decides (the questions the decomposition leaves open):
     -> SchematicJudged` (also `InputError` for a malformed list; `KicadCliError`, `ReportError`)
   - `judge_changes(changes: str | Path, *, workspace: Path | None = None, checks: DrawingChecks = KICAD_CHECKS) ->
     Outcome` (command `schematic judge-changes`; `yes` when kept; `workspace` defaults to the working folder)
-  - `judge_calls(envelopes: Sequence[JournalEnvelope], workspace: Path) -> JudgeCalls` (`workspace` resolved)
+  - `judge_calls(envelopes: Iterable[JournalEnvelope], workspace: Path, *, accepts: Callable[[tuple[SheetChangeEntry,
+    ...]], bool] = <every list>) -> JudgeCalls[tuple[SheetChangeEntry, ...]]` (`workspace` resolved; `kept` holds
+    the latest kept list `accepts` takes, at most one; `kept_count` counts every kept call)
+- Produces (`kicad_skill.adapters.operations.judge_journal`; both reviews read their judge's calls with it):
+  - `@dataclass(frozen=True) class JudgeCalls(Generic[K])`: `judged: int`, `kept: tuple[K, ...]` (what the policy
+    held), `kept_count: int` (every kept call), `errored: int = 0`, `first_error: str | None = None`; property
+    `none_ran -> bool` (a call, and every one errored)
+  - `class KeptPolicy(Protocol[K])`: `fold(self, held: tuple[K, ...], kept: K) -> tuple[K, ...]`;
+    `@dataclass(frozen=True) class FirstKept(Generic[K])`: `limit: int` (the first `limit`);
+    `@dataclass(frozen=True) class LatestKept(Generic[K])`: `accepts: Callable[[K], bool]` (the latest it takes)
+  - `error_text(error: JournalError) -> str` (`<type>: <message>`, the message alone without a type, cut to
+    `TARGET_CHARS`)
+  - `read_judge_calls(envelopes: Iterable[JournalEnvelope], *, model: type[D], ours: Callable[[D], bool], kept:
+    Callable[[D], K | None], policy: KeptPolicy[K]) -> JudgeCalls[K]` (`D` a pydantic model; the envelopes read
+    once, in order)
+- Produces (`kicad_skill.adapters.operations.llm_runner`): `iter_journal(path: Path, *, commands: Collection[str])
+  -> Iterator[JournalEnvelope]` (none without the file; read it inside the `agent_workspace` block);
+  `read_journal(path, *, commands) -> list[JournalEnvelope]` is `list(iter_journal(...))`; `review_with_llm`'s
+  `commands` names the envelopes the run holds, and a review that judges many calls passes `()`
+- Changes (`kicad_skill.adapters.operations.placement_review`): `journal_calls(envelopes: Iterable[JournalEnvelope],
+  copy: Path) -> JudgeCalls[ChangeCall]` (the first `MAX_CHANGE_CALLS` kept calls held, `kept_count` every kept
+  call); `JournalCalls` is gone (its fields are `JudgeCalls`'s, plus `kept_count`); the review's `ReviewData.kept`
+  is `kept_count`, as `len(kept)` was before the cap moved into the reader
 - Produces (CLI): `kicad-skill schematic judge-changes --changes FILE [--json | --json-bare]`, run in the
   workspace; exit 0 kept, 1 not kept, 2 could not run. No MCP tool (the agent runs the CLI; Task 18 adds the
   review's tool).
 - Produces (tests): `tests/stand_in_generator.py`, run as `python stand_in_generator.py ROOT [MODE] [--pid-file
   FILE] [--noise LINES]`, modes `honest`, `extra-part`, `crossing`, `ignores-out`, `cleans-real`, `no-receipt`,
-  `protocol-2`, `fails`, `hangs` (its sleeper child sleeps 600 s, the stand-in 120 s, so only a tree kill ends
-  both within a test); constants `R2_AT`, `FAILURE`, `MODES`. Task 18 and 19 reuse it with the helpers of
-  `tests/test_schematic_judge.py` (`workspace`, `Workspace`, `change_list`, `move(steps, down=0)`, `Checks`,
-  `attempt`, `CLEAN`, `CROWDED`, `CROSSED`).
+  `protocol-2`, `old-protocol` and `old-shape` (the receipt naming kicad_skill `OTHER_VERSION` as its writer, with
+  protocol 2 or an extra field), `fails`, `hangs` (its sleeper child sleeps 600 s, the stand-in 120 s, so only a
+  tree kill ends both within a test); constants `R2_AT`, `FAILURE`, `OTHER_VERSION`, `MODES`. Task 18 and 19 reuse
+  it with the helpers of `tests/test_schematic_judge.py` (`workspace`, `Workspace`, `change_list`, `move(steps,
+  down=0)`, `Checks` (its `answers` list gives the first netlist answers, `same` the rest), `attempt`, `CLEAN`,
+  `CROWDED`, `CROSSED`).
 - Differences from the decomposition: `GeneratorSetup` gains `workdir`; `SchematicKey` is `extra="forbid"`; the
   stale entries count in `refused`; `judge_sheet_changes` and `judge_changes` take a `checks` seam;
-  `judge_changes` takes `workspace`; the journal reader (`judge_calls`, `JudgeCalls`) and the best-key model and
-  file (`JudgeBest`, `read_best`, `write_best`, `BEST`) are named here; the error classes are listed above.
+  `judge_changes` takes `workspace`; the journal reader (`judge_calls`, on the shared `judge_journal`) and the
+  best-key model and file (`JudgeBest`, `read_best`, `write_best`, `BEST`) are named here; the error classes are
+  listed above. Conditions the decomposition does not carry (stated departures, each with its reason above): a
+  list whose sheets join other pins is never kept; a workspace under `proposals/` is refused; the schematic
+  journal reader holds only the latest kept list.
 - Memory and time (self-review item 7). The caller controls the candidate list (at most 256 entries, Task 14's
   caps), the generator's output and the number of files beside the real root. Held per call: the list (entries
   and its encoded bytes), the receipt (one `ReceiptEntry` per entry, a detail at most 2048 characters), one hash
@@ -16275,13 +17599,18 @@ What this task decides (the questions the decomposition leaves open):
   lines printed (the test bounds the difference between 100 and 100,000 at 64 KB). Time: one generator run per
   call (two on a workspace without a best key), bounded by the setup's `timeout` (killed then, measured 3.0 s for
   a 3 s timeout); on pwm SMD a run costs the generator's 4.2 s plus kicad-cli's netlist 0.25 s and ERC 1.3 s
-  (decomposition, held); the stand-in takes 0.4 s.
+  (decomposition, held); the stand-in takes 0.4 s. Reading the journal: a review's agent can make any number of
+  judge calls, so the reader holds no list of them. Measured with `tracemalloc` (the `_journal` of
+  `tests/test_judge_journal.py`, each kept call carrying 20,000 numbers, about 1.3 MB parsed): streamed, the peak is
+  2.14 MB for 5 calls and 2.14 MB for 40, with either policy; read as a list first, 4.3 MB and 32 MB. The tests
+  bound the growth from 5 to 40 calls at 256 KB, and from 4 to 32 schematic calls of 200 entries each at 512 KB.
 
 **Out of scope** - do NOT touch, though they look related:
 - `Schematic.write` and the receipt (Task 15): the judge only sets the variables and reads what it writes.
 - Staging the workspace, the brief, the fence, the orchestrator's re-judge and the proposal (Tasks 17 and 18);
   `apply-review` (Task 19). This task defines the files they stage and read.
-- `board_judge.py`, `placement_review.py`: models only; `journal_calls` stays as it is.
+- `board_judge.py`: a model only. `placement_review.py` changes only where its journal is read (above); what its
+  review does with the calls stays.
 - An MCP tool for `judge-changes`: the agent runs the CLI.
 
 **STOP conditions** - stop and report rather than improvise, if:
@@ -16289,6 +17618,7 @@ What this task decides (the questions the decomposition leaves open):
 - the stand-in's honest drawing has `problems()`, or its lint for R2 moved 12, 2 and 20 grid steps is not 3 errors
   and a warning, clean, and refused as wire-overlap (the tests' premise, measured on Task 13's pass);
 - a hang test leaves the stand-in's sleeper running on POSIX;
+- moving `placement_review.journal_calls` onto the shared reader would change an assertion of an existing test;
 - an arm of the battery survives;
 - a step's verification fails twice after one reasonable fix attempt.
 
@@ -16314,6 +17644,9 @@ variables, as they reach a real generator. A mode makes it misbehave the way a r
 * ``cleans-real``: delete every sheet beside ROOT, then write as ``honest`` does;
 * ``no-receipt``: write, then delete the receipt;
 * ``protocol-2``: write, then turn the receipt's protocol into 2;
+* ``old-protocol``: as ``protocol-2``, the receipt also naming kicad_skill :data:`OTHER_VERSION` as its writer;
+* ``old-shape``: write, then name :data:`OTHER_VERSION` as the writer and add a field this receipt lacks, as a
+  kicad_skill of another version could;
 * ``fails``: print ``--noise`` lines and a last line to stderr and exit 3;
 * ``hangs``: start a child that sleeps (its pid written to ``--pid-file``), then sleep: the judge must stop both.
 """
@@ -16351,10 +17684,32 @@ LIBRARY = """(kicad_symbol_lib
 #: Where R2 sits; a change list moves it from here.
 R2_AT = (76.2, 50.8)
 
+#: The kicad_skill version the ``old-*`` modes name as the receipt's writer.
+OTHER_VERSION = "0.0.1-other"
+
 #: The last line a failing run prints to stderr.
 FAILURE = "stand-in generator: the drawing failed"
 
-MODES = ("honest", "extra-part", "crossing", "ignores-out", "cleans-real", "no-receipt", "protocol-2", "fails", "hangs")
+MODES = (
+    "honest",
+    "extra-part",
+    "crossing",
+    "ignores-out",
+    "cleans-real",
+    "no-receipt",
+    "protocol-2",
+    "old-protocol",
+    "old-shape",
+    "fails",
+    "hangs",
+)
+
+#: What the receipt-editing modes change in the receipt's JSON.
+_RECEIPT_EDITS: dict[str, dict[str, object]] = {
+    "protocol-2": {"protocol": 2},
+    "old-protocol": {"protocol": 2, "kicad_skill": OTHER_VERSION},
+    "old-shape": {"kicad_skill": OTHER_VERSION, "moved_by": "a later field"},
+}
 
 
 class _Source:
@@ -16441,9 +17796,9 @@ def main() -> None:
     design.write(args.root)
     if args.mode == "no-receipt":
         _receipt().unlink()
-    if args.mode == "protocol-2":
+    if edits := _RECEIPT_EDITS.get(args.mode):
         held = json.loads(_receipt().read_text(encoding="utf-8"))
-        _receipt().write_text(json.dumps({**held, "protocol": 2}), encoding="utf-8")
+        _receipt().write_text(json.dumps({**held, **edits}), encoding="utf-8")
 
 
 if __name__ == "__main__":
@@ -16470,6 +17825,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import select
 import sys
 import time
 import tracemalloc
@@ -16478,13 +17834,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import pytest
-from stand_in_generator import FAILURE
+from stand_in_generator import FAILURE, OTHER_VERSION
 
+from kicad_skill import __init__conf__
 from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.kicad_files.drag_receipt import RECEIPT
 from kicad_skill.adapters.kicad_files.schematic_files import DESIGN_OUT_VARIABLE, SHEET_CHANGES_VARIABLE
 from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, MoveEntry
-from kicad_skill.adapters.operations.llm_runner import PROPOSALS, JournalEnvelope
+from kicad_skill.adapters.operations.llm_runner import PROPOSALS, JournalEnvelope, iter_journal
 from kicad_skill.adapters.operations.results import Answer, Outcome
 from kicad_skill.adapters.operations.schematic_judge import (
     BEST_CHANGES,
@@ -16497,6 +17854,7 @@ from kicad_skill.adapters.operations.schematic_judge import (
     GeneratorSetup,
     GeneratorTimeoutError,
     JudgeBest,
+    ProposalsWorkspaceError,
     RealFolderWrittenError,
     ReceiptMissingError,
     ReceiptProtocolError,
@@ -16554,11 +17912,13 @@ class Checks:
     same: bool = True
     erc: int = 0
     roots: list[Path] = field(default_factory=list[Path])
+    #: Netlist answers given first, one per check, before ``same`` answers the rest.
+    answers: list[bool] = field(default_factory=list[bool])
 
     def netlist_same(self, netlist: Path, root: Path) -> bool:
         del netlist
         self.roots.append(root)
-        return self.same
+        return self.answers.pop(0) if self.answers else self.same
 
     def erc_errors(self, root: Path) -> int:
         self.roots.append(root)
@@ -16700,6 +18060,17 @@ def test_the_netlist_mismatch_and_the_erc_errors_enter_the_key(tmp_path: Path) -
     assert (data.after.refused, data.after.erc_errors, data.netlist_same, data.kept) == (1, 2, False, False)
 
 
+def test_a_list_whose_sheets_join_other_pins_is_never_kept_however_low_its_key(tmp_path: Path) -> None:
+    """The approved list's two stale entries make its key refused=2; dropping them but breaking the netlist is 1."""
+    stale = ({**move(2), "ref": "R8"}, {**move(2), "ref": "R9"})
+    ws = workspace(tmp_path, approved=stale)
+    data = judged(ws, move(2), checks=Checks(answers=[True], same=False))
+    assert (data.before.refused, data.after.refused, data.netlist_same) == (2, 1, False)
+    assert (data.kept, data.best) == (False, None)
+    assert not (ws.folder / PROPOSALS).exists()
+    assert read_best(ws.folder) == JudgeBest(key=data.before)
+
+
 def test_a_later_better_list_replaces_the_kept_sheets_whole(tmp_path: Path) -> None:
     ws = workspace(tmp_path, approved=(move(12),))
     assert judged(ws, move(2), checks=Checks(erc=2)).kept
@@ -16767,6 +18138,44 @@ def test_a_workspace_without_a_setup_is_refused(tmp_path: Path) -> None:
     candidate = change_list(tmp_path / "candidate.json", move(2))
     with pytest.raises(InputError, match="schematic setup"):
         judge_changes(candidate, workspace=tmp_path, checks=Checks())
+
+
+def _planted_workspace(ws: Workspace, folder: Path, ran: Path) -> Path:
+    """A workspace the agent set up in ``folder``: a setup whose generator would record that it ran in ``ran``."""
+    folder.mkdir(parents=True, exist_ok=True)
+    argv = (sys.executable, "-c", f"open({str(ran)!r}, 'w').close()")
+    (folder / SETUP).write_text(ws.setup.model_copy(update={"argv": argv}).model_dump_json(), encoding="utf-8")
+    return change_list(folder / "candidate.json", move(2))
+
+
+@pytest.mark.parametrize("below", [(), ("a", "b")], ids=["in-proposals", "nested-below-proposals"])
+def test_a_workspace_at_or_under_the_proposals_folder_of_a_setup_is_refused_before_anything_runs(
+    tmp_path: Path, below: tuple[str, ...]
+) -> None:
+    ws = workspace(tmp_path)
+    folder, ran = Path(ws.folder, PROPOSALS, *below), tmp_path / "ran"
+    candidate = _planted_workspace(ws, folder, ran)
+    error = attempt(lambda: judge_changes(candidate, workspace=folder, checks=Checks()))
+    assert type(error) is ProposalsWorkspaceError, error
+    assert (error.path, str(folder.resolve()) in str(error)) == (folder.resolve(), True)
+    assert not ran.exists()
+
+
+def test_a_workspace_is_refused_before_its_setup_or_its_candidate_is_read(tmp_path: Path) -> None:
+    ws = workspace(tmp_path)
+    folder = ws.folder / PROPOSALS
+    folder.mkdir()
+    (folder / SETUP).write_text("not json", encoding="utf-8")
+    candidate = folder / "candidate.json"
+    candidate.write_text("not json either", encoding="utf-8")
+    error = attempt(lambda: judge_changes(candidate, workspace=folder, checks=Checks()))
+    assert type(error) is ProposalsWorkspaceError, error
+
+
+def test_a_folder_named_proposals_with_no_setup_above_it_is_a_workspace_like_any_other(tmp_path: Path) -> None:
+    ws = workspace(tmp_path / PROPOSALS)
+    write_best(ws.folder, JudgeBest(key=CROWDED))
+    assert judged(ws, move(2)).kept
 
 
 @pytest.mark.parametrize(
@@ -16851,6 +18260,22 @@ def test_a_receipt_of_another_protocol_is_refused(tmp_path: Path) -> None:
     error = attempt(lambda: _run(workspace(tmp_path, "protocol-2"), tmp_path))
     assert isinstance(error, ReceiptProtocolError), error
     assert "protocol 2, this kicad_skill reads 1" in str(error)
+    assert "written by kicad_skill" not in str(error), "one version on both sides names none"
+
+
+def test_a_receipt_of_another_protocol_from_another_version_names_both_versions(tmp_path: Path) -> None:
+    error = attempt(lambda: _run(workspace(tmp_path, "old-protocol"), tmp_path))
+    assert isinstance(error, ReceiptProtocolError), error
+    expected = f"written by kicad_skill {OTHER_VERSION}, this judge runs kicad_skill {__init__conf__.version}"
+    assert expected in str(error)
+
+
+def test_a_receipt_of_another_shape_from_another_version_names_both_versions(tmp_path: Path) -> None:
+    error = attempt(lambda: _run(workspace(tmp_path, "old-shape"), tmp_path))
+    assert isinstance(error, InputError), error
+    assert "moved_by" in str(error)
+    expected = f"written by kicad_skill {OTHER_VERSION}, this judge runs kicad_skill {__init__conf__.version}"
+    assert expected in str(error)
 
 
 def test_a_root_the_generator_does_not_write_is_refused(tmp_path: Path) -> None:
@@ -16866,6 +18291,7 @@ def test_a_failing_generator_s_error_carries_the_end_of_its_output(tmp_path: Pat
     error = attempt(lambda: _run(ws, tmp_path))
     assert isinstance(error, GeneratorFailedError), error
     assert "exited with 3" in str(error)
+    assert f"this judge runs kicad_skill {__init__conf__.version}" in str(error)
     lines = error.log.splitlines()
     assert lines[-1] == FAILURE
     assert lines[0] == "noise line 31"
@@ -16894,17 +18320,49 @@ def test_the_output_folder_must_exist_and_be_empty(tmp_path: Path) -> None:
     assert "not empty" in str(full)
 
 
-def _alive(pid: int) -> bool:
-    """Whether ``pid`` runs: it exists and, on Linux, is not a zombie waiting to be reaped."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError):  # no /proc (macOS), or the process went while it was read
-        return not Path("/proc").is_dir()
-    return state != "Z"
+#: How long the children test waits for the killed grandchild's exit event at most. It bounds a hang only: the wait
+#: returns the moment the process ends. A SIGKILLed process ends only once it is scheduled out of the page fault or
+#: reclaim it sits in, which on a host under memory pressure took longer than a fixed 5 s once; the grandchild of a
+#: generator whose kill missed it sleeps 600 s, far past this.
+EXIT_GUARD = 60.0
+
+
+def _exited(pid: int) -> bool:
+    """Whether ``pid`` ends within :data:`EXIT_GUARD`, read from its own exit event rather than by sampling its state.
+
+    Linux reads a pidfd (readable once the process has ended, before it is reaped), macOS a kqueue exit note; another
+    POSIX system samples ``kill(pid, 0)``. A process that ended before the wait starts counts as ended.
+    """
+    if sys.platform == "linux":
+        try:
+            handle = os.pidfd_open(pid)
+        except ProcessLookupError:
+            return True
+        try:
+            poller = select.poll()
+            poller.register(handle, select.POLLIN)
+            return bool(poller.poll(int(EXIT_GUARD * 1000)))
+        finally:
+            os.close(handle)
+    if sys.platform == "darwin":
+        queue = select.kqueue()
+        note = select.kevent(
+            pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT
+        )
+        try:
+            return bool(queue.control([note], 1, EXIT_GUARD))
+        except ProcessLookupError:
+            return True
+        finally:
+            queue.close()
+    deadline = time.monotonic() + EXIT_GUARD
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def test_a_hanging_generator_is_killed_within_its_timeout(tmp_path: Path) -> None:
@@ -16926,10 +18384,7 @@ def test_a_hanging_generator_s_children_are_killed_with_it(tmp_path: Path) -> No
     error = attempt(lambda: _run(ws, tmp_path))
     assert isinstance(error, GeneratorTimeoutError), error
     sleeper = int(pid_file.read_text(encoding="utf-8"))
-    deadline = time.monotonic() + 5
-    while _alive(sleeper) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert not _alive(sleeper)
+    assert _exited(sleeper)
 
 
 def _peak(tmp_path: Path, noise: int) -> int:
@@ -16951,7 +18406,7 @@ def test_the_memory_a_run_holds_does_not_grow_with_the_generator_s_output(tmp_pa
     assert large - small < 64 << 10
 
 
-def test_the_journal_s_calls_give_the_kept_lists_in_order(tmp_path: Path) -> None:
+def test_the_journal_s_calls_give_the_latest_kept_list_and_count_every_kept_one(tmp_path: Path) -> None:
     ws = workspace(tmp_path, approved=(move(12),))
     outcomes = [
         judge_changes(change_list(ws.folder / f"c{i}.json", *entries), workspace=ws.folder, checks=Checks(erc=erc))
@@ -16965,9 +18420,44 @@ def test_the_journal_s_calls_give_the_kept_lists_in_order(tmp_path: Path) -> Non
         *(JournalEnvelope.model_validate(json.loads(json.dumps(o.envelope()))) for o in (*outcomes, other, said_no)),
         JournalEnvelope.model_validate(failed),
     ]
-    calls = judge_calls(envelopes, ws.folder.resolve())
+    calls = judge_calls(iter(envelopes), ws.folder.resolve())
     assert (calls.judged, calls.errored, calls.first_error) == (5, 1, "GeneratorTimeoutError: killed")
-    assert [[e.dx for e in kept if isinstance(e, MoveEntry)] for kept in calls.kept] == [[2.54], [5.08]]
+    assert ([[e.dx for e in kept if isinstance(e, MoveEntry)] for kept in calls.kept], calls.kept_count) == (
+        [[5.08]],
+        2,
+    )
+    first = outcomes[0].data
+    assert isinstance(first, SchematicJudgeData)
+    first_only = judge_calls(iter(envelopes), ws.folder.resolve(), accepts=lambda kept: kept == first.changes)
+    assert [[e.dx for e in kept if isinstance(e, MoveEntry)] for kept in first_only.kept] == [[2.54]]
+
+
+def _journal_of(path: Path, data: SchematicJudgeData, calls: int) -> Path:
+    """A journal of ``calls`` kept judge calls, each carrying ``data``'s list."""
+    line = json.dumps(Outcome(command="schematic judge-changes", answer=Answer.YES, data=data).envelope())
+    path.write_text((line + "\n") * calls, encoding="utf-8")
+    return path
+
+
+def test_reading_the_judge_calls_holds_no_more_for_many_calls_than_for_few(tmp_path: Path) -> None:
+    ws = workspace(tmp_path)
+    write_best(ws.folder, JudgeBest(key=CROWDED))
+    listed = change_list(ws.folder / "long.json", *({**move(2), "ref": f"R{100 + i}"} for i in range(200)))
+    outcome = judge_changes(listed, workspace=ws.folder, checks=Checks())
+    assert isinstance(outcome.data, SchematicJudgeData)
+    peaks: list[int] = []
+    for calls in (4, 32):
+        journal = _journal_of(
+            tmp_path / f"journal-{calls}.jsonl", outcome.data.model_copy(update={"kept": True}), calls
+        )
+        tracemalloc.start()
+        try:
+            read = judge_calls(iter_journal(journal, commands=("schematic judge-changes",)), ws.folder.resolve())
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+        assert (read.kept_count, len(read.kept)) == (calls, 1)
+    assert peaks[1] - peaks[0] < 512 << 10, peaks  # each envelope's list of 200 entries parses to about 1 MB
 
 
 def _judge_peak(tmp_path: Path, entries: int) -> int:
@@ -17083,10 +18573,174 @@ def test_the_command_judges_in_its_working_folder_and_journals_the_list(
     assert (calls.judged, [[e.model_dump(mode="json") for e in kept] for kept in calls.kept]) == (1, [[move(2)]])
 ```
 
+`tests/test_judge_journal.py` (new file; the shared reader on a data model of the test's own, and its memory over a
+real journal file):
+
+```python
+"""The one journal reader both reviews use: which judge calls count, which are kept, and what it holds meanwhile.
+
+The envelopes are what a judge command appends to the journal, built here from a small data model of the test's
+own (a workspace, a kept flag, a payload), so the reader's rules are pinned apart from either review's model. The
+memory tests write a real journal file and stream it through :func:`iter_journal`.
+"""
+
+from __future__ import annotations
+
+import json
+import tracemalloc
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
+
+from kicad_skill.adapters.operations.judge_journal import FirstKept, JudgeCalls, LatestKept, read_judge_calls
+from kicad_skill.adapters.operations.llm_runner import TARGET_CHARS, JournalEnvelope, iter_journal
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from pathlib import Path
+
+COMMAND = "test judge"
+HERE = "/work/here"
+
+
+class _Judged(BaseModel, frozen=True):
+    """A judge call's data as the test journals it."""
+
+    where: str
+    kept: bool
+    item: int
+    payload: tuple[int, ...] = ()
+
+
+def _envelope(item: int, *, kept: bool = True, answer: str | None = "yes", where: str = HERE) -> JournalEnvelope:
+    data = _Judged(where=where, kept=kept, item=item).model_dump()
+    return JournalEnvelope.model_validate({"command": COMMAND, "answer": answer, "data": data})
+
+
+def _failed(message: str, kind: str = "InputError") -> JournalEnvelope:
+    return JournalEnvelope.model_validate({"command": COMMAND, "error": {"type": kind, "message": message}})
+
+
+def _calls(envelopes: Iterable[JournalEnvelope], policy: FirstKept[int] | LatestKept[int]) -> JudgeCalls[int]:
+    return read_judge_calls(
+        envelopes,
+        model=_Judged,
+        ours=lambda data: data.where == HERE,
+        kept=lambda data: data.item if data.kept else None,
+        policy=policy,
+    )
+
+
+def test_a_call_counts_unless_it_names_another_workspace_and_is_kept_only_when_it_said_yes_and_kept() -> None:
+    envelopes = [
+        _envelope(1),
+        _envelope(2, where="/work/proposals"),  # the agent's own setup: not counted at all
+        _envelope(3, kept=False),
+        _envelope(4, answer="no"),  # kept in its data, but the call said no
+        JournalEnvelope.model_validate({"command": COMMAND, "answer": "yes", "data": {"other": 1}}),
+        _failed("no setup"),
+        _envelope(5),
+    ]
+    calls = _calls(envelopes, FirstKept(limit=10))
+    assert (calls.judged, calls.kept, calls.kept_count) == (6, (1, 5), 2)
+    assert (calls.errored, calls.first_error, calls.none_ran) == (1, "InputError: no setup", False)
+
+
+def test_the_first_kept_policy_holds_the_first_calls_and_counts_every_kept_one() -> None:
+    calls = _calls((_envelope(i) for i in range(7)), FirstKept(limit=3))
+    assert (calls.judged, calls.kept, calls.kept_count) == (7, (0, 1, 2), 7)
+
+
+def test_the_latest_kept_policy_holds_the_last_accepted_call_only() -> None:
+    envelopes = [_envelope(2), _envelope(4), _envelope(5), _envelope(7, kept=False)]
+    calls = _calls(envelopes, LatestKept(accepts=lambda item: item % 2 == 0))
+    assert (calls.kept, calls.kept_count) == ((4,), 3)
+    assert _calls([_envelope(5)], LatestKept(accepts=lambda item: item % 2 == 0)).kept == ()
+
+
+def test_errors_are_counted_and_the_first_one_kept_cut_to_a_target_s_length() -> None:
+    envelopes = [_failed("x" * (3 * TARGET_CHARS)), _failed("second", kind="")]
+    calls = _calls(envelopes, FirstKept(limit=1))
+    assert (calls.judged, calls.errored, calls.none_ran) == (2, 2, True)
+    assert calls.first_error == ("InputError: " + "x" * TARGET_CHARS)[:TARGET_CHARS]
+    assert _calls([_failed("only the message", kind="")], FirstKept(limit=1)).first_error == "only the message"
+
+
+def test_no_call_is_not_none_ran() -> None:
+    calls = _calls([], FirstKept(limit=1))
+    assert (calls.judged, calls.kept, calls.kept_count, calls.errored, calls.none_ran) == (0, (), 0, 0, False)
+
+
+def _journal(path: Path, calls: int) -> Path:
+    """A journal of ``calls`` kept judge calls, each carrying 20,000 numbers, among the agent's reading calls."""
+    with path.open("w", encoding="utf-8") as journal:
+        for item in range(calls):
+            data = _Judged(where=HERE, kept=True, item=item, payload=tuple(range(20_000))).model_dump()
+            journal.write(json.dumps({"command": COMMAND, "answer": "yes", "data": data}) + "\n")
+            journal.write(json.dumps({"command": "test read", "answer": "yes", "data": {}}) + "\n")
+    return path
+
+
+def _peak(path: Path, policy: FirstKept[int] | LatestKept[int]) -> int:
+    tracemalloc.start()
+    try:
+        calls = _calls(iter_journal(path, commands=(COMMAND,)), policy)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert calls.kept_count == sum(1 for line in path.open(encoding="utf-8") if COMMAND in line)
+    return peak
+
+
+def test_reading_the_journal_holds_no_more_for_many_calls_than_for_few(tmp_path: Path) -> None:
+    few, many = _journal(tmp_path / "few.jsonl", 5), _journal(tmp_path / "many.jsonl", 40)
+    for policy in (FirstKept[int](limit=3), LatestKept[int](accepts=lambda item: item >= 0)):
+        grown = _peak(many, policy) - _peak(few, policy)
+        assert grown < 256 << 10, (policy, grown)  # one envelope of 20,000 numbers parses to about 1.3 MB
+```
+
+The board review's reader gets one test for the cap and the count; its other tests stay as they are:
+
+In `tests/test_placement_review.py`, replace:
+
+```text
+    assert len(calls.first_error) == TARGET_CHARS
+
+
+def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
+    configured = LlmSettings(max_usd=3.0)
+    request = review_request(ReviewPlacementInput(roles="r.toml", llm_model="sonnet"), llm=configured)
+```
+
+with:
+
+```text
+    assert len(calls.first_error) == TARGET_CHARS
+
+
+def test_the_first_kept_calls_up_to_the_proposal_s_cap_are_held_and_every_kept_call_is_counted() -> None:
+    envelopes = (
+        _envelope(Answer.YES, _judged(kept=True, moves=(R1,) * (1 + i % 2))) for i in range(MAX_CHANGE_CALLS + 3)
+    )
+    calls = journal_calls(envelopes, Path(COPY))
+    assert (calls.judged, calls.kept_count, len(calls.kept)) == (
+        MAX_CHANGE_CALLS + 3,
+        MAX_CHANGE_CALLS + 3,
+        MAX_CHANGE_CALLS,
+    )
+    assert calls.kept[:2] == (ChangeCall(moves=(R1,)), ChangeCall(moves=(R1, R1)))
+
+
+def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
+    configured = LlmSettings(max_usd=3.0)
+    request = review_request(ReviewPlacementInput(roles="r.toml", llm_model="sonnet"), llm=configured)
+```
+
 - [ ] **Step 2: Run the tests to see them fail**
 
-- `.venv/bin/python -m pytest tests/test_schematic_judge.py tests/test_schematic_judge_kicad.py -q`: collection
-  error `ModuleNotFoundError: No module named 'kicad_skill.adapters.operations.schematic_judge'`
+- `.venv/bin/python -m pytest tests/test_schematic_judge.py tests/test_schematic_judge_kicad.py
+  tests/test_judge_journal.py -q`: collection error `ModuleNotFoundError: No module named
+  'kicad_skill.adapters.operations.schematic_judge'`
 
 The assertion-level RED was measured on this task's tests with the module's models, constants and error classes
 kept and every function stubbed to a no-op (`read_setup` building the setup unvalidated, `read_best` returning
@@ -17096,6 +18750,20 @@ kept and every function stubbed to a no-op (`read_setup` building the setup unva
 error` of every refusal test). The one that passed, `test_each_part_of_the_key_outranks_every_later_one`, reads the
 kept `SchematicKey.key`; with `key()` stubbed to return `()` it fails `assert () == (1, 2, 3, 4, 5)` (then `41
 failed`), and the battery's three order arms kill it.
+
+The tests of the workspace check, the netlist rule, the version names, the streamed reader and the board review's
+count were made RED against this task's first version (the judge as above, before those rules, with
+`ProposalsWorkspaceError` declared, `judge_calls` taking and ignoring `accepts`, a `kept_count` of 0, and the shared
+reader's names stubbed): `9 failed, 37 passed` in `tests/test_schematic_judge.py`, each on an assertion: the planted
+setup under `proposals/` ran its generator (`ReceiptMissingError ... is ProposalsWorkspaceError`), the malformed
+planted setup was read (`InputError ... is ProposalsWorkspaceError`), the netlist-breaking list was kept (`assert
+(True, '.../best-changes.json') == (False, None)`), no version was named (`'written by kicad_skill 0.0.1-other, this
+judge runs kicad_skill 0.5.0' in "the generator's drag-receipt.json speaks protocol 2, ..."`, the same for the extra
+field and the exit code), all kept lists were held (`([[2.54], [5.08]], 0) == ([[5.08]], 2)`) and no call was
+counted (`(0, 4) == (4, 1)`); `tests/test_judge_journal.py` 5 failed, 1 passed (`(0, (), 0) == (6, (1, 5), 2)` and
+the like; the empty journal's test passes on the stub's zeros); the board review's new test `(35, 0, 35) == (35, 35,
+32)` with `kept_count` stubbed to 0 (and `AttributeError: 'JournalCalls' object has no attribute 'kept_count'`
+before the stub).
 
 - [ ] **Step 3: Implement**
 
@@ -17122,7 +18790,14 @@ key the candidate must beat), both beside ``proposals/``, the only folder the ag
    from the judged sheets joins other pins than the board's netlist, then ERC errors, then the receipt's lint after
    the list (errors, warnings, crossings), each lower being better (:func:`judge_sheet_changes`);
 4. keeps the list (``proposals/best-changes.json``, and the judged sheets with their project and receipt under
-   ``proposals/best/``) and its key (``judge-best.json``) only when the key is lower than the best so far.
+   ``proposals/best/``) and its key (``judge-best.json``) only when the key is lower than the best so far and the
+   judged sheets join the board netlist's pins: a list that changes what is connected is never kept, however few
+   entries it leaves refused.
+
+A workspace at or under the ``proposals/`` folder of a folder holding ``schematic-setup.json`` is refused before
+any file in it is read (:class:`ProposalsWorkspaceError`): ``proposals/`` is where the agent writes, and a setup it
+wrote there would run a program of its choosing. A receipt that does not read (another protocol, another shape)
+names the kicad_skill version that wrote it beside the judge's when the two differ.
 
 The key to beat is the drawing as the user has it: the generator with the APPROVED list applied (or an empty list
 when there is none), produced the same way as every candidate's. A workspace with no ``judge-best.json`` gets it
@@ -17130,8 +18805,8 @@ from the call itself: it judges the approved list first and stores that key, so 
 with nothing staged but the setup; a review stages the key and saves the extra generator run.
 
 The call is journaled as every command is (``KICAD_SKILL_JOURNAL``); its data holds the candidate list as judged,
-so the review takes the kept lists from the journal (:func:`judge_calls`), never from ``proposals/``, which the
-agent can write.
+so the review takes the kept list from the journal (:func:`judge_calls`, the reviews' shared reader), never from
+``proposals/``, which the agent can write.
 """
 
 from __future__ import annotations
@@ -17151,6 +18826,7 @@ from typing import IO, TYPE_CHECKING, Annotated, Protocol, cast
 
 from pydantic import AfterValidator, BaseModel, Field, ValidationError
 
+from kicad_skill import __init__conf__
 from kicad_skill.adapters.input_files import InputError, capped_json, validated
 from kicad_skill.adapters.kicad_cli.checks import erc
 from kicad_skill.adapters.kicad_files.drag_receipt import (
@@ -17169,12 +18845,13 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     read_sheet_changes,
 )
 from kicad_skill.adapters.operations.checks import check_netlist_same, failing_count
-from kicad_skill.adapters.operations.llm_runner import PROPOSALS, TARGET_CHARS, JournalEnvelope, JournalError
+from kicad_skill.adapters.operations.judge_journal import JudgeCalls, LatestKept, read_judge_calls
+from kicad_skill.adapters.operations.llm_runner import PROPOSALS, JournalEnvelope
 from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
 from kicad_skill.domain.check.report import Severity
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
 __all__ = [
     "BEST",
@@ -17194,8 +18871,8 @@ __all__ = [
     "GeneratorSetup",
     "GeneratorTimeoutError",
     "JudgeBest",
-    "JudgeCalls",
     "KicadChecks",
+    "ProposalsWorkspaceError",
     "RealFolderWrittenError",
     "ReceiptMissingError",
     "ReceiptProtocolError",
@@ -17366,6 +19043,24 @@ class ReceiptProtocolError(GeneratorError):
     """The generator's receipt speaks another protocol than this kicad_skill reads."""
 
 
+class ProposalsWorkspaceError(InputError):
+    """The workspace is at or under the ``proposals/`` folder of a folder holding ``schematic-setup.json``.
+
+    Attributes:
+        path: the workspace, resolved.
+    """
+
+    def __init__(self, message: str, *, path: Path) -> None:
+        self.path = path
+        super().__init__(message)
+
+
+class _ReceiptWriter(BaseModel, frozen=True, extra="ignore"):
+    """The one field read from a receipt that does not read as :class:`DragReceipt`: the version that wrote it."""
+
+    kicad_skill: Annotated[str, Field(strict=True, min_length=1, max_length=64)]
+
+
 @dataclass(frozen=True)
 class GeneratorRun:
     """One finished generator run.
@@ -17468,24 +19163,6 @@ class SchematicJudgeData(BaseModel, frozen=True):
     netlist_same: bool
     best: str | None
     seconds: float
-
-
-@dataclass(frozen=True)
-class JudgeCalls:
-    """The ``schematic judge-changes`` calls in one workspace, as the journal holds them.
-
-    Attributes:
-        judged: how many calls the journal holds that did not name another workspace, kept or not.
-        kept: the lists the judge kept, in order.
-        errored: how many of the ``judged`` calls could not run: their envelope carries an error.
-        first_error: the first such call's error, ``<type>: <message>`` cut to the length a run keeps of a target;
-            ``None`` when none could not run.
-    """
-
-    judged: int
-    kept: tuple[tuple[SheetChangeEntry, ...], ...]
-    errored: int = 0
-    first_error: str | None = None
 
 
 def read_setup(path: Path) -> GeneratorSetup:
@@ -17616,6 +19293,20 @@ def _protocol(held: object) -> object:
     return cast("dict[str, object]", held).get("protocol") if isinstance(held, dict) else None
 
 
+def _version_skew(held: object) -> str:
+    """The receipt writer's version beside the judge's, when the receipt ``held`` names another than this one.
+
+    Empty when it names this version, or none that reads.
+    """
+    try:
+        theirs = _ReceiptWriter.model_validate(held).kicad_skill
+    except ValidationError:
+        return ""
+    if theirs == __init__conf__.version:
+        return ""
+    return f" (written by kicad_skill {theirs}, this judge runs kicad_skill {__init__conf__.version})"
+
+
 def _receipt(out: Path, *, log: str) -> DragReceipt:
     path = out / RECEIPT
     if not path.is_file():
@@ -17627,11 +19318,16 @@ def _receipt(out: Path, *, log: str) -> DragReceipt:
     source, held = capped_json(path, role="drag receipt", max_bytes=MAX_RECEIPT_BYTES)
     if (protocol := _protocol(held)) != RECEIPT_PROTOCOL:
         raise ReceiptProtocolError(
-            f"the generator's {RECEIPT} speaks protocol {protocol!r}, this kicad_skill reads {RECEIPT_PROTOCOL}: "
-            "use the same kicad_skill for the generator and the review",
+            f"the generator's {RECEIPT} speaks protocol {protocol!r}, this kicad_skill reads {RECEIPT_PROTOCOL}"
+            f"{_version_skew(held)}: use the same kicad_skill for the generator and the review",
             log=log,
         )
-    return validated(DragReceipt, held, source=source)
+    try:
+        return validated(DragReceipt, held, source=source)
+    except InputError as error:
+        if not (skew := _version_skew(held)):
+            raise
+        raise InputError(f"{error}{skew}: use the same kicad_skill for the generator and the review") from error
 
 
 def run_generator(setup: GeneratorSetup, *, changes: Path, out: Path) -> GeneratorRun:
@@ -17664,7 +19360,11 @@ def run_generator(setup: GeneratorSetup, *, changes: Path, out: Path) -> Generat
     if code is None:
         raise GeneratorTimeoutError(f"the generator ran longer than {setup.timeout:g} s and was killed", log=log)
     if code != 0:
-        raise GeneratorFailedError(f"the generator exited with {code}", log=log)
+        # No receipt exists to name the generator's version; a generator importing another kicad_skill can fail on
+        # the change list this one staged, so the judge's own version is the half of the comparison it can give.
+        raise GeneratorFailedError(
+            f"the generator exited with {code} (this judge runs kicad_skill {__init__conf__.version})", log=log
+        )
     receipt = _receipt(folder_out, log=log)
     if not receipt.written or receipt.written[0] != root.name:
         raise GeneratorFailedError(
@@ -17749,20 +19449,38 @@ def _keep(workspace: Path, listed: bytes, judged: SchematicJudged) -> Path:
     return kept
 
 
+def _refuse_proposals(folder: Path) -> None:
+    """Refuse ``folder`` (resolved) when it, or a folder above it, is the ``proposals/`` of a folder with a setup.
+
+    Raises:
+        ProposalsWorkspaceError: it is.
+    """
+    for above in (folder, *folder.parents):
+        if above.name == PROPOSALS and (above.parent / SETUP).is_file():
+            raise ProposalsWorkspaceError(
+                f"{folder} is at or under {above}, where a review's agent writes: a judge runs only in the "
+                f"workspace beside it, {above.parent}",
+                path=folder,
+            )
+
+
 def judge_changes(
     changes: str | Path, *, workspace: Path | None = None, checks: DrawingChecks = KICAD_CHECKS
 ) -> Outcome:
     """Judge the candidate list ``changes`` in ``workspace`` (default: the working folder); keep it when better.
 
-    The answer is ``yes`` when the list was kept (its key lower than the best so far), ``no`` otherwise.
+    The answer is ``yes`` when the list was kept (its key lower than the best so far, its sheets joining the board
+    netlist's pins), ``no`` otherwise.
 
     Raises:
+        ProposalsWorkspaceError: ``workspace`` is at or under the ``proposals/`` folder of a folder holding a setup.
         InputError: the setup, the best key, the approved list or the candidate is missing or malformed.
         GeneratorError: the generator could not produce a drawing for the approved list or the candidate.
         KicadCliError, ReportError: kicad-cli could not export the netlist or check the sheets.
     """
     started = time.monotonic()
     folder = (workspace if workspace is not None else Path.cwd()).resolve()
+    _refuse_proposals(folder)
     setup = read_setup(folder / SETUP)
     listed = encode_sheet_changes(read_sheet_changes(changes))
     with tempfile.TemporaryDirectory(prefix="kicad_skill_judge_") as tmp:
@@ -17772,7 +19490,7 @@ def judge_changes(
             best = JudgeBest(key=_judged(setup, _approved(setup), work, "approved", checks).key)
             write_best(folder, best)
         judged = _judged(setup, listed, work, "candidate", checks)
-        kept = judged.key.key() < best.key.key()
+        kept = judged.netlist_same and judged.key.key() < best.key.key()
         path = None
         if kept:
             path = _keep(folder, listed, judged)
@@ -17794,36 +19512,686 @@ def judge_changes(
     return Outcome(command=COMMAND, answer=Answer.YES if kept else Answer.NO, data=data)
 
 
+def _any_list(entries: tuple[SheetChangeEntry, ...]) -> bool:
+    del entries
+    return True
+
+
+def judge_calls(
+    envelopes: Iterable[JournalEnvelope],
+    workspace: Path,
+    *,
+    accepts: Callable[[tuple[SheetChangeEntry, ...]], bool] = _any_list,
+) -> JudgeCalls[tuple[SheetChangeEntry, ...]]:
+    """The ``schematic judge-changes`` calls in ``workspace`` (resolved) among ``envelopes``, and the latest kept.
+
+    Read once, as a stream, by the reviews' shared reader
+    (:func:`~kicad_skill.adapters.operations.judge_journal.read_judge_calls`). A kept call answered yes with
+    :class:`SchematicJudgeData` saying so. A call that could not run and one whose data does not read as
+    :class:`SchematicJudgeData` are judged but not kept; a call in another workspace is not counted at all. Of the
+    kept lists only the latest one ``accepts`` takes is held (each beat the one before it); every kept call is
+    counted.
+
+    Args:
+        envelopes: the judge command's envelopes, in the order they ran.
+        workspace: the review's workspace, resolved.
+        accepts: whether a kept list may be the one held; by default every one may.
+    """
+    return read_judge_calls(
+        envelopes,
+        model=SchematicJudgeData,
+        ours=lambda data: data.workspace == str(workspace),
+        kept=lambda data: data.changes if data.kept else None,
+        policy=LatestKept[tuple[SheetChangeEntry, ...]](accepts=accepts),
+    )
+```
+
+`src/kicad_skill/adapters/operations/judge_journal.py` (new file):
+
+```python
+"""The judge calls a review reads back from its agent's journal: counted, the first error kept, the kept ones folded.
+
+A review never believes its agent: what its judge kept is read from the journal the judge command appends to,
+outside the agent's reach. Both reviews read it the same way (:func:`read_judge_calls`), told apart only by their
+data model, which calls are their own (the board copy, the workspace) and what a kept call carries:
+
+* a call whose data reads as the model but names another copy or workspace is not counted at all (one the agent
+  set up under ``proposals/`` itself);
+* every other call is judged, kept or not; one whose envelope carries an error could not run, and those are
+  counted with the first one's error;
+* a call is kept when it answered yes and its data says so.
+
+The journal is read as a stream, once: the reader holds the counts, the first error and only the kept calls its
+:class:`KeptPolicy` keeps (the first few, :class:`FirstKept`, or the latest one a check accepts,
+:class:`LatestKept`), never a list of every call, so a run's length does not decide the memory it takes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from kicad_skill.adapters.operations.llm_runner import TARGET_CHARS, JournalEnvelope, JournalError
+from kicad_skill.adapters.operations.results import Answer
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+__all__ = ["FirstKept", "JudgeCalls", "KeptPolicy", "LatestKept", "error_text", "read_judge_calls"]
+
+_K = TypeVar("_K")
+_D = TypeVar("_D", bound=BaseModel)
+
+
+@dataclass(frozen=True)
+class JudgeCalls(Generic[_K]):
+    """A review's judge calls, as the journal holds them.
+
+    Attributes:
+        judged: how many calls the journal holds that did not name another copy or workspace, kept or not.
+        kept: the kept calls the review's policy held, in order.
+        kept_count: how many calls were kept, held or not.
+        errored: how many of the ``judged`` calls could not run: their envelope carries an error.
+        first_error: the first such call's error, ``<type>: <message>`` cut to the length a run keeps of a target;
+            ``None`` when none could not run.
+    """
+
+    judged: int
+    kept: tuple[_K, ...]
+    kept_count: int
+    errored: int = 0
+    first_error: str | None = None
+
+    @property
+    def none_ran(self) -> bool:
+        """Whether there was a call and every one ended in an error: the judge decided nothing."""
+        return self.judged > 0 and self.errored == self.judged
+
+
+class KeptPolicy(Protocol[_K]):
+    """Which kept calls a review holds, decided one kept call at a time."""
+
+    def fold(self, held: tuple[_K, ...], kept: _K) -> tuple[_K, ...]:
+        """The calls held after ``kept``, given those held before it."""
+        ...
+
+
+@dataclass(frozen=True)
+class FirstKept(Generic[_K]):
+    """Hold the first ``limit`` kept calls, in order; later ones are only counted.
+
+    Example:
+        >>> FirstKept[int](limit=2).fold((1, 2), 3)
+        (1, 2)
+    """
+
+    limit: int
+
+    def fold(self, held: tuple[_K, ...], kept: _K) -> tuple[_K, ...]:
+        """``held`` with ``kept`` after it while fewer than ``limit`` are held."""
+        return held if len(held) >= self.limit else (*held, kept)
+
+
+@dataclass(frozen=True)
+class LatestKept(Generic[_K]):
+    """Hold the latest kept call ``accepts`` takes; an earlier one stays held while later ones are not taken.
+
+    Example:
+        >>> LatestKept[int](accepts=lambda n: n > 0).fold((4,), -1)
+        (4,)
+    """
+
+    accepts: Callable[[_K], bool]
+
+    def fold(self, held: tuple[_K, ...], kept: _K) -> tuple[_K, ...]:
+        """``(kept,)`` when ``accepts`` takes it, else ``held``."""
+        return (kept,) if self.accepts(kept) else held
+
+
+def error_text(error: JournalError) -> str:
+    """``<type>: <message>`` (the message alone when the type is empty), cut to :data:`TARGET_CHARS`.
+
+    Example:
+        >>> error_text(JournalError(type="InputError", message="no part R9"))
+        'InputError: no part R9'
+    """
+    text = f"{error.type}: {error.message}" if error.type else error.message
+    return text[:TARGET_CHARS]
+
+
+def read_judge_calls(
+    envelopes: Iterable[JournalEnvelope],
+    *,
+    model: type[_D],
+    ours: Callable[[_D], bool],
+    kept: Callable[[_D], _K | None],
+    policy: KeptPolicy[_K],
+) -> JudgeCalls[_K]:
+    """The judge calls among ``envelopes``, read once in order, and the kept ones ``policy`` holds.
+
+    Args:
+        envelopes: the judge command's envelopes, in the order they ran; a stream is read once.
+        model: the judge's data model.
+        ours: whether a call's data names this review's copy or workspace.
+        kept: what a call whose data says it was kept carries; ``None`` when its judge did not keep it.
+        policy: which kept calls to hold.
+    """
+    judged = kept_count = errored = 0
+    first_error: str | None = None
+    held: tuple[_K, ...] = ()
+    for envelope in envelopes:
+        try:
+            data: _D | None = model.model_validate(envelope.data)
+        except ValidationError:
+            data = None
+        if data is not None and not ours(data):
+            continue
+        judged += 1
+        if envelope.error is not None:
+            errored += 1
+            first_error = first_error if first_error is not None else error_text(envelope.error)
+        if data is not None and envelope.answer is Answer.YES and (item := kept(data)) is not None:
+            kept_count += 1
+            held = policy.fold(held, item)
+    return JudgeCalls(judged=judged, kept=held, kept_count=kept_count, errored=errored, first_error=first_error)
+```
+
+In `src/kicad_skill/adapters/operations/llm_runner.py`, replace:
+
+```text
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE, Answer
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Generator, Sequence
+
+    from kicad_skill.adapters.claude_code.headless import AgentRun
+
+```
+
+with:
+
+```text
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE, Answer
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Generator, Iterator, Sequence
+
+    from kicad_skill.adapters.claude_code.headless import AgentRun
+
+```
+
+In `src/kicad_skill/adapters/operations/llm_runner.py`, replace:
+
+```text
+    "agent_workspace",
+    "ended_normally",
+    "fence",
+    "never_worked",
+    "read_journal",
+    "review_with_llm",
+```
+
+with:
+
+```text
+    "agent_workspace",
+    "ended_normally",
+    "fence",
+    "iter_journal",
+    "never_worked",
+    "read_journal",
+    "review_with_llm",
+```
+
+In `src/kicad_skill/adapters/operations/llm_runner.py`, replace:
+
+```text
+    return envelope if envelope.command in commands else None
+
+
+def read_journal(path: Path, *, commands: Collection[str]) -> list[JournalEnvelope]:
+    """The envelopes of ``commands`` in the journal, in order; none when no such command wrote one.
+
+    The journal is read a line at a time and only the envelopes kept are held, so the commands a step does not
+    judge (the agent's reading commands, often most of a run) cost no memory however long the run was. Only ``\\n``
+    ends a line: the writer leaves U+2028, U+2029 and U+0085 unescaped inside strings, and a text-mode split would
+    cut such an envelope in two; a ``\\r`` left before the ``\\n`` is JSON whitespace. A command stopped at the
+    timeout can leave its line cut mid-character: the broken bytes are replaced, so that line is skipped and every
+    whole one is kept, rather than the run being lost to a decode error.
+    """
+    try:
+        stream = path.open("rb")
+    except FileNotFoundError:
+        return []
+    with stream:
+        return [envelope for envelope in (_envelope(line, commands) for line in stream) if envelope is not None]
+
+
+def review_with_llm(
+```
+
+with:
+
+```text
+    return envelope if envelope.command in commands else None
+
+
+def iter_journal(path: Path, *, commands: Collection[str]) -> Iterator[JournalEnvelope]:
+    """The envelopes of ``commands`` in the journal, in order, read as they are asked for; none without the file.
+
+    The journal is read a line at a time and each envelope is handed on as it is read, so a caller that holds what
+    it needs of each (a count, the latest kept list) takes no memory for the rest however long the run was. Only
+    ``\\n`` ends a line: the writer leaves U+2028, U+2029 and U+0085 unescaped inside strings, and a text-mode split
+    would cut such an envelope in two; a ``\\r`` left before the ``\\n`` is JSON whitespace. A command stopped at
+    the timeout can leave its line cut mid-character: the broken bytes are replaced, so that line is skipped and
+    every whole one is read, rather than the run being lost to a decode error. The file must still be there when
+    the envelopes are asked for: read them inside the :func:`agent_workspace` block.
+    """
+    if not commands:
+        return
+    try:
+        stream = path.open("rb")
+    except FileNotFoundError:
+        return
+    with stream:
+        for line in stream:
+            if (envelope := _envelope(line, commands)) is not None:
+                yield envelope
+
+
+def read_journal(path: Path, *, commands: Collection[str]) -> list[JournalEnvelope]:
+    """The envelopes of ``commands`` in the journal, in order, all held (:func:`iter_journal` reads them).
+
+    The commands a step does not judge (the agent's reading commands, often most of a run) cost no memory however
+    long the run was; the envelopes of ``commands`` are all held.
+    """
+    return list(iter_journal(path, commands=commands))
+
+
+def review_with_llm(
+```
+
+In `src/kicad_skill/adapters/operations/llm_runner.py`, replace:
+
+```text
+        prompt: the step's brief.
+        allowed: the step's permission rules; the runner's own are added after them.
+        settings: model, cost cap, timeout and agent program.
+        commands: the commands whose envelopes the step judges (``board apply-moves``); the rest are not kept.
+
+    Returns:
+        How the run went, and the envelopes of ``commands`` the run's commands appended to the journal, in order.
+```
+
+with:
+
+```text
+        prompt: the step's brief.
+        allowed: the step's permission rules; the runner's own are added after them.
+        settings: model, cost cap, timeout and agent program.
+        commands: the commands whose envelopes the run holds for the step (``board apply-moves``); the rest are
+            not kept. A step that judges many calls passes none and reads them with :func:`iter_journal` inside
+            the :func:`agent_workspace` block, so it holds only what it keeps of each.
+
+    Returns:
+        How the run went, and the envelopes of ``commands`` the run's commands appended to the journal, in order.
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, Field, ValidationError
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
+```
+
+with:
+
+```text
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, Field
+
+from kicad_skill.adapters.input_files import existing_file
+from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
+from kicad_skill.adapters.operations.board_moves import moves_request
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
+from kicad_skill.adapters.operations.llm_runner import (
+    PROPOSALS,
+    TARGET_CHARS,
+```
+
+with:
+
+```text
+from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
+from kicad_skill.adapters.operations.board_moves import moves_request
+from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
+from kicad_skill.adapters.operations.judge_journal import FirstKept, JudgeCalls, read_judge_calls
+from kicad_skill.adapters.operations.llm_runner import (
+    PROPOSALS,
+    TARGET_CHARS,
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+    AgentRunError,
+    AgentSettings,
+    JournalEnvelope,
+    JournalError,
+    agent_ready,
+    agent_workspace,
+    fence,
+    never_worked,
+    review_with_llm,
+    stage_side_files,
+```
+
+with:
+
+```text
+    AgentRunError,
+    AgentSettings,
+    JournalEnvelope,
+    agent_ready,
+    agent_workspace,
+    fence,
+    iter_journal,
+    never_worked,
+    review_with_llm,
+    stage_side_files,
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+from kicad_skill.domain.schematic.netlist import parse_netlist
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from pathlib import Path
+
+    from kicad_skill.adapters.krt.provision import KrtInstallation
+```
+
+with:
+
+```text
+from kicad_skill.domain.schematic.netlist import parse_netlist
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Sequence
+    from pathlib import Path
+
+    from kicad_skill.adapters.krt.provision import KrtInstallation
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+__all__ = [
+    "JUDGE_COMMAND",
+    "READING_VERBS",
+    "JournalCalls",
+    "JudgedCalls",
+    "ReviewData",
+    "ReviewInputs",
+```
+
+with:
+
+```text
+__all__ = [
+    "JUDGE_COMMAND",
+    "READING_VERBS",
+    "JudgedCalls",
+    "ReviewData",
+    "ReviewInputs",
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+    def files(self) -> RoleFilesInput:
+        """The roles file and the netlist the review reads."""
+        return RoleFilesInput(roles=self.roles_file, netlist=self.netlist_file)
+
+
+@dataclass(frozen=True)
+class JournalCalls:
+    """The agent's ``board judge-moves`` calls on its copy, as the journal holds them.
+
+    Attributes:
+        judged: how many calls the journal holds that did not name another file, kept or not.
+        kept: the calls its judge kept, in order, each with the moves it judged.
+        errored: how many of the ``judged`` calls could not run: their envelope carries an error.
+        first_error: the first such call's error, ``<type>: <message>`` cut to the length a run keeps of a target;
+            ``None`` when none could not run.
+    """
+
+    judged: int
+    kept: tuple[ChangeCall, ...]
+    errored: int = 0
+    first_error: str | None = None
+
+    @property
+    def none_ran(self) -> bool:
+        """Whether there was a call and every one ended in an error: the judge decided nothing."""
+        return self.judged > 0 and self.errored == self.judged
+
+
+class ReviewData(BaseModel, frozen=True):
+```
+
+with:
+
+```text
+    def files(self) -> RoleFilesInput:
+        """The roles file and the netlist the review reads."""
+        return RoleFilesInput(roles=self.roles_file, netlist=self.netlist_file)
+
+
+class ReviewData(BaseModel, frozen=True):
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+    return fence((*(f"Bash(kicad-skill board {verb} *)" for verb in verbs), "Bash(kicad-skill board --help)"))
+
+
+def journal_calls(envelopes: Sequence[JournalEnvelope], copy: Path) -> JournalCalls:
+    """The ``board judge-moves`` calls on ``copy`` (a resolved path) among ``envelopes``, and those its judge kept.
+
+    A kept call answered yes with :class:`~kicad_skill.adapters.operations.board_judge.JudgeData` saying so. A
+    refused call (its data a ``RefusedData``), one that could not run and one whose data does not read as
+    ``JudgeData`` are judged but not kept. A call whose data names another file, such as a board the agent wrote
+    under ``proposals/``, is not counted at all. The calls that could not run (an error in their envelope) are
+    counted, the first one's error kept.
+    """
+    judged = 0
+    kept: list[ChangeCall] = []
+    errors: list[JournalError] = []
+    for envelope in envelopes:
+        try:
+            data = JudgeData.model_validate(envelope.data)
+        except ValidationError:
+            data = None
+        if data is not None and data.board != str(copy):
+            continue
+        judged += 1
+        errors += [] if envelope.error is None else [envelope.error]
+        if data is not None and data.kept and envelope.answer is Answer.YES:
+            kept.append(ChangeCall(moves=tuple(data.requested)))
+    first = None if not errors else _error_text(errors[0])
+    return JournalCalls(judged=judged, kept=tuple(kept), errored=len(errors), first_error=first)
+
+
 def _error_text(error: JournalError) -> str:
     """``<type>: <message>`` (the message alone when the type is empty), cut to :data:`TARGET_CHARS`."""
     text = f"{error.type}: {error.message}" if error.type else error.message
     return text[:TARGET_CHARS]
 
 
-def judge_calls(envelopes: Sequence[JournalEnvelope], workspace: Path) -> JudgeCalls:
-    """The ``schematic judge-changes`` calls in ``workspace`` (a resolved path) among ``envelopes``, and those kept.
+@dataclass(frozen=True)
+```
 
-    A kept call answered yes with :class:`SchematicJudgeData` saying so. A call that could not run and one whose
-    data does not read as :class:`SchematicJudgeData` are judged but not kept; a call in another workspace is not
-    counted at all. The calls that could not run (an error in their envelope) are counted, the first one's error
-    kept.
+with:
+
+```text
+    return fence((*(f"Bash(kicad-skill board {verb} *)" for verb in verbs), "Bash(kicad-skill board --help)"))
+
+
+def journal_calls(envelopes: Iterable[JournalEnvelope], copy: Path) -> JudgeCalls[ChangeCall]:
+    """The ``board judge-moves`` calls on ``copy`` (a resolved path) among ``envelopes``, and those its judge kept.
+
+    Read by the reviews' shared reader (:func:`~kicad_skill.adapters.operations.judge_journal.read_judge_calls`). A
+    kept call answered yes with :class:`~kicad_skill.adapters.operations.board_judge.JudgeData` saying so. A refused
+    call (its data a ``RefusedData``), one that could not run and one whose data does not read as ``JudgeData`` are
+    judged but not kept. A call whose data names another file, such as a board the agent wrote under
+    ``proposals/``, is not counted at all. The first :data:`~kicad_skill.adapters.operations.proposal.MAX_CHANGE_CALLS`
+    kept calls are held, each with the moves it judged, and every kept call is counted.
     """
-    judged = 0
-    kept: list[tuple[SheetChangeEntry, ...]] = []
-    errors: list[JournalError] = []
-    for envelope in envelopes:
-        try:
-            data = SchematicJudgeData.model_validate(envelope.data)
-        except ValidationError:
-            data = None
-        if data is not None and data.workspace != str(workspace):
-            continue
-        judged += 1
-        errors += [] if envelope.error is None else [envelope.error]
-        if data is not None and data.kept and envelope.answer is Answer.YES:
-            kept.append(data.changes)
-    first = None if not errors else _error_text(errors[0])
-    return JudgeCalls(judged=judged, kept=tuple(kept), errored=len(errors), first_error=first)
+    return read_judge_calls(
+        envelopes,
+        model=JudgeData,
+        ours=lambda data: data.board == str(copy),
+        kept=lambda data: ChangeCall(moves=tuple(data.requested)) if data.kept else None,
+        policy=FirstKept[ChangeCall](limit=MAX_CHANGE_CALLS),
+    )
+
+
+@dataclass(frozen=True)
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+    """One review before its proposal is written: the agent's run, its calls, and their judging here."""
+
+    run: AgentRunData
+    calls: JournalCalls
+    judged: JudgedCalls
+    routed: bool
+    labels: LabelData | None
+```
+
+with:
+
+```text
+    """One review before its proposal is written: the agent's run, its calls, and their judging here."""
+
+    run: AgentRunData
+    calls: JudgeCalls[ChangeCall]
+    judged: JudgedCalls
+    routed: bool
+    labels: LabelData | None
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+            f"all {calls.judged} of the agent's {JUDGE_COMMAND} calls ended in an error, so nothing was judged; "
+            f"the first: {calls.first_error}"
+        )
+    judged = judge_again(given, calls.kept[:MAX_CHANGE_CALLS], settings=settings)
+    stored = labelled_board(installation, judged, routed=given.routed)
+    return _Review(run=run, calls=calls, judged=judged, routed=given.routed, labels=stored.labels, stored=stored.text)
+
+
+def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunData, JournalCalls]:
+    """Stage the copy, the roles file and the rules page, run the agent on them, and read its calls back."""
+    with agent_workspace() as workspace:
+        staged = stage_board(given.pcb, workspace.folder, given.text)
+        sides = stage_side_files(
+```
+
+with:
+
+```text
+            f"all {calls.judged} of the agent's {JUDGE_COMMAND} calls ended in an error, so nothing was judged; "
+            f"the first: {calls.first_error}"
+        )
+    judged = judge_again(given, calls.kept, settings=settings)
+    stored = labelled_board(installation, judged, routed=given.routed)
+    return _Review(run=run, calls=calls, judged=judged, routed=given.routed, labels=stored.labels, stored=stored.text)
+
+
+def _run_agent(given: ReviewInputs, request: ReviewRequest) -> tuple[AgentRunData, JudgeCalls[ChangeCall]]:
+    """Stage the copy, the roles file and the rules page, run the agent on them, and read its calls back.
+
+    The journal is read as a stream while the workspace still holds it, so no list of every call is kept.
+    """
+    with agent_workspace() as workspace:
+        staged = stage_board(given.pcb, workspace.folder, given.text)
+        sides = stage_side_files(
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+            prompt=review_brief(staged.name, roles=sides.roles, netlist=sides.netlist, rules=sides.rules),
+            allowed=agent_rules(),
+            settings=request.settings,
+            commands=(JUDGE_COMMAND,),
+        )
+        return run.data, journal_calls(run.envelopes, staged.resolve())
+
+
+def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: KrtSettings) -> JudgedCalls:
+```
+
+with:
+
+```text
+            prompt=review_brief(staged.name, roles=sides.roles, netlist=sides.netlist, rules=sides.rules),
+            allowed=agent_rules(),
+            settings=request.settings,
+            commands=(),  # the judge's calls are streamed below, never held as a list
+        )
+        calls = journal_calls(iter_journal(workspace.journal, commands=(JUDGE_COMMAND,)), staged.resolve())
+        return run.data, calls
+
+
+def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: KrtSettings) -> JudgedCalls:
+```
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+        routed=review.routed,
+        model=request.settings.model,
+        judged=review.calls.judged,
+        kept=len(review.calls.kept),
+        proposed=0 if written is None else len(review.judged.calls),
+        before=None if trail is None else trail.before,
+        after=None if trail is None else trail.after,
+```
+
+with:
+
+```text
+        routed=review.routed,
+        model=request.settings.model,
+        judged=review.calls.judged,
+        kept=review.calls.kept_count,
+        proposed=0 if written is None else len(review.judged.calls),
+        before=None if trail is None else trail.before,
+        after=None if trail is None else trail.after,
 ```
 
 In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
@@ -17856,9 +20224,9 @@ from __future__ import annotations
 In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
 
 ```text
+    run_erc,
 )
 from kicad_skill.adapters.operations import refill_zones as save_refilled_board
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.domain.check.report import Severity
 
 from ..constants import CLICK_CONTEXT_SETTINGS
@@ -17867,9 +20235,9 @@ from ..constants import CLICK_CONTEXT_SETTINGS
 with:
 
 ```text
+    run_erc,
 )
 from kicad_skill.adapters.operations import refill_zones as save_refilled_board
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.schematic_judge import COMMAND, judge_changes
 from kicad_skill.domain.check.report import Severity
 
@@ -17955,10 +20323,14 @@ def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare:
 - [ ] **Step 4: Run the tests to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_schematic_judge.py tests/test_schematic_judge_kicad.py
-tests/test_cli_docstring_examples.py tests/test_cli_lazy_mcp.py src/kicad_skill/adapters/operations/schematic_judge.py
--q -rs`
-Expected: every test passes (measured on this task's code: `132 passed` (the two new test files alone `41 passed`; `tests/test_schematic_judge.py` `38 passed`), no skip, on a
-machine with kicad-cli and the KiCad symbol libraries). Without kicad-cli or the KiCad symbol
+tests/test_judge_journal.py tests/test_placement_review.py tests/test_placement_review_kicad.py
+tests/test_llm_runner.py tests/test_llm_repair.py tests/test_cli_docstring_examples.py tests/test_cli_lazy_mcp.py
+--doctest-modules src/kicad_skill/adapters/operations/schematic_judge.py
+src/kicad_skill/adapters/operations/judge_journal.py src/kicad_skill/adapters/operations/llm_runner.py
+src/kicad_skill/adapters/operations/placement_review.py -q -rs`
+Expected: every test passes (measured on this task's code: `219 passed`; `tests/test_schematic_judge.py` 46,
+`tests/test_schematic_judge_kicad.py` 3, `tests/test_judge_journal.py` 6, `tests/test_placement_review.py` 23;
+no skip, on a machine with kicad-cli and the KiCad symbol libraries). Without kicad-cli or the KiCad symbol
 libraries the three tests of `tests/test_schematic_judge_kicad.py` skip with "kicad-cli or the KiCad symbol
 libraries missing"; on Windows `test_a_hanging_generator_s_children_are_killed_with_it` skips with "the
 grandchild's end is read through POSIX signals" and the link test with "a symbolic link needs a privilege on
@@ -17972,7 +20344,10 @@ Windows".
 {
  "tests": [
   "tests/test_schematic_judge.py",
-  "tests/test_schematic_judge_kicad.py"
+  "tests/test_schematic_judge_kicad.py",
+  "tests/test_judge_journal.py",
+  "tests/test_placement_review.py",
+  "tests/test_placement_review_kicad.py"
  ],
  "arms": [
   {
@@ -17996,8 +20371,8 @@ Windows".
   {
    "label": "an equal key kept",
    "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
-   "old": "kept = judged.key.key() < best.key.key()",
-   "new": "kept = judged.key.key() <= best.key.key()"
+   "old": "judged.key.key() < best.key.key()",
+   "new": "judged.key.key() <= best.key.key()"
   },
   {
    "label": "refused entries not counted",
@@ -18086,8 +20461,8 @@ Windows".
   {
    "label": "a non-zero exit not refused",
    "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
-   "old": "    if code != 0:\n        raise GeneratorFailedError(f\"the generator exited with {code}\", log=log)",
-   "new": "    if code not in (0, 3):\n        raise GeneratorFailedError(f\"the generator exited with {code}\", log=log)"
+   "old": "    if code != 0:\n        # No receipt",
+   "new": "    if code not in (0, 3):\n        # No receipt"
   },
   {
    "label": "only the generator killed, not its children",
@@ -18230,20 +20605,20 @@ Windows".
   {
    "label": "another workspace's calls counted",
    "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
-   "old": "        if data is not None and data.workspace != str(workspace):\n            continue\n",
-   "new": ""
+   "old": "ours=lambda data: data.workspace == str(workspace),",
+   "new": "ours=lambda data: True,"
   },
   {
    "label": "errored calls not counted",
-   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
-   "old": "        errors += [] if envelope.error is None else [envelope.error]",
-   "new": "        errors += []"
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "            errored += 1\n",
+   "new": "            errored += 0\n"
   },
   {
    "label": "a call that said no kept",
-   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
-   "old": "        if data is not None and data.kept and envelope.answer is Answer.YES:",
-   "new": "        if data is not None and data.kept:"
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "envelope.answer is Answer.YES and (item",
+   "new": "(item"
   },
   {
    "label": "an empty argv accepted",
@@ -18286,6 +20661,144 @@ Windows".
    "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
    "old": "return failing_count(erc(root), Severity.ERROR)",
    "new": "return failing_count(erc(root), Severity.WARNING)"
+  },
+  {
+   "label": "a workspace under proposals/ not refused",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "    _refuse_proposals(folder)\n",
+   "new": ""
+  },
+  {
+   "label": "the proposals walk stops one level early",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "for above in (folder, *folder.parents):",
+   "new": "for above in (folder, *folder.parents[:1]):"
+  },
+  {
+   "label": "the proposals walk skips the workspace itself",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "for above in (folder, *folder.parents):",
+   "new": "for above in folder.parents:"
+  },
+  {
+   "label": "the setup looked for inside proposals/",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "(above.parent / SETUP).is_file()",
+   "new": "(above / SETUP).is_file()"
+  },
+  {
+   "label": "a list joining other pins kept",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "kept = judged.netlist_same and judged.key.key()",
+   "new": "kept = judged.key.key()"
+  },
+  {
+   "label": "version skew never named",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "    if theirs == __init__conf__.version:\n        return \"\"",
+   "new": "    if True:\n        return \"\""
+  },
+  {
+   "label": "one version named as a skew",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "    if theirs == __init__conf__.version:\n        return \"\"",
+   "new": "    if False:\n        return \"\""
+  },
+  {
+   "label": "a receipt of another shape names no version",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "        if not (skew := _version_skew(held)):\n            raise",
+   "new": "        if True:\n            raise"
+  },
+  {
+   "label": "a non-zero exit names no version",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "f\"the generator exited with {code} (this judge runs kicad_skill {__init__conf__.version})\"",
+   "new": "f\"the generator exited with {code}\""
+  },
+  {
+   "label": "the schematic check never asked",
+   "file": "src/kicad_skill/adapters/operations/schematic_judge.py",
+   "old": "policy=LatestKept[tuple[SheetChangeEntry, ...]](accepts=accepts)",
+   "new": "policy=LatestKept[tuple[SheetChangeEntry, ...]](accepts=_any_list)"
+  },
+  {
+   "label": "a call on another workspace or copy counted (shared reader)",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "        if data is not None and not ours(data):\n            continue\n",
+   "new": ""
+  },
+  {
+   "label": "a call on another board copy counted",
+   "file": "src/kicad_skill/adapters/operations/placement_review.py",
+   "old": "ours=lambda data: data.board == str(copy),",
+   "new": "ours=lambda data: True,"
+  },
+  {
+   "label": "first-kept holds one more",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "return held if len(held) >= self.limit else (*held, kept)",
+   "new": "return held if len(held) > self.limit else (*held, kept)"
+  },
+  {
+   "label": "latest-kept holds every accepted call",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "return (kept,) if self.accepts(kept) else held",
+   "new": "return (*held, kept) if self.accepts(kept) else held"
+  },
+  {
+   "label": "latest-kept ignores its check",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "return (kept,) if self.accepts(kept) else held",
+   "new": "return (kept,)"
+  },
+  {
+   "label": "kept calls not counted",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "            kept_count += 1\n",
+   "new": "            kept_count += 0\n"
+  },
+  {
+   "label": "the board review holds one call over the cap",
+   "file": "src/kicad_skill/adapters/operations/placement_review.py",
+   "old": "policy=FirstKept[ChangeCall](limit=MAX_CHANGE_CALLS)",
+   "new": "policy=FirstKept[ChangeCall](limit=MAX_CHANGE_CALLS + 1)"
+  },
+  {
+   "label": "the board review counts only the held calls",
+   "file": "src/kicad_skill/adapters/operations/placement_review.py",
+   "old": "kept=review.calls.kept_count,",
+   "new": "kept=len(review.calls.kept),"
+  },
+  {
+   "label": "the reader holds every envelope",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "    for envelope in envelopes:\n",
+   "new": "    for envelope in list(envelopes):\n"
+  },
+  {
+   "label": "the journal read whole before it is handed on",
+   "file": "src/kicad_skill/adapters/operations/llm_runner.py",
+   "old": "        for line in stream:\n            if (envelope := _envelope(line, commands)) is not None:",
+   "new": "        for line in stream.readlines():\n            if (envelope := _envelope(line, commands)) is not None:"
+  },
+  {
+   "label": "the first error overwritten by later ones",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "first_error = first_error if first_error is not None else error_text(envelope.error)",
+   "new": "first_error = error_text(envelope.error)"
+  },
+  {
+   "label": "the first error not cut",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "    return text[:TARGET_CHARS]",
+   "new": "    return text"
+  },
+  {
+   "label": "an error with no type keeps a colon",
+   "file": "src/kicad_skill/adapters/operations/judge_journal.py",
+   "old": "text = f\"{error.type}: {error.message}\" if error.type else error.message",
+   "new": "text = f\"{error.type}: {error.message}\""
   }
  ]
 }
@@ -18293,7 +20806,10 @@ Windows".
 
 Run: `.venv/bin/python /home/srvadmin/.claude/plugins/cache/bitranox-skills/bitranox/12.2.4/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-16.json --timeout 300 --log-dir <scratchpad>/arms-16-logs`
 Expected: baseline green first and last, every arm KILLED on an assertion. Measured on this task's code:
-baseline GREEN first and last, `51 KILLED`, none by error, none survived. A first run at the same code
+baseline GREEN first and last, `74 KILLED`, none by error, none survived (the first 51 arms re-anchored where the
+journal reading moved into `judge_journal`, 23 added for the workspace check, the netlist rule, the version names,
+the shared reader's workspace predicate, both kept policies, the board review's cap and count, the streamed read and
+the one `error_text`). A first run at the same code
 with `pytest.raises` in the refusal tests had 9 arms "KILLED BY ERROR" (the mutant raised another error type) and
 2 survivors: `crossings not counted` (no drawing had a crossing: the stand-in's `crossing` mode and its test were
 added) and `the generator in the judge's own session` (the stand-in's sleeper slept as long as the stand-in, so it
@@ -18303,8 +20819,10 @@ ended by itself while the judge waited: it now sleeps 600 s). That run also show
 - [ ] **Step 6: Gate and commit**
 
 Gate as in Global Constraints; on `ALL GATES PASSED`, write the message to a file in its own command, then
-`git add src/kicad_skill/adapters/operations/schematic_judge.py src/kicad_skill/adapters/cli/commands/kicad_checks.py
-tests/stand_in_generator.py tests/test_schematic_judge.py tests/test_schematic_judge_kicad.py` and `git commit -F
+`git add src/kicad_skill/adapters/operations/schematic_judge.py src/kicad_skill/adapters/operations/judge_journal.py
+src/kicad_skill/adapters/operations/llm_runner.py src/kicad_skill/adapters/operations/placement_review.py
+src/kicad_skill/adapters/cli/commands/kicad_checks.py tests/stand_in_generator.py tests/test_schematic_judge.py
+tests/test_schematic_judge_kicad.py tests/test_judge_journal.py tests/test_placement_review.py` and `git commit -F
 <file>`. Subject: `schematic judge-changes: run the generator with a change list and keep the list only when
 better`.
 
@@ -18340,17 +20858,23 @@ What this task decides (the questions the decomposition leaves open), each with 
   `REJUDGED_FOLDER`, `REJUDGED_RECORD`), `SHA256_PATTERN`, `InputFile`, `proposal_folder`, `input_name`,
   `file_sha256`, `drop_rejudged_folder` and the capped reader `read_capped_json` (M2's private `_capped_json`,
   made public). It imports only the standard library, pydantic and `adapters.input_files`, all loaded already.
-  `proposal.py` imports these names from it and keeps them in its `__all__`, so every existing import of them
-  from `proposal` keeps working; `schematic_judge.py`'s own four-line hasher is replaced by `file_sha256`.
+  No module re-exports them: every caller, in `src` (`placement_review.py`, `review_apply.py`) and in the tests,
+  imports them from `proposal_files`, and `proposal.py` imports only the ones it uses itself, none of them in its
+  `__all__`. `schematic_judge.py`'s own four-line hasher is replaced by `file_sha256`.
 - **The decomposition's name `capped_json` is taken**: Task 14 created `adapters.input_files.capped_json(path, *,
   role, max_bytes) -> tuple[Path, object]`, which returns no bytes. A proposal needs the raw bytes too (the SHA-256
   of `changes.json` as it is on disk decides which file a re-judge was made from), so M2's reader is made public
   as `read_capped_json(path, cap) -> CappedJson(raw, value)`.
-- **`read_capped_json` sizes its read from the open file, at most the cap plus one byte.** M2's reader asked for
-  `cap + 1` bytes, and CPython sets aside the whole amount a read asks for before it reads: measured, reading the
-  small `changes.json` after the 16.4 MB report cap of this task peaked at 16.6 MB, which a memory test caught.
-  Sizing from `os.fstat` (as `input_files.capped_json` already does) keeps a small file's read small; a file
-  whose content outgrows its size in between (procfs gives its files the size 0) is refused, not read cut.
+- **`read_capped_json` reads through Task 14's `input_files.capped_bytes`**, the read every capped JSON file goes
+  through, so the checks are written once: a file over the cap by its size is refused before it is read, the read
+  asks for the open file's size plus one byte, and a file whose content outgrows its size in between (procfs gives
+  its files the size 0) is refused, not read cut. M2's reader asked for `cap + 1` bytes, and CPython sets aside the
+  whole amount a read asks for before it reads: measured, reading the small `changes.json` after the 16.4 MB report
+  cap of this task peaked at 16.6 MB, which a memory test caught. A file over its cap was read up to the cap before
+  it was refused; it is now refused by its size (the message is the same). The growth refusal is tested on every OS
+  with a real file that another handle appends to after its size was taken, handed in at `read_capped_json`'s
+  `path` parameter (an object with `is_file`, `open` and `str`, the methods the reader calls; nothing of kicad_skill
+  is patched), and on Linux with `/proc/self/status`.
 - **The report stores the whole `GeneratorSetup`** (argv, working folder, root, netlist, approved list, timeout)
   rather than the decomposition's `generator: tuple[str, ...]`: Task 19 re-judges a trimmed list by running the
   generator the same way, which needs all of it.
@@ -18389,8 +20913,13 @@ What this task decides (the questions the decomposition leaves open), each with 
   `src/kicad_skill/adapters/operations/schematic_proposal.py`, `tests/test_schematic_proposal.py` (no KiCad),
   `tests/test_schematic_proposal_kicad.py` (`needs_kicad_cli`)
 - Modify (replacements below): `src/kicad_skill/adapters/operations/proposal.py` (the shared names imported from
-  `proposal_files`), `src/kicad_skill/adapters/operations/schematic_judge.py` (`file_sha256`; `MAX_ARGS` public),
-  `src/kicad_skill/adapters/kicad_cli/render.py` (`schematic_pdf`)
+  `proposal_files` for its own use, gone from its `__all__`), `src/kicad_skill/adapters/operations/schematic_judge.py`
+  (`file_sha256`; `MAX_ARGS` public), `src/kicad_skill/adapters/kicad_cli/render.py` (`schematic_pdf`), the callers
+  of the moved names (`src/kicad_skill/adapters/operations/placement_review.py`,
+  `src/kicad_skill/adapters/operations/review_apply.py`, `tests/proposal_fixtures.py`, `tests/test_proposal.py`,
+  `tests/test_proposal_kicad.py`, `tests/test_review_apply.py`, `tests/test_placement_review_kicad.py`,
+  `tests/test_krt_route_e2e.py`: the import line only), `tests/test_input_files.py` (its growing-file class made
+  public, `GrowsWhenRead`, for this task's test)
 - Create (scratch, not committed): `<scratchpad>/arms-17.json`
 
 **Interfaces:**
@@ -18399,15 +20928,17 @@ What this task decides (the questions the decomposition leaves open), each with 
   as `MAX_ARGS`); Task 14's `kicad_skill.adapters.kicad_files.sheet_changes` (`SHEET_CHANGES`,
   `MAX_SHEET_CHANGES_BYTES`, `MAX_SHEET_CHANGES`, `SheetChangesFile`, `SheetChangeEntry`, `MoveEntry`,
   `LabelEntry`, `SheetFile`, `encode_sheet_changes`, `change_of`, `read_sheet_changes`) and
-  `kicad_skill.adapters.input_files` (`InputError`, `validated`, `parsed_json`, `MAX_JSON_VALUES`); Task 15's
+  `kicad_skill.adapters.input_files` (`InputError`, `validated`, `parsed_json`, `capped_bytes`, `MAX_JSON_VALUES`);
+  Task 15's
   `kicad_skill.adapters.kicad_files.drag_receipt` (`RECEIPT`, `DragReceipt.written`); M2's
   `adapters.operations.llm_runner` (`AgentRunData`, `AgentCallData`, `MAX_RUN_CHARS`, `MAX_CALLS`,
   `TARGET_CHARS`, `RESULT_CHARS`, `LOG_CHARS`), `adapters.kicad_cli.runner` (`run_kicad_cli`, `KicadCliError`);
   in the tests, `tests/test_schematic_judge.py` (`STAND_IN`, `TOP`, `Checks`, `attempt`, `change_list`, `move`,
-  `workspace`), `tests/proposal_fixtures.py` (`RUN`), `tests/test_schematic_hierarchy.py` (`draw_design`) and the
-  `divider` and `library` fixtures of `tests/conftest.py`.
-- Produces (`kicad_skill.adapters.operations.proposal_files`; `proposal.py` re-exports every name but
-  `MAX_INPUT_NAME`, `CappedJson`, `read_capped_json`, `drop_rejudged_folder`):
+  `workspace`), `tests/test_input_files.py` (`GrowsWhenRead`), `tests/proposal_fixtures.py` (`RUN`),
+  `tests/test_schematic_hierarchy.py` (`draw_design`) and the `divider` and `library` fixtures of
+  `tests/conftest.py`.
+- Produces (`kicad_skill.adapters.operations.proposal_files`, the only module that names them; every later task
+  imports them from here, never from `proposal`):
   - `PROPOSAL_CHANGES = "changes.json"`, `PROPOSAL_REPORT = "report.json"`, `REJUDGED_FOLDER = "rejudged"`,
     `REJUDGED_RECORD = "rejudged.json"`, `MAX_INPUT_NAME = 4096`, `SHA256_PATTERN = r"^[0-9a-f]{64}$"`
   - `class InputFile(BaseModel, frozen=True, extra="forbid")`: `name: str` (1 to 4096 characters), `sha256: str`
@@ -18415,8 +20946,8 @@ What this task decides (the questions the decomposition leaves open), each with 
   - `input_name(path: PurePath, design_dir: PurePath) -> str`; `file_sha256(path: Path) -> str` (raises `OSError`)
   - `drop_rejudged_folder(folder: Path) -> None` (the proposal folder; raises `OSError`)
   - `class CappedJson(NamedTuple)`: `raw: bytes`, `value: object`; `read_capped_json(path: Path, cap: int) ->
-    CappedJson` (raises `InputError`: missing or not a regular file, unreadable, larger than `cap`, grew while
-    read, or not JSON within `parsed_json`'s caps)
+    CappedJson` (raises `InputError`: missing or not a regular file, unreadable, larger than `cap` by its size,
+    grew while read, or not JSON within `parsed_json`'s caps)
 - Produces (`kicad_skill.adapters.kicad_cli.render`): `schematic_pdf(root: Path, out: Path) -> Path` (raises
   `KicadCliError`, `OSError`)
 - Produces (`kicad_skill.adapters.operations.schematic_judge`): `MAX_ARGS = 64` (was `_MAX_ARGS`)
@@ -18487,7 +21018,7 @@ What this task decides (the questions the decomposition leaves open), each with 
 
 **Out of scope** - do NOT touch, though they look related:
 - `proposal.py`'s board report, its renders, `review_apply.py`: only the shared names move; M2's tests must pass
-  unchanged.
+  with only their import lines changed.
 - Running the review, staging the workspace, choosing the kept list (Task 18), and applying a proposal (Task 19):
   this task only writes, reads and checks the folder.
 - `adapters.input_files.capped_json`: it stays as Task 14 made it (another signature, no raw bytes).
@@ -18497,7 +21028,8 @@ What this task decides (the questions the decomposition leaves open), each with 
 - kicad-cli's `sch export pdf` writes into the plotted schematic's folder anything but `<stem>.kicad_prl`, or
   writes no PDF for a missing root without a non-zero exit;
 - an M2 test (`tests/test_proposal.py`, `tests/test_review_apply.py`, `tests/test_placement_review.py`) fails after
-  the move;
+  the move, or needs more than its import line changed;
+- after Step 3 a `grep -rn "operations.proposal import" src tests` line names one of the moved names;
 - an arm of the battery survives;
 - a step's verification fails twice after one reasonable fix attempt.
 
@@ -18527,10 +21059,11 @@ import tracemalloc
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from proposal_fixtures import RUN
+from test_input_files import GrowsWhenRead
 from test_schematic_judge import STAND_IN, TOP, Checks, attempt, change_list, move, workspace
 
 from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
@@ -19109,6 +21642,37 @@ def test_a_file_holding_more_than_its_size_says_is_refused_not_read_cut() -> Non
     assert "status grew while it was read" in str(outcome)
 
 
+@dataclass(frozen=True)
+class _GrowingFile:
+    """``read_capped_json``'s path: a real file another writer appends to after its size was taken."""
+
+    path: Path
+
+    def is_file(self) -> bool:
+        return self.path.is_file()
+
+    def open(self, mode: str) -> GrowsWhenRead:
+        assert mode == "rb"
+        return GrowsWhenRead(self.path)
+
+    def __str__(self) -> str:
+        return str(self.path)
+
+
+@pytest.mark.parametrize("grows", [True, False], ids=["grows", "stays"])
+def test_a_file_that_grows_while_it_is_read_is_refused_not_read_cut(tmp_path: Path, grows: bool) -> None:
+    path = tmp_path / "report.json"
+    path.write_bytes(b'{"a": 1}')
+    source = cast("Path", _GrowingFile(path)) if grows else path
+    outcome = attempt(lambda: read_capped_json(source, 1 << 20))
+    if grows:
+        assert isinstance(outcome, InputError), outcome
+        assert str(outcome) == f"{path} grew while it was read"
+    else:
+        assert not isinstance(outcome, Exception), outcome
+        assert (outcome.raw, outcome.value) == (b'{"a": 1}', {"a": 1})
+
+
 def test_a_change_list_of_many_small_values_is_refused_before_it_is_parsed(tmp_path: Path, drawn: Drawn) -> None:
     folder = written(tmp_path, drawn).folder
     _replace(folder, PROPOSAL_CHANGES, "[" + "{}," * (MAX_JSON_VALUES + 1) + " not JSON")
@@ -19436,6 +22000,56 @@ def test_a_written_proposal_holds_both_drawings_as_pdfs_and_its_stored_files_alo
     assert sorted(p.name for p in (folder / JUDGED_FOLDER).iterdir()) == sorted([TOP, PROJECT, RECEIPT])
 ```
 
+`tests/test_input_files.py`, the growing file made public for the test above:
+
+In `tests/test_input_files.py`, replace:
+
+```text
+    from pathlib import Path
+
+
+class _GrowsWhenRead(io.FileIO):
+    """A real file another writer appends one byte to after its size was taken, just before it is read."""
+
+    def __init__(self, path: Path) -> None:
+```
+
+with:
+
+```text
+    from pathlib import Path
+
+
+class GrowsWhenRead(io.FileIO):
+    """A real file another writer appends one byte to after its size was taken, just before it is read."""
+
+    def __init__(self, path: Path) -> None:
+```
+
+In `tests/test_input_files.py`, replace:
+
+```text
+
+def _attempt(path: Path, *, grows: bool, max_bytes: int = 1024) -> bytes | Exception:
+    """What the capped read of ``path`` returns or raises; a growing file when ``grows``."""
+    stream = _GrowsWhenRead(path) if grows else io.FileIO(path, "rb")
+    with stream:
+        try:
+            return capped_bytes(stream, source=path, max_bytes=max_bytes)
+```
+
+with:
+
+```text
+
+def _attempt(path: Path, *, grows: bool, max_bytes: int = 1024) -> bytes | Exception:
+    """What the capped read of ``path`` returns or raises; a growing file when ``grows``."""
+    stream = GrowsWhenRead(path) if grows else io.FileIO(path, "rb")
+    with stream:
+        try:
+            return capped_bytes(stream, source=path, max_bytes=max_bytes)
+```
+
 - [ ] **Step 2: Run the tests to see them fail**
 
 - `.venv/bin/python -m pytest tests/test_schematic_proposal.py tests/test_schematic_proposal_kicad.py -q`:
@@ -19449,6 +22063,10 @@ def test_a_written_proposal_holds_both_drawings_as_pdfs_and_its_stored_files_alo
   `rejudged/rejudged.json`, `before.pdf`). The 6 that pass test what the stub keeps real: the models'
   bounds (the longest report and record against their caps, the cap's ratio), `file_sha256`, one sheet's input
   entry, and the setup without an approved list (the stub names none).
+- The two cases of `test_a_file_that_grows_while_it_is_read_is_refused_not_read_cut` pass on the reader before it
+  reads through `capped_bytes` (its own growth check refuses the same way): they pin that refusal across the move,
+  and the battery's arms "a file that grew while read is read cut" and "read_capped_json reads around the capped
+  read" make them fail.
 
 - [ ] **Step 3: Implement**
 
@@ -19472,13 +22090,12 @@ router, the renderer and the board geometry.
 from __future__ import annotations
 
 import hashlib
-import os
 import shutil
 from typing import TYPE_CHECKING, NamedTuple
 
 from pydantic import BaseModel, Field
 
-from kicad_skill.adapters.input_files import InputError, parsed_json
+from kicad_skill.adapters.input_files import InputError, capped_bytes, parsed_json
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -19604,9 +22221,11 @@ class CappedJson(NamedTuple):
 def read_capped_json(path: Path, cap: int) -> CappedJson:
     """The bytes of the JSON file ``path`` and what they hold; no more than ``cap + 1`` bytes are ever read.
 
-    The read asks for one byte more than the open file's size (at most the cap's): Python sets aside the whole
-    amount a read asks for before it reads, so asking for the cap would take the cap's memory for a small file.
-    A file that grew in between is refused rather than read cut.
+    The bytes are read by :func:`~kicad_skill.adapters.input_files.capped_bytes`, the read every capped JSON file
+    goes through: a file larger than the cap by its size is refused before it is read, the read asks for one byte
+    more than the open file's size (Python sets aside the whole amount a read asks for before it reads, so asking
+    for the cap would take the cap's memory for a small file), and a file that grew in between is refused rather
+    than read cut.
 
     Raises:
         InputError: the file is missing, not a regular file or unreadable, larger than ``cap`` bytes, grew while it
@@ -19617,14 +22236,9 @@ def read_capped_json(path: Path, cap: int) -> CappedJson:
         raise InputError(f"{path} is missing or not a regular file")
     try:
         with path.open("rb") as stream:
-            size = os.fstat(stream.fileno()).st_size
-            raw = stream.read(min(size, cap) + 1)
+            raw = capped_bytes(stream, source=path, max_bytes=cap)
     except OSError as error:
         raise InputError(f"cannot read {path}: {error.strerror}") from None
-    if len(raw) > cap:
-        raise InputError(f"{path} is larger than {cap} bytes")
-    if len(raw) > size:
-        raise InputError(f"{path} grew while it was read")
     return CappedJson(raw, parsed_json(raw, source=path))
 ```
 
@@ -19642,11 +22256,10 @@ from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
+from kicad_skill.adapters.input_files import InputError, parsed_json, validated
 from kicad_skill.adapters.kicad_cli.render import render_window
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
-from kicad_skill.adapters.operations.board_moves import parsed_json, validated
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, MoveScore, PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import MAX_RUN_CHARS, AgentRunData
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
@@ -19666,11 +22279,10 @@ from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
+from kicad_skill.adapters.input_files import InputError, validated
 from kicad_skill.adapters.kicad_cli.render import render_window
 from kicad_skill.adapters.krt.router import PROJECT_SUFFIXES
-from kicad_skill.adapters.operations.board_moves import validated
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, MoveScore, PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import MAX_RUN_CHARS, AgentRunData
 from kicad_skill.adapters.operations.proposal_files import (
     PROPOSAL_CHANGES,
@@ -19681,8 +22293,6 @@ from kicad_skill.adapters.operations.proposal_files import (
     InputFile,
     drop_rejudged_folder,
     file_sha256,
-    input_name,
-    proposal_folder,
     read_capped_json,
 )
 from kicad_skill.adapters.operations.routing import stage_board
@@ -19716,6 +22326,51 @@ __all__ = [
 In `src/kicad_skill/adapters/operations/proposal.py`, replace:
 
 ```text
+    "MAX_MOVES_PER_CALL",
+    "MAX_REJUDGED_BYTES",
+    "MAX_REPORT_BYTES",
+    "PROPOSAL_CHANGES",
+    "PROPOSAL_REPORT",
+    "REJUDGED_FOLDER",
+    "REJUDGED_RECORD",
+    "RENDER_AFTER",
+    "RENDER_BEFORE",
+    "BoardRender",
+    "ChangeCall",
+    "InputFile",
+    "Proposal",
+    "ProposalReport",
+    "Rejudged",
+```
+
+with:
+
+```text
+    "MAX_MOVES_PER_CALL",
+    "MAX_REJUDGED_BYTES",
+    "MAX_REPORT_BYTES",
+    "RENDER_AFTER",
+    "RENDER_BEFORE",
+    "BoardRender",
+    "ChangeCall",
+    "Proposal",
+    "ProposalReport",
+    "Rejudged",
+```
+
+In `src/kicad_skill/adapters/operations/proposal.py`, replace:
+
+```text
+    "check_board_name",
+    "drop_rejudged",
+    "encode_changes",
+    "file_sha256",
+    "input_name",
+    "project_files",
+    "proposal_folder",
+    "read_proposal",
+    "read_rejudged",
+    "write_proposal",
     "write_rejudged",
 ]
 
@@ -19727,18 +22382,23 @@ PROPOSAL_REPORT = "report.json"
 
 #: The whole board as given, and as judged.
 RENDER_BEFORE = "before.png"
-RENDER_AFTER = "after.png"
 ```
 
 with:
 
 ```text
+    "check_board_name",
+    "drop_rejudged",
+    "encode_changes",
+    "project_files",
+    "read_proposal",
+    "read_rejudged",
+    "write_proposal",
     "write_rejudged",
 ]
 
 #: The whole board as given, and as judged.
 RENDER_BEFORE = "before.png"
-RENDER_AFTER = "after.png"
 ```
 
 In `src/kicad_skill/adapters/operations/proposal.py`, replace:
@@ -20051,7 +22711,7 @@ def _capped_json(path: Path, cap: int) -> _CappedJson:
     Raises:
         InputError: the file is missing, not a regular file or unreadable, larger than ``cap`` bytes, holds more
             values than any file a review writes, nests too deep, or is not UTF-8 or not JSON
-            (:func:`~kicad_skill.adapters.operations.board_moves.parsed_json`).
+            (:func:`~kicad_skill.adapters.input_files.parsed_json`).
     """
     if not path.is_file():
         raise InputError(f"{path} is missing or not a regular file")
@@ -20077,9 +22737,9 @@ with:
 In `src/kicad_skill/adapters/operations/schematic_judge.py`, replace:
 
 ```text
-)
 from kicad_skill.adapters.operations.checks import check_netlist_same, failing_count
-from kicad_skill.adapters.operations.llm_runner import PROPOSALS, TARGET_CHARS, JournalEnvelope, JournalError
+from kicad_skill.adapters.operations.judge_journal import JudgeCalls, LatestKept, read_judge_calls
+from kicad_skill.adapters.operations.llm_runner import PROPOSALS, JournalEnvelope
 from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
 from kicad_skill.domain.check.report import Severity
 
@@ -20088,9 +22748,9 @@ from kicad_skill.domain.check.report import Severity
 with:
 
 ```text
-)
 from kicad_skill.adapters.operations.checks import check_netlist_same, failing_count
-from kicad_skill.adapters.operations.llm_runner import PROPOSALS, TARGET_CHARS, JournalEnvelope, JournalError
+from kicad_skill.adapters.operations.judge_journal import JudgeCalls, LatestKept, read_judge_calls
+from kicad_skill.adapters.operations.llm_runner import PROPOSALS, JournalEnvelope
 from kicad_skill.adapters.operations.proposal_files import file_sha256
 from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
 from kicad_skill.domain.check.report import Severity
@@ -20326,6 +22986,343 @@ def schematic_pdf(root: Path, out: Path) -> Path:
                 shutil.copyfile(source, staged / source.name)
         run_kicad_cli(["sch", "export", "pdf", "-o", str(out), str(staged / root.name)]).checked()
     return out
+```
+
+Every caller of a moved name imports it from `proposal_files` (the import sorted by ruff):
+
+In `src/kicad_skill/adapters/operations/placement_review.py`, replace:
+
+```text
+from kicad_skill.adapters.operations.proposal import (
+    MAX_CHANGE_CALLS,
+    ChangeCall,
+    InputFile,
+    ProposalReport,
+    ReviewedBoard,
+    changes_digest,
+    check_board_name,
+    file_sha256,
+    input_name,
+    project_files,
+    proposal_folder,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
+from kicad_skill.adapters.operations.routing import stage_board
+from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
+```
+
+with:
+
+```text
+from kicad_skill.adapters.operations.proposal import (
+    MAX_CHANGE_CALLS,
+    ChangeCall,
+    ProposalReport,
+    ReviewedBoard,
+    changes_digest,
+    check_board_name,
+    project_files,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.proposal_files import InputFile, file_sha256, input_name, proposal_folder
+from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
+from kicad_skill.adapters.operations.routing import stage_board
+from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
+```
+
+In `src/kicad_skill/adapters/operations/review_apply.py`, replace:
+
+```text
+from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
+from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+    PROPOSAL_REPORT,
+    Rejudged,
+    RejudgedRecord,
+    changed_inputs,
+    drop_rejudged,
+    file_sha256,
+    read_proposal,
+    read_rejudged,
+    write_rejudged,
+)
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
+from kicad_skill.domain.pcb.geometry import read_board
+```
+
+with:
+
+```text
+from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
+from kicad_skill.adapters.operations.placement_review import JudgedCalls, labelled_board, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+    Rejudged,
+    RejudgedRecord,
+    changed_inputs,
+    drop_rejudged,
+    read_proposal,
+    read_rejudged,
+    write_rejudged,
+)
+from kicad_skill.adapters.operations.proposal_files import PROPOSAL_REPORT, file_sha256
+from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
+from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
+from kicad_skill.domain.pcb.geometry import read_board
+```
+
+In `tests/proposal_fixtures.py`, replace:
+
+```text
+    ProposalReport,
+    ReviewedBoard,
+    changes_digest,
+    proposal_folder,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput, RoleFilesInput
+
+if TYPE_CHECKING:
+```
+
+with:
+
+```text
+    ProposalReport,
+    ReviewedBoard,
+    changes_digest,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.proposal_files import proposal_folder
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput, RoleFilesInput
+
+if TYPE_CHECKING:
+```
+
+In `tests/test_proposal.py`, replace:
+
+```text
+    MAX_MOVES_PER_CALL,
+    MAX_REJUDGED_BYTES,
+    MAX_REPORT_BYTES,
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
+    RENDER_AFTER,
+    RENDER_BEFORE,
+    ChangeCall,
+    InputFile,
+    Proposal,
+    ProposalReport,
+    RejudgedRecord,
+```
+
+with:
+
+```text
+    MAX_MOVES_PER_CALL,
+    MAX_REJUDGED_BYTES,
+    MAX_REPORT_BYTES,
+    RENDER_AFTER,
+    RENDER_BEFORE,
+    ChangeCall,
+    Proposal,
+    ProposalReport,
+    RejudgedRecord,
+```
+
+In `tests/test_proposal.py`, replace:
+
+```text
+    changes_digest,
+    drop_rejudged,
+    encode_changes,
+    file_sha256,
+    input_name,
+    proposal_folder,
+    read_proposal,
+    read_rejudged,
+    write_proposal,
+    write_rejudged,
+)
+from kicad_skill.adapters.operations.routing_inputs import MovesInput, PartMoveInput
+from kicad_skill.domain.pcb.placement_key import PlacementKey
+```
+
+with:
+
+```text
+    changes_digest,
+    drop_rejudged,
+    encode_changes,
+    read_proposal,
+    read_rejudged,
+    write_proposal,
+    write_rejudged,
+)
+from kicad_skill.adapters.operations.proposal_files import (
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
+    InputFile,
+    file_sha256,
+    input_name,
+    proposal_folder,
+)
+from kicad_skill.adapters.operations.routing_inputs import MovesInput, PartMoveInput
+from kicad_skill.domain.pcb.placement_key import PlacementKey
+```
+
+In `tests/test_proposal_kicad.py`, replace:
+
+```text
+    RENDER_AFTER,
+    RENDER_BEFORE,
+    ChangeCall,
+    InputFile,
+    ProposalReport,
+    ReviewedBoard,
+    changes_digest,
+    proposal_folder,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
+from kicad_skill.domain.pcb.moves import PartMove, apply_moves
+from kicad_skill.domain.pcb.placement_key import PlacementKey
+```
+
+with:
+
+```text
+    RENDER_AFTER,
+    RENDER_BEFORE,
+    ChangeCall,
+    ProposalReport,
+    ReviewedBoard,
+    changes_digest,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.proposal_files import InputFile, proposal_folder
+from kicad_skill.adapters.operations.routing_inputs import PartMoveInput
+from kicad_skill.domain.pcb.moves import PartMove, apply_moves
+from kicad_skill.domain.pcb.placement_key import PlacementKey
+```
+
+In `tests/test_review_apply.py`, replace:
+
+```text
+from kicad_skill.adapters.operations.board_score import BoardKey, MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
+    ChangeCall,
+    InputFile,
+    Proposal,
+    ProposalReport,
+    RejudgedRecord,
+    ReviewedBoard,
+    changes_digest,
+    encode_changes,
+    proposal_folder,
+    read_rejudged,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.results import RefusedData
+from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
+```
+
+with:
+
+```text
+from kicad_skill.adapters.operations.board_score import BoardKey, MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
+from kicad_skill.adapters.operations.proposal import (
+    ChangeCall,
+    Proposal,
+    ProposalReport,
+    RejudgedRecord,
+    ReviewedBoard,
+    changes_digest,
+    encode_changes,
+    read_rejudged,
+    write_proposal,
+)
+from kicad_skill.adapters.operations.proposal_files import (
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    REJUDGED_FOLDER,
+    REJUDGED_RECORD,
+    InputFile,
+    proposal_folder,
+)
+from kicad_skill.adapters.operations.results import RefusedData
+from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
+```
+
+In `tests/test_placement_review_kicad.py`, replace:
+
+```text
+from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
+from kicad_skill.adapters.operations.proposal import (
+    MAX_CHANGE_CALLS,
+    PROPOSAL_CHANGES,
+    PROPOSAL_REPORT,
+    RENDER_AFTER,
+    RENDER_BEFORE,
+    changed_inputs,
+    read_proposal,
+)
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
+from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.geometry import read_board
+```
+
+with:
+
+```text
+from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
+from kicad_skill.adapters.operations.proposal import (
+    MAX_CHANGE_CALLS,
+    RENDER_AFTER,
+    RENDER_BEFORE,
+    changed_inputs,
+    read_proposal,
+)
+from kicad_skill.adapters.operations.proposal_files import PROPOSAL_CHANGES, PROPOSAL_REPORT
+from kicad_skill.adapters.operations.results import JOURNAL_VARIABLE
+from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.geometry import read_board
+```
+
+In `tests/test_krt_route_e2e.py`, replace:
+
+```text
+from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto, place_request
+from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
+from kicad_skill.adapters.operations.proposal import PROPOSAL_CHANGES, ChangeCall, encode_changes
+from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
+from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
+from kicad_skill.adapters.operations.routing import route_board, route_setup
+```
+
+with:
+
+```text
+from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto, place_request
+from kicad_skill.adapters.operations.placement import move_board_footprint
+from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
+from kicad_skill.adapters.operations.proposal import ChangeCall, encode_changes
+from kicad_skill.adapters.operations.proposal_files import PROPOSAL_CHANGES
+from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
+from kicad_skill.adapters.operations.route_order import PartReroute, reroute_part, route_board_ordered
+from kicad_skill.adapters.operations.routing import route_board, route_setup
 ```
 
 `src/kicad_skill/adapters/operations/schematic_proposal.py` (new file):
@@ -20997,11 +23994,11 @@ def drop_schematic_rejudged(proposal: SchematicProposal) -> None:
 
 - `.venv/bin/python -m pytest tests/test_schematic_proposal.py tests/test_schematic_proposal_kicad.py
   src/kicad_skill/adapters/operations/schematic_proposal.py src/kicad_skill/adapters/operations/proposal_files.py
-  -q`: `74 passed` (68 + 4 KiCad-marked + 2 doctests; on a machine without kicad-cli the 4 are skipped).
-- With M2's proposal tests, the judge, the review and the lazy-import check (`tests/test_proposal.py
-  tests/test_proposal_kicad.py tests/test_review_apply.py tests/test_placement_review.py
-  tests/test_schematic_judge.py tests/test_schematic_judge_kicad.py tests/test_cli_lazy_mcp.py` added):
-  `253 passed`.
+  -q`: `76 passed` (70 + 4 KiCad-marked + 2 doctests; on a machine without kicad-cli the 4 are skipped).
+- With M2's proposal tests, the judge, the reviews, the capped read and the lazy-import check
+  (`tests/test_proposal.py tests/test_proposal_kicad.py tests/test_review_apply.py tests/test_placement_review.py
+  tests/test_placement_review_kicad.py tests/test_schematic_judge.py tests/test_schematic_judge_kicad.py
+  tests/test_cli_lazy_mcp.py tests/test_input_files.py` added): `287 passed`.
 
 - [ ] **Step 5: Mutation battery**
 
@@ -21292,21 +24289,21 @@ def drop_schematic_rejudged(proposal: SchematicProposal) -> None:
   },
   {
    "label": "a file that grew while read is read cut",
-   "file": "src/kicad_skill/adapters/operations/proposal_files.py",
-   "old": "    if len(raw) > size:\n        raise InputError(f\"{path} grew while it was read\")\n",
-   "new": ""
+   "file": "src/kicad_skill/adapters/input_files.py",
+   "old": "    if len(raw) > size:\n        raise",
+   "new": "    if False:\n        raise"
   },
   {
    "label": "the read buffer sized from the cap",
-   "file": "src/kicad_skill/adapters/operations/proposal_files.py",
-   "old": "raw = stream.read(min(size, cap) + 1)",
-   "new": "raw = stream.read(cap + 1)"
+   "file": "src/kicad_skill/adapters/input_files.py",
+   "old": "raw = stream.read(size + 1)",
+   "new": "raw = stream.read(max_bytes + 1)"
   },
   {
    "label": "a file over its cap read",
-   "file": "src/kicad_skill/adapters/operations/proposal_files.py",
-   "old": "    if len(raw) > cap:\n        raise InputError(f\"{path} is larger than {cap} bytes\")\n    if len(raw) > size:",
-   "new": "    if len(raw) > size:"
+   "file": "src/kicad_skill/adapters/input_files.py",
+   "old": "    if size > max_bytes:\n        raise",
+   "new": "    if False:\n        raise"
   },
   {
    "label": "the schematic plotted beside the caller's files",
@@ -21325,34 +24322,43 @@ def drop_schematic_rejudged(proposal: SchematicProposal) -> None:
    "file": "src/kicad_skill/adapters/kicad_cli/render.py",
    "old": "if (source.suffix == \".kicad_sch\" or source == project) and source.is_file():",
    "new": "if source == root:"
+  },
+  {
+   "label": "read_capped_json reads around the capped read",
+   "file": "src/kicad_skill/adapters/operations/proposal_files.py",
+   "old": "raw = capped_bytes(stream, source=path, max_bytes=cap)",
+   "new": "raw = stream.read()"
   }
  ]
 }
 ```
 
 Run: `.venv/bin/python /home/srvadmin/.claude/plugins/cache/bitranox-skills/bitranox/12.2.4/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-17.json --timeout 300 --log-dir <scratchpad>/arms-17-logs`
-Expected: baseline green first and last, every arm KILLED on an assertion. Measured on the draft: 52 arms, every one KILLED on an assertion, baseline green first and last.
+Expected: baseline green first and last, every arm KILLED on an assertion. Measured on this task's code: 53 arms,
+every one KILLED on an assertion, baseline green first and last. The three arms of the capped read act on
+`input_files.capped_bytes`, where the checks now live, and are killed by this task's tests; the arm "read_capped_json
+reads around the capped read" is killed by the cap, procfs and growing-file tests.
 
 - [ ] **Step 6: Gate and commit**
 
 Gate as in Global Constraints; on `ALL GATES PASSED`, write the message to a file in its own command, then
-`git add src/kicad_skill/adapters/operations/proposal_files.py src/kicad_skill/adapters/operations/proposal.py
-src/kicad_skill/adapters/operations/schematic_judge.py src/kicad_skill/adapters/kicad_cli/render.py
-src/kicad_skill/adapters/operations/schematic_proposal.py tests/test_schematic_proposal.py
-tests/test_schematic_proposal_kicad.py` and `git commit -F <file>`. Subject: `Schematic proposal folder: the
+`git add -A src tests`, check that `git status --short` lists exactly the 16 files named in this task (4 new, 12
+changed) and nothing else, and `git commit -F <file>`. Subject: `Schematic proposal folder: the
 kept list, the judged sheets, both PDFs and a report naming every input by its hash`.
 
 ### Task 18: `schematic review ROOT GENERATOR...`, the schematic review agent run
 
 M3's MID (a schematic review that "writes a proposal folder beside the root, as the board review does") and design
 sections 1-4 (a proposal, never a write; the agent judges whole change lists with `schematic judge-changes`; the
-fence; the brief and the rules page the agent reads), with decisions D-M3-3 (the agent changes the drawing only
-through a change list its judge runs the generator with), D-M3-4 (a generator whose kicad_skill writes the real
-sheets is refused before the agent costs anything), D-M3-5 (a list is judged whole, kept only when strictly
-better), D-M3-8 (the schematic proposal of Task 17), D-M3-10 (the rules page ships with the package) and D-M3-11
-(an entry's `from` is where the generator itself puts the part), on premises F3 (M2's user decision: a run whose
-every judge call errored is an error, not a "no"), F9 (the page is not packaged yet) and F13 (the "before" is the
-generator with the APPROVED list applied). The model is M2's `adapters/operations/placement_review.py` and its
+fence; the brief and the rules page the agent reads), with decisions D-M3-3 (the lint key is computed inside the
+generator's process and carried in its receipt), D-M3-4 (a generator whose kicad_skill writes the real sheets is
+refused before the agent costs anything), D-M3-5 (a list is judged whole, kept only when strictly better; the
+review judges the last kept list again itself), D-M3-8 (the schematic proposal of Task 17) and D-M3-11 (an
+entry's `from` is where the generator itself puts the part; one entry per key), on premises F9 (the rules page is
+not packaged yet) and F13 (the "before" is the generator with the APPROVED list applied), M2's user decision on
+failure-modes finding F3 (a run whose every judge call errored is an error, not a "no"), and the user's decision
+on lens finding L6 (2026-12-11 08:47, "Only the project's own generator (Recommended)": the MCP tool takes no
+command, it reads the generator from a file committed beside the root sheet, and refuses without it). The model is M2's `adapters/operations/placement_review.py` and its
 tests: a fenced agent in a folder of its own, its verdicts read from the journal the commands write, the best
 result judged again by the review itself, the proposal folder claimed first and removed on a "no" or an error; and
 M2's `board review-placement` registration in the CLI and the MCP server.
@@ -21369,7 +24375,21 @@ What this task decides (the questions the decomposition leaves open), each with 
 - **The CLI takes the generator as trailing arguments, `ROOT GENERATOR...`**, with `--` before a generator argument
   that starts with `-`, not the decomposition's `--generator CMD` string. Splitting a command string needs `shlex`,
   which eats backslashes (a Windows path) and knows no Windows quoting; the shell that runs `kicad-skill` already
-  splits the arguments right on every platform. The MCP tool takes `review.generator` as a list. Open question 1.
+  splits the arguments right on every platform (user decision Q7). The MCP tool takes no command (next point).
+- **The MCP tool runs only the project's own generator** (L6): `schematic_review(root, review)` takes `review:
+  {netlist, llm_model, llm_max_usd}` (`ReviewSchematicToolInput`; a `generator` field is refused as an unknown
+  input) and reads the command from `schematic-generator.json` (`GENERATOR_FILE`) beside the root sheet, for the pwm
+  SMD board `{"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}`. The file is read with Task 13's
+  `capped_json` within `MAX_GENERATOR_FILE_BYTES` (64 KiB) and validated into the frozen `GeneratorFile` (extra
+  fields refused): `argv` holds 1 to `MAX_ARGS` (64) words, each 1 to 4096 characters with no control character
+  (Unicode category Cc: NUL, line breaks, escape, DEL and the C1 range); `workdir` (default `"."`) is read against
+  the file's own folder, so the file means the same wherever the server runs, and must be a folder. The command runs
+  as a list, never through a shell, exactly as the CLI's would (`generator_argv` then the judge). No file:
+  `GeneratorFileMissingError` naming the path it looked for and the format, before anything runs. The name sits
+  beside `sheet-changes.json`, as the user's example ("a small file you commit beside the root sheet") asks, and is
+  JSON like every other file the skill reads there. The tool's annotations are its own `_RUNS_PROJECT_PROGRAM`
+  (`read_only_hint=False`, `destructive_hint=True`, `idempotent_hint=False`, `open_world_hint=True`), not M2's
+  `_WRITE_NEW`: it runs a program with the user's rights, and its text says so. The CLI keeps `ROOT GENERATOR...`.
 - **The generator's program is made absolute up front** (`generator_argv`): a program named with a path is read
   against the folder the review starts in (`workdir`) and must be a file; a bare name is looked up on this
   process's `PATH` now. The judge runs from the agent's folder with this install's scripts folder first on its
@@ -21382,6 +24402,12 @@ What this task decides (the questions the decomposition leaves open), each with 
   hashes (Task 17's `schematic_inputs`), `claude` and `kicad-skill` (M2's `agent_ready`), kicad-cli
   (`tools.ready`), then the proposal folder is claimed. A test per refusal checks that no folder was claimed, the
   agent never started and nothing was judged.
+- **A drawing that joins other pins than the netlist is refused before the agent starts** (L3): when the approved
+  drawing's judge run says `netlist_same` is false, `NetlistDiffersError` (an `InputError`, attributes `netlist`
+  and `root`) names the netlist and the root and says to update the netlist or name the right one with `--netlist`;
+  the claimed folder is removed and no agent runs. Every list the agent made would be judged against that netlist,
+  and Task 16's judge never keeps one whose netlist differs, so the run could only spend money finding nothing. The
+  test's stand-in agent writes a marker when it starts; the marker is absent.
 - **The approved drawing is the judge's own run** (`judge_listed`, Task 16's private `_judged` made public, with
   `_approved` as `approved_list`): a generator that writes the real sheets is refused there (D-M3-4) before the
   agent starts, and its key is staged as `judge-best.json`, so the agent's first judge call needs no extra run.
@@ -21398,23 +24424,32 @@ What this task decides (the questions the decomposition leaves open), each with 
 - **The list kept last is judged again, by the review, on a fresh folder**: the agent can write under
   `proposals/`, where the judge keeps its best sheets, so what decides is the review's own run. Each kept list
   beat the one kept before it, so the last is the agent's best; a re-judge no better than the approved drawing
-  (strict `SchematicKey.key()` comparison) writes nothing and answers "no".
-- **A proposed list holds one entry per thing it moves** (`entry_key`: a move's sheet, reference and unit; a label's
-  sheet, name and `from`): Task 19's `schematic apply-review` refuses a list with two entries for one key, and the
-  judge does not. The brief says so (inside `ENTRY_KINDS`, since the key depends on the kind), and the review
+  (strict `SchematicKey.key()` comparison), or one whose sheets join other pins than the netlist (`netlist_same`
+  false, L3: the generator changed between the agent's judge call and the re-judge), writes nothing and answers
+  "no".
+- **A proposed list holds one entry per thing it moves** (`entry_key` in `adapters/kicad_files/sheet_changes.py`,
+  beside the entry models, L11: a move's `SymbolKey(kind, sheet, ref, unit)`, a label's `LabelKey(sheet, net, at)`
+  with `from` rounded to the 0.001 mm grid the generator compares positions on, so float noise is one key; typed
+  records, never a bare tuple): Task 19's `schematic apply-review` refuses a list with two entries for one key, and
+  the judge does not. The brief says so (inside `ENTRY_KINDS`, since the key depends on the kind), and the review
   re-judges the last kept list that holds one entry per key, passing over a later one that does not; it does not
   merge entries, which would propose a list nobody judged.
+- **The journal is read as a stream** (L10): after the agent's run, `read_review_calls` passes
+  `iter_journal(journal, commands=("schematic judge-changes",))` to Task 16's `judge_calls(..., accepts=
+  _one_entry_per_key)`, which holds the counts, the first error and only the latest kept list that passes the
+  one-entry-per-key check. `SchematicReviewData.kept` is the number of kept calls (`kept_count`), not the one list
+  held. The review calls `review_with_llm(commands=())`, so the shared runner reads no envelopes of its own.
 - **`before.pdf` is drawn from the approved drawing's judged root**, the drawing the agent saw (Task 17's open
   question 4), `after.pdf` from the stored judged sheets.
-- **The rules page ships** (F9, D-M3-10): `rules.py` reads any page by name (`rules_page`), `schematic_rules()`
+- **The rules page ships** (F9): `rules.py` reads any page by name (`rules_page`), `schematic_rules()`
   returns `schematic-readability.md`; `pyproject.toml` force-includes it into the wheel's `kicad_skill/rules/` and
   the sdist; `tests/test_packaging.py` checks both.
 - **One seam for KiCad, `SchematicTools`** (the judge's checks, the PDF drawer, the kicad-cli check), so the
   review's end-to-end tests run on every OS without KiCad; `test_schematic_review_kicad.py` runs the real judge,
   `schematic check` and kicad-cli's PDFs.
-- **The MCP tool** `schematic_review(root, review)` joins `WRITE_TOOLS` with M2's `_WRITE_NEW` annotations (it only
-  creates a new folder); `SKILL.md`'s and `README.md`'s tool lists name it, as `tests/test_command_lists.py`
-  requires (the full documentation is Task 23's).
+- **The MCP tool** `schematic_review(root, review)` joins `WRITE_TOOLS` with its own `_RUNS_PROJECT_PROGRAM`
+  annotations (above); `SKILL.md`'s and `README.md`'s tool lists name it, as `tests/test_command_lists.py`
+  requires, and `SKILL.md` names its arguments and the generator file (the full documentation is Task 23's).
 
 **Files:**
 - Create: `src/kicad_skill/adapters/operations/schematic_review.py`, `tests/test_schematic_review.py` (no KiCad),
@@ -21422,26 +24457,28 @@ What this task decides (the questions the decomposition leaves open), each with 
 - Modify (replacements below): `src/kicad_skill/adapters/claude_code/rules.py` (whole file),
   `src/kicad_skill/adapters/operations/schematic_judge.py` (`judge_listed`, `approved_list`),
   `src/kicad_skill/adapters/cli/commands/kicad_checks.py` (`schematic review`),
-  `src/kicad_skill/adapters/mcp_server/server.py` (`schematic_review`), `pyproject.toml`,
-  `tests/test_claude_code_rules.py`, `tests/test_packaging.py`, `tests/test_mcp_kicad.py`,
-  `skills/kicad-skill/SKILL.md`, `README.md`
+  `src/kicad_skill/adapters/mcp_server/server.py` (`schematic_review`), `src/kicad_skill/adapters/kicad_files/sheet_changes.py`
+  (the key records), `pyproject.toml`, `tests/test_claude_code_rules.py`, `tests/test_packaging.py`,
+  `tests/test_mcp_kicad.py`, `tests/test_mcp_server.py`, `skills/kicad-skill/SKILL.md`, `README.md`
 - Create (scratch, not committed): `<scratchpad>/arms-18.json`
 
 **Interfaces:**
 - Consumes: Task 16's `kicad_skill.adapters.operations.schematic_judge` (`COMMAND`, `SETUP`, `BEST`,
-  `BEST_FOLDER`, `MAX_ARGS`, `KICAD_CHECKS`, `DrawingChecks`, `GeneratorSetup`, `JudgeBest`, `JudgeCalls`,
-  `SchematicJudged`, `SchematicKey`, `SchematicJudgeData`, `RealFolderWrittenError`, `judge_calls`, `write_best`,
-  and the private `_judged` and `_approved`, made public here); Task 17's
+  `BEST_FOLDER`, `MAX_ARGS`, `KICAD_CHECKS`, `DrawingChecks`, `GeneratorSetup`, `JudgeBest`,
+  `SchematicJudged` (with `netlist_same`), `SchematicKey`, `SchematicJudgeData`, `RealFolderWrittenError`,
+  `judge_calls(envelopes, workspace, *, accepts)`, `write_best`, and the private `_judged` and `_approved`, made
+  public here) and `adapters.operations.judge_journal.JudgeCalls`; Task 17's
   `kicad_skill.adapters.operations.schematic_proposal` (`ReviewedDrawing`, `SchematicInputs`, `SchematicRender`,
   `SchematicReport`, `encode_entries`, `entries_digest`, `judged_files`, `schematic_inputs`,
   `write_schematic_proposal`, and in the tests `JUDGED_FOLDER`, `PDF_BEFORE`, `PDF_AFTER`,
   `read_schematic_proposal`, `changed_schematic_inputs`), `adapters.operations.proposal_files` (`proposal_folder`,
   and in the tests `PROPOSAL_CHANGES`, `PROPOSAL_REPORT`) and `adapters.kicad_cli.render.schematic_pdf`; Task 14's
-  `adapters.kicad_files.sheet_changes` (`SHEET_CHANGES`, `SheetFile`, `MoveEntry`, `LabelEntry`) and `adapters.input_files`
-  (`InputError`, `existing_file`); Task 15's `adapters.kicad_files.drag_receipt.RECEIPT` (tests); M2's
+  `adapters.kicad_files.sheet_changes` (`SHEET_CHANGES`, `SheetFile`, `MoveEntry`, `LabelEntry`,
+  `SheetChangeEntry`) and Task 13's `adapters.input_files` (`InputError`, `existing_file`, `capped_json`,
+  `validated`); Task 15's `adapters.kicad_files.drag_receipt.RECEIPT` (tests); M2's
   `adapters.operations.llm_runner` (`PROPOSALS`, `TARGET_CHARS`, `RUNNER_RULES`, `AGENT_TIMEOUT`, `AgentRunData`,
   `AgentRunError`, `AgentSettings`, `Workspace`, `agent_ready`, `agent_workspace`, `fence`, `never_worked`,
-  `review_with_llm`, `read_journal`), `adapters.operations.llm_config` (`DEFAULT_LLM_MODEL`, `LLM_SECTION`,
+  `review_with_llm`, `iter_journal`), `adapters.operations.llm_config` (`DEFAULT_LLM_MODEL`, `LLM_SECTION`,
   `LlmSettings`, `llm_settings`), `adapters.kicad_cli.runner` (`find_kicad_cli`, `ToolMissingError`,
   `KicadCliError`); in the tests, `tests/test_schematic_judge.py` (`STAND_IN`, `TOP`, `CLEAN`, `CROWDED`, `Checks`,
   `attempt`, `change_list`, `move`), `tests/review_agent.py` (`RESULT`), `tests/test_placement_review_kicad.py`
@@ -21455,15 +24492,33 @@ What this task decides (the questions the decomposition leaves open), each with 
     `FileExistsError`)
   - `approved_list(setup: GeneratorSetup) -> bytes` (the approved list as the judge applies it; raises
     `InputError`)
+- Produces (`kicad_skill.adapters.kicad_files.sheet_changes`; L11, Task 19 consumes them):
+  - `@dataclass(frozen=True) class SymbolKey`: `kind: Literal["move"]`, `sheet: str`, `ref: str`, `unit: int`
+  - `@dataclass(frozen=True) class LabelKey`: `sheet: str`, `net: str`, `at: tuple[float, float]` (on the 0.001 mm
+    grid)
+  - `EntryKey: TypeAlias = SymbolKey | LabelKey`; Tasks 20 and 21 add their kinds' records to it
+  - `entry_key(entry: MoveEntry | LabelEntry) -> EntryKey`
 - Produces (`kicad_skill.adapters.operations.schematic_review`):
   - `COMMAND = "schematic review"`, `APPROVED_NAME = "changes.json"` (under `proposals/`), `DRAWING_FOLDER =
     "drawing"`, `DRAWING_PDF = "drawing.pdf"`
   - `ENTRY_KINDS: str`: the brief's list of entry kinds. Tasks 20 and 21 extend the brief by one replacement of
     this constant (in `schematic_review.py`, the assignment after `DRAWING_PDF`), and nothing else of it.
   - `class GeneratorMissingError(RuntimeError)`: `__init__(self, program: str, message: str)`, attribute `program`
-  - `class ReviewSchematicInput(BaseModel, frozen=True, extra="forbid")`: `generator: tuple[str, ...]` (1 to
-    `MAX_ARGS` elements, each 1 to 4096 characters), `netlist: str | None = None`, `llm_model: str = "opus"`,
-    `llm_max_usd: float | None = None` (above 0, at most 1000)
+  - `class NetlistDiffersError(InputError)`: `__init__(self, *, netlist: Path, root: Path)`, attributes `netlist`,
+    `root`
+  - `GENERATOR_FILE = "schematic-generator.json"`, `MAX_GENERATOR_FILE_BYTES = 65536`
+  - `class GeneratorFile(BaseModel, frozen=True, extra="forbid")`: `argv: tuple[str, ...]` (1 to `MAX_ARGS`
+    words, each 1 to 4096 characters, no Cc character), `workdir: str = "."` (same bounds)
+  - `class GeneratorFileMissingError(InputError)`: `__init__(self, path: Path)`, attribute `path`
+  - `class ReviewSchematicToolInput(BaseModel, frozen=True, extra="forbid")`: `netlist: str | None = None`,
+    `llm_model: str = "opus"`, `llm_max_usd: float | None = None` (above 0, at most 1000): the MCP tool's `review`
+  - `class ReviewSchematicInput(ReviewSchematicToolInput, frozen=True, extra="forbid")`: adds `generator:
+    tuple[str, ...]` (1 to `MAX_ARGS` elements, each 1 to 4096 characters): the CLI's
+  - `@dataclass(frozen=True) class ProjectReview`: `root: Path`, `request: SchematicReviewRequest`, `workdir: Path`
+  - `read_generator_file(root: Path) -> GeneratorFile` (raises `GeneratorFileMissingError`, `InputError`)
+  - `project_review(root: str | Path, args: ReviewSchematicToolInput, *, llm: LlmSettings, cwd: Path | None =
+    None) -> ProjectReview` (raises `InputError`, `GeneratorFileMissingError`)
+  - `read_review_calls(journal: Path, workspace: Path) -> JudgeCalls[tuple[SheetChangeEntry, ...]]`
   - `@dataclass(frozen=True) class SchematicReviewRequest`: `generator: tuple[str, ...]`, `netlist_file: str | None
     = None`, `settings: AgentSettings = AgentSettings()`
   - `@dataclass(frozen=True) class SchematicTools`: `checks: DrawingChecks = KICAD_CHECKS`, `render:
@@ -21476,17 +24531,15 @@ What this task decides (the questions the decomposition leaves open), each with 
   - `schematic_review_request(args: ReviewSchematicInput, *, llm: LlmSettings) -> SchematicReviewRequest`
   - `review_brief(staged: StagedReview) -> str`; `agent_rules() -> tuple[str, ...]`
   - `generator_argv(argv: Sequence[str], workdir: Path) -> tuple[str, ...]` (raises `GeneratorMissingError`)
-  - `entry_key(entry: MoveEntry | LabelEntry) -> tuple[str | int | float, ...]` (`("move", sheet, ref, unit)`,
-    `("label", sheet, net, x, y)`); Task 19 can key its duplicate check on it, Tasks 20 and 21 extend it with their
-    kinds' keys.
   - `stage_review(workspace: Workspace, setup: GeneratorSetup, before: SchematicJudged, *, approved: bytes, render:
     SchematicRender) -> StagedReview` (raises `KicadCliError`, `OSError`)
   - `review_schematic(root: str | Path, request: SchematicReviewRequest, *, tools: SchematicTools = KICAD_TOOLS,
     workdir: Path | None = None, now: Callable[[], datetime] = <local now>) -> Outcome` (raises `InputError`,
-    `GeneratorMissingError`, `ToolMissingError`, `KicadCliError`, `GeneratorError`, `AgentRunError`)
+    `NetlistDiffersError` among them, `GeneratorMissingError`, `ToolMissingError`, `KicadCliError`,
+    `GeneratorError`, `AgentRunError`)
 - Produces (CLI): `kicad-skill schematic review ROOT GENERATOR... [--netlist FILE] [--llm-model M] [--llm-max-usd
-  X]`; (MCP) `schematic_review(root: str, review: {generator, netlist, llm_model, llm_max_usd})`, in
-  `WRITE_TOOLS`.
+  X]`; (MCP) `schematic_review(root: str, review: {netlist, llm_model, llm_max_usd} | None = None)`, the
+  command from `schematic-generator.json` beside `root`, in `WRITE_TOOLS`, annotations `_RUNS_PROJECT_PROGRAM`.
 - Produces (tests): `tests/test_schematic_review.py`'s `design(tmp_path, *, approved=(move(12),)) -> Design`,
   `Design` (`folder`, `root`, `netlist`), `stand_in(tmp_path, lines) -> argv`, `kept(*entries, is_kept=True,
   workspace="")`, `errored(message)`, `run_review(...)`, `review_data(outcome)`, `FOLDER`, `NOW`, `Drawer`; and
@@ -21495,18 +24548,22 @@ What this task decides (the questions the decomposition leaves open), each with 
 - Differences from the decomposition: the CLI's trailing `GENERATOR...` in place of `--generator CMD`; the extra
   staged files `judge-best.json` and `drawing.pdf`; the staged sheets are the approved drawing's judged copy, not
   the real sheets; `judge_listed` and `approved_list` made public; the seam `SchematicTools`; the module edited for
-  the CLI is `adapters/cli/commands/kicad_checks.py` (the `schematic` group's home).
+  the CLI is `adapters/cli/commands/kicad_checks.py` (the `schematic` group's home); the MCP tool reads its
+  command from `schematic-generator.json` (L6); the review refuses a drawing whose sheets join other pins than the
+  netlist before the agent starts (L3); the key records live in `sheet_changes.py` (L11).
 - Memory and time (self-review item 7). The caller controls the root folder's sheets and every input file (Task
   17's caps: at most 256 sheets, each hashed a MiB at a time), the approved list (Task 14's caps), the sizes of the
   staged files (each copied with `shutil.copyfile`, never held) and, through the agent, the number of judge calls.
-  Held per call of `review_schematic`: the setup, the inputs' hashes (at most 324), the approved list's bytes, and
-  the journal's judge envelopes, one per judge call with its list of at most 256 entries, which the shared runner
-  reads whole; the calls are bounded by the run's timeout and cost cap, each costing a generator run. Measured with
-  `tracemalloc`: reading the kept lists back from a journal of 4, 16 and 64 judge calls of 256 entries each peaks at
-  2.1, 8.5 and 34 MB (about 0.53 MB a call; the test asserts under 1 MB a call between 4 and 16); staging the
-  drawing peaks at 2.23 MB for a 1 MB and for a 32 MB sheet (the test asserts under 4 MB for both). Importing the
-  CLI loads 7 more modules (648, was 641; `llm_runner` was loaded already); `-X importtime` gives
-  `schematic_review` 6 to 10 ms cumulative. Time: two generator runs with their KiCad checks (the approved list and the re-judge),
+  Held per call of `review_schematic`: the setup, the inputs' hashes (at most 324), the approved list's bytes, the
+  generator file (at most 64 KiB, MCP only), and from the journal, read a line at a time after the agent's run
+  (`iter_journal`), the counts, the first error and one kept list of at most 256 entries; the number of judge calls
+  decides time, not memory. Measured with `tracemalloc` (`_journal_peak`, 256-entry kept calls, each a later
+  best): reading back 4, 16, 32 and 64 calls peaks at 1.09, 1.05, 1.05 and 1.05 MB (the test asserts under 256 KB
+  of growth from 4 to 32; before the streaming read, 32 calls peaked at 8.07 MB against 1.56 MB for 4); staging the
+  drawing peaks at 2.23 MB for a 1 MB and for a 32 MB sheet (measured on the draft; the staging code is unchanged;
+  the test asserts under 4 MB for both). Importing the
+  CLI loads 7 more modules (648, was 641 at Task 17). Time: two generator runs with their KiCad checks (the approved
+  list and the re-judge),
   three PDF plots, and the agent's run (`AGENT_TIMEOUT`).
 
 **Out of scope** - do NOT touch, though they look related:
@@ -21516,6 +24573,8 @@ What this task decides (the questions the decomposition leaves open), each with 
 - `skills/kicad-skill/references/schematic-readability.md` (its text) and the skill's documentation of the review
   (Task 23): only the tool lists the command-list test checks are extended here.
 - M2's `placement_review.py`, `llm_runner.py` and the board's MCP tools: reused unchanged.
+- A generator file for the pwm project itself (`attiny/smd/schematic-generator.json`): the pwm repository is the
+  user's; the tool text and `GeneratorFileMissingError` say what to commit.
 
 **STOP conditions** - stop and report rather than improvise, if:
 - `rules.py`, `schematic_judge.py`, `kicad_checks.py`, `server.py`, `pyproject.toml` or a test file do not hold the
@@ -21555,7 +24614,7 @@ import os
 import re
 import sys
 import tracemalloc
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21570,7 +24629,14 @@ from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.kicad_cli.runner import KicadCliError, ToolMissingError, find_kicad_cli
 from kicad_skill.adapters.kicad_files.drag_receipt import RECEIPT
-from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, LabelEntry, MoveEntry
+from kicad_skill.adapters.kicad_files.sheet_changes import (
+    SHEET_CHANGES,
+    LabelEntry,
+    LabelKey,
+    MoveEntry,
+    SymbolKey,
+    entry_key,
+)
 from kicad_skill.adapters.operations.llm_config import LlmSettings
 from kicad_skill.adapters.operations.llm_runner import (
     AGENT_TIMEOUT,
@@ -21579,7 +24645,6 @@ from kicad_skill.adapters.operations.llm_runner import (
     AgentRunError,
     AgentSettings,
     agent_workspace,
-    read_journal,
 )
 from kicad_skill.adapters.operations.proposal_files import PROPOSAL_CHANGES, PROPOSAL_REPORT
 from kicad_skill.adapters.operations.results import Answer
@@ -21591,7 +24656,6 @@ from kicad_skill.adapters.operations.schematic_judge import (
     JudgeBest,
     RealFolderWrittenError,
     SchematicJudgeData,
-    judge_calls,
     judge_listed,
 )
 from kicad_skill.adapters.operations.schematic_proposal import (
@@ -21607,15 +24671,22 @@ from kicad_skill.adapters.operations.schematic_review import (
     DRAWING_FOLDER,
     DRAWING_PDF,
     ENTRY_KINDS,
+    GENERATOR_FILE,
+    MAX_GENERATOR_FILE_BYTES,
+    GeneratorFileMissingError,
     GeneratorMissingError,
+    NetlistDiffersError,
     ReviewSchematicInput,
+    ReviewSchematicToolInput,
     SchematicReviewData,
     SchematicReviewRequest,
     SchematicTools,
     StagedReview,
     agent_rules,
-    entry_key,
     generator_argv,
+    project_review,
+    read_generator_file,
+    read_review_calls,
     review_brief,
     review_schematic,
     schematic_review_request,
@@ -21850,6 +24921,109 @@ def test_a_missing_generator_is_refused_naming_it(tmp_path: Path, monkeypatch: p
     assert "not on PATH" in str(by_name)
 
 
+# -- the project's own generator, which the MCP tool runs ----------------------------------------------------------
+
+
+def _generator_file(found: Design, content: str | bytes) -> Path:
+    path = found.root.parent / GENERATOR_FILE
+    path.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
+    return path
+
+
+def test_a_root_without_its_generator_file_is_refused_naming_the_file_and_its_format(tmp_path: Path) -> None:
+    found = design(tmp_path)
+    error = attempt(lambda: project_review(found.root, ReviewSchematicToolInput(), llm=LlmSettings()))
+    assert isinstance(error, GeneratorFileMissingError), error
+    assert error.path == found.root.parent / GENERATOR_FILE
+    assert str(error.path) in str(error)
+    assert '{"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}' in str(error)
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        ("python gen.py", "is not JSON"),
+        ('{"argv": "python gen.py"}', "argv"),
+        ('{"argv": []}', "argv"),
+        ('{"argv": ["python", ""]}', "argv.1"),
+        ('{"argv": ["python", 3]}', "argv.1"),
+        ('{"argv": ["python"], "shell": true}', "shell"),
+        ('{"argv": ["python"], "workdir": ""}', "workdir"),
+        ('{"argv": ["python", "gen.py\\u0000"]}', "control character"),
+        ('{"argv": ["python", "gen.py\\nrm"]}', "control character"),
+        ('{"argv": ["python\\u001b[2J"]}', "control character"),
+        ('{"argv": ["python"], "workdir": "a\\u0085b"}', "control character"),
+        (json.dumps({"argv": ["python"] * 65}), "argv"),
+    ],
+    ids=[
+        "not-json",
+        "a-string",
+        "empty",
+        "an-empty-word",
+        "a-number",
+        "unknown-field",
+        "empty-workdir",
+        "nul",
+        "line-break",
+        "escape",
+        "c1-in-workdir",
+        "too-many-words",
+    ],
+)
+def test_a_generator_file_that_is_not_one_command_of_printable_words_is_refused_naming_it(
+    tmp_path: Path, content: str, reason: str
+) -> None:
+    found = design(tmp_path)
+    path = _generator_file(found, content)
+    error = attempt(lambda: read_generator_file(found.root))
+    assert isinstance(error, InputError), error
+    assert (str(path) in str(error), reason in str(error)) == (True, True), str(error)
+
+
+def test_a_generator_file_over_its_cap_is_refused_unread(tmp_path: Path) -> None:
+    found = design(tmp_path)
+    command = json.dumps({"argv": ["python", "gen.py"]})
+    at_cap = command + " " * (MAX_GENERATOR_FILE_BYTES - len(command))
+    _generator_file(found, at_cap)
+    assert read_generator_file(found.root).argv == ("python", "gen.py")
+    path = _generator_file(found, at_cap + " ")
+    error = attempt(lambda: read_generator_file(found.root))
+    assert isinstance(error, InputError), error
+    assert f"{path} is larger than {MAX_GENERATOR_FILE_BYTES} bytes" in str(error)
+
+
+def test_the_generator_file_s_workdir_is_read_against_its_own_folder_and_must_be_a_folder(tmp_path: Path) -> None:
+    """The root and the netlist are read against the caller's folder (here ``tmp_path``), the file's ``workdir``
+    against the file's own folder (``tmp_path/real``)."""
+    found = design(tmp_path)
+    _generator_file(found, '{"argv": ["python", "gen.py"]}')
+    args = ReviewSchematicToolInput(netlist=str(Path("real") / NETLIST), llm_model="sonnet")
+    project = project_review(str(Path("real") / TOP), args, llm=LlmSettings(max_usd=3.0), cwd=tmp_path)
+    assert (project.root, project.workdir) == (found.root.resolve(), found.root.parent.resolve())
+    assert (project.request.generator, project.request.netlist_file) == (("python", "gen.py"), str(found.netlist))
+    assert (project.request.settings.model, project.request.settings.max_usd) == ("sonnet", 3.0)
+    _generator_file(found, '{"argv": ["python", "gen.py"], "workdir": ".."}')
+    assert project_review(found.root, ReviewSchematicToolInput(), llm=LlmSettings()).workdir == tmp_path.resolve()
+    _generator_file(found, '{"argv": ["python", "gen.py"], "workdir": "gone"}')
+    gone = attempt(lambda: project_review(found.root, ReviewSchematicToolInput(), llm=LlmSettings()))
+    assert isinstance(gone, InputError), gone
+    assert f"its workdir {found.root.parent / 'gone'} is not a folder" in str(gone)
+
+
+def test_the_project_review_runs_the_command_its_generator_file_names_in_its_workdir(tmp_path: Path) -> None:
+    found = design(tmp_path)
+    command = [sys.executable, str(STAND_IN), str(found.root)]
+    _generator_file(found, json.dumps({"argv": command, "workdir": ".."}))
+    project = project_review(found.root, ReviewSchematicToolInput(), llm=LlmSettings())
+    agent = AgentSettings(agent=stand_in(found.folder, [kept(move(2))]), timeout=600.0)
+    request = replace(project.request, settings=agent)
+    outcome = review_schematic(project.root, request, tools=tools(), workdir=project.workdir, now=lambda: NOW)
+    data = review_data(outcome)
+    assert (outcome.answer, data.before, data.after) == (Answer.YES, CROWDED, CLEAN), "the stand-in drew both"
+    setup = read_schematic_proposal(found.root.parent / FOLDER).report.setup
+    assert (setup.argv, setup.workdir) == (tuple(command), str(tmp_path.resolve()))
+
+
 # -- a review end to end --------------------------------------------------------------------------------------------
 
 
@@ -21915,7 +25089,9 @@ def test_a_kept_list_moving_one_thing_twice_is_passed_over_for_the_last_one_that
         assert (data.kept, data.entries, data.after) == (2, 1, after), name
     label = {"kind": "label", "sheet": TOP, "net": "MID", "from": [63.5, 50.8], "dx": 0, "dy": 2.54}
     keys = {entry_key(MoveEntry.model_validate(move(2))), entry_key(LabelEntry.model_validate(label))}
-    assert keys == {("move", TOP, "R2", 1), ("label", TOP, "MID", 63.5, 50.8)}
+    assert keys == {SymbolKey("move", TOP, "R2", 1), LabelKey(TOP, "MID", (63.5, 50.8))}
+    noisy = LabelEntry.model_validate({**label, "from": [63.5000000001, 50.8]})
+    assert entry_key(noisy) == entry_key(LabelEntry.model_validate(label)), "a label's place is keyed on the grid"
 
 
 def test_a_kept_list_no_better_on_its_re_judge_than_the_drawing_as_approved_is_not_proposed(tmp_path: Path) -> None:
@@ -21923,6 +25099,22 @@ def test_a_kept_list_no_better_on_its_re_judge_than_the_drawing_as_approved_is_n
     outcome = run_review(found, [kept(move(12))])
     data = review_data(outcome)
     assert (outcome.answer, data.kept, data.entries, data.before, data.after) == (Answer.NO, 1, 1, CROWDED, CROWDED)
+    assert not (found.root.parent / FOLDER).exists()
+
+
+def test_a_kept_list_whose_sheets_join_other_pins_is_never_proposed_however_few_refused_entries_it_leaves(
+    tmp_path: Path,
+) -> None:
+    """The approved list's two stale entries make its key refused=2; a list dropping them whose re-judged sheets join
+    other pins than the board's scores refused=1, a lower key, and is still not proposed."""
+    stale = ({**move(2), "ref": "R8"}, {**move(2), "ref": "R9"})
+    found = design(tmp_path, approved=stale)
+    checks = Checks(answers=[True, False])
+    outcome = run_review(found, [kept(move(2))], review_tools=tools(checks))
+    data = review_data(outcome)
+    assert data.after is not None, data
+    assert (data.before.refused, data.after.refused) == (2, 1), "the key alone would have proposed it"
+    assert (outcome.answer, data.proposal) == (Answer.NO, None)
     assert not (found.root.parent / FOLDER).exists()
 
 
@@ -22131,6 +25323,24 @@ def test_a_second_review_in_the_same_second_is_refused_before_anything_runs(tmp_
     assert "exists already" in str(error)
 
 
+def test_an_approved_drawing_joining_other_pins_than_the_netlist_is_refused_before_the_agent_starts(
+    tmp_path: Path,
+) -> None:
+    found = design(tmp_path)
+    checks = Checks(answers=[False])
+    error = attempt(lambda: run_review(found, [kept(move(2))], review_tools=tools(checks)))
+    assert isinstance(error, NetlistDiffersError), error
+    assert (error.netlist, error.root) == (found.netlist, found.root)
+    assert (str(found.netlist) in str(error), str(found.root) in str(error), "--netlist" in str(error)) == (
+        True,
+        True,
+        True,
+    )
+    assert not (tmp_path / "started").exists(), "the agent never started"
+    assert len(checks.roots) == 2, "only the approved list was judged"
+    assert sorted(p.name for p in found.root.parent.iterdir()) == sorted([NETLIST, SHEET_CHANGES, TOP])
+
+
 def test_a_generator_that_writes_the_real_sheets_is_refused_before_the_agent_starts(tmp_path: Path) -> None:
     found = design(tmp_path)
     generator = (sys.executable, str(STAND_IN), str(found.root), "ignores-out")
@@ -22176,7 +25386,7 @@ def test_the_review_help_states_when_the_agent_stops_and_where_the_proposal_goes
 
 
 def _journal_peak(tmp_path: Path, calls: int) -> int:
-    """The peak memory of reading ``calls`` kept judge calls of 256 entries each back from a journal."""
+    """The traced peak of reading back ``calls`` kept judge calls of 256 entries each, every one a later best."""
     entries = [{**move(steps % 40 + 1), "ref": f"R{steps}"} for steps in range(256)]
     data = SchematicJudgeData.model_validate(
         {
@@ -22198,19 +25408,66 @@ def _journal_peak(tmp_path: Path, calls: int) -> int:
     journal.write_text((line + "\n") * calls, encoding="utf-8")
     tracemalloc.start()
     try:
-        found = judge_calls(read_journal(journal, commands=(COMMAND,)), tmp_path)
+        found = read_review_calls(journal, tmp_path)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert len(found.kept) == calls
+    assert (found.judged, found.kept_count, len(found.kept), len(found.kept[0])) == (calls, calls, 1, 256)
     return peak
 
 
-def test_reading_the_kept_lists_back_grows_by_a_bounded_amount_per_judge_call(tmp_path: Path) -> None:
-    """Each judge call's envelope is held while the journal is read: about 0.53 MB for 256 entries (measured
-    2.1 MB for 4 calls, 8.5 MB for 16, 34 MB for 64)."""
-    small, large = _journal_peak(tmp_path, 4), _journal_peak(tmp_path, 16)
-    assert (large - small) / 12 < 1 << 20
+def test_reading_the_kept_lists_back_holds_one_list_however_many_judge_calls_ran(tmp_path: Path) -> None:
+    """The journal is read as a stream and only the latest list with one entry per key is held: 4 and 32 calls of
+    256 entries peak alike, where holding every envelope grew by about 0.53 MB a call."""
+    small, large = _journal_peak(tmp_path, 4), _journal_peak(tmp_path, 32)
+    assert large - small < 256 << 10, (small, large)
+
+
+def test_a_later_kept_list_moving_one_thing_twice_does_not_displace_the_one_held(tmp_path: Path) -> None:
+    good = SchematicJudgeData.model_validate(
+        {
+            "workspace": str(tmp_path),
+            "changes": [move(2)],
+            "before": CROWDED,
+            "after": CLEAN,
+            "kept": True,
+            "applied": 1,
+            "stale": [],
+            "refused": [],
+            "netlist_same": True,
+            "best": None,
+            "seconds": 0.1,
+        }
+    )
+    twice = good.model_copy(update={"changes": (*good.changes, *good.changes)})
+    journal = tmp_path / "journal.jsonl"
+    envelopes = [{"command": COMMAND, "answer": "yes", "data": d.model_dump(mode="json")} for d in (good, twice)]
+    lines = [json.dumps(envelope) for envelope in envelopes]
+    journal.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    found = read_review_calls(journal, tmp_path)
+    assert (found.judged, found.kept_count, found.kept) == (2, 2, (good.changes,))
+
+
+def test_a_kept_list_moving_two_units_of_one_part_holds_one_entry_per_key_and_is_held(tmp_path: Path) -> None:
+    """A part's key holds its unit: a list moving units 1 and 2 of R2 moves two things, so it is the one held."""
+    fields: dict[str, Any] = {
+        "workspace": str(tmp_path),
+        "before": CROWDED,
+        "after": CLEAN,
+        "kept": True,
+        "stale": [],
+        "refused": [],
+        "netlist_same": True,
+        "best": None,
+        "seconds": 0.1,
+    }
+    first = SchematicJudgeData.model_validate({**fields, "changes": [move(2)], "applied": 1})
+    units = SchematicJudgeData.model_validate({**fields, "changes": [move(2), {**move(4), "unit": 2}], "applied": 2})
+    journal = tmp_path / "journal.jsonl"
+    envelopes = [{"command": COMMAND, "answer": "yes", "data": d.model_dump(mode="json")} for d in (first, units)]
+    journal.write_text("".join(json.dumps(envelope) + "\n" for envelope in envelopes), encoding="utf-8")
+    found = read_review_calls(journal, tmp_path)
+    assert (found.kept_count, found.kept) == (2, (units.changes,))
 
 
 def test_staging_the_drawing_copies_its_files_as_streams(tmp_path: Path) -> None:
@@ -22535,6 +25792,8 @@ from test_route_operation import routed_board_file
 
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
 from kicad_skill.domain.pcb.geometry import read_board
+
+pytestmark = [
 ```
 
 with:
@@ -22547,7 +25806,10 @@ from test_schematic_judge import STAND_IN
 from test_schematic_review_kicad import reviewed_design
 
 from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
+from kicad_skill.adapters.operations.schematic_review import GENERATOR_FILE
 from kicad_skill.domain.pcb.geometry import read_board
+
+pytestmark = [
 ```
 
 In `tests/test_mcp_kicad.py`, replace:
@@ -22573,10 +25835,12 @@ with:
 
 
 def _schematic_review_call(folder: Path) -> ToolCall:
-    """A schematic review of the stand-in generator's design; the stand-in claude on PATH judges nothing."""
+    """A schematic review of the stand-in generator's design, named by its generator file; the stand-in claude on
+    PATH judges nothing."""
     root = reviewed_design(folder).root
-    review = {"generator": [sys.executable, str(STAND_IN), str(root)]}
-    return ToolCall("schematic_review", {"root": str(root), "review": review})
+    generator = {"argv": [sys.executable, str(STAND_IN), str(root)]}
+    (root.parent / GENERATOR_FILE).write_text(json.dumps(generator), encoding="utf-8")
+    return ToolCall("schematic_review", {"root": str(root)})
 
 
 def _one_block(board: Path) -> dict[str, str]:
@@ -22641,6 +25905,145 @@ with:
         "yes",
 ```
 
+In `tests/test_mcp_server.py`, replace:
+
+```text
+
+from __future__ import annotations
+
+import re
+import shutil
+from typing import TYPE_CHECKING
+
+import pytest
+from mcp_helpers import ToolCall, mcp_session
+
+from kicad_skill.adapters.kicad_cli.runner import run_git
+from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
+from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
+from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS
+
+if TYPE_CHECKING:
+    from pathlib import Path
+```
+
+with:
+
+```text
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+from mcp_helpers import ToolCall, mcp_session
+from test_placement_review_kicad import claude_on_path
+
+from kicad_skill.adapters.kicad_cli.runner import run_git
+from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
+from kicad_skill.adapters.mcp_server import READ_TOOLS, WRITE_TOOLS
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
+from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS
+from kicad_skill.adapters.operations.schematic_review import GENERATOR_FILE, MAX_GENERATOR_FILE_BYTES
+
+if TYPE_CHECKING:
+    from pathlib import Path
+```
+
+In `tests/test_mcp_server.py`, replace:
+
+```text
+    _, replies = mcp_session([call], errlog=tmp_path / "e", extra_env={"KICAD_SKILL___LLM__MAX_USD": "0"})
+    assert "llm.max_usd" in replies[0].text
+    assert board.read_text(encoding="utf-8") == "(kicad_pcb)\n"
+```
+
+with:
+
+```text
+    _, replies = mcp_session([call], errlog=tmp_path / "e", extra_env={"KICAD_SKILL___LLM__MAX_USD": "0"})
+    assert "llm.max_usd" in replies[0].text
+    assert board.read_text(encoding="utf-8") == "(kicad_pcb)\n"
+
+
+def _project(folder: Path, generator_file: str | None) -> Path:
+    """A root sheet in ``folder`` with its netlist and, unless ``None``, ``generator_file`` beside it."""
+    folder.mkdir(parents=True)
+    root = folder / "top.kicad_sch"
+    root.write_text("(kicad_sch)\n", encoding="utf-8")
+    (folder / "top.net").write_text("(export)\n", encoding="utf-8")
+    if generator_file is not None:
+        (folder / GENERATOR_FILE).write_text(generator_file, encoding="utf-8")
+    return root
+
+
+def _recorder(tmp_path: Path) -> tuple[list[str], Path]:
+    """A generator that records its argv and folder in ``tmp_path/ran.json`` and exits 3; its command and record."""
+    record = tmp_path / "ran.json"
+    script = tmp_path / "recorder.py"
+    script.write_text(
+        "import json, os, pathlib, sys\n"
+        f"pathlib.Path({str(record)!r}).write_text(json.dumps([sys.argv[1:], os.getcwd()]))\n"
+        "sys.exit(3)\n",
+        encoding="utf-8",
+    )
+    return [sys.executable, str(script)], record
+
+
+def test_the_schematic_review_tool_runs_no_program_but_the_one_its_root_s_generator_file_names(tmp_path: Path) -> None:
+    command, record = _recorder(tmp_path)
+    named = json.dumps({"argv": [*command, "smd"]})
+    roots = {
+        "none": _project(tmp_path / "none", None),
+        "malformed": _project(tmp_path / "malformed", named[:-1]),
+        "oversized": _project(tmp_path / "oversized", named + " " * MAX_GENERATOR_FILE_BYTES),
+        "control": _project(tmp_path / "control", json.dumps({"argv": [*command, "smd\nrm -rf ~"]})),
+    }
+    calls = [ToolCall("schematic_review", {"root": str(root)}) for root in roots.values()]
+    given = {"root": str(roots["none"]), "review": {"generator": [*command, "smd"]}}
+    tools, replies = mcp_session([*calls, ToolCall("schematic_review", given)], errlog=tmp_path / "server.err")
+    prefix = "Error executing tool schematic_review: "
+    expected = ["GeneratorFileMissingError", "InputError", "InputError", "InputError"]
+    assert [reply.is_error for reply in replies] == [True] * 5
+    assert [reply.text.removeprefix(prefix).split(":")[0] for reply in replies[:4]] == expected, replies
+    assert str(roots["none"].parent / GENERATOR_FILE) in replies[0].text
+    assert "control character" in replies[3].text
+    assert "review.generator\n  Extra inputs are not permitted" in replies[4].text, "it takes no caller's command"
+    assert not record.exists(), "no program ran"
+    tool = next(tool for tool in tools if tool.name == "schematic_review")
+    assert tool.annotations is not None
+    hints = tool.annotations
+    assert (hints.read_only_hint, hints.destructive_hint, hints.idempotent_hint, hints.open_world_hint) == (
+        False,
+        True,
+        False,
+        True,
+    )
+    text = " ".join((tool.description or "").split())
+    assert f"runs a program with the user's rights: only the project's own generator, which {GENERATOR_FILE}" in text
+
+
+@pytest.mark.os_posix  # the stand-in claude is a script found on PATH by name
+def test_the_schematic_review_tool_runs_the_generator_file_s_command_in_its_workdir(tmp_path: Path) -> None:
+    command, record = _recorder(tmp_path)
+    root = _project(tmp_path / "project" / "sheets", json.dumps({"argv": [*command, "smd"], "workdir": ".."}))
+    kicad_cli = tmp_path / "kicad-cli"
+    kicad_cli.write_text("", encoding="utf-8")
+    env = {"PATH": claude_on_path(tmp_path / "bin"), "KICAD_CLI": str(kicad_cli)}
+    calls = [ToolCall("schematic_review", {"root": str(root)})]
+    _, (reply,) = mcp_session(calls, errlog=tmp_path / "server.err", extra_env=env)
+    assert reply.is_error
+    assert reply.text.startswith("Error executing tool schematic_review: GeneratorFailedError: the generator exited")
+    argv, folder = json.loads(record.read_text(encoding="utf-8"))
+    assert (argv, folder) == (["smd"], str((tmp_path / "project").resolve()))
+    assert not any(path.name.startswith("top.review-") for path in root.parent.iterdir())
+```
+
 - [ ] **Step 2: Run the tests to see them fail**
 
 - `.venv/bin/python -m pytest tests/test_schematic_review.py tests/test_schematic_review_kicad.py
@@ -22658,6 +26061,25 @@ with:
   the CLI's error type from the stub's success envelope (`KeyError: 'type'`). The 10 that pass test what the stub
   keeps real: the input model's bounds (3), the CLI's argument wiring and help (2), the journal read's memory
   (Task 16's `judge_calls`), and 4 sdist checks the new page does not touch.
+- The amendments (lens findings L3, L6, L10, L11), measured with this task's tests against its code before them,
+  the new names stubbed (`NetlistDiffersError`, `GeneratorFileMissingError`, `ReviewSchematicToolInput` as bare
+  classes; `read_generator_file` and `project_review` returning `None`; `read_review_calls` reading the whole
+  journal first):
+  - `test_an_approved_drawing_joining_other_pins_than_the_netlist_is_refused_before_the_agent_starts`:
+    `isinstance(Outcome(... answer=<Answer.YES: 'yes'> ...), NetlistDiffersError)` is false: the agent ran.
+  - `test_a_kept_list_whose_sheets_join_other_pins_is_never_proposed_however_few_refused_entries_it_leaves`:
+    `(<Answer.YES ...>, '...review-20261208-112233') == (<Answer.NO: 'no'>, None)`.
+  - `test_reading_the_kept_lists_back_holds_one_list_however_many_judge_calls_ran`: `assert (8069659 - 1563574)
+    < (256 << 10)` (32 calls against 4).
+  - The 16 generator-file tests: `isinstance(None, GeneratorFileMissingError)` / `InputError` false, or
+    `'NoneType' object has no attribute 'root'` / `'request'` where a stub returned `None`; the 2 MCP-level tests
+    of `tests/test_mcp_server.py` pass on the stubs, since the MCP server child imports the installed checkout,
+    not the test's `PYTHONPATH` (their RED is the battery's annotation and missing-file arms).
+  - `test_a_later_kept_list_moving_one_thing_twice_does_not_displace_the_one_held`,
+    `test_a_kept_list_moving_two_units_of_one_part_holds_one_entry_per_key_and_is_held` and the grid assertion in
+    the duplicate-entry test pin behaviour the pre-amendment code had too; their RED is the battery's arms
+    "a kept list moving one thing twice judged again", "a part's key without its unit" and "L11: a label's key not
+    on the grid".
 
 - [ ] **Step 3: Implement**
 
@@ -22874,7 +26296,7 @@ In `src/kicad_skill/adapters/operations/schematic_judge.py`, replace:
             best = JudgeBest(key=_judged(setup, _approved(setup), work, "approved", checks).key)
             write_best(folder, best)
         judged = _judged(setup, listed, work, "candidate", checks)
-        kept = judged.key.key() < best.key.key()
+        kept = judged.netlist_same and judged.key.key() < best.key.key()
         path = None
         if kept:
 ```
@@ -22890,9 +26312,158 @@ with:
             )
             write_best(folder, best)
         judged = judge_listed(setup, listed, work=work, name="candidate", checks=checks)
-        kept = judged.key.key() < best.key.key()
+        kept = judged.netlist_same and judged.key.key() < best.key.key()
         path = None
         if kept:
+```
+
+In `src/kicad_skill/adapters/kicad_files/sheet_changes.py`, replace:
+
+```text
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias, cast
+
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
+```
+
+with:
+
+```text
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias, cast
+
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
+```
+
+In `src/kicad_skill/adapters/kicad_files/sheet_changes.py`, replace:
+
+```text
+    "MAX_SHEET_CHANGES_BYTES",
+    "MAX_TEXT",
+    "SHEET_CHANGES",
+    "LabelEntry",
+    "MoveEntry",
+    "SheetChangeEntry",
+    "SheetChangesFile",
+    "SheetFile",
+    "change_of",
+    "encode_sheet_changes",
+    "entry_of",
+    "read_sheet_changes",
+]
+```
+
+with:
+
+```text
+    "MAX_SHEET_CHANGES_BYTES",
+    "MAX_TEXT",
+    "SHEET_CHANGES",
+    "EntryKey",
+    "LabelEntry",
+    "LabelKey",
+    "MoveEntry",
+    "SheetChangeEntry",
+    "SheetChangesFile",
+    "SheetFile",
+    "SymbolKey",
+    "change_of",
+    "encode_sheet_changes",
+    "entry_key",
+    "entry_of",
+    "read_sheet_changes",
+]
+```
+
+In `src/kicad_skill/adapters/kicad_files/sheet_changes.py`, replace:
+
+```text
+        return value
+
+
+def change_of(entry: MoveEntry | LabelEntry) -> SheetChange:
+    """The domain's change for one entry of the file."""
+    at = key(entry.from_)
+```
+
+with:
+
+```text
+        return value
+
+
+@dataclass(frozen=True)
+class SymbolKey:
+    """What an entry of a part moves: one unit of one part on one sheet, by its kind of entry.
+
+    Attributes:
+        kind: the entry's kind, so a move and another kind of entry for one unit are two keys.
+        sheet: the sheet's file name.
+        ref: the part's reference.
+        unit: the unit.
+    """
+
+    kind: Literal["move"]
+    sheet: str
+    ref: str
+    unit: int
+
+    def __str__(self) -> str:
+        return f"the {self.kind} of {self.ref} unit {self.unit} on {self.sheet}"
+
+
+@dataclass(frozen=True)
+class LabelKey:
+    """What a ``label`` entry moves: the label of one net where the generator puts it on one sheet.
+
+    Attributes:
+        sheet: the sheet's file name.
+        net: the name the label shows.
+        at: where the generator puts it, on the grid (:func:`~kicad_skill.domain.schematic.geometry.key`).
+    """
+
+    sheet: str
+    net: str
+    at: tuple[float, float]
+
+    def __str__(self) -> str:
+        return f"the label {self.net} at ({self.at[0]:g}, {self.at[1]:g}) on {self.sheet}"
+
+
+#: What one entry moves; two keys of different kinds are never equal.
+EntryKey: TypeAlias = SymbolKey | LabelKey
+
+
+def entry_key(entry: MoveEntry | LabelEntry) -> EntryKey:
+    """What ``entry`` moves: a list holds at most one entry per key (D-M3-11).
+
+    The review proposes only lists with one entry per key, and ``schematic apply-review`` merges by it and refuses a
+    list with two. A label is told apart by where the generator puts it too, since one net can have several labels
+    on a sheet.
+
+    Example:
+        >>> entry = LabelEntry.model_validate(
+        ...     {"kind": "label", "sheet": "top.kicad_sch", "net": "IN", "from": [38.1, 50.8], "dx": 1.27, "dy": 0}
+        ... )
+        >>> str(entry_key(entry))
+        'the label IN at (38.1, 50.8) on top.kicad_sch'
+        >>> move = MoveEntry.model_validate({"sheet": "a.kicad_sch", "ref": "R1", "from": [0, 0], "dx": 1.27, "dy": 0})
+        >>> entry_key(move)
+        SymbolKey(kind='move', sheet='a.kicad_sch', ref='R1', unit=1)
+    """
+    if isinstance(entry, MoveEntry):
+        return SymbolKey(entry.kind, entry.sheet, entry.ref, entry.unit)
+    return LabelKey(entry.sheet, entry.net, key(entry.from_))
+
+
+def change_of(entry: MoveEntry | LabelEntry) -> SheetChange:
+    """The domain's change for one entry of the file."""
+    at = key(entry.from_)
 ```
 
 `src/kicad_skill/adapters/operations/schematic_review.py` (new file):
@@ -22905,7 +26476,9 @@ changes only through a change list the generator applies to its own output (``sh
 The review first runs the generator once itself with the list approved so far (``sheet-changes.json`` beside the
 root, or none): that is the drawing as the user has it (F13), and its key is the one to beat. The run is the
 judge's own (:func:`~kicad_skill.adapters.operations.schematic_judge.judge_listed`), so a generator whose
-kicad_skill ignores ``KICAD_SKILL_DESIGN_OUT`` is refused here, before the agent costs anything (D-M3-4).
+kicad_skill ignores ``KICAD_SKILL_DESIGN_OUT`` is refused here, before the agent costs anything (D-M3-4), and so is a
+drawing whose sheets join other pins than the board's netlist (:class:`NetlistDiffersError`): every list the agent
+made would be judged against that netlist, so none could be proposed.
 
 The agent then works in a folder of its own (:func:`~kicad_skill.adapters.operations.llm_runner.agent_workspace`),
 staged with (:func:`stage_review`):
@@ -22921,27 +26494,31 @@ and its brief (:func:`review_brief`). Its fence (:func:`agent_rules`): Bash only
 ``schematic check`` and ``schematic --help``, writes only under ``proposals/``.
 
 What the agent says decides nothing. The lists its judge kept are read from the journal the commands write, outside
-the agent's reach (:func:`~kicad_skill.adapters.operations.schematic_judge.judge_calls`); each kept list beat the
-one kept before it, so the last is the agent's best; the last that holds one entry per part and label
-(:func:`entry_key`; a list with two for one is one ``schematic apply-review`` refuses) is judged again here, by the
-same judge on a fresh folder, and only when its key is lower than the approved drawing's is a proposal folder
-written beside the root (:func:`~kicad_skill.adapters.operations.schematic_proposal.write_schematic_proposal`),
+the agent's reach (:func:`read_review_calls`); each kept list beat the one kept before it, so the last is the agent's
+best; the last that holds one entry per key (:func:`~kicad_skill.adapters.kicad_files.sheet_changes.entry_key`; a
+list with two for one is one ``schematic apply-review`` refuses) is judged again here, by the same judge on a fresh
+folder, and only when its key is lower than the approved drawing's and its sheets join the board's pins is a proposal
+folder written beside the root (:func:`~kicad_skill.adapters.operations.schematic_proposal.write_schematic_proposal`),
 answer ``yes``; otherwise nothing is written and the answer is ``no``. The sheets are never written:
 ``schematic apply-review`` writes the list once the user has looked.
 
 A run stopped at its timeout or its cost cap is judged on what its journal holds by then. A run that did not end
 normally and journaled no judge call is an error (:class:`~kicad_skill.adapters.operations.llm_runner.AgentRunError`),
-never a ``no``; so is a run whose every judge call ended in an error (M2's user decision on finding F3). Everything
-that can refuse the review is checked before the generator or the agent runs: the root sheet and its file name (one
-a report can hold), the netlist, the generator's program, the approved list, ``claude``, ``kicad-skill``,
-``kicad-cli``, and the proposal folder, created first so no second review of the root can take its name.
+never a ``no``; so is a run whose every judge call ended in an error (M2's user decision on failure-modes finding
+F3). Everything that can refuse the review is checked before the generator or the agent runs: the root sheet and its
+file name (one a report can hold), the netlist, the generator's program, the approved list, ``claude``,
+``kicad-skill``, ``kicad-cli``, and the proposal folder, created first so no second review of the root can take its
+name.
+
+The CLI takes the generator's command after the root. The MCP tool takes none: it runs only the project's own
+generator, which :data:`GENERATOR_FILE` beside the root names (:func:`project_review`), and refuses without that file.
 
 Memory and time: the review holds the setup, the approved list (capped by its reader) and the inputs' hashes (one
 per input, at most :data:`~kicad_skill.adapters.operations.schematic_proposal.MAX_INPUTS`); the staged sheets are
-copied a file at a time, never held. The journal's judge envelopes are held as the shared runner reads them (one per
-judge call, each with its list of at most 256 entries); the calls are bounded by the run's timeout and cost cap,
-each taking at least one generator run. Time: two generator runs and their KiCad checks (the approved list and the
-re-judge), three PDF plots (the staged drawing, before and after), and the agent's run.
+copied a file at a time, never held. The journal is read as a stream after the agent's run: the counts, the first
+error and the one latest kept list with one entry per key (at most 256 entries) are held, nothing else of a call, so
+the number of judge calls does not decide the memory. Time: two generator runs and their KiCad checks (the approved
+list and the re-judge), three PDF plots (the staged drawing, before and after), and the agent's run.
 """
 
 from __future__ import annotations
@@ -22951,19 +26528,27 @@ import shutil
 import stat
 import tempfile
 import time
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, ValidationError
 
 from kicad_skill.adapters.claude_code.rules import SCHEMATIC_RULES_PAGE, schematic_rules
-from kicad_skill.adapters.input_files import InputError, existing_file
+from kicad_skill.adapters.input_files import InputError, capped_json, existing_file, validated
 from kicad_skill.adapters.kicad_cli.render import schematic_pdf
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
-from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, LabelEntry, MoveEntry, SheetFile
+from kicad_skill.adapters.kicad_files.sheet_changes import (
+    SHEET_CHANGES,
+    LabelEntry,
+    MoveEntry,
+    SheetChangeEntry,
+    SheetFile,
+    entry_key,
+)
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,
@@ -22975,6 +26560,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     agent_ready,
     agent_workspace,
     fence,
+    iter_journal,
     never_worked,
     review_with_llm,
 )
@@ -22988,7 +26574,6 @@ from kicad_skill.adapters.operations.schematic_judge import (
     DrawingChecks,
     GeneratorSetup,
     JudgeBest,
-    JudgeCalls,
     SchematicJudged,
     SchematicKey,
     approved_list,
@@ -23012,6 +26597,7 @@ from kicad_skill.adapters.operations.schematic_proposal import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
+    from kicad_skill.adapters.operations.judge_journal import JudgeCalls
     from kicad_skill.adapters.operations.llm_config import LlmSettings
 
 __all__ = [
@@ -23020,16 +26606,25 @@ __all__ = [
     "DRAWING_FOLDER",
     "DRAWING_PDF",
     "ENTRY_KINDS",
+    "GENERATOR_FILE",
     "KICAD_TOOLS",
+    "MAX_GENERATOR_FILE_BYTES",
+    "GeneratorFile",
+    "GeneratorFileMissingError",
     "GeneratorMissingError",
+    "NetlistDiffersError",
+    "ProjectReview",
     "ReviewSchematicInput",
+    "ReviewSchematicToolInput",
     "SchematicReviewData",
     "SchematicReviewRequest",
     "SchematicTools",
     "StagedReview",
     "agent_rules",
-    "entry_key",
     "generator_argv",
+    "project_review",
+    "read_generator_file",
+    "read_review_calls",
     "review_brief",
     "review_schematic",
     "schematic_review_request",
@@ -23047,6 +26642,18 @@ DRAWING_FOLDER = "drawing"
 
 #: The approved drawing's pages, one a sheet, in the agent's folder.
 DRAWING_PDF = "drawing.pdf"
+
+#: The file beside the root sheet that names the project's own generator: the only program the MCP tool runs.
+GENERATOR_FILE = "schematic-generator.json"
+
+#: The most bytes :data:`GENERATOR_FILE` may hold; one names a command of a few words.
+MAX_GENERATOR_FILE_BYTES = 1 << 16
+
+#: :data:`GENERATOR_FILE`'s format, as a refusal shows it.
+_GENERATOR_FILE_FORMAT = (
+    '{"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."} (argv: the program and its arguments, '
+    'run without a shell; workdir: the folder it runs in, relative to this file\'s folder, default ".")'
+)
 
 #: The entry kinds a change list may hold, as the agent's brief names them. A task that adds a kind extends this
 #: one text and nothing else of the brief.
@@ -23101,24 +26708,88 @@ class GeneratorMissingError(RuntimeError):
         super().__init__(message)
 
 
-class ReviewSchematicInput(BaseModel, frozen=True, extra="forbid"):
-    """A schematic review by Claude Code, as the CLI and the MCP tool take it.
+class NetlistDiffersError(InputError):
+    """The approved drawing's sheets join other pins than the board's netlist: no list the agent makes could be
+    proposed, since every one would be judged against that netlist.
 
     Attributes:
-        generator: the generator's command, the program and its arguments, run as they are (no shell); a relative
-            path is read against the folder the review starts in.
+        netlist: the board's netlist the review was given (``--netlist``, or ``<root stem>.net`` beside the root).
+        root: the root sheet reviewed.
+    """
+
+    def __init__(self, *, netlist: Path, root: Path) -> None:
+        self.netlist = netlist
+        self.root = root
+        super().__init__(
+            f"the approved drawing of {root} joins other pins than the netlist {netlist}: update the board's "
+            "netlist from the schematic, or name the right one with --netlist"
+        )
+
+
+class GeneratorFileMissingError(InputError):
+    """The root sheet has no :data:`GENERATOR_FILE` beside it, so the MCP tool has no program it may run.
+
+    Attributes:
+        path: where the file was looked for.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        super().__init__(
+            f"no {path}: the MCP tool runs only the generator that file names; commit one beside the root sheet, "
+            f"such as {_GENERATOR_FILE_FORMAT}"
+        )
+
+
+def _no_control(value: str) -> str:
+    """Refuse a control character (NUL, a line break, an escape): none belongs in a command's word or a folder."""
+    if any(unicodedata.category(character) == "Cc" for character in value):
+        raise ValueError("must not hold a control character")
+    return value
+
+
+_FileWord = Annotated[str, Field(min_length=1, max_length=4096), AfterValidator(_no_control)]
+
+
+class GeneratorFile(BaseModel, frozen=True, extra="forbid"):
+    """:data:`GENERATOR_FILE`: the project's own generator, as committed beside its root sheet.
+
+    Attributes:
+        argv: the program and its arguments, run as they are (no shell); a program named with a path is read
+            against ``workdir``, a bare one looked up on ``PATH``.
+        workdir: the folder the generator runs in, relative to the file's folder.
+    """
+
+    argv: tuple[_FileWord, ...] = Field(min_length=1, max_length=MAX_ARGS)
+    workdir: _FileWord = "."
+
+
+class ReviewSchematicToolInput(BaseModel, frozen=True, extra="forbid"):
+    """A schematic review by Claude Code, as the MCP tool takes it: the generator comes from :data:`GENERATOR_FILE`.
+
+    Attributes:
         netlist: the board's ``.net`` (or ``.kicad_pcb``) the judged sheets must join the pins of; ``None`` takes
             ``<root stem>.net`` beside the root.
         llm_model: the model the agent runs on.
         llm_max_usd: the most the run may spend, US dollars; ``None`` takes the configured cap (``[llm] max_usd``).
     """
 
-    generator: tuple[Annotated[str, Field(min_length=1, max_length=4096)], ...] = Field(
-        min_length=1, max_length=MAX_ARGS
-    )
     netlist: str | None = Field(default=None, max_length=4096)
     llm_model: str = Field(default=DEFAULT_LLM_MODEL, max_length=64, pattern=_MODEL)
     llm_max_usd: float | None = Field(default=None, gt=0, le=1000)
+
+
+class ReviewSchematicInput(ReviewSchematicToolInput, frozen=True, extra="forbid"):
+    """A schematic review by Claude Code, as the CLI takes it: the generator's command given.
+
+    Attributes:
+        generator: the generator's command, the program and its arguments, run as they are (no shell); a relative
+            path is read against the folder the review starts in.
+    """
+
+    generator: tuple[Annotated[str, Field(min_length=1, max_length=4096)], ...] = Field(
+        min_length=1, max_length=MAX_ARGS
+    )
 
 
 @dataclass(frozen=True)
@@ -23134,6 +26805,21 @@ class SchematicReviewRequest:
     generator: tuple[str, ...]
     netlist_file: str | None = None
     settings: AgentSettings = field(default_factory=AgentSettings)
+
+
+@dataclass(frozen=True)
+class ProjectReview:
+    """A review of the project's own generator, as the MCP tool runs it.
+
+    Attributes:
+        root: the root sheet, absolute.
+        request: the generator :data:`GENERATOR_FILE` names, the netlist (absolute) and how the agent runs.
+        workdir: the folder the generator runs in, absolute.
+    """
+
+    root: Path
+    request: SchematicReviewRequest
+    workdir: Path
 
 
 @dataclass(frozen=True)
@@ -23164,7 +26850,7 @@ class SchematicReviewData(BaseModel, frozen=True):
         judged: the agent's ``schematic judge-changes`` calls in its folder.
         kept: those its judge kept.
         entries: the entries of the list judged again here (the last kept one holding one entry per
-            :func:`entry_key`); 0 when there is none.
+            :func:`~kicad_skill.adapters.kicad_files.sheet_changes.entry_key`); 0 when there is none.
         before: the approved drawing's key.
         after: the key of the list judged again here; ``None`` when there is none.
         proposal: the proposal folder; ``None`` when none was written.
@@ -23222,20 +26908,66 @@ class _Review:
 
     before: SchematicJudged
     run: AgentRunData
-    calls: JudgeCalls
+    calls: JudgeCalls[tuple[SheetChangeEntry, ...]]
     after: SchematicJudged | None
 
     @property
     def better(self) -> bool:
-        """Whether the list judged again here beat the approved drawing."""
-        return self.after is not None and self.after.key.key() < self.before.key.key()
+        """Whether the list judged again here beat the approved drawing and its sheets join the board's pins."""
+        return self.after is not None and self.after.netlist_same and self.after.key.key() < self.before.key.key()
+
+
+def _agent_settings(args: ReviewSchematicToolInput, llm: LlmSettings) -> AgentSettings:
+    """The agent's model and cap from ``args``; ``llm``'s cap applies unless ``args`` names one."""
+    cap = llm.max_usd if args.llm_max_usd is None else args.llm_max_usd
+    return AgentSettings(model=args.llm_model, max_usd=cap)
 
 
 def schematic_review_request(args: ReviewSchematicInput, *, llm: LlmSettings) -> SchematicReviewRequest:
-    """The request from the CLI's or the MCP tool's arguments; ``llm``'s cap applies unless ``args`` names one."""
-    cap = llm.max_usd if args.llm_max_usd is None else args.llm_max_usd
-    settings = AgentSettings(model=args.llm_model, max_usd=cap)
+    """The request from the CLI's arguments; ``llm``'s cap applies unless ``args`` names one."""
+    settings = _agent_settings(args, llm)
     return SchematicReviewRequest(generator=args.generator, netlist_file=args.netlist, settings=settings)
+
+
+def read_generator_file(root: Path) -> GeneratorFile:
+    """The :data:`GENERATOR_FILE` beside ``root``, read within :data:`MAX_GENERATOR_FILE_BYTES`.
+
+    Raises:
+        GeneratorFileMissingError: there is no such file.
+        InputError: it is larger than the cap, not JSON, or not a :class:`GeneratorFile` (an empty or missing
+            ``argv``, a word holding a control character, a field it does not know).
+    """
+    path = root.parent / GENERATOR_FILE
+    if not path.is_file():
+        raise GeneratorFileMissingError(path)
+    source, data = capped_json(path, role="generator file", max_bytes=MAX_GENERATOR_FILE_BYTES)
+    return validated(GeneratorFile, data, source=source)
+
+
+def project_review(
+    root: str | Path, args: ReviewSchematicToolInput, *, llm: LlmSettings, cwd: Path | None = None
+) -> ProjectReview:
+    """The MCP tool's review of ``root``: the generator its :data:`GENERATOR_FILE` names, run in that file's workdir.
+
+    ``root`` and ``args.netlist`` are read against ``cwd`` (default: the working folder); the generator file's
+    ``workdir`` against the file's own folder. Nothing runs here.
+
+    Raises:
+        InputError: the root is missing or not a ``.kicad_sch``, the generator file cannot be read
+            (:func:`read_generator_file`), or its ``workdir`` is not a folder.
+        GeneratorFileMissingError: the root has no generator file beside it.
+    """
+    folder = (cwd if cwd is not None else Path.cwd()).resolve()
+    sheet = existing_file(Path(folder, Path(root).expanduser()), suffixes=(".kicad_sch",), role="root sheet")
+    generator = read_generator_file(sheet)
+    workdir = Path(sheet.parent, generator.workdir).resolve()
+    if not workdir.is_dir():
+        raise InputError(f"{sheet.parent / GENERATOR_FILE}: its workdir {workdir} is not a folder")
+    netlist = None if args.netlist is None else str(Path(folder, Path(args.netlist).expanduser()))
+    request = SchematicReviewRequest(
+        generator=generator.argv, netlist_file=netlist, settings=_agent_settings(args, llm)
+    )
+    return ProjectReview(root=sheet, request=request, workdir=workdir)
 
 
 def review_brief(staged: StagedReview) -> str:
@@ -23430,6 +27162,8 @@ def _review(given: _Given, request: SchematicReviewRequest, *, tools: SchematicT
         AgentRunError: the agent did not end normally and journaled no judge call, or every one ended in an error.
     """
     before = judge_listed(given.setup, given.approved, work=work, name="approved", checks=tools.checks)
+    if not before.netlist_same:
+        raise NetlistDiffersError(netlist=Path(given.setup.netlist), root=Path(given.setup.root))
     run, calls = _run_agent(given, before, request, tools=tools)
     if (failed := never_worked(run, journaled=calls.judged, work=f"{JUDGE_COMMAND} call")) is not None:
         raise failed
@@ -23440,32 +27174,15 @@ def _review(given: _Given, request: SchematicReviewRequest, *, tools: SchematicT
             f"all {calls.judged} of the agent's {JUDGE_COMMAND} calls ended in an error, so nothing was judged; "
             f"the first: {calls.first_error}"
         )
-    candidates = [entries for entries in calls.kept if _one_entry_per_key(entries)]
-    if not candidates:
+    if not calls.kept:
         return _Review(before=before, run=run, calls=calls, after=None)
-    listed = encode_entries(candidates[-1])
+    listed = encode_entries(calls.kept[-1])
     after = judge_listed(given.setup, listed, work=work, name="rejudged", checks=tools.checks)
     return _Review(before=before, run=run, calls=calls, after=after)
 
 
-def entry_key(entry: MoveEntry | LabelEntry) -> tuple[str | int | float, ...]:
-    """What an entry moves: a part's unit on a sheet, or a label on a sheet where the generator puts it.
-
-    Two entries with one key would move one thing twice; ``schematic apply-review`` refuses such a list, so the
-    review never proposes one.
-
-    Example:
-        >>> move = MoveEntry.model_validate({"sheet": "a.kicad_sch", "ref": "R1", "from": [0, 0], "dx": 1.27, "dy": 0})
-        >>> entry_key(move)
-        ('move', 'a.kicad_sch', 'R1', 1)
-    """
-    if isinstance(entry, MoveEntry):
-        return (entry.kind, entry.sheet, entry.ref, entry.unit)
-    return (entry.kind, entry.sheet, entry.net, *entry.from_)
-
-
 def _one_entry_per_key(entries: Sequence[MoveEntry | LabelEntry]) -> bool:
-    """Whether no two of ``entries`` move the same thing (:func:`entry_key`)."""
+    """Whether no two of ``entries`` move the same thing (one entry per key, D-M3-11)."""
     return len({entry_key(entry) for entry in entries}) == len(entries)
 
 
@@ -23523,7 +27240,7 @@ def _writable(folder: Path) -> None:
 
 def _run_agent(
     given: _Given, before: SchematicJudged, request: SchematicReviewRequest, *, tools: SchematicTools
-) -> tuple[AgentRunData, JudgeCalls]:
+) -> tuple[AgentRunData, JudgeCalls[tuple[SheetChangeEntry, ...]]]:
     """Stage the workspace, run the agent in it, and read its judge calls back from the journal."""
     with agent_workspace() as workspace:
         try:
@@ -23533,11 +27250,22 @@ def _run_agent(
                 prompt=review_brief(staged),
                 allowed=agent_rules(),
                 settings=request.settings,
-                commands=(JUDGE_COMMAND,),
+                commands=(),
             )
         finally:
             _writable(workspace.folder / DRAWING_FOLDER)
-        return run.data, judge_calls(run.envelopes, workspace.folder.resolve())
+        return run.data, read_review_calls(workspace.journal, workspace.folder.resolve())
+
+
+def read_review_calls(journal: Path, workspace: Path) -> JudgeCalls[tuple[SheetChangeEntry, ...]]:
+    """The agent's judge calls in ``workspace`` (resolved), read from ``journal`` as a stream.
+
+    Of the kept lists only the latest that holds one entry per key is held (the one judged again), so a later kept
+    list moving one thing twice never displaces it; every call is counted. The journal is read a line at a time and
+    nothing else of a call is held, so the calls a run makes do not decide the memory the review takes.
+    """
+    envelopes = iter_journal(journal, commands=(JUDGE_COMMAND,))
+    return judge_calls(envelopes, workspace, accepts=_one_entry_per_key)
 
 
 def _data(
@@ -23549,7 +27277,7 @@ def _data(
         root=str(sheet),
         model=request.settings.model,
         judged=review.calls.judged,
-        kept=len(review.calls.kept),
+        kept=review.calls.kept_count,
         entries=0 if after is None else len(after.changes),
         before=review.before.key,
         after=None if after is None else after.key,
@@ -23600,9 +27328,9 @@ import rich_click as click
 In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
 
 ```text
+    run_erc,
 )
 from kicad_skill.adapters.operations import refill_zones as save_refilled_board
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.schematic_judge import COMMAND, judge_changes
 from kicad_skill.domain.check.report import Severity
 
@@ -23617,9 +27345,9 @@ __all__ = ["cli_drc", "cli_erc", "cli_netlist", "cli_schematic", "cli_version"]
 with:
 
 ```text
+    run_erc,
 )
 from kicad_skill.adapters.operations import refill_zones as save_refilled_board
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.schematic_judge import COMMAND, judge_changes
@@ -23766,9 +27494,10 @@ with:
     SteerInput,
 )
 from kicad_skill.adapters.operations.schematic_review import (
-    ReviewSchematicInput,
+    GENERATOR_FILE,
+    ReviewSchematicToolInput,
+    project_review,
     review_schematic,
-    schematic_review_request,
 )
 from kicad_skill.domain.check.report import Severity
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
@@ -23816,10 +27545,37 @@ routes none and writes the seed with the best placement key, for board_review_pl
 board_review_placement lets Claude Code propose part moves in a folder beside the board, never writing the board;
 board_apply_review writes what such a folder proposes (trimmed: judged again first, then accept=true writes it);
 schematic_review lets Claude Code propose moves of a generated schematic's symbols and labels in a folder beside
-its root sheet, never writing the sheets;
+its root sheet, never writing the sheets; it runs the generator named in schematic-generator.json beside the root;
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
+```
+
+In `src/kicad_skill/adapters/mcp_server/server.py`, replace:
+
+```text
+_WRITE_OUTPUTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True)
+_WRITE_DESIGN = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False)
+_WRITE_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False)
+
+#: board_review_placement's text, its bounds formatted from the constants that set them.
+_REVIEW_PLACEMENT_TEXT = (
+```
+
+with:
+
+```text
+_WRITE_OUTPUTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True)
+_WRITE_DESIGN = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False)
+_WRITE_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False)
+# schematic_review runs a program of the project's (its generator file names it) with the user's rights: what that
+# program does is not the tool's to bound, so a client is told it may destroy and reaches outside the server.
+_RUNS_PROJECT_PROGRAM = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
+)
+
+#: board_review_placement's text, its bounds formatted from the constants that set them.
+_REVIEW_PLACEMENT_TEXT = (
 ```
 
 In `src/kicad_skill/adapters/mcp_server/server.py`, replace:
@@ -23839,18 +27595,22 @@ with:
     f"again: up to {MAX_CHANGE_CALLS} kept calls, each router run up to {ROUTE_TIMEOUT:.0f} s."
 )
 
-#: schematic_review's text, its bound formatted from the constant that sets it.
+#: schematic_review's text, its bound and file name formatted from the constants that set them.
 _SCHEMATIC_REVIEW_TEXT = (
     "Let Claude Code (the claude command, logged in) review how readable a generated schematic is and propose moves "
-    "of its symbols and labels. root is the root .kicad_sch the generator writes; review.generator is the command "
-    "that draws it, as a list of arguments run without a shell (a relative path is read against the server's working "
-    "folder); review.netlist the board's .net the judged sheets must join the pins of (default: <root>.net beside "
-    "root). The generator runs first with the change list approved so far (sheet-changes.json beside root), whose "
-    "drawing is the one to beat; the agent judges each list it makes with schematic judge-changes, the list its judge "
-    "kept last is judged again here, and when it makes the drawing better a folder <name>.review-<YYYYmmdd-HHMMSS> "
-    "is written beside root with changes.json, report.json, the judged sheets and before/after PDFs. The sheets are "
-    "never written; data.proposal names the folder (answer yes), or no list made the drawing better (answer no, "
-    "nothing written). The run spends at most review.llm_max_usd (default: [llm] max_usd in the configuration) and "
+    "of its symbols and labels. root is the root .kicad_sch the generator writes. The tool runs a program with the "
+    f"user's rights: only the project's own generator, which {GENERATOR_FILE} beside root names "
+    '({"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}: the program and its arguments, run '
+    'without a shell, in workdir relative to that file\'s folder, default "."); without that file the tool refuses. '
+    "review.netlist is the board's .net the judged sheets must join the pins of (default: <root>.net beside root); "
+    "a relative root or netlist is read against the server's working folder. The generator runs first with the "
+    "change list approved so far (sheet-changes.json beside root), whose drawing is the one to beat (a drawing whose "
+    "sheets join other pins than the netlist is refused before the agent starts); the agent judges each list it "
+    "makes with schematic judge-changes, the list its judge kept last is judged again here, and when it makes the "
+    "drawing better and joins the netlist's pins a folder <name>.review-<YYYYmmdd-HHMMSS> is written beside root "
+    "with changes.json, report.json, the judged sheets and before/after PDFs. The sheets are never written; "
+    "data.proposal names the folder (answer yes), or no list made the drawing better (answer no, nothing written). "
+    "The run spends at most review.llm_max_usd (default: [llm] max_usd in the configuration) and "
     f"stops at its timeout ({AGENT_TIMEOUT:.0f} s) or that cap, proposing what it reached; one that ends with an "
     "error before any judged list is an error, as is a review whose every judged list ended in an error."
 )
@@ -23877,7 +27637,7 @@ with:
 MoveArgs = FootprintMoveInput
 PlaceArgs = PlaceAutoInput
 ReviewArgs = ReviewPlacementInput
-SchematicReviewArgs = ReviewSchematicInput
+SchematicReviewArgs = ReviewSchematicToolInput
 RoleFilesArgs = RoleFilesInput
 MovesArgs = MovesInput
 DrawArgs = DrawInput
@@ -23901,12 +27661,16 @@ with:
 
 
 def _register_review_tools(server: MCPServer[Any], llm_section: object) -> None:
-    @server.tool(annotations=_WRITE_NEW, description=_SCHEMATIC_REVIEW_TEXT)
-    def schematic_review(*, root: str, review: SchematicReviewArgs) -> dict[str, Any]:
+    @server.tool(annotations=_RUNS_PROJECT_PROGRAM, description=_SCHEMATIC_REVIEW_TEXT)
+    def schematic_review(*, root: str, review: SchematicReviewArgs | None = None) -> dict[str, Any]:
         """Review a generated schematic with Claude Code; the tool's text is ``_SCHEMATIC_REVIEW_TEXT``."""
-        return _envelope(
-            lambda: review_schematic(root, schematic_review_request(review, llm=llm_settings(llm_section)))
-        )
+        args = review if review is not None else ReviewSchematicToolInput()
+
+        def action() -> Outcome:
+            project = project_review(root, args, llm=llm_settings(llm_section))
+            return review_schematic(project.root, project.request, workdir=project.workdir)
+
+        return _envelope(action)
 
 
 def build_server(*, krt_section: object = None, llm_section: object = None) -> MCPServer[Any]:
@@ -23981,7 +27745,8 @@ with:
 `board_problems` and `board_area` take `files: {roles, netlist}`; `net_rename`
 takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, netlist, llm_model,
 llm_max_usd}`; `board_apply_review` takes `proposal`, `accept` and `force`; `schematic_review` takes `root` and
-`review: {generator, netlist, llm_model, llm_max_usd}`.
+`review: {netlist, llm_model, llm_max_usd}` and runs only the generator `schematic-generator.json` beside the root
+names (`{"argv": [...], "workdir": "."}`).
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
@@ -24015,14 +27780,15 @@ read-only tools say so in their annotations.
 
 - `.venv/bin/python -m pytest tests/test_schematic_review.py tests/test_schematic_review_kicad.py
   tests/test_claude_code_rules.py tests/test_packaging.py src/kicad_skill/adapters/operations/schematic_review.py
-  src/kicad_skill/adapters/claude_code/rules.py -q`: `47 passed` (35 + 2 KiCad-marked + 3 + 6 + the `entry_key`
-  doctest; on a machine without kicad-cli the 2 are skipped).
+  src/kicad_skill/adapters/claude_code/rules.py src/kicad_skill/adapters/kicad_files/sheet_changes.py
+  --doctest-modules -q`: `67 passed` (`tests/test_schematic_review.py` alone: `55 passed`; on a machine without
+  kicad-cli the 2 KiCad-marked tests are skipped).
 - With the judge, the proposal, M2's review, the MCP server, the command lists, the CLI examples, the lazy import and
   the every-tool MCP session (`tests/test_schematic_judge.py tests/test_schematic_judge_kicad.py
   tests/test_schematic_proposal.py tests/test_placement_review.py tests/test_mcp_server.py
   tests/test_command_lists.py tests/test_cli_docstring_examples.py tests/test_cli_lazy_mcp.py
-  tests/test_mcp_kicad.py`): `237 passed, 1 skipped` (the every-tool session skips without
-  `KICAD_SKILL_REAL_THT_BOARD`; with it set to a real board folder it passes, 23 s).
+  tests/test_mcp_kicad.py`): `251 passed` with `KICAD_SKILL_REAL_THT_BOARD` set to a real board folder (pwm's
+  `attiny/tht`, read only); without it the every-tool session is skipped.
 - `uv build` in a scratch folder: the wheel lists `kicad_skill/rules/pcb-placement.md` and
   `kicad_skill/rules/schematic-readability.md`; the sdist lists both under `skills/kicad-skill/references/`; the
   wheel installed into a fresh venv reads the page from the package (46,084 characters, `# Schematic
@@ -24157,33 +27923,27 @@ read-only tools say so in their annotations.
    "new": "    if calls.errored:\n"
   },
   {
-   "label": "the first kept list judged again, not the last",
-   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
-   "old": "encode_entries(candidates[-1])",
-   "new": "encode_entries(candidates[0])"
-  },
-  {
    "label": "a kept list moving one thing twice judged again",
    "file": "src/kicad_skill/adapters/operations/schematic_review.py",
-   "old": "    candidates = [entries for entries in calls.kept if _one_entry_per_key(entries)]\n",
-   "new": "    candidates = list(calls.kept)\n"
+   "old": "accepts=_one_entry_per_key)",
+   "new": "accepts=lambda entries: True)"
   },
   {
    "label": "a label's key without where the generator puts it",
-   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
-   "old": "    return (entry.kind, entry.sheet, entry.net, *entry.from_)\n",
-   "new": "    return (entry.kind, entry.sheet, entry.net)\n"
+   "file": "src/kicad_skill/adapters/kicad_files/sheet_changes.py",
+   "old": "return LabelKey(entry.sheet, entry.net, key(entry.from_))",
+   "new": "return LabelKey(entry.sheet, entry.net, (0.0, 0.0))"
   },
   {
    "label": "a part's key without its unit",
-   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
-   "old": "        return (entry.kind, entry.sheet, entry.ref, entry.unit)\n",
-   "new": "        return (entry.kind, entry.sheet, entry.ref)\n"
+   "file": "src/kicad_skill/adapters/kicad_files/sheet_changes.py",
+   "old": "return SymbolKey(entry.kind, entry.sheet, entry.ref, entry.unit)",
+   "new": "return SymbolKey(entry.kind, entry.sheet, entry.ref, 1)"
   },
   {
    "label": "the approved list judged again in place of the kept one",
    "file": "src/kicad_skill/adapters/operations/schematic_review.py",
-   "old": "    listed = encode_entries(candidates[-1])\n",
+   "old": "    listed = encode_entries(calls.kept[-1])\n",
    "new": "    listed = given.approved\n"
   },
   {
@@ -24219,8 +27979,8 @@ read-only tools say so in their annotations.
   {
    "label": "the kept calls read from another folder",
    "file": "src/kicad_skill/adapters/operations/schematic_review.py",
-   "old": "judge_calls(run.envelopes, workspace.folder.resolve())",
-   "new": "judge_calls(run.envelopes, workspace.folder.parent)"
+   "old": "read_review_calls(workspace.journal, workspace.folder.resolve())",
+   "new": "read_review_calls(workspace.journal, workspace.folder.parent)"
   },
   {
    "label": "the setup not staged",
@@ -24305,22 +28065,130 @@ read-only tools say so in their annotations.
    "file": "src/kicad_skill/adapters/mcp_server/server.py",
    "old": "    \"board_steer_routes\",\n    \"schematic_review\",\n)",
    "new": "    \"board_steer_routes\",\n)"
+  },
+  {
+   "label": "L3: an approved drawing joining other pins than the netlist goes on to the agent",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "    if not before.netlist_same:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "L3: a re-judge joining other pins than the netlist is proposed",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "self.after is not None and self.after.netlist_same and self.after.key",
+   "new": "self.after is not None and self.after.key"
+  },
+  {
+   "label": "L10: the journal read whole before the kept lists are picked",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "    envelopes = iter_journal(journal, commands=(JUDGE_COMMAND,))\n",
+   "new": "    envelopes = list(iter_journal(journal, commands=(JUDGE_COMMAND,)))\n"
+  },
+  {
+   "label": "L10: the review's filter passes a list with two entries of one key",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "    return len({entry_key(entry) for entry in entries}) == len(entries)",
+   "new": "    return True"
+  },
+  {
+   "label": "L10: kept counts the held lists, not the kept calls",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "kept=review.calls.kept_count,",
+   "new": "kept=len(review.calls.kept),"
+  },
+  {
+   "label": "L11: a label's key not on the grid",
+   "file": "src/kicad_skill/adapters/kicad_files/sheet_changes.py",
+   "old": "return LabelKey(entry.sheet, entry.net, key(entry.from_))",
+   "new": "return LabelKey(entry.sheet, entry.net, entry.from_)"
+  },
+  {
+   "label": "L6: a missing generator file read as an unreadable one",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "    if not path.is_file():\n        raise GeneratorFileMissingError(path)\n",
+   "new": ""
+  },
+  {
+   "label": "L6: a generator file one byte over the cap read",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "max_bytes=MAX_GENERATOR_FILE_BYTES)",
+   "new": "max_bytes=MAX_GENERATOR_FILE_BYTES + 1)"
+  },
+  {
+   "label": "L6: control characters accepted in the generator file",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "    if any(unicodedata.category(character) == \"Cc\" for character in value):",
+   "new": "    if False:"
+  },
+  {
+   "label": "L6: only C0 controls refused (DEL and C1 pass)",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "    if any(unicodedata.category(character) == \"Cc\" for character in value):",
+   "new": "    if any(ord(character) < 32 for character in value):"
+  },
+  {
+   "label": "L6: the workdir read against the caller's folder, not the file's",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "    workdir = Path(sheet.parent, generator.workdir).resolve()\n",
+   "new": "    workdir = Path(folder, generator.workdir).resolve()\n"
+  },
+  {
+   "label": "L6: a workdir that is no folder accepted",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "    if not workdir.is_dir():\n        raise InputError(",
+   "new": "    if False:\n        raise InputError("
+  },
+  {
+   "label": "L6: annotation read_only_hint flipped",
+   "file": "src/kicad_skill/adapters/mcp_server/server.py",
+   "old": "    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True\n",
+   "new": "    read_only_hint=True, destructive_hint=True, idempotent_hint=False, open_world_hint=True\n"
+  },
+  {
+   "label": "L6: annotation destructive_hint flipped",
+   "file": "src/kicad_skill/adapters/mcp_server/server.py",
+   "old": "    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True\n",
+   "new": "    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True\n"
+  },
+  {
+   "label": "L6: annotation idempotent_hint flipped",
+   "file": "src/kicad_skill/adapters/mcp_server/server.py",
+   "old": "    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True\n",
+   "new": "    read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True\n"
+  },
+  {
+   "label": "L6: annotation open_world_hint flipped",
+   "file": "src/kicad_skill/adapters/mcp_server/server.py",
+   "old": "    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True\n",
+   "new": "    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False\n"
+  },
+  {
+   "label": "L6: the MCP tool with the write-new annotations",
+   "file": "src/kicad_skill/adapters/mcp_server/server.py",
+   "old": "@server.tool(annotations=_RUNS_PROJECT_PROGRAM,",
+   "new": "@server.tool(annotations=_WRITE_NEW,"
   }
  ]
 }
 ```
 
 Run: `.venv/bin/python /home/srvadmin/.claude/plugins/cache/bitranox-skills/bitranox/12.2.4/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-18.json --timeout 300 --log-dir <scratchpad>/arms-18-logs`
-Expected: baseline green first and last, every arm KILLED on an assertion. Measured on the draft: 44 arms, every one KILLED on an assertion, baseline green first and last; an earlier run's arm "one errored call makes the review an error" was killed by an error, so its test now asserts the outcome is not an exception first.
+Expected: baseline green first and last, every arm KILLED on an assertion. Measured on this task's code: 60 arms,
+every one KILLED, baseline green first and last. The draft's arm "the first kept list judged again, not the last"
+is gone: Task 16's reader now holds only the latest kept list, so first and last are the same list (its battery
+covers which list is held). A first run killed 59 of the 60 arms: "a part's key without its unit" survived,
+since every entry of the tests was unit 1, and the test of a list moving units 1 and 2 of one part was added for
+it. The draft's arm "one errored call makes the review an error" was once killed by an error, so its test asserts
+the outcome is not an exception first.
 
 - [ ] **Step 6: Gate and commit**
 
 Gate as in Global Constraints; on `ALL GATES PASSED`, write the message to a file in its own command, then
 `git add src/kicad_skill/adapters/operations/schematic_review.py src/kicad_skill/adapters/claude_code/rules.py
 src/kicad_skill/adapters/operations/schematic_judge.py src/kicad_skill/adapters/cli/commands/kicad_checks.py
-src/kicad_skill/adapters/mcp_server/server.py pyproject.toml skills/kicad-skill/SKILL.md README.md
-tests/test_schematic_review.py tests/test_schematic_review_kicad.py tests/test_claude_code_rules.py
-tests/test_packaging.py tests/test_mcp_kicad.py` and `git commit -F <file>`. Subject: `schematic review: Claude
+src/kicad_skill/adapters/mcp_server/server.py src/kicad_skill/adapters/kicad_files/sheet_changes.py pyproject.toml
+skills/kicad-skill/SKILL.md README.md tests/test_schematic_review.py tests/test_schematic_review_kicad.py
+tests/test_claude_code_rules.py tests/test_packaging.py tests/test_mcp_kicad.py tests/test_mcp_server.py` and `git commit -F <file>`. Subject: `schematic review: Claude
 Code proposes symbol and label moves of a generated schematic, judged again before a proposal is written`.
 
 ### Task 19: `schematic apply-review PROPOSAL [--accept] [--force]`
@@ -24354,16 +28222,14 @@ refusal leaving the old files.
 
 What this task decides (the questions the decomposition and Task 17 leave open), each with why:
 
-- **One key function, beside the entry models (D-M3-17).** Task 18 made `entry_key` public in `schematic_review.py`
-  (a bare tuple) for its one-entry-per-key filter; the merge needs the same key. Two definitions of one key would
-  drift, so this task moves it into `adapters/kicad_files/sheet_changes.py`, the file models' home, read by both
-  the review and the apply: `entry_key(entry) -> EntryKey`, where `EntryKey = SymbolKey | LabelKey`, frozen
-  dataclasses rather than a tuple (a record crossing modules, and each `__str__` names the entry in a refusal).
-  `SymbolKey` carries the entry's `kind` (`"move"` here; Task 20 adds `"turn"`), so two kinds of entry for one
-  unit are two keys; a `LabelKey` never equals a `SymbolKey` (dataclass equality compares the class). A label's
-  `from` is keyed on the grid (`geometry.key`, rounded to 0.001 mm), so float noise names the same label: Task 18's
-  tuple held the raw floats. `schematic_review.py` drops its own `entry_key` and imports this one; its filter's
-  behaviour is otherwise unchanged.
+- **One key function, beside the entry models (D-M3-17).** Task 18 defines `entry_key(entry) -> EntryKey` in
+  `adapters/kicad_files/sheet_changes.py`, the file models' home, for its one-entry-per-key filter, and the merge
+  keys on the same function, so the review and the apply cannot drift apart. `EntryKey = SymbolKey | LabelKey`,
+  frozen dataclasses rather than a tuple (a record crossing modules, and each `__str__` names the entry in a
+  refusal). `SymbolKey` carries the entry's `kind` (`"move"` here; Task 20 adds `"turn"`), so two kinds of entry
+  for one unit are two keys; a `LabelKey` never equals a `SymbolKey` (dataclass equality compares the class). A
+  label's `from` is keyed on the grid (`geometry.key`, rounded to 0.001 mm), so float noise names the same label.
+  This task changes neither the records nor the review.
 - **What is merged into what.** The base is the `sheet-changes.json` beside the real root (none: an empty list),
   the file this task writes, not the setup's `changes` path: whatever the generator applies at its next real write
   is what the merge must keep (an entry of that file the proposal does not name stays). `merge_entries(approved,
@@ -24389,9 +28255,31 @@ What this task decides (the questions the decomposition and Task 17 leave open),
   uncommitted edits was overwritten without asking and without a `.bak` (measured on the draft: the git test
   answered `written` with no `.bak`). Nothing else writes the list through the guard (the judge writes it into its
   temporary folders directly), so no other command changes.
-- **A judged key that counts a refusal is never written** (`refused`): the untrimmed path checks the report's
-  `after.refused` (entries refused or stale, or a netlist mismatch); a real write would raise on a refused entry
-  (D-M3-10), and a mismatch is a wrong drawing.
+- **A judged key that counts a refusal is never written**: the untrimmed path checks the report's `after.refused`
+  (entries refused or stale, plus one for a netlist mismatch); a real write would raise on a refused entry
+  (D-M3-10), and a mismatch is a wrong drawing (`refused`). A key whose refusals are all stale entries (the count
+  equals the stored receipt's stale entries, so none was refused and the netlist is the same; lens finding L4)
+  takes F9's path instead: the merged list is judged again, its stale entries dropped and reported, the rest judged
+  once more and stored when better (`rejudged`), and `--accept` writes that. An approved list holding an entry the
+  generator no longer finds is the usual way there: the agent's lists keep that entry.
+- **The stored files are written only while the generator still draws them** (lens finding L5). The inputs'
+  hashes cover the files the generator's command names, not the modules its script imports, so an edited module
+  passes the input check while the stored sheets are no longer what the generator draws: the next real write would
+  undo them. Before writing stored files (the untrimmed path and `--accept`), the generator runs once with the list
+  about to be written beside the root (the entries the stored receipt lists as applied; a key counting no refusal
+  has no others) into a temporary folder, and the files `judged_files` names for that run (the sheets its receipt
+  names, the root's project, the receipt: exactly the files the write puts beside the root) must equal the stored
+  ones, names and SHA-256, compared without holding them. The receipt is compared too: it names the applied
+  entries and the kicad_skill version that drew them, both of which the write records. On a mismatch nothing is
+  written and the list is judged again (`data.reproduced` false): the untrimmed path answers `rejudged` (or
+  `refused`, `not-better`) as a trimmed list does; `--accept` judges `changes.json` again, replaces the stored
+  re-judge with the fresh one and answers `rejudged`, so a further `--accept` writes what the generator draws now
+  (chosen over refusing, which would leave the user no way forward but a new review). `data.reproduced` is true on
+  every write and `None` where no stored files were about to be written. Measured premise: the pwm SMD generator
+  wrote byte-identical files, receipt included, on two runs (the controller, at afbe0f6); the stand-in does too,
+  once the tests' stored run has the same project beside its root as the design (`judge_runs` now writes
+  `USER_PROJECT` there; before, the stored project lacked the user's `version` key, a difference no real review
+  produces).
 - **The re-judge.** It runs the judge of Task 16 (`judge_sheet_changes`, the generator with the merged list,
   netlist, ERC, the receipt's lint) in a fresh temporary folder; the entries its receipt lists as stale are dropped
   and the rest judged once more (dropping a skipped entry changes no sheet, but the second run gives the receipt
@@ -24416,10 +28304,7 @@ What this task decides (the questions the decomposition and Task 17 leave open),
 **Files:**
 - Create: `src/kicad_skill/adapters/operations/schematic_apply.py`, `tests/test_schematic_apply.py` (no KiCad),
   `tests/test_schematic_apply_kicad.py` (`needs_kicad_cli`)
-- Modify (replacements below): `src/kicad_skill/adapters/kicad_files/sheet_changes.py` (`SymbolKey`, `LabelKey`,
-  `EntryKey`, `entry_key`), `src/kicad_skill/adapters/operations/schematic_review.py` (its `entry_key` removed,
-  the shared one imported), `tests/test_schematic_review.py` (the key's new form),
-  `src/kicad_skill/domain/write_guard.py` (`CHANGE_LISTS`),
+- Modify (replacements below): `src/kicad_skill/domain/write_guard.py` (`CHANGE_LISTS`),
   `src/kicad_skill/adapters/cli/commands/kicad_checks.py` (`schematic apply-review`),
   `src/kicad_skill/adapters/mcp_server/server.py` (tool `schematic_apply_review`, `WRITE_TOOLS`),
   `tests/test_mcp_kicad.py` (the every-tool session calls the new tool; one `_assert_reviews` checks both reviews and
@@ -24428,17 +28313,15 @@ What this task decides (the questions the decomposition and Task 17 leave open),
 - Create (scratch, not committed): `<scratchpad>/arms-19.json`
 
 **Interfaces:**
-- Consumes: Task 18's `kicad_skill.adapters.operations.schematic_review` (`_one_entry_per_key`, which now keys on the
-  shared `entry_key`; its own `entry_key` and `__all__` entry are removed) and, in the tests,
-  `tests/test_schematic_review.py`'s `move`/`kept` helpers and `tests/test_schematic_review_kicad.py`'s
-  `reviewed_design`; Task 17's `kicad_skill.adapters.operations.schematic_proposal` (`read_schematic_proposal`,
+- Consumes: Task 18's `kicad_skill.adapters.kicad_files.sheet_changes` key records (`SymbolKey`, `LabelKey`,
+  `EntryKey`, `entry_key`) and, in the tests, `tests/test_schematic_review_kicad.py`'s `reviewed_design`; Task 17's `kicad_skill.adapters.operations.schematic_proposal` (`read_schematic_proposal`,
   `SchematicProposal` (`folder`, `report`, `changes`, `changes_sha256`, `judged`, `trimmed`), `SchematicReport`
   (`setup`, `inputs`, `before`, `after`, `judged`), `changed_schematic_inputs`, `SchematicRejudgedRecord`,
   `write_schematic_rejudged`, `read_schematic_rejudged`, `drop_schematic_rejudged`, `judged_files`, `encode_entries`,
   `setup_path`, and in the tests `write_schematic_proposal`, `ReviewedDrawing`, `entries_digest`, `schematic_inputs`,
   `JUDGED_FOLDER`) and `proposal_files` (`file_sha256`, `PROPOSAL_CHANGES`, `REJUDGED_FOLDER`, `REJUDGED_RECORD`,
-  `proposal_folder`); Task 16's `schematic_judge` (`judge_sheet_changes`, `KICAD_CHECKS`, `DrawingChecks`,
-  `SchematicJudged`, `SchematicKey`, `GeneratorSetup`, `GeneratorRun`); Task 15's `drag_receipt` (`RECEIPT`,
+  `proposal_folder`); Task 16's `schematic_judge` (`judge_sheet_changes`, `run_generator`, `KICAD_CHECKS`,
+  `DrawingChecks`, `SchematicJudged`, `SchematicKey`, `GeneratorSetup`, `GeneratorRun`); Task 15's `drag_receipt` (`RECEIPT`,
   `MAX_RECEIPT_BYTES`, `DragReceipt` (`applied`, `refused`, `stale`), `ReceiptEntry`); Task 14's `sheet_changes`
   (`SHEET_CHANGES`, `MAX_SHEET_CHANGES`, `MoveEntry`, `LabelEntry`, `SheetChangeEntry`, `SheetChangesFile`, `entry_of`,
   `read_sheet_changes`); `adapters.input_files` (`InputError`, `parsed_json`, `validated`);
@@ -24455,21 +28338,14 @@ What this task decides (the questions the decomposition and Task 17 leave open),
   - `class SchematicApplyData(BaseModel, frozen=True)`: `proposal: str`, `root: str`, `step:
     SchematicApplyStep`, `trimmed: bool`, `entries: int`, `changes: tuple[SheetChangeEntry, ...]`, `changed:
     tuple[str, ...]`, `stale: tuple[ReceiptEntry, ...]`, `refused: tuple[ReceiptEntry, ...]`, `netlist_same: bool
-    | None`, `before: SchematicKey | None`, `after: SchematicKey | None`, `rejudged: str | None`, `writes:
-    tuple[WriteData, ...]`, `seconds: float`
+    | None`, `before: SchematicKey | None`, `after: SchematicKey | None`, `rejudged: str | None`, `reproduced:
+    bool | None`, `writes: tuple[WriteData, ...]`, `seconds: float`
   - `merge_entries(approved: Sequence[MoveEntry | LabelEntry], changes: Sequence[MoveEntry | LabelEntry]) ->
     tuple[MoveEntry | LabelEntry, ...]` (raises `InputError`)
   - `apply_schematic_review(proposal: str | Path, *, accept: bool = False, force: bool = False, checks:
     DrawingChecks = KICAD_CHECKS) -> Outcome` (raises `InputError`, `GeneratorError`, `KicadCliError`,
-    `ReportError`, `WriteRefusedError` only for a refusal after every file was cleared, `OSError`)
-- Produces (`kicad_skill.adapters.kicad_files.sheet_changes`, in `__all__`):
-  - `@dataclass(frozen=True) class SymbolKey`: `kind: Literal["move"]` (Task 20 widens it to `Literal["move",
-    "turn"]`), `sheet: str`, `ref: str`, `unit: int`; `__str__` gives `the move of R2 unit 1 on top.kicad_sch`
-  - `@dataclass(frozen=True) class LabelKey`: `sheet: str`, `net: str`, `at: tuple[float, float]` (on the grid);
-    `__str__` gives `the label IN at (38.1, 50.8) on top.kicad_sch`
-  - `EntryKey: TypeAlias = SymbolKey | LabelKey` (Task 21 adds `BlockKey`)
-  - `entry_key(entry: MoveEntry | LabelEntry) -> EntryKey` (Task 20 widens the parameter to every entry kind)
-- Removes: `kicad_skill.adapters.operations.schematic_review.entry_key` (and its `__all__` entry).
+    `ReportError`, `WriteRefusedError` only for a refusal after every file was cleared, `ValueError` when the
+    generator now writes more sheets than a proposal stores, `OSError`)
 - Produces (`kicad_skill.domain.write_guard`): `CHANGE_LISTS = frozenset({"sheet-changes.json"})`; `is_design_file`
   is true for it.
 - Produces (CLI): `kicad-skill schematic apply-review PROPOSAL [--accept] [--force]`, exit 0 when written, 1 for
@@ -24479,9 +28355,12 @@ What this task decides (the questions the decomposition and Task 17 leave open),
   (`before`, `after: SchematicJudged`), `real_design(tmp_path, runs, *, approved=APPROVED) -> GeneratorSetup`,
   `proposal(setup, runs, *, kept=KEPT, drawn=None, **update) -> SchematicProposal`, `proposal_at(base) ->
   SchematicProposal`, `trim(folder, *raw)`, `applied(folder, ...) -> SchematicApplyData`, `APPROVED`, `KEPT`,
-  `IN_LEFT`, `OUT_RIGHT`, `R1_LEFT`, `R9`, `PROJECT`.
-- Differences from the decomposition: the key function lives in `sheet_changes.py` and carries the kind (D-M3-17);
-  the merge base is the list beside the root; a refused merged key and the
+  `IN_LEFT`, `OUT_RIGHT`, `R1_LEFT`, `R9`, `PROJECT`, `USER_PROJECT`; `GENERATOR_SCRIPT` (a generator that imports
+  `layout.py` beside it), `edit_layout(setup, *, pad=0)`, `module_design(tmp_path, runs, *, pad=0) ->
+  tuple[GeneratorSetup, SchematicProposal]`.
+- Differences from the decomposition: the key function lives in `sheet_changes.py` (Task 18) and carries the kind
+  (D-M3-17); the stored files are written only after the generator reproduces them (L5), a stale-only stored key
+  is judged again (L4); the merge base is the list beside the root; a refused merged key and the
   stale handling as above; `merge_entries` refuses duplicate keys; the step `unchanged` (a merge equal to the
   approved list) and `refused`; `sheet-changes.json` added to the guard's protected files; the KiCad-dependent
   re-judge tests drive the CLI.
@@ -24490,15 +28369,19 @@ What this task decides (the questions the decomposition and Task 17 leave open),
   (the generator's sheets) and the stored receipt (capped at `MAX_RECEIPT_BYTES`, 8 MiB, before it is parsed).
   Held: the two lists, one key and one index per entry (a merge's growth measured under 1 KB an entry: the test
   asserts it at 16 and 128 entries); for a write, every stored file's bytes once (all are cleared with the guard
-  before any is written, so all are held) plus the guard's line split of the file being written: measured 3.04
-  times the added bytes for a root sheet 3 MiB larger (the test asserts under 4 times, at 1 MiB and 4 MiB).
-  Time: a write hashes every target once; a re-judge runs the generator once, twice when entries are stale (0.3 s
-  each for the stand-in, 4.2 s plus 1.6 s of kicad-cli on pwm SMD); `--accept` runs none.
+  before any is written, so all are held) plus the guard's line split of the file being written; the check that
+  the generator reproduces them hashes its output a block at a time: measured 1.36 times the added bytes for a
+  root sheet 3 MiB larger (the test asserts under 4 times, at 1 MiB and 4 MiB; the draft, whose stored root was
+  padded by hand rather than drawn by the generator, measured 3.04, a difference not investigated).
+  Time: a write runs the generator once (the reproduction check: 0.31 to 0.41 s for the stand-in over 5 runs;
+  4.2 s on pwm SMD, the draft's figure for one generator run, not re-measured here; no
+  kicad-cli) and hashes every target once; a re-judge runs the generator once, twice when entries are stale (0.3 s
+  each for the stand-in, 4.2 s plus 1.6 s of kicad-cli on pwm SMD); `--accept` runs the generator once before it
+  writes.
 
 **Out of scope** - do NOT touch, though they look related:
-- Running the review, staging the workspace, choosing the kept list (Task 18); the proposal folder's layout and
-  reader (Task 17); the judge (Task 16): this task consumes them unchanged, but for Task 18's `entry_key`, which it
-  moves into `sheet_changes.py` (the review's filter keys on the shared function).
+- Running the review, staging the workspace, choosing the kept list, the key records (Task 18); the proposal
+  folder's layout and reader (Task 17); the judge (Task 16): this task consumes them unchanged.
 - `review_apply.py` and the board's `ApplyStep`: the schematic side has its own steps (`unchanged`, `refused`).
 - The MCP server's `INSTRUCTIONS` text and the docs pages: Task 23 (only the name lists the tests read are
   touched).
@@ -24507,6 +28390,7 @@ What this task decides (the questions the decomposition and Task 17 leave open),
 - a file does not hold the quoted text of a replacement;
 - the stand-in run for real after a write changes any written file (the list written does not draw the sheets
   written);
+- the stand-in, run twice with one list, writes files that differ (no write could ever be proven reproducible);
 - an M2 or Task 13-18 test fails (`tests/test_review_apply.py`, `tests/test_schematic_review.py`,
   `tests/test_write_guard.py`,
   `tests/test_guarded_write.py`, `tests/test_schematic_proposal.py`, `tests/test_schematic_judge.py`);
@@ -24600,6 +28484,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.os_agnostic
 
 PROJECT = "top.kicad_pro"
+#: The project of the user's own beside the root: the generator's output project starts from it.
+USER_PROJECT = '{"meta": {"filename": "top.kicad_pro"}}\n'
 
 #: The IN label one grid step left, where the generator puts it at (38.1, 50.8).
 IN_LEFT: dict[str, Any] = {"kind": "label", "sheet": TOP, "net": "IN", "from": [38.1, 50.8], "dx": -1.27, "dy": 0}
@@ -24638,8 +28524,13 @@ class Runs:
 
 
 def judge_runs(base: Path) -> Runs:
-    """:data:`APPROVED` and :data:`KEPT` judged by the real judge under ``base``, the KiCad checks stood in."""
+    """:data:`APPROVED` and :data:`KEPT` judged by the real judge under ``base``, the KiCad checks stood in.
+
+    The root's folder holds :data:`USER_PROJECT`, as the real design of :func:`real_design` does, so the judged
+    project is the one the generator writes for that design: what a review stores, and what a later run reproduces.
+    """
     setup = workspace(base).setup
+    Path(setup.root).with_name(PROJECT).write_text(USER_PROJECT, encoding="utf-8")
     runs: list[SchematicJudged] = []
     for name, listed in (("before", APPROVED), ("after", KEPT)):
         out = base / f"{name}-out"
@@ -24671,7 +28562,7 @@ def real_design(tmp_path: Path, runs: Runs, *, approved: Sequence[dict[str, Any]
     real = tmp_path / "real"
     real.mkdir(parents=True)
     shutil.copyfile(runs.before.run.root, real / TOP)
-    (real / PROJECT).write_text('{"meta": {"filename": "top.kicad_pro"}}\n', encoding="utf-8")
+    (real / PROJECT).write_text(USER_PROJECT, encoding="utf-8")
     (tmp_path / "board.net").write_text("(export)\n", encoding="utf-8")
     listed = change_list(real / SHEET_CHANGES, *approved)
     return GeneratorSetup(
@@ -24748,6 +28639,50 @@ def hashes(folder: Path) -> dict[str, str]:
 
 def _real(setup: GeneratorSetup) -> Path:
     return Path(setup.root).parent
+
+
+#: A user's generator script that imports a module of its own, ``layout.py`` beside it, as a real one does: the
+#: review's input hashes cover the script, not the module. It runs the stand-in in ``layout.MODE`` and pads the root
+#: sheet it wrote with ``layout.PAD`` bytes of comment lines.
+GENERATOR_SCRIPT = """\
+import os
+import runpy
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+import layout
+
+root = sys.argv[1]
+sys.argv = [{stand_in!r}, root, layout.MODE]
+runpy.run_path({stand_in!r}, run_name="__main__")
+line = b"# " + b"x" * 1021 + b"\\n"
+with (Path(os.environ["KICAD_SKILL_DESIGN_OUT"]) / Path(root).name).open("ab") as sheet:
+    for _ in range(layout.PAD // len(line)):
+        sheet.write(line)
+"""
+
+
+def edit_layout(setup: GeneratorSetup, *, pad: int = 0) -> None:
+    """Save the generator's ``layout.py`` with ``pad``, as a user editing a module the generator imports does."""
+    Path(setup.argv[1]).with_name("layout.py").write_text(f"MODE = 'honest'\nPAD = {pad}\n", encoding="utf-8")
+
+
+def module_design(tmp_path: Path, runs: Runs, *, pad: int = 0) -> tuple[GeneratorSetup, SchematicProposal]:
+    """:func:`real_design` with :data:`GENERATOR_SCRIPT` as the generator, and the proposal of its review of KEPT.
+
+    The judged files are what that generator draws for :data:`KEPT` with ``pad``, judged by the real judge.
+    """
+    real = real_design(tmp_path, runs)
+    script = tmp_path / "generator" / "generate.py"
+    script.parent.mkdir()
+    script.write_text(GENERATOR_SCRIPT.format(stand_in=str(STAND_IN)), encoding="utf-8")
+    setup = real.model_copy(update={"argv": (sys.executable, str(script), real.root)})
+    edit_layout(setup, pad=pad)
+    out = tmp_path / "judged-out"
+    out.mkdir()
+    judged = judge_sheet_changes(setup, change_list(tmp_path / "kept.json", *KEPT), out=out, checks=Checks())
+    return setup, proposal(setup, runs, drawn=judged.run, after=judged.key)
 
 
 # -- the merge -------------------------------------------------------------------------------------------------------
@@ -24873,6 +28808,47 @@ def test_an_untouched_list_whose_judged_key_counts_a_refusal_is_not_written(tmp_
     data = applied(read.folder)
     assert (data.step, data.after.refused if data.after else None, data.writes) == (SchematicApplyStep.REFUSED, 1, ())
     assert hashes(_real(setup)) == before
+
+
+def test_a_kept_list_whose_only_refusals_are_stale_entries_drops_them_and_is_judged_again(
+    tmp_path: Path, runs: Runs
+) -> None:
+    """A stored key counting stale entries only (none refused, the netlist the same) takes F9's path: the stale
+    entries are reported and dropped, the rest judged again and stored; never ``refused``."""
+    setup = real_design(tmp_path, runs, approved=(*APPROVED, R9))
+    judged: list[SchematicJudged] = []
+    for name, listed in (("before", (*APPROVED, R9)), ("after", (*KEPT, R9))):
+        out = tmp_path / f"{name}-out"
+        out.mkdir()
+        listed_file = change_list(tmp_path / f"{name}.json", *listed)
+        judged.append(judge_sheet_changes(setup, listed_file, out=out, checks=Checks()))
+    before_run, after_run = judged
+    assert (before_run.key.refused, after_run.key.refused, len(after_run.run.receipt.stale)) == (1, 1, 1)
+    read = proposal(setup, runs, kept=(*KEPT, R9), drawn=after_run.run, before=before_run.key, after=after_run.key)
+    unchanged = hashes(_real(setup))
+    data = applied(read.folder)
+    assert (data.step, data.after, data.changes) == (SchematicApplyStep.REJUDGED, CLEAN, entries(*KEPT))
+    assert [(entry.index, entry.entry) for entry in data.stale] == [(2, entries(R9)[0])]
+    assert hashes(_real(setup)) == unchanged
+    assert applied(read.folder, accept=True).step is SchematicApplyStep.WRITTEN
+    assert (_real(setup) / SHEET_CHANGES).read_bytes() == encode_entries(entries(*KEPT))
+
+
+def test_a_kept_list_with_a_stale_entry_whose_sheets_also_join_other_pins_is_refused_not_judged_again(
+    tmp_path: Path, runs: Runs
+) -> None:
+    """One refusal more than the stale entries is the netlist's: a wrong drawing, never written or judged again."""
+    setup = real_design(tmp_path, runs)
+    out = tmp_path / "after-out"
+    out.mkdir()
+    after = judge_sheet_changes(setup, change_list(tmp_path / "after.json", *KEPT, R9), out=out, checks=Checks())
+    mismatched = after.key.model_copy(update={"refused": 2})
+    read = proposal(setup, runs, kept=(*KEPT, R9), drawn=after.run, after=mismatched)
+    unchanged = hashes(_real(setup))
+    checks = Checks()
+    data = applied(read.folder, checks=checks)
+    assert (data.step, data.after, data.writes, checks.roots) == (SchematicApplyStep.REFUSED, mismatched, (), [])
+    assert hashes(_real(setup)) == unchanged
 
 
 def test_a_list_the_merge_changes_is_judged_again_though_untrimmed(tmp_path: Path, runs: Runs) -> None:
@@ -25016,7 +28992,7 @@ def test_accept_writes_exactly_the_stored_re_judge_and_the_list_it_was_judged_wi
     for name in (TOP, PROJECT, RECEIPT):
         assert (real / name).read_bytes() == (read.folder / REJUDGED_FOLDER / name).read_bytes(), name
     assert (real / SHEET_CHANGES).read_bytes() == encode_entries(entries(move(4), IN_LEFT))
-    assert checks.roots == [], "accept runs no generator"
+    assert checks.roots == [], "accept runs no KiCad check, only the generator that must reproduce the stored files"
 
 
 def test_a_stale_entry_is_dropped_reported_and_the_rest_judged_again(tmp_path: Path, runs: Runs) -> None:
@@ -25157,24 +29133,60 @@ def test_a_stored_receipt_larger_than_a_receipt_may_be_is_an_input_error(tmp_pat
     assert hashes(_real(setup)) == before
 
 
+# -- the stored files must still be what the generator draws ---------------------------------------------------------
+
+
+def test_stored_files_the_generator_still_draws_are_written(tmp_path: Path, runs: Runs) -> None:
+    setup, read = module_design(tmp_path, runs)
+    data = applied(read.folder)
+    assert (data.step, data.reproduced) == (SchematicApplyStep.WRITTEN, True)
+    assert (_real(setup) / TOP).read_bytes() == (read.judged / TOP).read_bytes()
+
+
+def test_stored_files_an_edited_module_of_the_generator_no_longer_draws_are_judged_again_not_written(
+    tmp_path: Path, runs: Runs
+) -> None:
+    setup, read = module_design(tmp_path, runs)
+    unchanged = hashes(_real(setup))
+    edit_layout(setup, pad=1024)
+    data = applied(read.folder)
+    assert (data.step, data.writes) == (SchematicApplyStep.REJUDGED, ())
+    assert (data.reproduced, data.changes, data.after) == (False, entries(*KEPT), CLEAN)
+    assert hashes(_real(setup)) == unchanged, "the inputs' hashes do not cover the module: nothing else caught it"
+    accepted = applied(read.folder, accept=True)
+    assert (accepted.step, accepted.reproduced) == (SchematicApplyStep.WRITTEN, True)
+    assert (_real(setup) / TOP).read_bytes() == (read.folder / REJUDGED_FOLDER / TOP).read_bytes()
+    assert (_real(setup) / TOP).read_bytes().endswith(b"x" * 1021 + b"\n"), "the drawing the generator makes now"
+
+
+def test_accept_of_a_re_judge_the_generator_no_longer_draws_judges_again_and_stores_that_for_the_next_accept(
+    tmp_path: Path, runs: Runs
+) -> None:
+    setup, read = module_design(tmp_path, runs)
+    trim(read.folder, move(4), IN_LEFT)
+    first = applied(read.folder)
+    assert first.step is SchematicApplyStep.REJUDGED
+    stored = hashes(read.folder / REJUDGED_FOLDER)
+    unchanged = hashes(_real(setup))
+    edit_layout(setup, pad=1024)
+    again = applied(read.folder, accept=True)
+    assert (again.step, again.writes) == (SchematicApplyStep.REJUDGED, ())
+    assert first.reproduced is None, "a first call judging a trimmed list writes no stored files, so checks none"
+    assert (again.reproduced, again.changes) == (False, entries(move(4), IN_LEFT))
+    assert hashes(_real(setup)) == unchanged
+    assert hashes(read.folder / REJUDGED_FOLDER) != stored, "the fresh re-judge replaced the stale one"
+    accepted = applied(read.folder, accept=True)
+    assert (accepted.step, accepted.reproduced) == (SchematicApplyStep.WRITTEN, True)
+    assert (_real(setup) / SHEET_CHANGES).read_bytes() == encode_entries(entries(move(4), IN_LEFT))
+
+
 # -- memory ----------------------------------------------------------------------------------------------------------
 
 
-def _padded_run(runs: Runs, base: Path, size: int) -> GeneratorRun:
-    """The kept list's run copied under ``base``, its root sheet padded by ``size`` bytes of comment lines."""
-    folder = base / "padded-out"
-    shutil.copytree(runs.after.run.root.parent, folder)
-    root = folder / TOP
-    line = b"# " + b"x" * 1021 + b"\n"
-    with root.open("ab") as sheet:
-        for _ in range(size // len(line)):
-            sheet.write(line)
-    return GeneratorRun(receipt=runs.after.run.receipt, root=root, log="", seconds=0.0)
-
-
 def _write_peak(tmp_path: Path, runs: Runs, size: int) -> int:
-    setup = real_design(tmp_path, runs)
-    read = proposal(setup, runs, drawn=_padded_run(runs, tmp_path, size))
+    """The traced peak of writing a proposal whose root sheet the generator pads by ``size`` bytes of comments."""
+    tmp_path.mkdir()
+    _, read = module_design(tmp_path, runs, pad=size)
     tracemalloc.start()
     try:
         assert applied(read.folder).step is SchematicApplyStep.WRITTEN
@@ -25185,7 +29197,8 @@ def _write_peak(tmp_path: Path, runs: Runs, size: int) -> int:
 
 def test_a_write_holds_at_most_four_times_the_bytes_of_its_stored_sheets(tmp_path: Path, runs: Runs) -> None:
     # Held: every stored file's bytes once, and the guard's line split of the file it writes (its change summary
-    # counts lines), so about three times a sheet's size; measured 3.04 for 3 MiB more.
+    # counts lines), so about three times a sheet's size; the check that the generator reproduces the stored files
+    # hashes them a block at a time. Measured 1.36 times the 3 MiB added.
     small = _write_peak(tmp_path / "small", runs, 1 << 20)
     large = _write_peak(tmp_path / "large", runs, 4 << 20)
     assert large - small < 4 * (3 << 20), (small, large)
@@ -25478,86 +29491,6 @@ with:
     assert (small.parent / "p.kicad_pcb.bak").is_file()
 ```
 
-The review's tests import the key from its new home and pin its new form:
-
-In `tests/test_schematic_review.py`, replace:
-
-```text
-from kicad_skill.adapters.input_files import InputError
-from kicad_skill.adapters.kicad_cli.runner import KicadCliError, ToolMissingError, find_kicad_cli
-from kicad_skill.adapters.kicad_files.drag_receipt import RECEIPT
-from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, LabelEntry, MoveEntry
-from kicad_skill.adapters.operations.llm_config import LlmSettings
-from kicad_skill.adapters.operations.llm_runner import (
-    AGENT_TIMEOUT,
-```
-
-with:
-
-```text
-from kicad_skill.adapters.input_files import InputError
-from kicad_skill.adapters.kicad_cli.runner import KicadCliError, ToolMissingError, find_kicad_cli
-from kicad_skill.adapters.kicad_files.drag_receipt import RECEIPT
-from kicad_skill.adapters.kicad_files.sheet_changes import (
-    SHEET_CHANGES,
-    LabelEntry,
-    LabelKey,
-    MoveEntry,
-    SymbolKey,
-    entry_key,
-)
-from kicad_skill.adapters.operations.llm_config import LlmSettings
-from kicad_skill.adapters.operations.llm_runner import (
-    AGENT_TIMEOUT,
-```
-
-In `tests/test_schematic_review.py`, replace:
-
-```text
-    SchematicTools,
-    StagedReview,
-    agent_rules,
-    entry_key,
-    generator_argv,
-    review_brief,
-    review_schematic,
-```
-
-with:
-
-```text
-    SchematicTools,
-    StagedReview,
-    agent_rules,
-    generator_argv,
-    review_brief,
-    review_schematic,
-```
-
-In `tests/test_schematic_review.py`, replace:
-
-```text
-        assert (data.kept, data.entries, data.after) == (2, 1, after), name
-    label = {"kind": "label", "sheet": TOP, "net": "MID", "from": [63.5, 50.8], "dx": 0, "dy": 2.54}
-    keys = {entry_key(MoveEntry.model_validate(move(2))), entry_key(LabelEntry.model_validate(label))}
-    assert keys == {("move", TOP, "R2", 1), ("label", TOP, "MID", 63.5, 50.8)}
-
-
-def test_a_kept_list_no_better_on_its_re_judge_than_the_drawing_as_approved_is_not_proposed(tmp_path: Path) -> None:
-```
-
-with:
-
-```text
-        assert (data.kept, data.entries, data.after) == (2, 1, after), name
-    label = {"kind": "label", "sheet": TOP, "net": "MID", "from": [63.5, 50.8], "dx": 0, "dy": 2.54}
-    keys = {entry_key(MoveEntry.model_validate(move(2))), entry_key(LabelEntry.model_validate(label))}
-    assert keys == {SymbolKey("move", TOP, "R2", 1), LabelKey(TOP, "MID", (63.5, 50.8))}
-
-
-def test_a_kept_list_no_better_on_its_re_judge_than_the_drawing_as_approved_is_not_proposed(tmp_path: Path) -> None:
-```
-
 
 - [ ] **Step 2: Run the tests to see them fail**
 
@@ -25570,166 +29503,23 @@ def test_a_kept_list_no_better_on_its_re_judge_than_the_drawing_as_approved_is_n
   `tuple` false). The 2 that pass: the merge's memory bound (a stub holds nothing), and the MCP test, whose server child
   imports the installed package rather than the test's `PYTHONPATH` (its RED is the battery arm "the MCP tool always
   accepts", KILLED).
-- The key's tests at assertion level (measured on this task's code, each by a battery arm): with a label keyed on
-  its raw `from` (arm "a label's key not on the grid"),
+- The key's tests at assertion level (measured on this task's code, by a battery arm): with a label keyed on its
+  raw `from` (arm "a label's key not on the grid"),
   `test_a_label_s_place_is_keyed_on_the_grid_so_float_noise_names_the_same_label` fails on `AssertionError: the
-  noisy place is the approved label's: replaced, not added`; with the review's filter passing every list (arm "the
-  review's filter passes a list with two entries of one key"),
-  `test_a_kept_list_moving_one_thing_twice_is_passed_over_for_the_last_one_that_does_not` fails on its `(kept,
-  entries, after)` assertion.
+  noisy place is the approved label's: replaced, not added`.
+- The stale-only path and the reproduction check (lens findings L4 and L5), measured with this task's tests against
+  its code before those two changes: `test_a_kept_list_whose_only_refusals_are_stale_entries_drops_them_and_is_judged_again`
+  fails on `At index 0 diff: <SchematicApplyStep.REFUSED: 'refused'> != <SchematicApplyStep.REJUDGED:
+  'rejudged'>`; `test_stored_files_an_edited_module_of_the_generator_no_longer_draws_are_judged_again_not_written`
+  and `test_accept_of_a_re_judge_the_generator_no_longer_draws_judges_again_and_stores_that_for_the_next_accept`
+  fail on `At index 0 diff: <SchematicApplyStep.WRITTEN: 'written'> != <SchematicApplyStep.REJUDGED:
+  'rejudged'>` (the old sheets written over a drawing the generator no longer makes);
+  `test_stored_files_the_generator_still_draws_are_written` fails on `AttributeError: ... no attribute
+  'reproduced'` (the field is new; the write itself was already right). The control
+  `test_a_kept_list_with_a_stale_entry_whose_sheets_also_join_other_pins_is_refused_not_judged_again` passes
+  before and after: its RED is the arm "L4: a stale entry plus a netlist mismatch judged again".
 
 - [ ] **Step 3: Implement**
-
-The one key function, beside the entry models:
-
-In `src/kicad_skill/adapters/kicad_files/sheet_changes.py`, replace:
-
-```text
-from __future__ import annotations
-
-import re
-from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias, cast
-
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
-```
-
-with:
-
-```text
-from __future__ import annotations
-
-import re
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias, cast
-
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
-```
-
-In `src/kicad_skill/adapters/kicad_files/sheet_changes.py`, replace:
-
-```text
-    "MAX_SHEET_CHANGES_BYTES",
-    "MAX_TEXT",
-    "SHEET_CHANGES",
-    "LabelEntry",
-    "MoveEntry",
-    "SheetChangeEntry",
-    "SheetChangesFile",
-    "SheetFile",
-    "change_of",
-    "encode_sheet_changes",
-    "entry_of",
-    "read_sheet_changes",
-]
-```
-
-with:
-
-```text
-    "MAX_SHEET_CHANGES_BYTES",
-    "MAX_TEXT",
-    "SHEET_CHANGES",
-    "EntryKey",
-    "LabelEntry",
-    "LabelKey",
-    "MoveEntry",
-    "SheetChangeEntry",
-    "SheetChangesFile",
-    "SheetFile",
-    "SymbolKey",
-    "change_of",
-    "encode_sheet_changes",
-    "entry_key",
-    "entry_of",
-    "read_sheet_changes",
-]
-```
-
-In `src/kicad_skill/adapters/kicad_files/sheet_changes.py`, replace:
-
-```text
-        return value
-
-
-def change_of(entry: MoveEntry | LabelEntry) -> SheetChange:
-    """The domain's change for one entry of the file."""
-    at = key(entry.from_)
-```
-
-with:
-
-```text
-        return value
-
-
-@dataclass(frozen=True)
-class SymbolKey:
-    """What an entry of a part moves: one unit of one part on one sheet, by its kind of entry.
-
-    Attributes:
-        kind: the entry's kind, so a move and another kind of entry for one unit are two keys.
-        sheet: the sheet's file name.
-        ref: the part's reference.
-        unit: the unit.
-    """
-
-    kind: Literal["move"]
-    sheet: str
-    ref: str
-    unit: int
-
-    def __str__(self) -> str:
-        return f"the {self.kind} of {self.ref} unit {self.unit} on {self.sheet}"
-
-
-@dataclass(frozen=True)
-class LabelKey:
-    """What a ``label`` entry moves: the label of one net where the generator puts it on one sheet.
-
-    Attributes:
-        sheet: the sheet's file name.
-        net: the name the label shows.
-        at: where the generator puts it, on the grid (:func:`~kicad_skill.domain.schematic.geometry.key`).
-    """
-
-    sheet: str
-    net: str
-    at: tuple[float, float]
-
-    def __str__(self) -> str:
-        return f"the label {self.net} at ({self.at[0]:g}, {self.at[1]:g}) on {self.sheet}"
-
-
-#: What one entry moves; two keys of different kinds are never equal.
-EntryKey: TypeAlias = SymbolKey | LabelKey
-
-
-def entry_key(entry: MoveEntry | LabelEntry) -> EntryKey:
-    """What ``entry`` moves: a list holds at most one entry per key (D-M3-11).
-
-    The review proposes only lists with one entry per key, and ``schematic apply-review`` merges by it and refuses a
-    list with two. A label is told apart by where the generator puts it too, since one net can have several labels
-    on a sheet.
-
-    Example:
-        >>> entry = LabelEntry.model_validate(
-        ...     {"kind": "label", "sheet": "top.kicad_sch", "net": "IN", "from": [38.1, 50.8], "dx": 1.27, "dy": 0}
-        ... )
-        >>> str(entry_key(entry))
-        'the label IN at (38.1, 50.8) on top.kicad_sch'
-        >>> move = MoveEntry.model_validate({"sheet": "a.kicad_sch", "ref": "R1", "from": [0, 0], "dx": 1.27, "dy": 0})
-        >>> entry_key(move)
-        SymbolKey(kind='move', sheet='a.kicad_sch', ref='R1', unit=1)
-    """
-    if isinstance(entry, MoveEntry):
-        return SymbolKey(entry.kind, entry.sheet, entry.ref, entry.unit)
-    return LabelKey(entry.sheet, entry.net, key(entry.from_))
-
-
-def change_of(entry: MoveEntry | LabelEntry) -> SheetChange:
-    """The domain's change for one entry of the file."""
-    at = key(entry.from_)
-```
 
 `src/kicad_skill/adapters/operations/schematic_apply.py` (new file):
 
@@ -25749,8 +29539,14 @@ key, a new key is added at the end, an entry of the list beside the root that th
 
 * **As judged** (``changes.json`` holds the entries the review wrote, other spacing or line ends aside, and the
   merge changes none of them): the judged files stored in the proposal are written as they are, through the write
-  guard, so what was judged is what is written and the generator is not run again: the sheets, the root's
-  project, ``sheet-changes.json`` (the entries the stored receipt lists as applied) and the receipt, last.
+  guard, so what was judged is what is written: the sheets, the root's project, ``sheet-changes.json`` (the
+  entries the stored receipt lists as applied) and the receipt, last. Before that the generator runs once with the
+  list about to be written, as its next real write will, and must write the same files byte for byte
+  (:func:`_reproduces`): the inputs' hashes cover the generator's script, not a module it
+  imports, so an edited module would otherwise put sheets beside the root that the generator no longer draws. When
+  it does not, the list is judged again as in the next point (``data.reproduced`` false). A stored key whose only
+  refusals are stale entries (none refused, the netlist the same) is judged again too: its stale entries are
+  dropped and reported, the rest judged once more (user decision on lens finding F9, "Drop stale, re-judge rest").
 * **Anything else** (entries removed, reordered or edited, or a merge that changes the list): two calls (user
   decision D3). The first judges the merged list again as a whole (generator, netlist, ERC, the receipt's lint; no
   LLM). An entry the generator's receipt lists as stale (its part or label is not where it says) is dropped and
@@ -25759,7 +29555,9 @@ key, a new key is added at the end, an entry of the list beside the root that th
   stored in the proposal and the answer is ``no`` with its key (``rejudged``); otherwise its key is shown and
   nothing is stored (``refused``, ``not-better``). Then ``--accept`` writes exactly the stored result, refused
   when ``changes.json`` changed again since, when the inputs it was judged from are not the review's, or when
-  nothing is stored.
+  nothing is stored. ``--accept`` proves the stored files reproduce first, as the first path does; when they do
+  not, ``changes.json`` is judged again, the fresh result replaces the stored one (answer ``no``, ``rejudged``,
+  ``data.reproduced`` false), and a further ``--accept`` writes that.
 
 Every write goes through the write guard, every file cleared before any is written: a KiCad lock on the root sheet
 refuses them all, and a tracked file with uncommitted changes (``sheet-changes.json`` included) is refused unless
@@ -25794,7 +29592,12 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
 )
 from kicad_skill.adapters.operations.proposal_files import file_sha256
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
-from kicad_skill.adapters.operations.schematic_judge import KICAD_CHECKS, SchematicKey, judge_sheet_changes
+from kicad_skill.adapters.operations.schematic_judge import (
+    KICAD_CHECKS,
+    SchematicKey,
+    judge_sheet_changes,
+    run_generator,
+)
 from kicad_skill.adapters.operations.schematic_proposal import (
     SchematicRejudgedRecord,
     changed_schematic_inputs,
@@ -25861,6 +29664,9 @@ class SchematicApplyData(BaseModel, frozen=True):
         after: the key of what was written, stored or judged; ``None`` when none was.
         rejudged: the folder of the stored re-judge (``rejudged``, and ``written`` from it with ``--accept``);
             else ``None``.
+        reproduced: whether the generator, run now with the list the stored files were judged with, wrote them
+            byte for byte: ``True`` on ``written``, ``False`` when it did not and the list was judged again
+            instead; ``None`` when no stored files were about to be written.
         writes: each file written, in order (``written``); else empty.
         seconds: wall time.
     """
@@ -25878,6 +29684,7 @@ class SchematicApplyData(BaseModel, frozen=True):
     before: SchematicKey | None
     after: SchematicKey | None
     rejudged: str | None
+    reproduced: bool | None
     writes: tuple[WriteData, ...]
     seconds: float
 
@@ -25964,6 +29771,7 @@ class _Extras:
     before: SchematicKey | None = None
     after: SchematicKey | None = None
     rejudged: str | None = None
+    reproduced: bool | None = None
     writes: tuple[WriteData, ...] = ()
 
 
@@ -25990,7 +29798,8 @@ def apply_schematic_review(
             changed since it was stored; the root's folder cannot be listed or now holds more sheets than a review
             reads; ``changes.json`` or the ``sheet-changes.json`` beside the root holds two entries of one key, or
             their merge too many.
-        GeneratorError: the generator could not produce a drawing for a re-judge.
+        GeneratorError: the generator could not produce a drawing, for a re-judge or the check that it reproduces
+            the stored files.
         KicadCliError, ReportError: kicad-cli could not export the netlist or check the re-judged sheets.
         WriteRefusedError: KiCad opened the design between the guard's check of every file and the write; the
             files before the refused one are written.
@@ -26003,12 +29812,12 @@ def apply_schematic_review(
     if changed:
         return _answer(call, SchematicApplyStep.INPUTS_CHANGED, _Extras(changed=tuple(changed)))
     if accept:
-        return _accept(call, force=force)
+        return _accept(call, force=force, checks=checks)
     approved = _approved(call.root)
     merged = merge_entries(approved, read.changes)
     if not read.trimmed and merged == read.changes:
         report = read.report
-        return _write(call, _Stored(read.judged, report.judged, report.after), force=force)
+        return _write_reproduced(call, _Stored(read.judged, report.judged, report.after), force=force, checks=checks)
     return _rejudge(call, approved, merged, checks=checks)
 
 
@@ -26024,7 +29833,7 @@ def _approved(root: Path) -> tuple[MoveEntry | LabelEntry, ...]:
     return tuple(entry_of(change) for change in read_sheet_changes(path))
 
 
-def _accept(call: _Call, *, force: bool) -> Outcome:
+def _accept(call: _Call, *, force: bool, checks: DrawingChecks) -> Outcome:
     """Write the stored re-judge when it is the one of ``changes.json`` as it is now and of the review's inputs."""
     read = call.read
     stored = read_schematic_rejudged(read)
@@ -26035,7 +29844,8 @@ def _accept(call: _Call, *, force: bool) -> Outcome:
         return _answer(call, SchematicApplyStep.CHANGED_AGAIN, _Extras())
     if record.inputs != read.report.inputs:
         return _answer(call, SchematicApplyStep.STORED_CHANGED, _Extras())
-    return _write(call, _Stored(stored.folder, record.judged, record.after, rejudged=True), force=force)
+    stored_rejudge = _Stored(stored.folder, record.judged, record.after, rejudged=True)
+    return _write_reproduced(call, stored_rejudge, force=force, checks=checks)
 
 
 def _contents(stored: _Stored) -> dict[str, bytes]:
@@ -26095,26 +29905,94 @@ def _first_refusal(root: Path, changed: Sequence[_Target], *, force: bool) -> De
     return None
 
 
-def _write(call: _Call, stored: _Stored, *, force: bool) -> Outcome:
+def _stale_only(key: SchematicKey, receipt: DragReceipt) -> bool:
+    """Whether every refusal ``key`` counts is a stale entry of ``receipt``.
+
+    The key counts the refused entries, the stale ones and one more for sheets joining other pins than the netlist,
+    so a count equal to the stale entries' means none was refused and the netlist is the same.
+    """
+    return bool(receipt.stale) and key.refused == len(receipt.stale)
+
+
+def _reproduces(call: _Call, stored: _Stored, listed: bytes) -> bool:
+    """Whether the generator, run now with the list ``listed``, writes the ``stored`` files byte for byte.
+
+    ``listed`` is the list a write puts beside the root (the entries the stored receipt lists as applied; a stored
+    key that counts no refusal has no other), so this is the generator's next real write. The files compared are
+    those a proposal stores of a judged run (the sheets the receipt names, the root's project, the receipt):
+    exactly the files a write puts beside the root, each by its SHA-256, so none is held.
+
+    Raises:
+        GeneratorError: the generator could not produce a drawing.
+        ValueError: it now writes more sheets than a proposal stores.
+        OSError: the temporary folder or a file in it could not be written or read.
+    """
+    with tempfile.TemporaryDirectory(prefix="kicad_skill_apply_") as tmp:
+        staged, out = Path(tmp, "list"), Path(tmp, "out")
+        staged.mkdir()
+        out.mkdir()
+        path = staged / SHEET_CHANGES
+        path.write_bytes(listed)
+        run = run_generator(call.read.report.setup, changes=path, out=out)
+        return judged_files(run) == stored.files
+
+
+def _write_reproduced(call: _Call, stored: _Stored, *, force: bool, checks: DrawingChecks) -> Outcome:
+    """Write the ``stored`` files when nothing is refused and the generator still draws them; else judge again.
+
+    Raises:
+        InputError: the stored receipt is larger than its cap, not JSON or not a receipt, or a list judged again
+            holds two entries of one key.
+        GeneratorError: the generator could not produce a drawing.
+        KicadCliError, ReportError: kicad-cli could not check a drawing judged again.
+        WriteRefusedError: the guard refused a file after all were cleared; the files before it are written.
+        OSError: a file cannot be read or written, or a re-judge could not be stored or removed.
+    """
+    path = stored.folder / RECEIPT
+    with path.open("rb") as stream:
+        receipt = _receipt(stream.read(MAX_RECEIPT_BYTES + 1), path)
+    if _stale_only(stored.key, receipt):
+        return _rejudge_current(call, checks=checks, reproduced=None)
+    if stored.key.refused:
+        rejudged = str(stored.folder) if stored.rejudged else None
+        shown = _Extras(before=call.read.report.before, after=stored.key, refused=receipt.refused, rejudged=rejudged)
+        return _answer(call, SchematicApplyStep.REFUSED, shown)
+    applied = tuple(entry.entry for entry in receipt.applied)
+    listed = encode_entries(applied)
+    if not _reproduces(call, stored, listed):
+        return _rejudge_current(call, checks=checks, reproduced=False)
+    return _write(call, stored, _Written(applied, listed), force=force)
+
+
+def _rejudge_current(call: _Call, *, checks: DrawingChecks, reproduced: bool | None) -> Outcome:
+    """``changes.json`` merged into the list beside the root again, and that judged again (:func:`_rejudge`)."""
+    approved = _approved(call.root)
+    merged = merge_entries(approved, call.read.changes)
+    return _rejudge(call, approved, merged, checks=checks, reproduced=reproduced)
+
+
+@dataclass(frozen=True)
+class _Written:
+    """The list a write puts beside the root: its entries and their bytes."""
+
+    entries: tuple[MoveEntry | LabelEntry, ...]
+    listed: bytes
+
+
+def _write(call: _Call, stored: _Stored, written: _Written, *, force: bool) -> Outcome:
     """Write the ``stored`` files and the list they were judged with beside the real root, through the guard.
 
     Every file that would change is cleared first, so a refusal writes nothing; a file already holding its bytes
     is left alone. The list is the entries the stored receipt lists as applied: what the judged sheets show.
 
     Raises:
-        InputError: the stored receipt is larger than its cap, not JSON or not a receipt.
         WriteRefusedError: the guard refused a file after all were cleared (KiCad opened the design in between);
             the files before it are written.
         OSError: a stored file cannot be read, or a file cannot be written.
     """
     contents = _contents(stored)
-    receipt = _receipt(contents[RECEIPT], stored.folder / RECEIPT)
     rejudged = str(stored.folder) if stored.rejudged else None
-    shown = _Extras(before=call.read.report.before, after=stored.key, refused=receipt.refused, rejudged=rejudged)
-    if stored.key.refused:
-        return _answer(call, SchematicApplyStep.REFUSED, shown)
-    applied = tuple(entry.entry for entry in receipt.applied)
-    changed = [t for t in _targets(call.root.parent, contents, encode_entries(applied)) if not _holds(t)]
+    changed = [t for t in _targets(call.root.parent, contents, written.listed) if not _holds(t)]
     refusal = _first_refusal(call.root, changed, force=force)
     if refusal is not None:
         return Outcome(command=COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refusal)))
@@ -26122,7 +30000,14 @@ def _write(call: _Call, stored: _Stored, *, force: bool) -> Outcome:
     for target in changed:
         done = guarded_write(target.path, target.data, force=force)
         writes.append(write_data(done.decision, done.summary))
-    extras = _Extras(changes=applied, before=shown.before, after=stored.key, rejudged=rejudged, writes=tuple(writes))
+    extras = _Extras(
+        changes=written.entries,
+        before=call.read.report.before,
+        after=stored.key,
+        rejudged=rejudged,
+        reproduced=True,
+        writes=tuple(writes),
+    )
     return Outcome(command=COMMAND, answer=Answer.YES, data=_data(call, SchematicApplyStep.WRITTEN, extras))
 
 
@@ -26144,8 +30029,11 @@ def _rejudge(
     merged: tuple[MoveEntry | LabelEntry, ...],
     *,
     checks: DrawingChecks,
+    reproduced: bool | None = None,
 ) -> Outcome:
     """Judge ``merged`` whole (its stale entries dropped and the rest judged once more); store it when better.
+
+    ``reproduced`` goes into the data as it is: ``False`` when stored files that did not reproduce led here.
 
     Raises:
         GeneratorError: the generator could not produce a drawing.
@@ -26155,14 +30043,15 @@ def _rejudge(
     read = call.read
     drop_schematic_rejudged(read)
     if merged == approved:
-        return _answer(call, SchematicApplyStep.UNCHANGED, _Extras(changes=merged))
+        return _answer(call, SchematicApplyStep.UNCHANGED, _Extras(changes=merged, reproduced=reproduced))
     with tempfile.TemporaryDirectory(prefix="kicad_skill_apply_") as tmp:
         judged = _judged(call, merged, work=Path(tmp, "merged"), checks=checks)
         stale = judged.run.receipt.stale
         dropped = {entry.index for entry in stale}
         rest = tuple(entry for index, entry in enumerate(merged) if index not in dropped)
         if rest == approved:
-            return _answer(call, SchematicApplyStep.UNCHANGED, _Extras(changes=rest, stale=stale))
+            unchanged = _Extras(changes=rest, stale=stale, reproduced=reproduced)
+            return _answer(call, SchematicApplyStep.UNCHANGED, unchanged)
         if stale:
             judged = _judged(call, rest, work=Path(tmp, "rest"), checks=checks)
         shown = _Extras(
@@ -26172,6 +30061,7 @@ def _rejudge(
             netlist_same=judged.netlist_same,
             before=read.report.before,
             after=judged.key,
+            reproduced=reproduced,
         )
         return _stored_when_better(call, judged, shown)
 
@@ -26217,159 +30107,10 @@ def _data(call: _Call, step: SchematicApplyStep, extras: _Extras) -> SchematicAp
         before=extras.before,
         after=extras.after,
         rejudged=extras.rejudged,
+        reproduced=extras.reproduced,
         writes=extras.writes,
         seconds=seconds_since(call.started),
     )
-```
-
-The review drops its own key function and keys its filter on the shared one:
-
-In `src/kicad_skill/adapters/operations/schematic_review.py`, replace:
-
-```text
-
-What the agent says decides nothing. The lists its judge kept are read from the journal the commands write, outside
-the agent's reach (:func:`~kicad_skill.adapters.operations.schematic_judge.judge_calls`); each kept list beat the
-one kept before it, so the last is the agent's best; the last that holds one entry per part and label
-(:func:`entry_key`; a list with two for one is one ``schematic apply-review`` refuses) is judged again here, by the
-same judge on a fresh folder, and only when its key is lower than the approved drawing's is a proposal folder
-written beside the root (:func:`~kicad_skill.adapters.operations.schematic_proposal.write_schematic_proposal`),
-answer ``yes``; otherwise nothing is written and the answer is ``no``. The sheets are never written:
-``schematic apply-review`` writes the list once the user has looked.
-```
-
-with:
-
-```text
-
-What the agent says decides nothing. The lists its judge kept are read from the journal the commands write, outside
-the agent's reach (:func:`~kicad_skill.adapters.operations.schematic_judge.judge_calls`); each kept list beat the
-one kept before it, so the last is the agent's best; the last that holds one entry per key
-(:func:`~kicad_skill.adapters.kicad_files.sheet_changes.entry_key`; a list with two for one is one
-``schematic apply-review`` refuses) is judged again here, by the same judge on a fresh folder, and only when its key
-is lower than the approved drawing's is a proposal folder
-written beside the root (:func:`~kicad_skill.adapters.operations.schematic_proposal.write_schematic_proposal`),
-answer ``yes``; otherwise nothing is written and the answer is ``no``. The sheets are never written:
-``schematic apply-review`` writes the list once the user has looked.
-```
-
-In `src/kicad_skill/adapters/operations/schematic_review.py`, replace:
-
-```text
-from kicad_skill.adapters.input_files import InputError, existing_file
-from kicad_skill.adapters.kicad_cli.render import schematic_pdf
-from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
-from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, LabelEntry, MoveEntry, SheetFile
-from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL
-from kicad_skill.adapters.operations.llm_runner import (
-    PROPOSALS,
-```
-
-with:
-
-```text
-from kicad_skill.adapters.input_files import InputError, existing_file
-from kicad_skill.adapters.kicad_cli.render import schematic_pdf
-from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
-from kicad_skill.adapters.kicad_files.sheet_changes import (
-    SHEET_CHANGES,
-    LabelEntry,
-    MoveEntry,
-    SheetFile,
-    entry_key,
-)
-from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL
-from kicad_skill.adapters.operations.llm_runner import (
-    PROPOSALS,
-```
-
-In `src/kicad_skill/adapters/operations/schematic_review.py`, replace:
-
-```text
-    "SchematicTools",
-    "StagedReview",
-    "agent_rules",
-    "entry_key",
-    "generator_argv",
-    "review_brief",
-    "review_schematic",
-```
-
-with:
-
-```text
-    "SchematicTools",
-    "StagedReview",
-    "agent_rules",
-    "generator_argv",
-    "review_brief",
-    "review_schematic",
-```
-
-In `src/kicad_skill/adapters/operations/schematic_review.py`, replace:
-
-```text
-        judged: the agent's ``schematic judge-changes`` calls in its folder.
-        kept: those its judge kept.
-        entries: the entries of the list judged again here (the last kept one holding one entry per
-            :func:`entry_key`); 0 when there is none.
-        before: the approved drawing's key.
-        after: the key of the list judged again here; ``None`` when there is none.
-        proposal: the proposal folder; ``None`` when none was written.
-```
-
-with:
-
-```text
-        judged: the agent's ``schematic judge-changes`` calls in its folder.
-        kept: those its judge kept.
-        entries: the entries of the list judged again here (the last kept one holding one entry per
-            :func:`~kicad_skill.adapters.kicad_files.sheet_changes.entry_key`); 0 when there is none.
-        before: the approved drawing's key.
-        after: the key of the list judged again here; ``None`` when there is none.
-        proposal: the proposal folder; ``None`` when none was written.
-```
-
-In `src/kicad_skill/adapters/operations/schematic_review.py`, replace:
-
-```text
-    return _Review(before=before, run=run, calls=calls, after=after)
-
-
-def entry_key(entry: MoveEntry | LabelEntry) -> tuple[str | int | float, ...]:
-    """What an entry moves: a part's unit on a sheet, or a label on a sheet where the generator puts it.
-
-    Two entries with one key would move one thing twice; ``schematic apply-review`` refuses such a list, so the
-    review never proposes one.
-
-    Example:
-        >>> move = MoveEntry.model_validate({"sheet": "a.kicad_sch", "ref": "R1", "from": [0, 0], "dx": 1.27, "dy": 0})
-        >>> entry_key(move)
-        ('move', 'a.kicad_sch', 'R1', 1)
-    """
-    if isinstance(entry, MoveEntry):
-        return (entry.kind, entry.sheet, entry.ref, entry.unit)
-    return (entry.kind, entry.sheet, entry.net, *entry.from_)
-
-
-def _one_entry_per_key(entries: Sequence[MoveEntry | LabelEntry]) -> bool:
-    """Whether no two of ``entries`` move the same thing (:func:`entry_key`)."""
-    return len({entry_key(entry) for entry in entries}) == len(entries)
-
-
-```
-
-with:
-
-```text
-    return _Review(before=before, run=run, calls=calls, after=after)
-
-
-def _one_entry_per_key(entries: Sequence[MoveEntry | LabelEntry]) -> bool:
-    """Whether no two of ``entries`` move the same thing (one entry per key, D-M3-11)."""
-    return len({entry_key(entry) for entry in entries}) == len(entries)
-
-
 ```
 
 In `src/kicad_skill/domain/write_guard.py`, replace:
@@ -26492,7 +30233,7 @@ from __future__ import annotations
 In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
 
 ```text
-from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations import refill_zones as save_refilled_board
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.schematic_judge import COMMAND, judge_changes
@@ -26503,7 +30244,7 @@ from kicad_skill.adapters.operations.schematic_review import (
 with:
 
 ```text
-from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.operations import refill_zones as save_refilled_board
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.schematic_apply import COMMAND as APPLY_REVIEW
@@ -26547,12 +30288,16 @@ def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json
     beside the root (they are named). changes.json is merged into the sheet-changes.json beside the root by what
     each entry moves: an entry replaces the one of the same part (or the same label), never adds a second. With
     the entries as the review wrote them and a merge that changes none of them, the judged sheets stored in
-    PROPOSAL, their project, the merged list and the receipt are written as they are. Otherwise the first call
+    PROPOSAL, their project, the merged list and the receipt are written as they are, once the generator, run
+    again with the list they were judged with, writes the same files byte for byte (data.reproduced); when it does
+    not, or when the only refusals the stored key counts are stale entries, the list is judged again as below
+    instead. Otherwise the first call
     runs the generator with the merged list and judges it again (netlist, ERC, lint; entries the generator finds
     stale are dropped and the rest judged once more): when nothing is refused and it ends better than the drawing
     as approved, the result is stored in PROPOSAL and the answer is no with its key (step rejudged); otherwise the
     key is shown and nothing is stored (step refused or not-better). Run it again with --accept to write the stored
-    result (refused if changes.json changed again). The answer is yes when the design was written.
+    result (refused if changes.json changed again; judged again and stored for the next --accept when the generator
+    no longer draws it). The answer is yes when the design was written.
 
     \f
     Example:
@@ -26577,8 +30322,8 @@ In `src/kicad_skill/adapters/mcp_server/server.py`, replace:
     SteerInput,
 )
 from kicad_skill.adapters.operations.schematic_review import (
-    ReviewSchematicInput,
-    review_schematic,
+    GENERATOR_FILE,
+    ReviewSchematicToolInput,
 ```
 
 with:
@@ -26589,8 +30334,8 @@ with:
 )
 from kicad_skill.adapters.operations.schematic_apply import apply_schematic_review
 from kicad_skill.adapters.operations.schematic_review import (
-    ReviewSchematicInput,
-    review_schematic,
+    GENERATOR_FILE,
+    ReviewSchematicToolInput,
 ```
 
 In `src/kicad_skill/adapters/mcp_server/server.py`, replace:
@@ -26641,11 +30386,14 @@ with:
         (data.changed names them). changes.json is merged into the sheet-changes.json beside the root, an entry
         replacing the one that moves the same part or label. With the entries as the review wrote them and a merge
         that changes none, the judged sheets, their project, the merged list and the receipt are written (answer
-        yes). Otherwise a call without accept runs the generator with the merged list and judges it again (entries
-        it finds stale are dropped, data.stale, and the rest judged once more): when nothing is refused and it ends
-        better than the drawing as approved, the result is stored and the answer is no with data.step "rejudged"
-        and its key; otherwise data.step is "refused" or "not-better" and nothing is stored. A call with
-        accept=true then writes the stored result (refused when changes.json changed again)."""
+        yes), once the generator, run again with the list they were judged with, writes the same files byte for
+        byte (data.reproduced); when it does not, or when the stored key's only refusals are stale entries, the
+        list is judged again as below. Otherwise a call without accept runs the generator with the merged list and
+        judges it again (entries it finds stale are dropped, data.stale, and the rest judged once more): when
+        nothing is refused and it ends better than the drawing as approved, the result is stored and the answer is
+        no with data.step "rejudged" and its key; otherwise data.step is "refused" or "not-better" and nothing is
+        stored. A call with accept=true then writes the stored result (refused when changes.json changed again;
+        judged again and stored for the next accept when the generator no longer draws it)."""
         return _envelope(lambda: apply_schematic_review(proposal, accept=accept, force=force))
 
 
@@ -26710,8 +30458,9 @@ read-only tools say so in their annotations.
 
 - `.venv/bin/python -m pytest tests/test_schematic_apply.py tests/test_schematic_apply_kicad.py
   src/kicad_skill/adapters/operations/schematic_apply.py src/kicad_skill/adapters/kicad_files/sheet_changes.py
-  --doctest-modules -q`: `41 passed` (37 + 2 KiCad-marked + the doctests of `merge_entries` and `entry_key`;
-  without kicad-cli the 2 are skipped). `tests/test_schematic_review.py`: `35 passed`.
+  --doctest-modules -q`: `46 passed` (42 + 2 KiCad-marked + the doctests of `merge_entries` and `entry_key`;
+  without kicad-cli the 2 are skipped; the MCP test needs the checkout installed, as its server child imports the
+  installed package). `tests/test_schematic_review.py`: `55 passed`.
 - With the tests around it (`tests/test_schematic_review_kicad.py tests/test_sheet_changes.py tests/test_mcp_server.py
   tests/test_mcp_kicad.py tests/test_command_lists.py tests/test_cli_lazy_mcp.py tests/test_write_guard.py
   tests/test_guarded_write.py tests/test_review_apply.py tests/test_schematic_proposal.py
@@ -26740,8 +30489,8 @@ read-only tools say so in their annotations.
   {
    "label": "accept never taken",
    "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
-   "old": "    if accept:\n        return _accept(call, force=force)",
-   "new": "    if False:\n        return _accept(call, force=force)"
+   "old": "    if accept:\n        return _accept(call, force=force, checks=checks)",
+   "new": "    if False:\n        return _accept(call, force=force, checks=checks)"
   },
   {
    "label": "a trimmed list written as judged",
@@ -26818,8 +30567,8 @@ read-only tools say so in their annotations.
   {
    "label": "a judged key with a refusal written",
    "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
-   "old": "    if stored.key.refused:\n        return _answer(call, SchematicApplyStep.REFUSED, shown)",
-   "new": "    if False:\n        return _answer(call, SchematicApplyStep.REFUSED, shown)"
+   "old": "    if stored.key.refused:\n        rejudged = str(stored.folder)",
+   "new": "    if False:\n        rejudged = str(stored.folder)"
   },
   {
    "label": "the written list taken from changes.json, not the receipt",
@@ -26945,13 +30694,58 @@ read-only tools say so in their annotations.
    ]
   },
   {
-   "label": "the review's filter passes a list with two entries of one key",
-   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
-   "old": "    return len({entry_key(entry) for entry in entries}) == len(entries)",
-   "new": "    return True",
-   "tests": [
-    "tests/test_schematic_review.py"
-   ]
+   "label": "L4: a stale-only stored key refused, not judged again",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "    if _stale_only(stored.key, receipt):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "L4: every stored key judged again as if stale-only",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "    return bool(receipt.stale) and key.refused == len(receipt.stale)",
+   "new": "    return key.refused == len(receipt.stale)"
+  },
+  {
+   "label": "L4: a stale entry plus a netlist mismatch judged again",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "    return bool(receipt.stale) and key.refused == len(receipt.stale)",
+   "new": "    return bool(receipt.stale)"
+  },
+  {
+   "label": "L5: stored files written without the reproduction check",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "    if not _reproduces(call, stored, listed):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "L5: the reproduction compares file names only",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "        return judged_files(run) == stored.files",
+   "new": "        return [f.name for f in judged_files(run)] == [f.name for f in stored.files]"
+  },
+  {
+   "label": "L5: a failed reproduction writes nothing and judges nothing",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "        return _rejudge_current(call, checks=checks, reproduced=False)\n    return _write(",
+   "new": "        return _answer(call, SchematicApplyStep.UNCHANGED, _Extras(reproduced=False))\n    return _write("
+  },
+  {
+   "label": "L5: the reproduction runs with the approved list beside the root",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "        path.write_bytes(listed)\n",
+   "new": "        path.write_bytes(encode_entries(_approved(call.root)))\n"
+  },
+  {
+   "label": "L5: reproduced not reported on a write",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "        reproduced=True,\n        writes=tuple(writes),",
+   "new": "        writes=tuple(writes),"
+  },
+  {
+   "label": "L5: accept writes the stored re-judge unchecked",
+   "file": "src/kicad_skill/adapters/operations/schematic_apply.py",
+   "old": "    return _write_reproduced(call, stored_rejudge, force=force, checks=checks)",
+   "new": "    return _write(call, stored_rejudge, _Written(tuple(e.entry for e in _receipt((stored.folder / RECEIPT).read_bytes(), stored.folder / RECEIPT).applied), encode_entries(tuple(e.entry for e in _receipt((stored.folder / RECEIPT).read_bytes(), stored.folder / RECEIPT).applied))), force=force)"
   }
  ]
 }
@@ -26969,18 +30763,17 @@ kills it). The MCP arm needs the package installed from the checkout under test
 
 Gate as in Global Constraints; on `ALL GATES PASSED`, write the message to a file in its own command, then `git add
 src/kicad_skill/adapters/operations/schematic_apply.py src/kicad_skill/domain/write_guard.py
-src/kicad_skill/adapters/kicad_files/sheet_changes.py src/kicad_skill/adapters/operations/schematic_review.py
 src/kicad_skill/adapters/cli/commands/kicad_checks.py src/kicad_skill/adapters/mcp_server/server.py
-tests/test_schematic_apply.py tests/test_schematic_apply_kicad.py tests/test_mcp_kicad.py tests/test_schematic_review.py
-skills/kicad-skill/SKILL.md README.md` and `git commit -F <file>`. Subject: `schematic apply-review: merge a review's
+tests/test_schematic_apply.py tests/test_schematic_apply_kicad.py tests/test_mcp_kicad.py skills/kicad-skill/SKILL.md
+README.md` and `git commit -F <file>`. Subject: `schematic apply-review: merge a review's
 list by key, write it as judged or judge it again, then accept`.
 
 ### Task 20: turns by rip-up and re-route
 
 Decisions D-M3-6 (the turn), D-M3-1 and D-M3-2 (the pass this extends), D-M3-7 (frames) and D-M3-11 (an entry's
-`at` is where the generator puts the symbol), premises F7 and F10, question Q6: a change list may now turn a
-symbol by 90, 180 or 270 degrees about its origin. A turn never drags: the corner search made 6 clean turns of 39
-on pwm SMD (F7), so the user chose, after the re-route spike (2026-12-10 17:40): "Re-route, readable only
+`at` is where the generator puts the symbol), premises F7 and F10, and the user's answer to Q6: a change list may
+now turn a symbol by 90, 180 or 270 degrees about its origin. A turn never drags: the corner search made 6 clean
+turns of 39 on pwm SMD (F7), so the user chose, after the re-route spike (2026-12-10 17:40): "Re-route, readable only
 (Recommended)": "Turns delete and re-route the part's wires with the spacing cost; a turn is accepted only if
 connections are unchanged, it adds no lint error or crossing, its added wire length stays under 1.5x, and it adds
 no 1.27 mm parallel runs; otherwise the part stays unturned and the reason is reported (never a fallback to
@@ -27006,27 +30799,60 @@ The acceptance follows the decision sentence in its order, after the move checks
 body landing on another, `BODY_OVERLAP`; leaving its frame, `LEFT_FRAME`; then the routed drawing's `DIAGONAL`,
 `WIRE_OVERLAP`, `WIRE_ON_WIRE`, `CONNECTIONS_CHANGED`): `TURN_NEW_LINT_ERROR` (the design's lint errors went up),
 `TURN_NEW_CROSSING` (its crossings went up), `TURN_TOO_LONG` (the wires drawn are `TURN_LENGTH_FACTOR = 1.5` times
-the wires deleted, or longer), `TURN_PARALLEL_RUN` (a stretch of wire 1.27 mm beside another that the drawing
-before did not have). More than `TURN_MAX_PINS = 6` wired pins is `TURN_TOO_MANY_PINS`, refused before any search;
-a pin no attempt routes is `NO_ROUTE`. Q6 (F10) is still open: the factor is the one constant `TURN_LENGTH_FACTOR`.
+the wires deleted, or longer, and the lint did not get lower), `TURN_PARALLEL_RUN` (a stretch of wire 1.27 mm beside
+another that the drawing before did not have). More than `TURN_MAX_PINS = 6` wired pins is `TURN_TOO_MANY_PINS`,
+refused before any search; a pin no attempt routes is `NO_ROUTE`.
 
-The length is read as "the wire the turn draws is shorter than 1.5 times the wire it deleted" (the decomposition's
-reading, F10). Measured with this task's code on pwm SMD (every part with 2 to 6 wired pins, 90 degrees): of the 39
+The length rule is the user's answer to Q6 (F10), re-asked as a checkable scheme (2026-12-11 00:56): "Over 1.5x only
+if the sheet gets cleaner (Recommended)": "A turn whose drawn wires stay under 1.5x the deleted ones is kept as built;
+a longer one is kept only when the sheet's lint count (errors, then warnings, then crossings) gets strictly lower. The
+parallel-run and no-new-error checks still apply." So `_readable` refuses a turn as `TURN_TOO_LONG` only when it draws
+`TURN_LENGTH_FACTOR` times the wire it deleted or more AND the lint is not strictly lower: `lint_lower(after,
+before)` compares (errors, warnings, crossings) lexicographically, strictly. The baseline is the drawing before the
+entry (D-M3-2): `_rerouted` counts `lint_key(self.design)` before it rips anything up, and again after the route. The
+counts are the whole design's; their difference is the turned sheet's, because every other sheet is as it was and
+the design-wide rules of `lint.py` look at names only: `lint_design` is `_case_clashes(_names(netlist, layouts)) +
+_used_once(layouts)`, where `_names` collects the netlist's nets, the labels' and the power symbols' names and
+`_used_once` counts label and sheet-pin names, none of which a turn changes. The no-new-error and no-new-crossing
+checks run before it and the parallel-run check after it, as before. `TURN_TOO_LONG`'s detail names the length ratio
+and both lint counts (both lengths compared at 0.01 mm, so a turn of exactly 1.5 times is long whatever float noise
+the sums of grid steps carry): `it draws 41.91 mm of wire for 26.67 mm deleted, 1.57 times as long; past 1.5 times a
+turn must lower the lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 0, 0)`.
+
+Measured with this task's code on pwm SMD (every unit with a wired pin turned 90 degrees, each on its own): of the 39
 parts with 2 to 6 wired pins, 13 turn, 22 are refused as too long and 4 for a new parallel run; U2 (8 wired pins) is
-refused unsearched; a turn takes 0.087 s on average and 0.152 s at most (the time of `apply_changes` less an empty
-list's). The 22 too-long refusals draw 1.55 to 2.56 times the wire they delete; the other reading, "the wire the turn
-ADDS (drawn less deleted) stays under 1.5 times the wire deleted", would let 17 of them on to the parallel-run check
-(`task20-notes.txt`).
+refused unsearched; a turn takes 0.044 s on average and 0.114 s at most (the time of `apply_changes` less an empty
+list's). The lint clause frees none of the 22: pwm SMD's lint is (0, 0, 0) before every turn, so no turn can lower it,
+and 6 of the 22 even add warnings. They draw 1.55 to 2.56 times the wire they delete (`task20-notes.txt`).
+
+One condition the spec does not carry (a stated departure, lens finding L9): all turns of one `apply_changes` call
+take their route searches from ONE budget, `search_steps` (default `LIST_SEARCH_STEPS = 10_000_000` search steps, a
+step being one state a search takes off its queue, counted by `SearchBudget`). A turn that needs a step after the
+budget is used up is refused as `ROUTE_BUDGET_SPENT`, its detail naming the budget and the steps the entries before
+it took; a turn that needs no search (no wired pin) still applies. Why: without it a list's routing time had no
+bound (a pair turn whose 64 attempts all fail took 6.6 s in Task 21's measurement), so a list of about 46 hard turns
+ran past the judge's 300 s `DEFAULT_GENERATOR_TIMEOUT`, which answers `GeneratorTimeoutError` and names no entry;
+the steps are counted rather than timed so the same list always ends the same way. Sizing (measured): a step costs
+3.0 microseconds in a search over a whole empty A4 page (193,669 steps, 0.58 s), 3.9 over A1 (1,550,858 steps, 6.0 s)
+and 2.4 on average, 5.3 at most, in the searches of pwm SMD's turns, so the budget bounds a list's searching to about
+53 s; with the rest of a turn (0.14 s at most in any pwm run measured, as the constant's comment says) for each of a
+list's 256 entries, a whole list stays under 90 s. All 40 wired parts of pwm SMD turned once each take 60,272 steps
+(30,172 the most for one turn). What the user sees differently: such a list ends with its late turns refused, each
+with a reason in the receipt, instead of a timed-out generator. The other form L9 offered (a settable generator
+timeout whose error names the entries reached) is not built: a timeout still ends the run without the receipt.
 
 The turn joins the pipeline Tasks 16-19 built for moves and labels:
 
-- **Its key (D-M3-17).** Task 19's `entry_key` (in `sheet_changes.py`) keys a turn as `SymbolKey("turn", sheet,
+- **Its key (D-M3-17).** Task 18's `entry_key` (in `sheet_changes.py`) keys a turn as `SymbolKey("turn", sheet,
   ref, unit)`: `SymbolKey.kind` widens to `Literal["move", "turn"]`, so a list holds at most one move and one turn
   of a unit, and two turns of one unit are two entries of one key: the review passes over a kept list holding
   them (Task 18's filter) and `schematic apply-review` refuses it naming `the turn of R2 unit 1 on <sheet>` (Task
   19's merge). A merged turn replaces only the approved turn of its unit, never its move.
 - **The brief (Task 18's `ENTRY_KINDS`, the one place naming entry kinds).** It gains the turn kind with its JSON
-  example, what a turn does and refuses (the pin cap read from `TURN_MAX_PINS`), and one rule this task found: a
+  example, what a turn does and refuses (a new lint error, crossing or parallel run; wires `TURN_LENGTH_FACTOR`
+  times as long or longer when the lint (errors, then warnings, then crossings) does not get lower, the factor read
+  from the constant; more wired pins than `TURN_MAX_PINS`; the list's route search budget used up), and one rule
+  this task found: a
   turn finds its unit where it sits when the turn applies (Task 13's stale check compares the unit's current
   origin), and a turn keeps the origin, so a turn listed AFTER a move of its unit names in `from` where that move
   put the origin, while one listed before it names the generator's place (pinned by
@@ -27035,15 +30861,17 @@ The turn joins the pipeline Tasks 16-19 built for moves and labels:
   unit; Task 19's merge appends a new key after the approved entries, so a turn added to an approved move lands
   after it and must name the moved origin.
 - **Every entry kind through the operations.** `AnyEntry` replaces `MoveEntry | LabelEntry` wherever Tasks 16-19
-  carry a list (`schematic_apply.py`'s merge, `schematic_proposal.py`'s `encode_entries`, `entries_digest` and
+  carry a list (`schematic_apply.py`'s merge and the list a write puts beside the root
+  (`_Written`), `schematic_proposal.py`'s `encode_entries`, `entries_digest` and
   `write_schematic_proposal`, `schematic_review.py`'s filter, two test helpers): `SheetChangesFile.changes` now
   holds turns, which pyright refuses to pass as `MoveEntry | LabelEntry`. Nothing in them branches on the kind.
 
 **Files:**
 - Create: `src/kicad_skill/domain/schematic/reroute.py`
-- Modify: `src/kicad_skill/domain/schematic/changes.py` (`SymbolTurn`, `TurnAngle`, the six refusals, `_Pass._turn`
-  and `_Pass._rerouted`), `src/kicad_skill/domain/schematic/lint.py` (`_cuts` made public as `cuts`, for the
-  router's field), `src/kicad_skill/adapters/kicad_files/sheet_changes.py` (kind `turn`: `TurnEntry`, `AnyEntry`),
+- Modify: `src/kicad_skill/domain/schematic/changes.py` (`SymbolTurn`, `TurnAngle`, the seven refusals,
+  `lint_lower`, `_Pass._turn`, `_Pass._rerouted`, `_readable`, `apply_changes(search_steps=)`),
+  `src/kicad_skill/domain/schematic/lint.py` (`_cuts` made public as `cuts`, for the router's field),
+  `src/kicad_skill/adapters/kicad_files/sheet_changes.py` (kind `turn`: `TurnEntry`, `AnyEntry`),
   `src/kicad_skill/adapters/kicad_files/schematic_files.py` (a refused turn named as a turn),
   `src/kicad_skill/schematic.py` (exports `SymbolTurn`, docstring); and in Tasks 16-19's code:
   `src/kicad_skill/adapters/kicad_files/sheet_changes.py` (`SymbolKey.kind`, `entry_key` for a turn),
@@ -27054,9 +30882,9 @@ The turn joins the pipeline Tasks 16-19 built for moves and labels:
   wires and grids; no KiCad library), `tests/test_schematic_turns.py` (`needs_library`, small `make_netlist`
   designs)
 - Modify: `tests/test_sheet_changes.py` (the `turn` kind), `tests/test_schematic_changes_write.py` (a refused turn
-  at a real write), `tests/test_schematic_review.py` (the brief names three kinds; a kept list turning one unit
-  twice is passed over; `kept` takes every kind), `tests/test_schematic_apply.py` (a turn is its own key; two turns
-  of one unit refused), `tests/test_schematic_proposal.py` (`AnyEntry`)
+  at a real write), `tests/test_schematic_review.py` (the brief names three kinds and the turn's length rule; a
+  kept list turning one unit twice is passed over; `kept` takes every kind), `tests/test_schematic_apply.py` (a turn
+  is its own key; two turns of one unit refused), `tests/test_schematic_proposal.py` (`AnyEntry`)
 - Create (scratch, not committed): `<scratchpad>/arms-20.json`
 
 **Interfaces:**
@@ -27068,12 +30896,16 @@ The turn joins the pipeline Tasks 16-19 built for moves and labels:
   `kicad_skill.domain.schematic.geometry` (`GRID`, `Point`, `key`, `inside`, `to_sheet`). Task 14's
   `sheet_changes.py` (`MoveEntry`, `LabelEntry`, `SheetChangeEntry`, `change_of`, `entry_of`); Task 15's
   `schematic_files._named` and `drag_receipt.ReceiptEntry` (its `entry: SheetChangeEntry` takes the new kind
-  unchanged). Task 18's `schematic_review.ENTRY_KINDS` and `_one_entry_per_key`; Task 19's
-  `sheet_changes.SymbolKey`, `EntryKey`, `entry_key` and `schematic_apply.merge_entries`; Task 17's
+  unchanged). Task 18's `schematic_review.ENTRY_KINDS` and `_one_entry_per_key`, and its
+  `sheet_changes.SymbolKey`, `EntryKey`, `entry_key`; Task 19's `schematic_apply.merge_entries`; Task 17's
   `schematic_proposal.encode_entries`, `entries_digest`, `write_schematic_proposal`.
 - Produces (`kicad_skill.domain.schematic.reroute`; Task 21 reuses these, signatures stable):
-  - constants `TURN_MAX_PINS = 6`, `TURN_MAX_ATTEMPTS = 64`, `TURN_LENGTH_FACTOR = 1.5`, `FAILED_FIRST_RETRIES =
-    6`, `BEND_COST = 4`, `TEXT_COST = 6`, `RESERVE_COST = 8`, `NEAR_COST = 2`, `SEARCH_MARGIN = 8`
+  - constants `TURN_MAX_PINS = 6`, `TURN_MAX_ATTEMPTS = 64`, `TURN_LENGTH_FACTOR = 1.5`, `LIST_SEARCH_STEPS =
+    10_000_000`, `FAILED_FIRST_RETRIES = 6`, `BEND_COST = 4`, `TEXT_COST = 6`, `RESERVE_COST = 8`, `NEAR_COST = 2`,
+    `SEARCH_MARGIN = 8`
+  - `@dataclass class SearchBudget`: `steps: int`, `used: int = 0`, `take() -> bool` (one step; False, taking none,
+    when all are used); `ValueError` when `steps < 0`. `@dataclass(frozen=True) class SearchSpent`: `job: RouteJob`,
+    `attempts: int` (the budget ran out while `job` was searched, nothing drawn)
   - `turned(p: Point, about: Point, angle: int) -> Point`: counterclockwise on the sheet (y down); `ValueError`
     unless 90, 180 or 270
   - `wire_length(wires: Iterable[Segment]) -> float`; `wired_points(wires: Sequence[Segment], points:
@@ -27090,7 +30922,8 @@ The turn joins the pipeline Tasks 16-19 built for moves and labels:
     `@dataclass(frozen=True) class Routed`: `wires: tuple[Segment, ...]`, `length: float`, `attempts: int`;
     `@dataclass(frozen=True) class Unrouted`: `job: RouteJob`, `attempts: int`, `detail() -> str`
   - `route_jobs(base: Field, jobs: Sequence[RouteJob], *, wires: Sequence[Segment], max_attempts: int =
-    TURN_MAX_ATTEMPTS) -> Routed | Unrouted`; `ValueError` when `max_attempts < 1`
+    TURN_MAX_ATTEMPTS, budget: SearchBudget | None = None) -> Routed | Unrouted | SearchSpent`; `ValueError` when
+    `max_attempts < 1`; every state a search takes off its queue takes one step of `budget` (None: no limit)
   - `merge_straight(wires: Sequence[Segment], new: Collection[Segment], *, held: Collection[Point]) ->
     list[Segment]`; `parallel_run(before: Sequence[Segment], after: Sequence[Segment]) -> str | None`
 - Produces (`kicad_skill.domain.schematic.changes`):
@@ -27100,18 +30933,24 @@ The turn joins the pipeline Tasks 16-19 built for moves and labels:
   - `SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn` (Task 21 adds `BlockChange`)
   - `Refusal` gains `TURN_TOO_MANY_PINS = "turn-too-many-pins"`, `NO_ROUTE = "no-route"`, `TURN_NEW_LINT_ERROR =
     "turn-new-lint-error"`, `TURN_NEW_CROSSING = "turn-new-crossing"`, `TURN_TOO_LONG = "turn-too-long"`,
-    `TURN_PARALLEL_RUN = "turn-parallel-run"`
+    `TURN_PARALLEL_RUN = "turn-parallel-run"`, `ROUTE_BUDGET_SPENT = "route-budget-spent"`
+  - `lint_lower(after: LintKey, before: LintKey) -> bool`: fewer errors, else as many and fewer warnings, else as
+    many of both and fewer crossings
+  - `apply_changes(design, changes, *, root_file: str, search_steps: int = LIST_SEARCH_STEPS) -> ChangedDesign[S]`
+    (one `SearchBudget(search_steps)` for the whole list; `ValueError` when `search_steps < 0`)
   - private, for Task 21: `_Pass._rerouted(sheet, starts, turn)` (rip up at `starts`, call `turn()`, which turns
     units in `sheet.content` and returns the names of the units it turned, route back, judge), `_turn_units(sheet,
     indices, about, angle) -> set[str]` (each unit counterclockwise about `about`, or its own origin for `None`; a
-    mirrored symbol's stored rotation goes the other way), `_readable(...)`, `_items(sheet)`, `_pin_points(sheet)`,
-    `_unit_index(sheet, change)`
+    mirrored symbol's stored rotation goes the other way), `_readable(lint_before, lint_after, lengths, wires)`
+    (the Q6 rule above; Task 21's block turns reach it through `_rerouted`), `_items(sheet)`, `_pin_points(sheet)`,
+    `_unit_index(sheet, change)`; `_Pass(design, root_file, budget)` holds the list's `SearchBudget`, which
+    `_rerouted` hands to `route_jobs` and maps a `SearchSpent` to `ROUTE_BUDGET_SPENT`
 - Produces (`kicad_skill.adapters.kicad_files.sheet_changes`): `TurnEntry` (`kind: Literal["turn"]`, `sheet`,
   `ref`, `unit` = 1, `from_` alias `from`, `angle: Literal[90, 180, 270]`); `SheetChangeEntry` the union of the
   three; `AnyEntry: TypeAlias = MoveEntry | LabelEntry | TurnEntry`; `change_of(entry: AnyEntry) -> SheetChange`,
   `entry_of(change: SheetChange) -> AnyEntry`.
 - Produces (`kicad_skill.domain.schematic.lint`): `cuts(a: Point, b: Point, box: Box) -> bool` (was `_cuts`).
-- Changes (Task 19's `sheet_changes` keys): `SymbolKey.kind: Literal["move", "turn"]`; `entry_key(entry: AnyEntry)
+- Changes (Task 18's `sheet_changes` keys): `SymbolKey.kind: Literal["move", "turn"]`; `entry_key(entry: AnyEntry)
   -> EntryKey` (a turn keyed `SymbolKey("turn", sheet, ref, unit)`).
 - Changes (Task 18's `schematic_review`): `ENTRY_KINDS` names the turn (`"kind": "turn"`, `angle`, the pin cap from
   `TURN_MAX_PINS`, the `from` of a turn after a move); `schematic_apply.merge_entries`, `schematic_proposal`'s
@@ -27123,7 +30962,8 @@ The turn joins the pipeline Tasks 16-19 built for moves and labels:
   stops early on a job that fails while drawn first; fixed orders instead of seeded random ones; `merge_straight`
   holds every label's point too (the spike held power symbols only), so a label at a wire's end never ends up on
   a joined wire's middle; labels, power symbols and power flags on a turned pin turn with it, so a label's text
-  still points away from its pin.
+  still points away from its pin; the turn's length rule is Q6's answer (a long turn kept when the lint gets
+  strictly lower); and the list's route search budget (`search_steps`, `ROUTE_BUDGET_SPENT`), a stated departure.
 - Memory and time (self-review item 7): the caller controls the list's length (capped at 256 by Task 14's reader) and
   nothing else: the field, the bodies and the routes are the sheet's. Held per turn: the sheet's field (taken points,
   blocked and text edges; about 33 KB on the test sheet), one attempt's copy of its taken and near sets, and the
@@ -27134,21 +30974,29 @@ The turn joins the pipeline Tasks 16-19 built for moves and labels:
   (`test_turns_hold_one_search_at_a_time_and_one_outcome_per_entry`): each turn's field is dropped before the next
   entry. What grows with the list: the outcomes only. Time per turn: at most `TURN_MAX_ATTEMPTS` attempts of one search
   per pin, then two lint counts of the design; a job failing while drawn first ends the search at once. Measured on pwm
-  SMD: 0.087 s per turn on average, 0.152 s at most; one failing search over pwm's analog sheet takes about 0.12 s, so
-  the cap admits about 64 x 0.12 s = 8 s for one entry whose every attempt fails late (none of pwm's does).
+  SMD: 0.044 s per turn on average, 0.114 s at most. Time per list: every search of every turn takes its steps from the
+  list's one `SearchBudget`, so a list's searching takes at most `LIST_SEARCH_STEPS` steps, about 53 s at the slowest
+  step measured (5.3 microseconds; a whole empty A4 page takes 3.0, A1 3.9), plus at most about 0.14 s of the rest of
+  each turn for the 256 entries a list holds: under 90 s, against the judge's 300 s generator timeout
+  (`test_the_turns_of_one_list_share_its_search_steps_and_a_turn_past_them_is_refused` pins the shared budget). The
+  budget holds two integers; nothing grows with it.
 
 **Out of scope** - do NOT touch, though they look related:
 - Block entries (Task 21) and their turns about a joint centre; `_rerouted` takes any `turn` so Task 21 reuses it.
 - `src/kicad_skill/domain/schematic/drag.py`: the move checks are reused unchanged.
 - `src/kicad_skill/domain/schematic/sheet.py`: the pass replaces `sheet.content` whole, as Task 13 does.
-- Q6: the factor stays 1.5 until the user answers.
+- The factor's value: `TURN_LENGTH_FACTOR` stays 1.5, the number the user's Q6 answer names.
+- A settable generator timeout (Task 16's `DEFAULT_GENERATOR_TIMEOUT`, L9's other form): the step budget bounds a
+  list's routing instead.
 
 **STOP conditions** - stop and report rather than improvise, if:
 - a fixture's premise assertion (`design.problems() == []`) fails: the drawing code changed, not the pass;
 - a test of Tasks 16-19 fails (`tests/test_schematic_review.py`, `tests/test_schematic_apply.py`,
   `tests/test_schematic_proposal.py`): the new kind broke the review's or the apply's handling of a list;
 - the pwm measurement of the turn (Step 5) finds a turn the pass APPLIES whose drawing `problems()` or kicad-cli's
-  netlist says changed a connection;
+  netlist says changed a connection, or a turn refused as too long whose detail shows the lint going lower;
+- the pwm turns together take more than a tenth of `LIST_SEARCH_STEPS` (Step 5): the budget would then refuse turns
+  of ordinary lists, and its size needs the user;
 - an arm of the battery survives and is not one of the equivalent mutants named in Step 6;
 - a step's verification fails twice after one reasonable fix attempt.
 
@@ -27172,6 +31020,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
+from kicad_skill.domain.schematic.changes import LintKey, lint_lower
 from kicad_skill.domain.schematic.geometry import GRID, Point, key
 from kicad_skill.domain.schematic.reroute import (
     FAILED_FIRST_RETRIES,
@@ -27181,6 +31030,8 @@ from kicad_skill.domain.schematic.reroute import (
     PinExit,
     Routed,
     RouteJob,
+    SearchBudget,
+    SearchSpent,
     Unrouted,
     merge_straight,
     parallel_run,
@@ -27367,7 +31218,7 @@ def test_a_route_ending_at_a_pin_arrives_along_the_pin_s_line() -> None:
     assert routed.wires[-1:] == (((3.81, 6.35), (0.0, 6.35)),), routed.wires
 
 
-def _beside_a_line_end(*, corner: bool) -> Routed | Unrouted:
+def _beside_a_line_end(*, corner: bool) -> Routed | Unrouted | SearchSpent:
     """A route from (5, 0) to (2, 5), where a kept wire from (0, 5) ends; with ``corner`` a second wire ends there.
 
     Left-then-down costs 12 and turns a corner at the line's end, which reads as a junction (12 more, three times
@@ -27501,6 +31352,62 @@ def test_no_jobs_route_at_once() -> None:
     assert route_jobs(Field.open((0, 0, 1, 1)), [], wires=[]) == Routed((), 0.0, 1)
 
 
+def test_a_budget_holding_the_steps_a_route_takes_routes_it_and_one_step_less_does_not() -> None:
+    """Every state a search takes off its queue is one step of the budget; the route's own count is the boundary."""
+    job = RouteJob(at(1, 5), at(8, 5))
+    counted = SearchBudget(10_000)
+    assert isinstance(route_jobs(Field.open((0, 0, 10, 10)), [job], wires=[], budget=counted), Routed)
+    needed = counted.used
+    assert needed > 0
+    exact = SearchBudget(needed)
+    assert isinstance(route_jobs(Field.open((0, 0, 10, 10)), [job], wires=[], budget=exact), Routed)
+    assert exact.used == needed
+    short = SearchBudget(needed - 1)
+    assert route_jobs(Field.open((0, 0, 10, 10)), [job], wires=[], budget=short) == SearchSpent(job, 1)
+    assert short.used == needed - 1
+
+
+def test_one_budget_shared_by_two_routings_refuses_the_second_when_the_first_used_it_up() -> None:
+    job = RouteJob(at(1, 5), at(8, 5))
+    counted = SearchBudget(10_000)
+    route_jobs(Field.open((0, 0, 10, 10)), [job], wires=[], budget=counted)
+    shared = SearchBudget(2 * counted.used - 1)
+    assert isinstance(route_jobs(Field.open((0, 0, 10, 10)), [job], wires=[], budget=shared), Routed)
+    assert route_jobs(Field.open((0, 0, 10, 10)), [job], wires=[], budget=shared) == SearchSpent(job, 1)
+    assert shared.used == shared.steps
+
+
+def test_a_spent_budget_still_routes_no_jobs_and_a_budget_below_zero_is_refused() -> None:
+    assert route_jobs(Field.open((0, 0, 1, 1)), [], wires=[], budget=SearchBudget(0)) == Routed((), 0.0, 1)
+    with pytest.raises(ValueError, match="search steps -1 is below 0"):
+        SearchBudget(-1)
+
+
+@pytest.mark.parametrize(
+    ("after", "before", "lower"),
+    [
+        (LintKey(0, 1, 0), LintKey(0, 3, 0), True),
+        (LintKey(0, 3, 0), LintKey(0, 3, 0), False),
+        (LintKey(0, 0, 1), LintKey(0, 0, 2), True),
+        (LintKey(1, 5, 0), LintKey(2, 0, 0), True),
+        (LintKey(0, 2, 0), LintKey(0, 1, 5), False),
+        (LintKey(1, 0, 0), LintKey(0, 9, 9), False),
+    ],
+    ids=[
+        "fewer warnings",
+        "the same",
+        "fewer crossings, the rest the same",
+        "an error fewer outweighs more warnings",
+        "a warning more outweighs fewer crossings",
+        "an error more outweighs everything else",
+    ],
+)
+def test_the_lint_is_lower_by_errors_then_warnings_then_crossings(
+    after: LintKey, before: LintKey, *, lower: bool
+) -> None:
+    assert lint_lower(after, before) is lower
+
+
 def test_a_new_wire_meeting_another_in_line_is_joined_unless_something_sits_there() -> None:
     old, new = (at(0, 0), at(3, 0)), (at(3, 0), at(6, 0))
     assert merge_straight([old, new], [new], held=[]) == [(at(0, 0), at(6, 0))]
@@ -27556,6 +31463,7 @@ the drawing matches its netlist first, so a fixture that stops doing so fails as
 
 from __future__ import annotations
 
+import inspect
 import tracemalloc
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -27565,6 +31473,7 @@ from kicad_fixtures import make_netlist, needs_library
 
 from kicad_skill.domain.schematic.changes import (
     ChangeStatus,
+    LintKey,
     Refusal,
     SymbolMove,
     SymbolTurn,
@@ -27575,12 +31484,14 @@ from kicad_skill.domain.schematic.drag import wire_overlap
 from kicad_skill.domain.schematic.geometry import Orientation, Point
 from kicad_skill.domain.schematic.lint import lint_sheet
 from kicad_skill.domain.schematic.reroute import (
+    LIST_SEARCH_STEPS,
     TURN_MAX_PINS,
     Field,
     Routed,
     RouteJob,
     route_jobs,
     turned,
+    wire_length,
 )
 from kicad_skill.domain.schematic.sheet import PAPER
 from kicad_skill.schematic import Schematic
@@ -27733,8 +31644,13 @@ def test_a_three_pin_turn_is_routed_back_clean(library: SymbolLibrary) -> None:
     assert _pins(changed.design, "U1") == {"1": (101.6, 83.82), "2": (109.22, 76.2), "3": (101.6, 68.58)}
 
 
-def test_a_turn_of_a_part_in_a_straight_chain_is_refused_as_too_long(library: SymbolLibrary) -> None:
-    """Lying in a chain, a turned part needs two new bends per pin: its wires grow past 1.5 times."""
+def _chain(library: SymbolLibrary, *, label_on_pin: bool = False, out_at: float = 88.9) -> Schematic:
+    """R1 and R2 lying in a chain from IN to OUT (its label at ``out_at``); ``label_on_pin`` adds a label OUT
+    standing on R2's pin 2.
+
+    That label reads vertically, sits on a pin and covers R2's reference: three lint warnings that turning R2 by 90
+    degrees removes but one (the label turns along to level and stays on the pin).
+    """
     netlist = make_netlist(
         {"R1": ("Device:R", "10k"), "R2": ("Device:R", "1k")},
         {"IN": {("R1", "1")}, "MID": {("R1", "2"), ("R2", "1")}, "OUT": {("R2", "2")}},
@@ -27745,12 +31661,89 @@ def test_a_turn_of_a_part_in_a_straight_chain_is_refused_as_too_long(library: Sy
     sheet.wire(r1["1"], (38.1, 50.8))
     sheet.label("IN", (38.1, 50.8), rotation=180)
     sheet.wire(r1["2"], r2["1"])
+    sheet.wire(r2["2"], (out_at, 50.8))
+    sheet.label("OUT", (out_at, 50.8))
+    if label_on_pin:
+        sheet.label("OUT", r2["2"], rotation=90)
+    assert design.problems() == []
+    return design
+
+
+def test_a_long_turn_that_leaves_the_lint_as_it_was_is_refused_as_too_long(library: SymbolLibrary) -> None:
+    """Lying in a chain, a turned part needs two new bends per pin: its wires grow past 1.5 times, for nothing."""
+    done = outcome(_chain(library), turn())
+    assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
+    assert done.detail == (
+        "it draws 41.91 mm of wire for 26.67 mm deleted, 1.57 times as long; past 1.5 times a turn must lower the "
+        "lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 0, 0)"
+    )
+
+
+def test_a_turn_drawing_exactly_the_factor_times_the_wire_is_too_long_and_one_grid_step_less_is_kept(
+    library: SymbolLibrary,
+) -> None:
+    """With OUT's label 3.81 mm further out the turn deletes 30.48 mm and draws 45.72 mm: 1.5 times exactly."""
+    at_the_factor = outcome(_chain(library, out_at=92.71), turn())
+    assert (at_the_factor.status, at_the_factor.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
+    assert at_the_factor.detail.startswith("it draws 45.72 mm of wire for 30.48 mm deleted, 1.5 times as long;")
+    under = outcome(_chain(library, out_at=93.98), turn())
+    assert (under.status, under.refusal) == (ChangeStatus.APPLIED, None)
+
+
+def test_a_long_turn_that_lowers_the_lint_is_applied(library: SymbolLibrary) -> None:
+    """The same 1.57 times as long turn, but the drawing loses two warnings and keeps its errors and crossings."""
+    design = _chain(library, label_on_pin=True)
+    changed = apply_changes(design, [turn()], root_file=TOP)
+    (done,) = changed.outcomes
+    assert (done.status, done.refusal, done.detail) == (ChangeStatus.APPLIED, None, "")
+    assert (changed.lint_before, changed.lint_after) == (LintKey(0, 3, 0), LintKey(0, 1, 0))
+    grown = wire_length(changed.design.root.content.wires) - wire_length(design.root.content.wires)
+    assert grown == pytest.approx(41.91 - 26.67)  # the turn drew 41.91 mm where it deleted 26.67 mm
+
+
+def _crossed_chain(library: SymbolLibrary) -> Schematic:
+    """The chain to OUT, R2's lead to OUT crossed by the wire from R3 up to a label W: one crossing that lead holds."""
+    netlist = make_netlist(
+        {"R1": ("Device:R", "10k"), "R2": ("Device:R", "1k"), "R3": ("Device:R", "1k")},
+        {
+            "IN": {("R1", "1")},
+            "MID": {("R1", "2"), ("R2", "1")},
+            "OUT": {("R2", "2")},
+            "W": {("R3", "1")},
+            "GND": {("R3", "2")},
+        },
+    )
+    design = Schematic(netlist, library)
+    sheet = design.root
+    r1, r2 = sheet.place("R1", (50.8, 50.8), orient=FLAT), sheet.place("R2", R2_AT, orient=FLAT)
+    sheet.wire(r1["1"], (38.1, 50.8))
+    sheet.label("IN", (38.1, 50.8), rotation=180)
+    sheet.wire(r1["2"], r2["1"])
     sheet.wire(r2["2"], (88.9, 50.8))
     sheet.label("OUT", (88.9, 50.8))
+    r3 = sheet.place("R3", (85.09, 66.04))
+    sheet.wire(r3["1"], (85.09, 43.18))
+    sheet.label("W", (85.09, 43.18), rotation=90)
+    sheet.wire(r3["2"], (85.09, 76.2))
+    sheet.power("GND", (85.09, 76.2))
     assert design.problems() == []
-    done = outcome(design, turn())
-    assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
-    assert done.detail == "it draws 41.91 mm of wire for 26.67 mm deleted; at most 1.5 times as long"
+    return design
+
+
+def test_a_long_turn_that_lowers_only_the_crossings_is_applied_against_the_drawing_before_the_entry(
+    library: SymbolLibrary,
+) -> None:
+    """Turned, R2 draws 2.05 times the wire it deleted and leaves W's wire uncrossed: the crossing count gets lower.
+
+    The count before is the drawing before the entry, crossing included. With R2's leads ripped up the crossing is
+    gone already, so a count taken after the rip-up would read (0, 1, 0) on both sides and refuse the turn.
+    """
+    design = _crossed_chain(library)
+    changed = apply_changes(design, [turn()], root_file=TOP)
+    assert [(o.status, o.refusal) for o in changed.outcomes] == [(ChangeStatus.APPLIED, None)]
+    assert (changed.lint_before, changed.lint_after) == (LintKey(0, 1, 1), LintKey(0, 1, 0))
+    grown = wire_length(changed.design.root.content.wires) - wire_length(design.root.content.wires)
+    assert grown == pytest.approx(54.61 - 26.67)  # 54.61 mm drawn for 26.67 mm deleted
 
 
 def test_a_turn_whose_route_must_run_beside_a_wire_is_refused(library: SymbolLibrary) -> None:
@@ -27785,19 +31778,28 @@ def test_a_run_stops_at_a_label_it_passes_and_the_wire_beyond_stays(library: Sym
     assert changed.design.problems() == []
 
 
-def test_a_part_with_no_wired_pin_turns_and_the_flag_and_label_on_its_pins_turn_along(library: SymbolLibrary) -> None:
+def _no_wire_design(library: SymbolLibrary) -> Schematic:
+    """R3 with no wire at all: a no-connect flag on pin 1, a label X and a power flag on pin 2."""
     design = Schematic(make_netlist({"R3": ("Device:R", "1k")}, {"X": {("R3", "2")}}), library)
     r3 = design.root.place("R3", (101.6, 76.2))
     design.root.no_connect(r3["1"])
     design.root.label("X", r3["2"], rotation=270)  # on the lower pin, its text pointing down, away from the part
     design.root.power_flag(r3["2"])
     assert design.problems() == []
+    return design
+
+
+def test_a_part_with_no_wired_pin_turns_and_the_flag_and_label_on_its_pins_turn_along(library: SymbolLibrary) -> None:
+    design = _no_wire_design(library)
     changed = apply_changes(design, [SymbolTurn(TOP, "R3", 1, (101.6, 76.2), 90)], root_file=TOP)
     assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
     content = changed.design.root.content
     assert content.no_connects == [(97.79, 76.2)]
     assert [(t.at, t.rotation) for t in content.tags] == [((105.41, 76.2), 0)]  # still pointing away
     assert content.flags == [((105.41, 76.2), 90)]
+    half = apply_changes(design, [SymbolTurn(TOP, "R3", 1, (101.6, 76.2), 180)], root_file=TOP)
+    assert [(o.status, o.detail) for o in half.outcomes] == [(ChangeStatus.APPLIED, "")]
+    assert half.lint_before == half.lint_after  # no wire drawn, the lint as it was: no length to judge
 
 
 def test_a_turn_landing_on_another_body_is_refused_before_any_route(library: SymbolLibrary) -> None:
@@ -27862,6 +31864,47 @@ def test_a_refused_turn_leaves_the_drawing_as_it_was_and_a_later_entry_still_run
     assert [o.status for o in changed.outcomes] == [ChangeStatus.REFUSED, ChangeStatus.APPLIED]
     moved = _pins(changed.design, "R2")
     assert moved == {n: (p[0] + 1.27, p[1]) for n, p in _pins(design, "R2").items()}
+
+
+#: The route search steps of turning R2 of ``standing`` by 90 degrees, then back by 270 (measured; fixed orders, so
+#: the same drawing always searches the same way).
+_STEPS_TURN, _STEPS_BACK = 113, 84
+
+
+def _turns_within(library: SymbolLibrary, steps: int) -> list[ChangeOutcome]:
+    there_and_back_and_there = [turn(), turn(angle=270), turn()]
+    return list(apply_changes(standing(library), there_and_back_and_there, root_file=TOP, search_steps=steps).outcomes)
+
+
+def test_the_turns_of_one_list_share_its_search_steps_and_a_turn_past_them_is_refused(library: SymbolLibrary) -> None:
+    every = _turns_within(library, 2 * _STEPS_TURN + _STEPS_BACK)
+    assert [o.status for o in every] == [ChangeStatus.APPLIED] * 3
+    short = _turns_within(library, _STEPS_TURN + _STEPS_BACK - 1)
+    assert [(o.status, o.refusal) for o in short] == [
+        (ChangeStatus.APPLIED, None),
+        (ChangeStatus.REFUSED, Refusal.ROUTE_BUDGET_SPENT),
+        (ChangeStatus.REFUSED, Refusal.ROUTE_BUDGET_SPENT),
+    ]
+    budget = _STEPS_TURN + _STEPS_BACK - 1
+    assert short[1].detail == (
+        f"the turns of one list may take {budget} route search steps; the entries before this one took "
+        f"{_STEPS_TURN} and this turn needed more"
+    )
+    assert short[2].detail == (
+        f"the turns of one list may take {budget} route search steps; the entries before this one took {budget} "
+        "and this turn needed more"
+    )
+
+
+def test_a_list_s_turns_take_the_shipped_step_budget_and_a_turn_needing_no_search_takes_none(
+    library: SymbolLibrary,
+) -> None:
+    assert inspect.signature(apply_changes).parameters["search_steps"].default == LIST_SEARCH_STEPS
+    unwired = _no_wire_design(library)
+    changed = apply_changes(unwired, [turn("R3", (101.6, 76.2))], root_file=TOP, search_steps=0)
+    assert [o.status for o in changed.outcomes] == [ChangeStatus.APPLIED]
+    with pytest.raises(ValueError, match="search steps -1 is below 0"):
+        apply_changes(unwired, [turn("R3", (101.6, 76.2))], root_file=TOP, search_steps=-1)
 
 
 def test_turning_back_restores_the_pins(library: SymbolLibrary) -> None:
@@ -27937,9 +31980,9 @@ def test_turns_hold_one_search_at_a_time_and_one_outcome_per_entry(library: Symb
 In `tests/test_sheet_changes.py`, replace:
 
 ```text
-    SHEET_CHANGES,
     LabelEntry,
     MoveEntry,
+    SheetChangesFile,
     change_of,
     encode_sheet_changes,
     entry_of,
@@ -27954,9 +31997,9 @@ if TYPE_CHECKING:
 with:
 
 ```text
-    SHEET_CHANGES,
     LabelEntry,
     MoveEntry,
+    SheetChangesFile,
     TurnEntry,
     change_of,
     encode_sheet_changes,
@@ -28234,6 +32277,29 @@ with:
 In `tests/test_schematic_review.py`, replace:
 
 ```text
+    stage_review,
+)
+from kicad_skill.composition import build_testing
+
+if TYPE_CHECKING:
+    from kicad_skill.adapters.operations.results import Outcome
+```
+
+with:
+
+```text
+    stage_review,
+)
+from kicad_skill.composition import build_testing
+from kicad_skill.domain.schematic.reroute import TURN_LENGTH_FACTOR
+
+if TYPE_CHECKING:
+    from kicad_skill.adapters.operations.results import Outcome
+```
+
+In `tests/test_schematic_review.py`, replace:
+
+```text
     in ``workspace``) and kept them (or not)."""
     data = SchematicJudgeData(
         workspace=workspace,
@@ -28265,6 +32331,7 @@ def test_the_entry_kinds_are_told_in_one_place_that_the_brief_holds_whole() -> N
     assert '{"changes": [...]}' in brief, "the template's braces are written as braces"
 
 
+def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
 ```
 
 with:
@@ -28277,14 +32344,23 @@ def test_the_entry_kinds_are_told_in_one_place_that_the_brief_holds_whole() -> N
     assert '{"changes": [...]}' in brief, "the template's braces are written as braces"
 
 
+def test_the_brief_tells_the_turn_s_length_rule_as_the_user_chose_it() -> None:
+    long_turn = (
+        f"its new wires are {TURN_LENGTH_FACTOR:g} times as long as the deleted ones or longer and the lint (errors, "
+        "then warnings, then crossings) does not get lower"
+    )
+    assert long_turn in ENTRY_KINDS
+
+
+def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
 ```
 
 In `tests/test_schematic_review.py`, replace:
 
 ```text
-    label = {"kind": "label", "sheet": TOP, "net": "MID", "from": [63.5, 50.8], "dx": 0, "dy": 2.54}
-    keys = {entry_key(MoveEntry.model_validate(move(2))), entry_key(LabelEntry.model_validate(label))}
     assert keys == {SymbolKey("move", TOP, "R2", 1), LabelKey(TOP, "MID", (63.5, 50.8))}
+    noisy = LabelEntry.model_validate({**label, "from": [63.5000000001, 50.8]})
+    assert entry_key(noisy) == entry_key(LabelEntry.model_validate(label)), "a label's place is keyed on the grid"
 
 
 def test_a_kept_list_no_better_on_its_re_judge_than_the_drawing_as_approved_is_not_proposed(tmp_path: Path) -> None:
@@ -28293,9 +32369,9 @@ def test_a_kept_list_no_better_on_its_re_judge_than_the_drawing_as_approved_is_n
 with:
 
 ```text
-    label = {"kind": "label", "sheet": TOP, "net": "MID", "from": [63.5, 50.8], "dx": 0, "dy": 2.54}
-    keys = {entry_key(MoveEntry.model_validate(move(2))), entry_key(LabelEntry.model_validate(label))}
     assert keys == {SymbolKey("move", TOP, "R2", 1), LabelKey(TOP, "MID", (63.5, 50.8))}
+    noisy = LabelEntry.model_validate({**label, "from": [63.5000000001, 50.8]})
+    assert entry_key(noisy) == entry_key(LabelEntry.model_validate(label)), "a label's place is keyed on the grid"
 
 
 def turn_r2(angle: int = 90) -> dict[str, Any]:
@@ -28490,6 +32566,19 @@ RAISE ValueError`. 71 of the 80 are the file and write tests the stubs do not re
 satisfies (the spacing and reserve costs, no jobs, the length sum, the route's memory bound, a run stopping at a label,
 the 6-pin cap searched, turning back, the turns' memory bound); the battery of Step 6 turns each of them RED.
 
+The tests of the Q6 length rule and of the route search budget were RED-checked on the first commit of this task's
+code, placed on Task 19's commit, with only those names stubbed (`lint_lower` always False, `SearchBudget` taking every step, `route_jobs` and
+`apply_changes` ignoring the budget, `ROUTE_BUDGET_SPENT` present but never returned, the brief's old turn sentence):
+`13 failed, 112 passed` over `tests/test_schematic_reroute.py`, `tests/test_schematic_turns.py` and
+`tests/test_schematic_review.py`, each failure on its own assertion or `DID NOT RAISE ValueError` (the three budget
+tests of `reroute`, three `lint_lower` cases, the chain's too-long detail, the turn at exactly 1.5 times, the long turn
+that lowers the warnings, the long turn that lowers only the crossings, the list sharing its steps, the shipped budget,
+the brief's length rule). The three `lint_lower`
+cases whose answer is False pass under the stub; arms "lint lower: equal counts as lower (<= for <)", "lint lower:
+warnings before errors" and "lint lower: crossings before warnings" turn them RED; the half turn of the unwired R3
+(no wire, the lint as it was, applied) is a guard the stub satisfies, turned RED by arm "turn: an unwired turn judged
+by length".
+
 The tests of the turn in Tasks 18-19's code go RED at assertion level through battery arms (measured on this task's
 code): with a turn keyed as a move (arm "a turn keyed as a move"),
 `test_a_turn_is_its_own_key_beside_the_move_of_its_unit_and_replaces_only_a_turn` fails on `AssertionError: a turn
@@ -28530,9 +32619,11 @@ drawing always routes the same way.
 
 Time: one attempt searches once per route, each search bounded by the sheet's drawn area grown by
 :data:`SEARCH_MARGIN` grid steps (never more than the page: an A4 page is about 35 000 grid points, four
-search states each); a route that finds no path searches all of that. Memory: the obstacle sets of one sheet
-(a few per grid point drawn on) and one search's states, freed after each attempt; nothing grows with the
-number of attempts.
+search states each); a route that finds no path searches all of that. Every state a search takes off its queue is
+one step of a :class:`SearchBudget` the caller may pass; the change pass gives all turns of one list one budget of
+:data:`LIST_SEARCH_STEPS` steps, so a list's routing time has a stated bound whatever its turns, and a routing that
+runs the budget out ends as :class:`SearchSpent`. Memory: the obstacle sets of one sheet (a few per grid point drawn
+on) and one search's states, freed after each attempt; nothing grows with the number of attempts.
 """
 
 from __future__ import annotations
@@ -28540,6 +32631,7 @@ from __future__ import annotations
 import heapq
 from collections import defaultdict
 from dataclasses import dataclass, field
+from enum import Enum
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -28556,6 +32648,7 @@ if TYPE_CHECKING:
 __all__ = [
     "BEND_COST",
     "FAILED_FIRST_RETRIES",
+    "LIST_SEARCH_STEPS",
     "NEAR_COST",
     "RESERVE_COST",
     "SEARCH_MARGIN",
@@ -28569,6 +32662,8 @@ __all__ = [
     "RipUp",
     "RouteJob",
     "Routed",
+    "SearchBudget",
+    "SearchSpent",
     "Unrouted",
     "merge_straight",
     "parallel_run",
@@ -28585,8 +32680,16 @@ TURN_MAX_PINS = 6
 #: The most attempts (whole routings of every pin) one turn may take.
 TURN_MAX_ATTEMPTS = 64
 
-#: A turn is refused when the wires it draws are this many times as long as the wires it deleted, or longer.
+#: A turn whose wires are this many times as long as the wires it deleted, or longer, is kept only when it lowers
+#: the lint (errors, then warnings, then crossings); a shorter one is kept as built.
 TURN_LENGTH_FACTOR = 1.5
+
+#: The most search steps (states taken off a route search's queue) the turns of one change list take together.
+#: A step costs about the same on any page (measured: 3.0 microseconds a step over a whole empty A4 page, 3.9 over
+#: A1, 5.3 at most in any search of pwm SMD's turns), so the budget bounds a list's searching to about 53 s; with
+#: the rest of a turn (0.14 s at most on pwm) for each of a list's 256 entries, a list stays under 90 s, well under
+#: the judge's 300 s generator timeout. All 40 wired parts of pwm SMD turned once each take 60,272 steps.
+LIST_SEARCH_STEPS = 10_000_000
 
 #: Attempts that move the route which found no path to the front before the other fixed orders are tried.
 FAILED_FIRST_RETRIES = 6
@@ -28970,8 +33073,18 @@ def _step_cost(found: Field, ask: _Search, edge: Edge, heading: Step | None) -> 
     return cost
 
 
-def _route(found: Field, ask: _Search) -> list[Cell] | None:
-    """The cheapest path of grid points from ``ask.start`` to ``ask.goal``, or None when there is none."""
+class _NoPath(Enum):
+    """Why a search drew nothing."""
+
+    NONE = "no path"
+    SPENT = "the budget ran out"
+
+
+def _route(found: Field, ask: _Search, budget: SearchBudget | None) -> list[Cell] | _NoPath:
+    """The cheapest path of grid points from ``ask.start`` to ``ask.goal``, or why there is none.
+
+    Each state taken off the queue takes one step of ``budget``; when it has none left the search ends there.
+    """
     goal = ask.goal
 
     def estimate(c: Cell) -> int:
@@ -28981,6 +33094,8 @@ def _route(found: Field, ask: _Search) -> list[Cell] | None:
     came: dict[_State, _State] = {}
     heap: list[tuple[int, int, Cell, Step | None]] = [(estimate(ask.start), 0, ask.start, ask.first)]
     while heap:
+        if budget is not None and not budget.take():
+            return _NoPath.SPENT
         _, cost, here, heading = heapq.heappop(heap)
         if here == goal:
             return _path((here, heading), came)
@@ -28995,7 +33110,7 @@ def _route(found: Field, ask: _Search) -> list[Cell] | None:
                 best[(there, step)] = total
                 came[(there, step)] = (here, heading)
                 heapq.heappush(heap, (total + estimate(there), total, there, step))
-    return None
+    return _NoPath.NONE
 
 
 def _path(end: _State, came: dict[_State, _State]) -> list[Cell]:
@@ -29057,6 +33172,46 @@ class Routed:
     attempts: int
 
 
+@dataclass
+class SearchBudget:
+    """The search steps one change list's routings may take together; every routing given it takes from it.
+
+    Attributes:
+        steps: the steps allowed in all.
+        used: the steps taken so far.
+    """
+
+    steps: int
+    used: int = 0
+
+    def __post_init__(self) -> None:
+        if self.steps < 0:
+            raise ValueError(f"search steps {self.steps} is below 0")
+
+    def take(self) -> bool:
+        """Take one step; False, taking none, when every step is used."""
+        if self.used >= self.steps:
+            return False
+        self.used += 1
+        return True
+
+
+@dataclass(frozen=True)
+class SearchSpent:
+    """The budget ran out while ``job`` was searched, in attempt ``attempts``: nothing was drawn."""
+
+    job: RouteJob
+    attempts: int
+
+
+@dataclass(frozen=True)
+class _Failed:
+    """The job an attempt could not draw, and whether the budget ran out (else it found no path)."""
+
+    job: RouteJob
+    spent: bool
+
+
 @dataclass(frozen=True)
 class Unrouted:
     """No attempt drew every job: the job that failed last and the attempts made."""
@@ -29095,8 +33250,10 @@ def _reordered(jobs: Sequence[RouteJob], attempt: int) -> list[RouteJob]:
     return [jobs[i] for i in ranked]
 
 
-def _attempt(base: Field, order: Sequence[RouteJob], wires: Sequence[Segment]) -> list[Segment] | RouteJob:
-    """Draw ``order`` on a copy of ``base`` over ``wires``: the new wires, or the first job that found no path."""
+def _attempt(
+    base: Field, order: Sequence[RouteJob], wires: Sequence[Segment], budget: SearchBudget | None
+) -> list[Segment] | _Failed:
+    """Draw ``order`` on a copy of ``base`` over ``wires``: the new wires, or the first job that could not be drawn."""
     drawn = base.copy()
     new: list[Segment] = []
     for index, job in enumerate(order):
@@ -29108,17 +33265,22 @@ def _attempt(base: Field, order: Sequence[RouteJob], wires: Sequence[Segment]) -
             arrive=_line_end_arrival([*wires, *new], goal),
             reserved=_halo(order[index + 1 :]),
         )
-        path = _route(drawn, ask)
-        if path is None:
-            return job
+        path = _route(drawn, ask, budget)
+        if isinstance(path, _NoPath):
+            return _Failed(job, spent=path is _NoPath.SPENT)
         new += _runs(path) if len(path) > 1 else []
         drawn.add(path)
     return new
 
 
 def route_jobs(
-    base: Field, jobs: Sequence[RouteJob], *, wires: Sequence[Segment], max_attempts: int = TURN_MAX_ATTEMPTS
-) -> Routed | Unrouted:
+    base: Field,
+    jobs: Sequence[RouteJob],
+    *,
+    wires: Sequence[Segment],
+    max_attempts: int = TURN_MAX_ATTEMPTS,
+    budget: SearchBudget | None = None,
+) -> Routed | Unrouted | SearchSpent:
     """Draw a wire for every job over ``base``, shortest job first, retrying in other orders.
 
     Args:
@@ -29126,11 +33288,13 @@ def route_jobs(
         jobs: the wires to draw.
         wires: the wires the sheet keeps (a route arriving where one wire ends continues it straight).
         max_attempts: the most attempts; each draws every job once in one order.
+        budget: the search steps this routing may take, shared with the caller's other routings; None: no limit
+            but ``max_attempts``.
 
     Returns:
         The new wires when an attempt drew every job, else the job that failed in the last attempt. A job that
         finds no path while drawn first fails in every order (the others only add obstacles), so the search stops
-        there.
+        there. When ``budget`` runs out during a search, the job searched and the attempt, nothing drawn.
 
     Raises:
         ValueError: ``max_attempts`` is below 1.
@@ -29141,12 +33305,14 @@ def route_jobs(
     order = first
     failed = first[0] if first else RouteJob((0.0, 0.0), (0.0, 0.0))
     for attempt in range(1, max_attempts + 1):
-        drawn = _attempt(base, order, wires)
-        if not isinstance(drawn, RouteJob):
+        drawn = _attempt(base, order, wires, budget)
+        if not isinstance(drawn, _Failed):
             return Routed(tuple(drawn), wire_length(drawn), attempt)
-        if drawn == order[0]:
-            return Unrouted(drawn, attempt)  # it failed with nothing else drawn yet: no order can help it
-        failed = drawn
+        if drawn.spent:
+            return SearchSpent(drawn.job, attempt)
+        if drawn.job == order[0]:
+            return Unrouted(drawn.job, attempt)  # it failed with nothing else drawn yet: no order can help it
+        failed = drawn.job
         if attempt <= FAILED_FIRST_RETRIES:
             order = [failed, *(j for j in order if j != failed)]
         else:
@@ -29394,16 +33560,20 @@ is turned about its origin, and each pin is routed back on the grid
 :data:`~kicad_skill.domain.schematic.reroute.TURN_MAX_PINS` wired pins is refused before any search. The turn is
 kept only when its body lands on no other body and stays in its frame, every pin found a route, the drawing
 passes the move checks above, and against the drawing before the entry it adds no lint error and no wire
-crossing, the wires it draws are shorter than
-:data:`~kicad_skill.domain.schematic.reroute.TURN_LENGTH_FACTOR` times the wires it deleted, and it adds no
-stretch of wire running 1.27 mm beside another; otherwise it is refused with the first failing check's reason,
-never dragged instead.
+crossing, its wires are shorter than :data:`~kicad_skill.domain.schematic.reroute.TURN_LENGTH_FACTOR` times the
+wires it deleted or else the lint gets strictly lower (:func:`lint_lower`: errors, then warnings, then crossings),
+and it adds no stretch of wire running 1.27 mm beside another; otherwise it is refused with the first failing
+check's reason, never dragged instead. All turns of one list take their route searches from one budget of
+``search_steps`` steps (:data:`~kicad_skill.domain.schematic.reroute.LIST_SEARCH_STEPS` by default); a turn that
+needs a step after the budget is used up is refused (``route-budget-spent``), so a list's routing time is bounded
+whatever it holds.
 
 Time: each corner choice tried costs the geometry checks of one sheet (quadratic in its wires) and,
 when those pass, one ``problems()`` of the whole design; an entry that needs no corner tries one choice,
 one that does at most 16. A turn costs at most
 :data:`~kicad_skill.domain.schematic.reroute.TURN_MAX_ATTEMPTS` routings of its pins (one search per pin each)
-and two lint counts of the whole design. A stale entry costs a lookup. Memory: one copy of the design, plus the
+and two lint counts of the whole design; the searches of all a list's turns together take at most
+``search_steps`` steps. A stale entry costs a lookup. Memory: one copy of the design, plus the
 entry's candidate drawing of one sheet while it is checked, plus one outcome per entry; the list's length
 is capped by its file reader.
 """
@@ -29454,10 +33624,13 @@ with:
 )
 from kicad_skill.domain.schematic.geometry import Point, inside, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.reroute import (
+    LIST_SEARCH_STEPS,
     TURN_LENGTH_FACTOR,
     TURN_MAX_PINS,
     Field,
     RouteJob,
+    SearchBudget,
+    SearchSpent,
     Unrouted,
     merge_straight,
     parallel_run,
@@ -29481,6 +33654,8 @@ In `src/kicad_skill/domain/schematic/changes.py`, replace:
     "apply_changes",
     "lint_key",
 ]
+
+S = TypeVar("S", bound=Sheet)
 ```
 
 with:
@@ -29493,7 +33668,10 @@ with:
     "TurnAngle",
     "apply_changes",
     "lint_key",
+    "lint_lower",
 ]
+
+S = TypeVar("S", bound=Sheet)
 ```
 
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
@@ -29580,6 +33758,7 @@ with:
     TURN_NEW_CROSSING = "turn-new-crossing"
     TURN_TOO_LONG = "turn-too-long"
     TURN_PARALLEL_RUN = "turn-parallel-run"
+    ROUTE_BUDGET_SPENT = "route-budget-spent"
 
 
 @dataclass(frozen=True)
@@ -29588,6 +33767,48 @@ with:
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
 
 ```text
+        warnings=sum(f.severity == "warning" for f in found),
+        crossings=sum(f.rule == "crossings" for f in found),
+    )
+
+
+@dataclass(frozen=True)
+```
+
+with:
+
+```text
+        warnings=sum(f.severity == "warning" for f in found),
+        crossings=sum(f.rule == "crossings" for f in found),
+    )
+
+
+def lint_lower(after: LintKey, before: LintKey) -> bool:
+    """Whether ``after`` is strictly lower than ``before``: fewer errors, else as many and fewer warnings, else as
+    many of both and fewer crossings (the order the user ranked them in)."""
+    return (after.errors, after.warnings, after.crossings) < (before.errors, before.warnings, before.crossings)
+
+
+def _counts(lint: LintKey) -> str:
+    return f"({lint.errors}, {lint.warnings}, {lint.crossings})"
+
+
+@dataclass(frozen=True)
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```text
+class _Pass(Generic[S]):
+    """The state one apply_changes call carries from entry to entry."""
+
+    def __init__(self, design: SchematicBase[S], root_file: str) -> None:
+        self.design = design
+        self.sheets = _by_file(design, root_file)
+        self.known = set(design.problems())
+
+    def run(self, change: SheetChange) -> _Verdict:
+        sheet = self.sheets.get(change.sheet)
         if sheet is None:
             return _stale(f"the design has no sheet file {change.sheet}")
         before = sheet.content
@@ -29612,6 +33833,17 @@ In `src/kicad_skill/domain/schematic/changes.py`, replace:
 with:
 
 ```text
+class _Pass(Generic[S]):
+    """The state one apply_changes call carries from entry to entry."""
+
+    def __init__(self, design: SchematicBase[S], root_file: str, budget: SearchBudget) -> None:
+        self.design = design
+        self.sheets = _by_file(design, root_file)
+        self.known = set(design.problems())
+        self.budget = budget  # one for the whole list: every turn's searches take from it
+
+    def run(self, change: SheetChange) -> _Verdict:
+        sheet = self.sheets.get(change.sheet)
         if sheet is None:
             return _stale(f"the design has no sheet file {change.sheet}")
         before = sheet.content
@@ -29685,9 +33917,15 @@ with:
             return found
         jobs = [RouteJob(moved.get(lead.start, lead.start), moved.get(lead.far, lead.far)) for lead in ripped.leads]
         width, height = PAPER[sheet.paper]
-        routed = route_jobs(Field.of(sheet.geometry(), page=(0.0, 0.0, width, height)), jobs, wires=ripped.kept)
+        taken = self.budget.used
+        field = Field.of(sheet.geometry(), page=(0.0, 0.0, width, height))
+        routed = route_jobs(field, jobs, wires=ripped.kept, budget=self.budget)
         if isinstance(routed, Unrouted):
             return _refused(Refusal.NO_ROUTE, routed.detail())
+        if isinstance(routed, SearchSpent):
+            budget = f"the turns of one list may take {self.budget.steps} route search steps"
+            took = f"the entries before this one took {taken} and this turn needed more"
+            return _refused(Refusal.ROUTE_BUDGET_SPENT, f"{budget}; {took}")
         held = [*pins_after.values(), *(t.at for t in sheet.content.tags), *(p for p, _ in sheet.content.flags)]
         wires = merge_straight([*ripped.kept, *routed.wires], routed.wires, held=held)
         sheet.content = replace(sheet.content, wires=wires)
@@ -29725,6 +33963,26 @@ In `src/kicad_skill/domain/schematic/changes.py`, replace:
 def _shift(p: Point, change: SymbolMove | LabelMove) -> Point:
     return key((p[0] + change.dx, p[1] + change.dy))
 
+
+def apply_changes(design: SchematicBase[S], changes: Sequence[SheetChange], *, root_file: str) -> ChangedDesign[S]:
+    """A copy of ``design`` with ``changes`` applied in order, and what became of each entry.
+
+    Args:
+        design: the generator's design; never changed.
+        changes: the entries, applied in this order, each against the drawing the earlier ones left.
+        root_file: the root sheet's file name, the name entries use for the root sheet.
+
+    Returns:
+        The changed copy, one outcome per entry in list order, and the lint counted before and after.
+
+    Raises:
+        ValueError: ``root_file`` is the file of a child sheet.
+    """
+    copied = copy.deepcopy(design, _shared(design))
+    run = _Pass(copied, root_file)
+    before = lint_key(copied)
+    outcomes: list[ChangeOutcome] = []
+    for index, change in enumerate(changes):
 ```
 
 with:
@@ -29792,15 +34050,30 @@ def _turn_units(sheet: Sheet, indices: Sequence[int], about: Point | None, angle
 def _readable(
     lint_before: LintKey, lint_after: LintKey, lengths: tuple[float, float], wires: tuple[Sequence[Segment], ...]
 ) -> _Verdict:
-    """The turn's readability checks: no new lint error or crossing, short enough, no new parallel run."""
-    removed, drawn = lengths
+    """The turn's readability checks: no new lint error or crossing, short enough or cleaner, no new parallel run.
+
+    A turn drawing :data:`TURN_LENGTH_FACTOR` times the wire it deleted, or more, is kept only when the lint gets
+    strictly lower (:func:`lint_lower`), as the user chose: "A turn whose drawn wires stay under 1.5x the deleted
+    ones is kept as built; a longer one is kept only when the sheet's lint count (errors, then warnings, then
+    crossings) gets strictly lower." ``lint_before`` and ``lint_after`` count the whole design, the drawing before
+    the entry and after it; their difference is the turned sheet's, since every other sheet is as it was and the
+    design-wide rules (``net-name-case``, ``hierarchical-label-once``) look at names only, which a turn changes
+    none of.
+    """
+    # The lengths are float sums of grid steps: at 0.01 mm a turn of exactly the factor reads as exactly that.
+    removed, drawn = (round(length, 2) for length in lengths)
+    limit = round(TURN_LENGTH_FACTOR * removed, 2)
     if lint_after.errors > lint_before.errors:
         return _refused(Refusal.TURN_NEW_LINT_ERROR, f"lint errors {lint_before.errors} -> {lint_after.errors}")
     if lint_after.crossings > lint_before.crossings:
         return _refused(Refusal.TURN_NEW_CROSSING, f"wire crossings {lint_before.crossings} -> {lint_after.crossings}")
-    if drawn > 0 and drawn >= TURN_LENGTH_FACTOR * removed:
+    if drawn > 0 and drawn >= limit and not lint_lower(lint_after, lint_before):
+        # removed > 0 here: every lead ripped up is a run of positive length, and nothing is drawn without a lead
         detail = f"it draws {number(drawn)} mm of wire for {number(removed)} mm deleted"
-        return _refused(Refusal.TURN_TOO_LONG, f"{detail}; at most {number(TURN_LENGTH_FACTOR)} times as long")
+        ratio = f"{number(round(drawn / removed, 2))} times as long"
+        rule = f"past {number(TURN_LENGTH_FACTOR)} times a turn must lower the lint (errors, warnings, crossings)"
+        went = f"which went from {_counts(lint_before)} to {_counts(lint_after)}"
+        return _refused(Refusal.TURN_TOO_LONG, f"{detail}, {ratio}; {rule}, {went}")
     found = parallel_run(*wires)
     return _APPLIED if found is None else _refused(Refusal.TURN_PARALLEL_RUN, found)
 
@@ -29808,6 +34081,35 @@ def _readable(
 def _shift(p: Point, change: SymbolMove | LabelMove) -> Point:
     return key((p[0] + change.dx, p[1] + change.dy))
 
+
+def apply_changes(
+    design: SchematicBase[S],
+    changes: Sequence[SheetChange],
+    *,
+    root_file: str,
+    search_steps: int = LIST_SEARCH_STEPS,
+) -> ChangedDesign[S]:
+    """A copy of ``design`` with ``changes`` applied in order, and what became of each entry.
+
+    Args:
+        design: the generator's design; never changed.
+        changes: the entries, applied in this order, each against the drawing the earlier ones left.
+        root_file: the root sheet's file name, the name entries use for the root sheet.
+        search_steps: the route search steps all turns of the list may take together; a turn needing one more is
+            refused.
+
+    Returns:
+        The changed copy, one outcome per entry in list order, and the lint counted before and after.
+
+    Raises:
+        ValueError: ``root_file`` is the file of a child sheet, or ``search_steps`` is below 0.
+    """
+    budget = SearchBudget(search_steps)
+    copied = copy.deepcopy(design, _shared(design))
+    run = _Pass(copied, root_file, budget)
+    before = lint_key(copied)
+    outcomes: list[ChangeOutcome] = []
+    for index, change in enumerate(changes):
 ```
 
 In `src/kicad_skill/adapters/kicad_files/sheet_changes.py`, replace:
@@ -30235,9 +34537,9 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     SHEET_CHANGES,
     LabelEntry,
     MoveEntry,
+    SheetChangeEntry,
     SheetFile,
     entry_key,
-)
 ```
 
 with:
@@ -30247,9 +34549,9 @@ from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.sheet_changes import (
     SHEET_CHANGES,
     AnyEntry,
+    SheetChangeEntry,
     SheetFile,
     entry_key,
-)
 ```
 
 In `src/kicad_skill/adapters/operations/schematic_review.py`, replace:
@@ -30269,7 +34571,7 @@ with:
     schematic_inputs,
     write_schematic_proposal,
 )
-from kicad_skill.domain.schematic.reroute import TURN_MAX_PINS
+from kicad_skill.domain.schematic.reroute import TURN_LENGTH_FACTOR, TURN_MAX_PINS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -30299,9 +34601,12 @@ ENTRY_KINDS = (
     'a symbol move `{"kind": "move", "sheet": "top.kicad_sch", "ref": "R2", "unit": 1, "from": [76.2, 50.8], '
     '"dx": 2.54, "dy": 0}` (`unit` 1 for a single-unit part), a symbol turn `{"kind": "turn", "sheet": '
     '"top.kicad_sch", "ref": "R2", "unit": 1, "from": [76.2, 50.8], "angle": 90}` (counterclockwise about the '
-    "symbol's origin, which stays where it is: 90, 180 or 270; the part's wires are deleted and routed again, and "
-    "the turn is refused unless the drawing stays as readable, or when the part has more than "
-    f"{TURN_MAX_PINS} wired pins; a turn listed after a move of its unit names in `from` where that move put the "
+    "symbol's origin, which stays where it is: 90, 180 or 270; the part's wires are deleted and routed again; the "
+    "turn is refused when it adds a lint error, a wire crossing or a stretch of wire 1.27 mm beside another, when "
+    f"its new wires are {TURN_LENGTH_FACTOR:g} times as long as the deleted ones or longer and the lint (errors, "
+    "then warnings, then crossings) does not get lower, when the part has more than "
+    f"{TURN_MAX_PINS} wired pins, or when the turns of the list have used up its route search budget; a "
+    "turn listed after a move of its unit names in `from` where that move put the "
     'origin) and a label move `{"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], '
     '"dx": 2.54, "dy": 0}` (a label, hierarchical label or power symbol; one on a wire\'s middle may only slide '
     "along that wire). A list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`) "
@@ -30486,6 +34791,30 @@ def _approved(root: Path) -> tuple[AnyEntry, ...]:
 In `src/kicad_skill/adapters/operations/schematic_apply.py`, replace:
 
 ```text
+class _Written:
+    """The list a write puts beside the root: its entries and their bytes."""
+
+    entries: tuple[MoveEntry | LabelEntry, ...]
+    listed: bytes
+
+
+```
+
+with:
+
+```text
+class _Written:
+    """The list a write puts beside the root: its entries and their bytes."""
+
+    entries: tuple[AnyEntry, ...]
+    listed: bytes
+
+
+```
+
+In `src/kicad_skill/adapters/operations/schematic_apply.py`, replace:
+
+```text
     return Outcome(command=COMMAND, answer=Answer.YES, data=_data(call, SchematicApplyStep.WRITTEN, extras))
 
 
@@ -30519,7 +34848,7 @@ def _rejudge(
     merged: tuple[MoveEntry | LabelEntry, ...],
     *,
     checks: DrawingChecks,
-) -> Outcome:
+    reproduced: bool | None = None,
 ```
 
 with:
@@ -30532,7 +34861,7 @@ def _rejudge(
     merged: tuple[AnyEntry, ...],
     *,
     checks: DrawingChecks,
-) -> Outcome:
+    reproduced: bool | None = None,
 ```
 
 In `src/kicad_skill/adapters/operations/schematic_proposal.py`, replace:
@@ -30635,10 +34964,10 @@ with:
 - [ ] **Step 4: Run the tests to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_schematic_reroute.py tests/test_schematic_turns.py tests/test_sheet_changes.py tests/test_schematic_changes_write.py tests/test_schematic_changes.py tests/test_schematic_drag.py src/kicad_skill/domain/schematic/reroute.py -q -rs`
-Expected: `188 passed` and no skip on a machine with the KiCad symbol libraries (measured on this task's code: 34
-reroute tests, 20 turn tests, 48 file tests, 24 write tests, 37 change tests, 24 drag tests, the reroute module's
+Expected: `203 passed` and no skip on a machine with the KiCad symbol libraries (measured on this task's code: 43
+reroute tests, 25 turn tests, 49 file tests, 24 write tests, 37 change tests, 24 drag tests, the reroute module's
 doctest). Then `.venv/bin/python -m pytest tests/test_schematic_review.py tests/test_schematic_apply.py
-tests/test_schematic_proposal.py -q`: `142 passed`. Without the libraries the library tests skip with "no KiCad symbol
+tests/test_schematic_proposal.py -q`: `170 passed`. Without the libraries the library tests skip with "no KiCad symbol
 libraries installed (set KICAD10_SYMBOL_DIR)".
 
 - [ ] **Step 5: Measure on pwm (read-only, no commit)**
@@ -30647,12 +34976,14 @@ A scratch script under `<scratchpad>` (never in the repo; `sys.dont_write_byteco
 lands in pwm) imports pwm's `attiny/schematic.py`, builds `build("smd")` in memory with this checkout's `src` first on
 `PYTHONPATH`, and for every unit with at least one wired pin applies one `SymbolTurn(file, ref, unit, at, 90)` through
 `apply_changes` (each on its own; `root_file = "pwm_attiny_smd.kicad_sch"`), recording status, refusal and the time of
-the call less the time of an empty list. Check `git -C <pwm> status --short` before and after: only pwm's own earlier
-edits. Expected (measured on this task's code): of the 39 parts with 2 to 6 wired pins, 13 turn, 22 are refused as too
-long and 4 for a new parallel run; U2 (8 wired pins) is refused unsearched; a turn takes 0.087 s on average and 0.152 s
-at most (the time of `apply_changes` less an empty list's). The 22 too-long refusals draw 1.55 to 2.56 times the wire
-they delete; the other reading, "the wire the turn ADDS (drawn less deleted) stays under 1.5 times the wire deleted",
-would let 17 of them on to the parallel-run check (`task20-notes.txt`).
+the call less the time of an empty list, and the search steps each turn takes (the script counts the calls of
+`SearchBudget.take`). Check `git -C <pwm> status --short` before and after: only pwm's own earlier edits. Expected
+(measured on this task's code): of the 39 parts with 2 to 6 wired pins, 13 turn, 22 are refused as too long and 4
+for a new parallel run; U2 (8 wired pins) is refused unsearched; a turn takes 0.044 s on average and 0.114 s at most
+(the time of `apply_changes` less an empty list's). Every one of the 22 too-long refusals names the lint going from
+(0, 0, 0) to (0, 0, 0) or higher (6 add warnings), so the Q6 clause applies none of them; they draw 1.55 to 2.56
+times the wire they delete. The 40 wired parts take 1,506 search steps a turn on average, 30,172 at most and 60,272
+together, 0.6 percent of `LIST_SEARCH_STEPS` (`task20-notes.txt`).
 
 - [ ] **Step 6: Mutation battery**
 
@@ -30767,7 +35098,7 @@ would let 17 of them on to the parallel-run check (`task20-notes.txt`).
   {
    "label": "attempts: a first-drawn failure retried",
    "file": "src/kicad_skill/domain/schematic/reroute.py",
-   "old": "        if drawn == order[0]:\n",
+   "old": "        if drawn.job == order[0]:\n",
    "new": "        if False:\n"
   },
   {
@@ -30851,20 +35182,29 @@ would let 17 of them on to the parallel-run check (`task20-notes.txt`).
   {
    "label": "turn: no length limit",
    "file": "src/kicad_skill/domain/schematic/changes.py",
-   "old": "if drawn > 0 and drawn >= TURN_LENGTH_FACTOR * removed:",
-   "new": "if False:"
+   "old": "    if drawn > 0 and drawn >= limit and not lint_lower(lint_after, lint_before):\n",
+   "new": "    if False:\n"
   },
   {
    "label": "turn: length factor 2",
    "file": "src/kicad_skill/domain/schematic/changes.py",
-   "old": "if drawn > 0 and drawn >= TURN_LENGTH_FACTOR * removed:",
-   "new": "if drawn > 0 and drawn >= 2 * removed:"
+   "old": "limit = round(TURN_LENGTH_FACTOR * removed, 2)",
+   "new": "limit = round(2 * removed, 2)"
   },
   {
    "label": "turn: an unwired turn judged by length",
-   "file": "src/kicad_skill/domain/schematic/changes.py",
-   "old": "if drawn > 0 and drawn >= TURN_LENGTH_FACTOR * removed:",
-   "new": "if drawn >= TURN_LENGTH_FACTOR * removed:"
+   "mutations": [
+    {
+     "file": "src/kicad_skill/domain/schematic/changes.py",
+     "old": "if drawn > 0 and drawn >= limit",
+     "new": "if drawn >= limit"
+    },
+    {
+     "file": "src/kicad_skill/domain/schematic/changes.py",
+     "old": "round(drawn / removed, 2)",
+     "new": "round(drawn / (removed or 1), 2)"
+    }
+   ]
   },
   {
    "label": "turn: parallel runs kept",
@@ -31007,6 +35347,108 @@ would let 17 of them on to the parallel-run check (`task20-notes.txt`).
    "tests": [
     "tests/test_schematic_turns.py::test_a_turn_after_a_move_of_its_unit_names_where_the_move_put_it"
    ]
+  },
+  {
+   "label": "length: exactly the factor kept (> for >=)",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "drawn >= limit and not",
+   "new": "drawn > limit and not"
+  },
+  {
+   "label": "long turn: kept whatever the lint (old rule)",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": " and not lint_lower(lint_after, lint_before):",
+   "new": ":"
+  },
+  {
+   "label": "lint lower: equal counts as lower (<= for <)",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "return (after.errors, after.warnings, after.crossings) < (before.errors, before.warnings, before.crossings)",
+   "new": "return (after.errors, after.warnings, after.crossings) <= (before.errors, before.warnings, before.crossings)"
+  },
+  {
+   "label": "lint lower: warnings before errors",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "return (after.errors, after.warnings, after.crossings) < (before.errors, before.warnings, before.crossings)",
+   "new": "return (after.warnings, after.errors, after.crossings) < (before.warnings, before.errors, before.crossings)"
+  },
+  {
+   "label": "lint lower: crossings before warnings",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "return (after.errors, after.warnings, after.crossings) < (before.errors, before.warnings, before.crossings)",
+   "new": "return (after.errors, after.crossings, after.warnings) < (before.errors, before.crossings, before.warnings)"
+  },
+  {
+   "label": "lint lower: errors alone",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "return (after.errors, after.warnings, after.crossings) < (before.errors, before.warnings, before.crossings)",
+   "new": "return after.errors < before.errors"
+  },
+  {
+   "label": "baseline: lint counted after the rip-up",
+   "mutations": [
+    {
+     "file": "src/kicad_skill/domain/schematic/changes.py",
+     "old": "        lint_before = lint_key(self.design)\n        views = sheet.geometry().parts\n        ripped",
+     "new": "        views = sheet.geometry().parts\n        ripped"
+    },
+    {
+     "file": "src/kicad_skill/domain/schematic/changes.py",
+     "old": "        sheet.content = replace(start, wires=list(ripped.kept))\n        names = turn()\n",
+     "new": "        sheet.content = replace(start, wires=list(ripped.kept))\n        lint_before = lint_key(self.design)\n        names = turn()\n"
+    }
+   ]
+  },
+  {
+   "label": "budget: one step more than allowed (> for >=)",
+   "file": "src/kicad_skill/domain/schematic/reroute.py",
+   "old": "        if self.used >= self.steps:\n",
+   "new": "        if self.used > self.steps:\n"
+  },
+  {
+   "label": "budget: a fresh one per entry",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "wires=ripped.kept, budget=self.budget)",
+   "new": "wires=ripped.kept, budget=SearchBudget(self.budget.steps))"
+  },
+  {
+   "label": "budget: steps never taken",
+   "file": "src/kicad_skill/domain/schematic/reroute.py",
+   "old": "        if budget is not None and not budget.take():\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "budget: running out read as no path",
+   "file": "src/kicad_skill/domain/schematic/reroute.py",
+   "old": "return _Failed(job, spent=path is _NoPath.SPENT)",
+   "new": "return _Failed(job, spent=False)"
+  },
+  {
+   "label": "budget: below zero accepted",
+   "file": "src/kicad_skill/domain/schematic/reroute.py",
+   "old": "        if self.steps < 0:\n",
+   "new": "        if self.steps < -1:\n"
+  },
+  {
+   "label": "budget: the steps before counted after the turn",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "        taken = self.budget.used\n        field = Field.of(",
+   "new": "        taken = 0\n        field = Field.of("
+  },
+  {
+   "label": "brief: the length rule untold",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "f\"its new wires are {TURN_LENGTH_FACTOR:g} times as long as the deleted ones or longer and the lint (errors, \"",
+   "new": "f\"its new wires are long and the lint (errors, \"",
+   "tests": [
+    "tests/test_schematic_review.py::test_the_brief_tells_the_turn_s_length_rule_as_the_user_chose_it"
+   ]
+  },
+  {
+   "label": "length: compared unrounded",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "removed, drawn = (round(length, 2) for length in lengths)",
+   "new": "removed, drawn = lengths"
   }
  ]
 }
@@ -31014,15 +35456,22 @@ would let 17 of them on to the parallel-run check (`task20-notes.txt`).
 
 Run: `.venv/bin/python /home/srvadmin/.claude/plugins/cache/bitranox-skills/bitranox/12.2.4/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-20.json --timeout 300 --log-dir <scratchpad>/arms-20-logs`
 Expected: baseline green first and last, every arm KILLED. Measured on this task's code: baseline GREEN first and last,
-55 of 55 arms KILLED, each on an assertion (none by error): the 52 arms of the turn itself and three for its place in
-Tasks 18-19's code (its key, the brief's example, a turn's `from` after a move); the arms naming their own `tests` run
-only those. The arms run with the worktree's package first for child processes too (the MCP server and the `kicad-skill`
-CLI the judge starts), so a mutant reaches them. Dropped as equivalent: removing the `TURN_NEW_CROSSING` line of
-`_readable`, since a route never passes a point a wire holds and so never crosses a wire (the check stays because the
-user's rule names it; `test_routes_with_every_obstacle_ignored_fail_the_checks_a_turn_runs` shows the crossing count
-rising for routes drawn over an empty field); and, for turns, the `DIAGONAL`, `WIRE_OVERLAP` and `WIRE_ON_WIRE` lines of
-`_checked` (Task 13's battery covers them): routes run on the grid through free points only, so the one `_checked`
-refusal a turn reaches is `CONNECTIONS_CHANGED` (arm "turn: move checks skipped").
+70 of 70 arms KILLED, each on an assertion (none by error): the 52 arms of the turn itself, three for its place in
+Tasks 18-19's code (its key, the brief's example, a turn's `from` after a move), and 15 for the Q6 rule and the route
+search budget: a long turn kept whatever the lint, the lint compared with `<=`, warnings before errors, crossings
+before warnings, errors alone, the lint counted after the rip-up, exactly the factor kept (`>` for `>=`), the lengths
+compared unrounded, one budget step more than allowed, a fresh budget per entry, steps never taken, running out read
+as no path, a budget below zero accepted, the steps before counted after the turn, and the brief's length rule
+untold; the arms naming their own `tests` run only those. The arm "turn: an unwired turn judged by length" carries a
+second mutation that makes the detail's ratio safe (`drawn / (removed or 1)`), so the missing guard shows as a refused
+unwired turn rather than as a ZeroDivisionError. The arms run with the worktree's package first for child processes
+too (the MCP server and the `kicad-skill` CLI the judge starts), so a mutant reaches them. Dropped as equivalent:
+removing the `TURN_NEW_CROSSING` line of `_readable`, since a route never passes a point a wire holds and so never
+crosses a wire (the check stays because the user's rule names it;
+`test_routes_with_every_obstacle_ignored_fail_the_checks_a_turn_runs` shows the crossing count rising for routes drawn
+over an empty field); and, for turns, the `DIAGONAL`, `WIRE_OVERLAP` and `WIRE_ON_WIRE` lines of `_checked` (Task
+13's battery covers them): routes run on the grid through free points only, so the one `_checked` refusal a turn
+reaches is `CONNECTIONS_CHANGED` (arm "turn: move checks skipped").
 
 - [ ] **Step 7: Gate and commit**
 
@@ -31042,7 +35491,12 @@ and re-routed for a turn (D-M3-6's acceptance, the pin cap counted over boundary
 acceptance is the user's (2026-12-10 17:40, D-M3-6): "a turn is accepted only if connections are unchanged, it
 adds no lint error or crossing, its added wire length stays under 1.5x, and it adds no 1.27 mm parallel runs;
 otherwise the part stays unturned and the reason is reported (never a fallback to dragging). Pin limit stays at
-your 6 pins."
+your 6 pins." Its length clause is now the user's answer to Q6 (2026-12-11 00:56), which Task 20's `_readable`
+builds and a block turn reaches through `_rerouted`: "Over 1.5x only if the sheet gets cleaner (Recommended)": "A
+turn whose drawn wires stay under 1.5x the deleted ones is kept as built; a longer one is kept only when the sheet's
+lint count (errors, then warnings, then crossings) gets strictly lower. The parallel-run and no-new-error checks still
+apply." A block turn's searches also take their steps from the list's one route search budget (Task 20,
+`ROUTE_BUDGET_SPENT`).
 
 The new module `domain/schematic/blocks.py` decides what a block takes along. `block_names` names each part's block
 as the board side does (`normalise_block` on its sheet path: `mcu` for SKiDL's `/mcu1/`), so one name means the
@@ -31066,7 +35520,9 @@ leaving the frame it sat in (`LEFT_FRAME`). Two changes to Task 13/20 code, each
 routes among the wires as the turn left them (it used the ripped-up list from before the turn, so a block's own
 wires stayed behind and every block turn came back `WIRE_OVERLAP`), and the move and turn checks compare with the
 drawing before the entry with the block's own wires carried along (`before=`), so a tee the block carried
-unchanged is not a new one (on pwm SMD 17 of 25 whole-block moves came back `WIRE_ON_WIRE` without it).
+unchanged is not a new one (on pwm SMD 17 of 25 whole-block moves came back `WIRE_ON_WIRE` without it). The lint
+count a block turn is judged against is the drawing before the entry: `_block_turn` puts the sheet back as it was
+after the dry run of its landing, before `_rerouted` counts `lint_key(self.design)` and rips anything up.
 
 Measured with this task's code on pwm (read-only; every block of every sheet moved 2.54 mm each way and 5.08 mm
 diagonally and turned 90, 180 and 270 degrees; every pair of units joined by a wire moved down 2.54 mm and turned
@@ -31075,18 +35531,24 @@ analog sheet's block fills its page), 6 of 15 turns applied, 9 `LEFT_FRAME`; pai
 `NO_CLEAN_CORNERS`, 6 of 90 turns applied, the rest refused for the user's acceptance rules (31 too long, 9 new
 crossings, 4 new lint errors, 1 parallel run), the move checks (1 connections changed, 1 wire overlap, 2 body
 overlap), 24 `LEFT_FRAME` and 11 `NO_ROUTE`; THT the same shape (22/25 and 6/15 for whole blocks, 87/116 and
-6/116 for pairs). No applied entry left a drawing `problems()` objects to. A block move or turn costs the same as
-an empty list within 0.1 s; a pair turn whose every routing attempt fails took 6.6 s at most (64 attempts).
+6/116 for pairs). No applied entry left a drawing `problems()` objects to. Under the Q6 rule the counts are the same
+as under the first reading: every pair turn refused as too long names the lint as it was or higher (SMD 29 of the 31
+add warnings and 2 leave it equal, THT 24 and 2 of 26), so the lint clause applies none of them, and no entry, each
+run alone, uses up the route search budget. A block move or turn costs the same as an empty list within 0.1 s; a pair
+turn whose every routing attempt fails took 7.0 s at most (64 attempts): the slowest, SMD's D4 and RV1, takes
+2,971,136 search steps in 6.8 s, so `LIST_SEARCH_STEPS` (10,000,000) holds three such hopeless turns in one list and
+refuses a fourth as `ROUTE_BUDGET_SPENT` rather than searching it for another 7 s.
 
 The block joins the pipeline Tasks 16-19 built:
 
-- **Its key (D-M3-17).** Task 19's `entry_key` keys a block as `BlockKey(sheet, block, parts)`: the name for a named
+- **Its key (D-M3-17).** Task 18's `entry_key` keys a block as `BlockKey(sheet, block, parts)`: the name for a named
   block, the parts SORTED for a list (`parts` empty for a name), so `["R1", "R2"]` and `["R2", "R1"]` are one key
   and a name and a parts list are two (as the lead decided: `("block", sheet, name or the sorted parts)`; the
   class carries the kind, a `BlockKey` never equals a `SymbolKey`). `EntryKey` becomes `SymbolKey | LabelKey |
   BlockKey`. Two entries for one block are passed over by the review and refused by `schematic apply-review`
   (`the block of R1, R2 on <sheet>`).
-- **The brief (Task 18's `ENTRY_KINDS`).** It gains the block kind with its JSON example and says where the block's
+- **The brief (Task 18's `ENTRY_KINDS`).** It gains the block kind with its JSON example, says that a block turn is
+  refused as a symbol turn is (Task 20's sentence just before it names those rules), and says where the block's
   centre is, the rule the judge's `from` must match: the centre of the box around the members' symbol bodies
   (their outlines, pins left out) where the generator draws them, snapped to the nearest 1.27 mm grid point
   (D-M3-12, `block_centre(joint_box(...))`); that its own wires and its own frame move with it, wires to other
@@ -31107,14 +35569,16 @@ The block joins the pipeline Tasks 16-19 built:
   block named as a block), `src/kicad_skill/schematic.py` (exports `BlockChange`, docstring); and in Tasks 15-19's
   code: `src/kicad_skill/adapters/kicad_files/sheet_changes.py` (`BlockKey`, `EntryKey`, `entry_key` for a block),
   `src/kicad_skill/adapters/operations/schematic_review.py` (`ENTRY_KINDS` names the block and its centre),
-  `src/kicad_skill/adapters/kicad_files/drag_receipt.py` (the byte cap's comment)
+  `src/kicad_skill/adapters/kicad_files/drag_receipt.py` (the byte cap's comment); `tests/test_schematic_turns.py`
+  (Task 20's chain fixture public as `lying_chain`, for the block test that reuses it)
 - Create: `tests/test_schematic_block_groups.py` (names, boxes, centres, own frames, the grouping and
   `BlockChange`'s checks; no KiCad library), `tests/test_schematic_blocks.py` (`needs_library`, small
   `make_netlist` designs and Task 9's `draw_design`)
 - Modify: `tests/test_sheet_changes.py` (the `block` kind; the fullest receipt under its cap),
-  `tests/test_schematic_changes_write.py` (a refused block at a real write), `tests/test_schematic_review.py` (the
-  brief names four kinds; a kept list moving one block twice is passed over), `tests/test_schematic_apply.py` (a
-  block is keyed by its name or its parts in any order)
+  `tests/test_schematic_changes_write.py` (a refused block at a real write, its whole turn-too-long detail),
+  `tests/test_schematic_review.py` (the brief names four kinds and that a block turn is refused as a symbol turn is;
+  a kept list moving one block twice is passed over), `tests/test_schematic_apply.py` (a block is keyed by its name or
+  its parts in any order)
 - Create (scratch, not committed): `<scratchpad>/arms-21.json`
 
 **Interfaces:**
@@ -31126,8 +35590,10 @@ The block joins the pipeline Tasks 16-19 built:
   `kicad_skill.domain.schematic.geometry` (`GRID`, `Point`, `key`, `inside`). Task 14's `sheet_changes.py`
   (`SheetChangeEntry`, `change_of`, `entry_of`, `MAX_SHEET_CHANGES_BYTES`); Task 15's `schematic_files._named` and
   `drag_receipt` (`DragReceipt`, `ReceiptEntry`, `LintKeyData`, `MAX_RECEIPT_BYTES`, `MAX_DETAIL`, `MAX_WRITTEN`,
-  `RECEIPT_PROTOCOL`, `write_receipt`, `read_receipt`); Task 18's `schematic_review.ENTRY_KINDS`; Task 19's
-  `sheet_changes.entry_key`, `EntryKey` and `schematic_apply.merge_entries`; Task 20's `ENTRY_KINDS` text.
+  `RECEIPT_PROTOCOL`, `write_receipt`, `read_receipt`); Task 18's `schematic_review.ENTRY_KINDS` and its
+  `sheet_changes.entry_key` and `EntryKey`; Task 19's `schematic_apply.merge_entries`; Task 20's `ENTRY_KINDS`
+  text, its Q6 length rule in `_readable` (`lint_lower`), its `_Pass.budget` (`SearchBudget`,
+  `ROUTE_BUDGET_SPENT`) and `apply_changes(search_steps=)`.
 - Produces (`kicad_skill.domain.schematic.blocks`):
   - `block_names(netlist: Netlist) -> dict[str, str]` (`""` for a root part)
   - `joint_box(boxes: Iterable[Box]) -> Box`; `ValueError` when `boxes` is empty
@@ -31144,7 +35610,8 @@ The block joins the pipeline Tasks 16-19 built:
     `+`); `ValueError` when neither or both of `block` and `parts` are given, `block` is empty, a part is listed
     twice, `at`, `dx` or `dy` is off the grid, or `angle` is not 0 or a quarter turn
   - `SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn | BlockChange`
-  - no new `Refusal`: a block reports the move's and the turn's refusals
+  - no new `Refusal`: a block reports the move's and the turn's refusals (a turn's include Task 20's `TURN_TOO_LONG`
+    under the Q6 rule and `ROUTE_BUDGET_SPENT`)
 - Produces (`kicad_skill.adapters.kicad_files.sheet_changes`): `MAX_BLOCK_PARTS = 64`; `BlockEntry` (`kind:
   Literal["block"]`, `sheet`, `block: str | None = None`, `parts: tuple[str, ...] = ()` at most `MAX_BLOCK_PARTS`,
   `from_` alias `from`, `dx = 0`, `dy = 0`, `angle: Literal[0, 90, 180, 270] = 0`; "give exactly one of block and
@@ -31169,19 +35636,23 @@ The block joins the pipeline Tasks 16-19 built:
   A list of the longest block entries (64 references of 255 characters, each written as a surrogate pair) is
   about 197 KB an entry, so the 2 MB byte cap holds ten and refuses eleven
   (`test_a_list_of_the_longest_block_entries_is_held_to_ten_by_the_byte_cap`). Time: a move costs Task 13's corner
-  search, a turn Task 20's at most `TURN_MAX_ATTEMPTS` attempts; on pwm a pair turn whose every attempt failed took
-  6.6 s.
+  search, a turn Task 20's at most `TURN_MAX_ATTEMPTS` attempts, every search step taken from the list's one
+  `SearchBudget`; on pwm a pair turn whose every attempt failed took 7.0 s and at most 2,971,136 steps, so a list's
+  turns stay within Task 20's bound of about 53 s of searching.
 
 **Out of scope** - do NOT touch, though they look related:
 - Block entries on boards (Task 22, D-M3-13) and the board's `normalise_block`, used here unchanged.
 - `src/kicad_skill/domain/schematic/drag.py` and `reroute.py`: reused unchanged.
-- Q6: the length factor stays 1.5 until the user answers.
+- The length rule and the route search budget: Task 20's (`_readable`, `SearchBudget`), reached through `_rerouted`
+  unchanged.
 
 **STOP conditions** - stop and report rather than improvise, if:
 - a fixture's premise assertion (`design.problems() == []`) fails: the drawing code changed, not the pass;
 - a test of Tasks 16-19 fails (`tests/test_schematic_review.py`, `tests/test_schematic_apply.py`,
   `tests/test_schematic_proposal.py`): the new kind broke the review's or the apply's handling of a list;
-- the pwm measurement (Step 5) finds a block entry the pass APPLIES whose drawing `problems()` objects to;
+- the pwm measurement (Step 5) finds a block entry the pass APPLIES whose drawing `problems()` objects to, a block
+  turn refused as too long whose detail shows the lint going lower, or one refused as `route-budget-spent` (each entry
+  runs alone, so no single one may use up the budget);
 - an arm of the battery survives and is not one of the equivalent mutants named in Step 6;
 - a step's verification fails twice after one reasonable fix attempt.
 
@@ -31362,11 +35833,21 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from kicad_fixtures import divider_netlist, make_netlist, needs_library
 from test_schematic_hierarchy import draw_design
+from test_schematic_turns import R2_AT, lying_chain
 
-from kicad_skill.domain.schematic.changes import BlockChange, ChangeStatus, Refusal, SymbolMove, apply_changes
+from kicad_skill.domain.schematic.changes import (
+    BlockChange,
+    ChangeStatus,
+    LintKey,
+    Refusal,
+    SymbolMove,
+    SymbolTurn,
+    apply_changes,
+    lint_key,
+)
 from kicad_skill.domain.schematic.geometry import Orientation
 from kicad_skill.domain.schematic.netlist import Netlist
-from kicad_skill.domain.schematic.reroute import TURN_MAX_PINS
+from kicad_skill.domain.schematic.reroute import TURN_MAX_PINS, wire_length
 from kicad_skill.schematic import Schematic
 
 if TYPE_CHECKING:
@@ -31512,9 +35993,53 @@ def test_a_block_turns_about_its_centre_its_label_turning_with_it_and_its_frame_
 
 
 def test_a_block_turn_routes_its_boundary_wire_again_and_refuses_one_too_long(library: SymbolLibrary) -> None:
+    """Turned a half, the wire to R1 grows past 1.5 times and the lint stays as it was: OUT still reads vertically."""
     done = outcome(amp(library), block(angle=180))
     assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
-    assert done.detail == "it draws 63.5 mm of wire for 30.48 mm deleted; at most 1.5 times as long"
+    assert done.detail == (
+        "it draws 63.5 mm of wire for 30.48 mm deleted, 2.08 times as long; past 1.5 times a turn must lower the "
+        "lint (errors, warnings, crossings), which went from (0, 1, 0) to (0, 1, 0)"
+    )
+
+
+def test_a_long_block_turn_that_lowers_the_lint_is_applied(library: SymbolLibrary) -> None:
+    """R2 alone, a label OUT standing on its pin 2: turned a half it draws twice the wire, and the lint gets lower.
+
+    The same turn without that label leaves the lint at (0, 0, 0) and is refused, so the lint decides, not the length.
+    """
+    lowering = lying_chain(library, label_on_pin=True)
+    turned = BlockChange(TOP, None, ("R2",), R2_AT, 0.0, 0.0, 180)
+    changed = apply_changes(lowering, [turned], root_file=TOP)
+    assert [(o.status, o.refusal) for o in changed.outcomes] == [(ChangeStatus.APPLIED, None)]
+    assert (lint_key(lowering), lint_key(changed.design)) == (LintKey(0, 3, 0), LintKey(0, 2, 0))
+    grown = wire_length(changed.design.root.content.wires) - wire_length(lowering.root.content.wires)
+    assert grown == pytest.approx(35.56 - 17.78)  # 35.56 mm drawn for 17.78 mm deleted, as the plain turn says
+    plain = outcome(lying_chain(library), turned)
+    assert (plain.status, plain.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
+    assert plain.detail == (
+        "it draws 35.56 mm of wire for 17.78 mm deleted, 2 times as long; past 1.5 times a turn must lower the "
+        "lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 0, 0)"
+    )
+
+
+_STEPS_R1, _STEPS_AFTER_R1 = 467, 1824  # measured: R1's turn, then the block's quarter turn on the drawing it left
+
+
+def test_a_block_turn_takes_its_search_steps_from_the_list_s_one_budget(library: SymbolLibrary) -> None:
+    """Listed after R1's turn, the block's turn gets only what R1's left; with one step less it is refused."""
+    changes = [SymbolTurn(TOP, "R1", 1, (50.8, 50.8), 90), block(angle=90)]
+    steps = _STEPS_R1 + _STEPS_AFTER_R1
+    enough = apply_changes(amp(library), changes, root_file=TOP, search_steps=steps).outcomes
+    assert [(o.status, o.refusal) for o in enough] == [(ChangeStatus.APPLIED, None)] * 2
+    short = apply_changes(amp(library), changes, root_file=TOP, search_steps=steps - 1).outcomes
+    assert [(o.status, o.refusal) for o in short] == [
+        (ChangeStatus.APPLIED, None),
+        (ChangeStatus.REFUSED, Refusal.ROUTE_BUDGET_SPENT),
+    ]
+    assert short[1].detail == (
+        f"the turns of one list may take {steps - 1} route search steps; the entries before this one took "
+        f"{_STEPS_R1} and this turn needed more"
+    )
 
 
 def test_a_block_turn_that_lays_its_own_wire_across_another_is_refused(library: SymbolLibrary) -> None:
@@ -31619,7 +36144,10 @@ def test_a_block_turn_with_more_boundary_pins_than_the_cap_is_refused_unsearched
 def test_a_block_turn_with_as_many_boundary_pins_as_the_cap_is_searched(library: SymbolLibrary) -> None:
     done = outcome(_connectors(library, TURN_MAX_PINS), BlockChange(TOP, None, ("J1",), (101.6, 77.47), 0, 0, 90))
     assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)  # routed, then judged
-    assert done.detail == "it draws 180.34 mm of wire for 60.96 mm deleted; at most 1.5 times as long"
+    assert done.detail == (
+        "it draws 180.34 mm of wire for 60.96 mm deleted, 2.96 times as long; past 1.5 times a turn must lower the "
+        "lint (errors, warnings, crossings), which went from (0, 2, 0) to (0, 2, 0)"
+    )
 
 
 def _peak(library: SymbolLibrary, count: int) -> int:
@@ -31647,7 +36175,7 @@ def test_block_entries_hold_one_block_at_a_time_and_one_outcome_per_entry(librar
 In `tests/test_sheet_changes.py`, replace:
 
 ```text
-import pytest
+from pydantic import ValidationError
 
 from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
 from kicad_skill.adapters.kicad_files.sheet_changes import (
@@ -31657,13 +36185,13 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     SHEET_CHANGES,
     LabelEntry,
     MoveEntry,
-    TurnEntry,
+    SheetChangesFile,
 ```
 
 with:
 
 ```text
-import pytest
+from pydantic import ValidationError
 
 from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
 from kicad_skill.adapters.kicad_files.drag_receipt import (
@@ -31686,7 +36214,7 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     BlockEntry,
     LabelEntry,
     MoveEntry,
-    TurnEntry,
+    SheetChangesFile,
 ```
 
 In `tests/test_sheet_changes.py`, replace:
@@ -32016,7 +36544,11 @@ def test_a_refused_block_is_named_as_a_block_and_its_receipt_entry_reads_back_as
     _list(tmp_path, [BlockChange(TOP, None, ("R2",), R2_AT, 0.0, 0.0, 90)])
     with pytest.raises(ChangeListError) as stopped:
         chain(library).write(tmp_path / TOP)
-    assert f": entry 0 (block R2 on {TOP}) turn-too-long: it draws " in str(stopped.value)
+    detail = (
+        "it draws 16.51 mm of wire for 8.89 mm deleted, 1.86 times as long; past 1.5 times a turn must lower the "
+        "lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 2, 0)"
+    )
+    assert f": entry 0 (block R2 on {TOP}) turn-too-long: {detail}" in str(stopped.value)
     (refused,) = _receipt(tmp_path).refused
     entry = {"kind": "block", "sheet": TOP, "parts": ["R2"], "from": list(R2_AT), "angle": 90}
     assert (refused.entry, refused.reason) == (BlockEntry.model_validate(entry), Refusal.TURN_TOO_LONG)
@@ -32025,6 +36557,98 @@ def test_a_refused_block_is_named_as_a_block_and_its_receipt_entry_reads_back_as
 def test_a_refused_entry_leaves_the_sheets_of_an_earlier_write_as_they_were(
     library: SymbolLibrary, tmp_path: Path
 ) -> None:
+```
+
+Task 20's chain fixture becomes public for the block test that reuses it:
+
+In `tests/test_schematic_turns.py`, replace:
+
+```text
+    assert _pins(changed.design, "U1") == {"1": (101.6, 83.82), "2": (109.22, 76.2), "3": (101.6, 68.58)}
+
+
+def _chain(library: SymbolLibrary, *, label_on_pin: bool = False, out_at: float = 88.9) -> Schematic:
+    """R1 and R2 lying in a chain from IN to OUT (its label at ``out_at``); ``label_on_pin`` adds a label OUT
+    standing on R2's pin 2.
+
+```
+
+with:
+
+```text
+    assert _pins(changed.design, "U1") == {"1": (101.6, 83.82), "2": (109.22, 76.2), "3": (101.6, 68.58)}
+
+
+def lying_chain(library: SymbolLibrary, *, label_on_pin: bool = False, out_at: float = 88.9) -> Schematic:
+    """R1 and R2 lying in a chain from IN to OUT (its label at ``out_at``); ``label_on_pin`` adds a label OUT
+    standing on R2's pin 2.
+
+```
+
+In `tests/test_schematic_turns.py`, replace:
+
+```text
+
+def test_a_long_turn_that_leaves_the_lint_as_it_was_is_refused_as_too_long(library: SymbolLibrary) -> None:
+    """Lying in a chain, a turned part needs two new bends per pin: its wires grow past 1.5 times, for nothing."""
+    done = outcome(_chain(library), turn())
+    assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
+    assert done.detail == (
+        "it draws 41.91 mm of wire for 26.67 mm deleted, 1.57 times as long; past 1.5 times a turn must lower the "
+```
+
+with:
+
+```text
+
+def test_a_long_turn_that_leaves_the_lint_as_it_was_is_refused_as_too_long(library: SymbolLibrary) -> None:
+    """Lying in a chain, a turned part needs two new bends per pin: its wires grow past 1.5 times, for nothing."""
+    done = outcome(lying_chain(library), turn())
+    assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
+    assert done.detail == (
+        "it draws 41.91 mm of wire for 26.67 mm deleted, 1.57 times as long; past 1.5 times a turn must lower the "
+```
+
+In `tests/test_schematic_turns.py`, replace:
+
+```text
+    library: SymbolLibrary,
+) -> None:
+    """With OUT's label 3.81 mm further out the turn deletes 30.48 mm and draws 45.72 mm: 1.5 times exactly."""
+    at_the_factor = outcome(_chain(library, out_at=92.71), turn())
+    assert (at_the_factor.status, at_the_factor.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
+    assert at_the_factor.detail.startswith("it draws 45.72 mm of wire for 30.48 mm deleted, 1.5 times as long;")
+    under = outcome(_chain(library, out_at=93.98), turn())
+    assert (under.status, under.refusal) == (ChangeStatus.APPLIED, None)
+
+
+def test_a_long_turn_that_lowers_the_lint_is_applied(library: SymbolLibrary) -> None:
+    """The same 1.57 times as long turn, but the drawing loses two warnings and keeps its errors and crossings."""
+    design = _chain(library, label_on_pin=True)
+    changed = apply_changes(design, [turn()], root_file=TOP)
+    (done,) = changed.outcomes
+    assert (done.status, done.refusal, done.detail) == (ChangeStatus.APPLIED, None, "")
+```
+
+with:
+
+```text
+    library: SymbolLibrary,
+) -> None:
+    """With OUT's label 3.81 mm further out the turn deletes 30.48 mm and draws 45.72 mm: 1.5 times exactly."""
+    at_the_factor = outcome(lying_chain(library, out_at=92.71), turn())
+    assert (at_the_factor.status, at_the_factor.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
+    assert at_the_factor.detail.startswith("it draws 45.72 mm of wire for 30.48 mm deleted, 1.5 times as long;")
+    under = outcome(lying_chain(library, out_at=93.98), turn())
+    assert (under.status, under.refusal) == (ChangeStatus.APPLIED, None)
+
+
+def test_a_long_turn_that_lowers_the_lint_is_applied(library: SymbolLibrary) -> None:
+    """The same 1.57 times as long turn, but the drawing loses two warnings and keeps its errors and crossings."""
+    design = lying_chain(library, label_on_pin=True)
+    changed = apply_changes(design, [turn()], root_file=TOP)
+    (done,) = changed.outcomes
+    assert (done.status, done.refusal, done.detail) == (ChangeStatus.APPLIED, None, "")
 ```
 
 The review and the merge take the new kind (Tasks 18 and 19's tests):
@@ -32051,6 +36675,32 @@ def test_the_entry_kinds_are_told_in_one_place_that_the_brief_holds_whole() -> N
     assert '{"changes": [...]}' in brief, "the template's braces are written as braces"
 
 
+```
+
+In `tests/test_schematic_review.py`, replace:
+
+```text
+        "then warnings, then crossings) does not get lower"
+    )
+    assert long_turn in ENTRY_KINDS
+
+
+def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
+```
+
+with:
+
+```text
+        "then warnings, then crossings) does not get lower"
+    )
+    assert long_turn in ENTRY_KINDS
+
+
+def test_the_brief_tells_that_a_block_turn_is_refused_as_a_symbol_turn_is() -> None:
+    assert "routed again for a turn, which is refused as a symbol turn is, and when more than " in ENTRY_KINDS
+
+
+def test_without_a_cap_of_its_own_the_review_takes_the_configured_one_and_its_own_cap_wins() -> None:
 ```
 
 In `tests/test_schematic_review.py`, replace:
@@ -32143,6 +36793,14 @@ unchanged: `35 failed, 89 passed`, each failure on its own assertion or `DID NOT
 are the file and write tests, which the stubs do not reach; the other 7 are a centre the stub's zeros happen to satisfy,
 the parts-against-name comparison and the memory bound (a no-op satisfies both), and four `BlockChange` checks; the
 battery of Step 6 turns each guard RED.
+
+The tests the Q6 rule and the route search budget changed or added were RED-checked on this task's first commit
+(on Task 20's first commit) with Task 20's new names stubbed (`lint_lower` always False, the budget never spent):
+`5 failed, 41 passed` over `tests/test_schematic_blocks.py` and `tests/test_schematic_changes_write.py`, each on its
+own assertion: the two old-rule block tests now pinning the detail with the length ratio and both lint counts, the
+long block turn that lowers the lint (applied), the block turn sharing the list's search steps, and the refused block
+at a real write with its whole detail. The brief's block-turn sentence is absent from the first commit's
+`ENTRY_KINDS`, so `test_the_brief_tells_that_a_block_turn_is_refused_as_a_symbol_turn_is` fails there on its `in`.
 
 - [ ] **Step 3: Implement**
 
@@ -32337,22 +36995,22 @@ def grouping(
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
 
 ```text
-stretch of wire running 1.27 mm beside another; otherwise it is refused with the first failing check's reason,
-never dragged instead.
+needs a step after the budget is used up is refused (``route-budget-spent``), so a list's routing time is bounded
+whatever it holds.
 
 Time: each corner choice tried costs the geometry checks of one sheet (quadratic in its wires) and,
 when those pass, one ``problems()`` of the whole design; an entry that needs no corner tries one choice,
 one that does at most 16. A turn costs at most
 :data:`~kicad_skill.domain.schematic.reroute.TURN_MAX_ATTEMPTS` routings of its pins (one search per pin each)
-and two lint counts of the whole design. A stale entry costs a lookup. Memory: one copy of the design, plus the
-entry's candidate drawing of one sheet while it is checked, plus one outcome per entry; the list's length
+and two lint counts of the whole design; the searches of all a list's turns together take at most
+``search_steps`` steps. A stale entry costs a lookup. Memory: one copy of the design, plus the
 ```
 
 with:
 
 ```text
-stretch of wire running 1.27 mm beside another; otherwise it is refused with the first failing check's reason,
-never dragged instead.
+needs a step after the budget is used up is refused (``route-budget-spent``), so a list's routing time is bounded
+whatever it holds.
 
 A block entry (:class:`BlockChange`) moves several units as one (:mod:`~kicad_skill.domain.schematic.blocks`): the
 units of a netlist block, or of the parts it lists, move rigidly with the wires that join only them, the labels,
@@ -32367,8 +37025,8 @@ when those pass, one ``problems()`` of the whole design; an entry that needs no 
 one that does at most 16. A block entry first groups its sheet's wires (quadratic in them). A turn costs at
 most
 :data:`~kicad_skill.domain.schematic.reroute.TURN_MAX_ATTEMPTS` routings of its pins (one search per pin each)
-and two lint counts of the whole design. A stale entry costs a lookup. Memory: one copy of the design, plus the
-entry's candidate drawing of one sheet while it is checked, plus one outcome per entry; the list's length
+and two lint counts of the whole design; the searches of all a list's turns together take at most
+``search_steps`` steps. A stale entry costs a lookup. Memory: one copy of the design, plus the
 ```
 
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
@@ -32511,9 +37169,9 @@ class ChangeStatus(str, Enum):
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
 
 ```text
-        self.design = design
         self.sheets = _by_file(design, root_file)
         self.known = set(design.problems())
+        self.budget = budget  # one for the whole list: every turn's searches take from it
 
     def run(self, change: SheetChange) -> _Verdict:
         sheet = self.sheets.get(change.sheet)
@@ -32522,9 +37180,9 @@ In `src/kicad_skill/domain/schematic/changes.py`, replace:
 with:
 
 ```text
-        self.design = design
         self.sheets = _by_file(design, root_file)
         self.known = set(design.problems())
+        self.budget = budget  # one for the whole list: every turn's searches take from it
         self.blocks = block_names(design.netlist)
 
     def run(self, change: SheetChange) -> _Verdict:
@@ -32667,12 +37325,35 @@ with:
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
 
 ```text
-            return found
         jobs = [RouteJob(moved.get(lead.start, lead.start), moved.get(lead.far, lead.far)) for lead in ripped.leads]
         width, height = PAPER[sheet.paper]
-        routed = route_jobs(Field.of(sheet.geometry(), page=(0.0, 0.0, width, height)), jobs, wires=ripped.kept)
+        taken = self.budget.used
+        field = Field.of(sheet.geometry(), page=(0.0, 0.0, width, height))
+        routed = route_jobs(field, jobs, wires=ripped.kept, budget=self.budget)
         if isinstance(routed, Unrouted):
             return _refused(Refusal.NO_ROUTE, routed.detail())
+        if isinstance(routed, SearchSpent):
+```
+
+with:
+
+```text
+        jobs = [RouteJob(moved.get(lead.start, lead.start), moved.get(lead.far, lead.far)) for lead in ripped.leads]
+        width, height = PAPER[sheet.paper]
+        taken = self.budget.used
+        kept = sheet.content.wires
+        field = Field.of(sheet.geometry(), page=(0.0, 0.0, width, height))
+        routed = route_jobs(field, jobs, wires=kept, budget=self.budget)
+        if isinstance(routed, Unrouted):
+            return _refused(Refusal.NO_ROUTE, routed.detail())
+        if isinstance(routed, SearchSpent):
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```text
+            took = f"the entries before this one took {taken} and this turn needed more"
+            return _refused(Refusal.ROUTE_BUDGET_SPENT, f"{budget}; {took}")
         held = [*pins_after.values(), *(t.at for t in sheet.content.tags), *(p for p, _ in sheet.content.flags)]
         wires = merge_straight([*ripped.kept, *routed.wires], routed.wires, held=held)
         sheet.content = replace(sheet.content, wires=wires)
@@ -32688,13 +37369,8 @@ In `src/kicad_skill/domain/schematic/changes.py`, replace:
 with:
 
 ```text
-            return found
-        jobs = [RouteJob(moved.get(lead.start, lead.start), moved.get(lead.far, lead.far)) for lead in ripped.leads]
-        width, height = PAPER[sheet.paper]
-        kept = sheet.content.wires
-        routed = route_jobs(Field.of(sheet.geometry(), page=(0.0, 0.0, width, height)), jobs, wires=kept)
-        if isinstance(routed, Unrouted):
-            return _refused(Refusal.NO_ROUTE, routed.detail())
+            took = f"the entries before this one took {taken} and this turn needed more"
+            return _refused(Refusal.ROUTE_BUDGET_SPENT, f"{budget}; {took}")
         held = [*pins_after.values(), *(t.at for t in sheet.content.tags), *(p for p, _ in sheet.content.flags)]
         wires = merge_straight([*kept, *routed.wires], routed.wires, held=held)
         sheet.content = replace(sheet.content, wires=wires)
@@ -33472,9 +38148,9 @@ The block kind in the review's brief, and the receipt cap's comment re-derived f
 In `src/kicad_skill/adapters/operations/schematic_review.py`, replace:
 
 ```text
-    "symbol's origin, which stays where it is: 90, 180 or 270; the part's wires are deleted and routed again, and "
-    "the turn is refused unless the drawing stays as readable, or when the part has more than "
-    f"{TURN_MAX_PINS} wired pins; a turn listed after a move of its unit names in `from` where that move put the "
+    "then warnings, then crossings) does not get lower, when the part has more than "
+    f"{TURN_MAX_PINS} wired pins, or when the turns of the list have used up its route search budget; a "
+    "turn listed after a move of its unit names in `from` where that move put the "
     'origin) and a label move `{"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], '
     '"dx": 2.54, "dy": 0}` (a label, hierarchical label or power symbol; one on a wire\'s middle may only slide '
     "along that wire). A list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`) "
@@ -33487,9 +38163,9 @@ _BRIEF = """You review how readable a KiCad schematic is, with the `kicad-skill`
 with:
 
 ```text
-    "symbol's origin, which stays where it is: 90, 180 or 270; the part's wires are deleted and routed again, and "
-    "the turn is refused unless the drawing stays as readable, or when the part has more than "
-    f"{TURN_MAX_PINS} wired pins; a turn listed after a move of its unit names in `from` where that move put the "
+    "then warnings, then crossings) does not get lower, when the part has more than "
+    f"{TURN_MAX_PINS} wired pins, or when the turns of the list have used up its route search budget; a "
+    "turn listed after a move of its unit names in `from` where that move put the "
     'origin), a label move `{"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], '
     '"dx": 2.54, "dy": 0}` (a label, hierarchical label or power symbol; one on a wire\'s middle may only slide '
     'along that wire) and a block move or turn `{"kind": "block", "sheet": "top.kicad_sch", "block": "mcu", '
@@ -33499,7 +38175,8 @@ with:
     "centre is the centre of the box around the members' symbol bodies (their outlines, pins left out) where the "
     "generator draws them, snapped to the nearest 1.27 mm grid point; wires among the members, and a frame "
     "holding the members and no other part, move with them, and wires to other parts are dragged for a move and "
-    f"routed again for a turn, which is refused when more than {TURN_MAX_PINS} member pins are on such wires). A "
+    "routed again for a turn, which is refused as a symbol turn is, and when more than "
+    f"{TURN_MAX_PINS} member pins are on such wires). A "
     "list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`), one entry for a "
     "label (its `sheet`, `net` and `from`) and one for a block (its `sheet` and its `block`, or its `parts` in any "
     "order): a list with two for one is never proposed"
@@ -33545,10 +38222,10 @@ _Count = Annotated[int, Field(strict=True, ge=0)]
 - [ ] **Step 4: Run the tests to see them pass**
 
 Run: `.venv/bin/python -m pytest tests/test_schematic_blocks.py tests/test_schematic_block_groups.py tests/test_schematic_reroute.py tests/test_schematic_turns.py tests/test_sheet_changes.py tests/test_schematic_changes_write.py tests/test_schematic_changes.py tests/test_schematic_drag.py src/kicad_skill/domain/schematic/blocks.py src/kicad_skill/domain/schematic/reroute.py -q -rs`
-Expected: `244 passed` and no skip on a machine with the KiCad symbol libraries (measured on this task's code: 19 block
-tests, 22 grouping tests, 34 reroute tests, 20 turn tests, 59 file tests, 25 write tests, 37 change tests, 24 drag
+Expected: `261 passed` and no skip on a machine with the KiCad symbol libraries (measured on this task's code: 21 block
+tests, 22 grouping tests, 43 reroute tests, 25 turn tests, 60 file tests, 25 write tests, 37 change tests, 24 drag
 tests, the blocks module's 3 doctests and the reroute module's one). Then `.venv/bin/python -m pytest
-tests/test_schematic_review.py tests/test_schematic_apply.py -q`: `76 passed`. Without the libraries the library tests
+tests/test_schematic_review.py tests/test_schematic_apply.py -q`: `103 passed`. Without the libraries the library tests
 skip with "no KiCad symbol libraries installed (set KICAD10_SYMBOL_DIR)".
 
 - [ ] **Step 5: Measure on pwm (read-only, no commit)**
@@ -33563,8 +38240,11 @@ moved by (0, 2.54) and one turned by 90. `centre` is `block_centre(joint_box(...
 records status, refusal, whether an applied drawing's `problems()` is empty, and the call's time less an empty
 list's. Check `git -C <pwm> status --short` before and after: only pwm's own earlier edits. Expected (measured on
 this task's code): SMD, whole blocks 22 of 25 moves and 6 of 15 turns applied, every refusal `LEFT_FRAME`; pairs 65
-of 90 moves applied (25 `NO_CLEAN_CORNERS`) and 6 of 90 turns; THT, whole blocks 22/25 and 6/15, pairs 87/116 and
-6/116; no applied drawing with a problem.
+of 90 moves applied (25 `NO_CLEAN_CORNERS`) and 6 of 90 turns (31 too long, each with the lint as it was or higher);
+THT, whole blocks 22/25 and 6/15, pairs 87/116 and 6/116 (26 too long, the same); no applied drawing with a problem,
+no `route-budget-spent`. A pair turn takes 0.31 s on average on SMD and 7.0 s at most (THT); the three slowest, each
+a `NO_ROUTE` after 64 attempts, take 2,971,136, 2,747,238 and 1,907,693 search steps (counted with a scratch wrapper
+of `SearchBudget.take`).
 
 - [ ] **Step 6: Mutation battery**
 
@@ -33579,7 +38259,8 @@ of 90 moves applied (25 `NO_CLEAN_CORNERS`) and 6 of 90 turns; THT, whole blocks
   "tests/test_schematic_changes.py",
   "tests/test_sheet_changes.py",
   "tests/test_schematic_changes_write.py",
-  "src/kicad_skill/domain/schematic/blocks.py"
+  "src/kicad_skill/domain/schematic/blocks.py",
+  "tests/test_schematic_reroute.py"
  ],
  "arms": [
   {
@@ -33948,6 +38629,93 @@ of 90 moves applied (25 `NO_CLEAN_CORNERS`) and 6 of 90 turns; THT, whole blocks
    "tests": [
     "tests/test_sheet_changes.py::test_the_receipt_of_the_fullest_list_reads_back_under_its_cap"
    ]
+  },
+  {
+   "label": "block turn: long kept whatever the lint (old rule)",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": " and not lint_lower(lint_after, lint_before):",
+   "new": ":"
+  },
+  {
+   "label": "block turn: long refused whatever the lint",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": " and not lint_lower(lint_after, lint_before):",
+   "new": " and True:"
+  },
+  {
+   "label": "lint lower: equal counts as lower (<= for <)",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "return (after.errors, after.warnings, after.crossings) < (before.errors, before.warnings, before.crossings)",
+   "new": "return (after.errors, after.warnings, after.crossings) <= (before.errors, before.warnings, before.crossings)"
+  },
+  {
+   "label": "lint lower: warnings before errors",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "return (after.errors, after.warnings, after.crossings) < (before.errors, before.warnings, before.crossings)",
+   "new": "return (after.warnings, after.errors, after.crossings) < (before.warnings, before.errors, before.crossings)"
+  },
+  {
+   "label": "lint lower: crossings before warnings",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "return (after.errors, after.warnings, after.crossings) < (before.errors, before.warnings, before.crossings)",
+   "new": "return (after.errors, after.crossings, after.warnings) < (before.errors, before.crossings, before.warnings)"
+  },
+  {
+   "label": "baseline: lint counted after the rip-up",
+   "mutations": [
+    {
+     "file": "src/kicad_skill/domain/schematic/changes.py",
+     "old": "        lint_before = lint_key(self.design)\n        views = sheet.geometry().parts\n        ripped",
+     "new": "        views = sheet.geometry().parts\n        ripped"
+    },
+    {
+     "file": "src/kicad_skill/domain/schematic/changes.py",
+     "old": "        sheet.content = replace(start, wires=list(ripped.kept))\n        names = turn()\n",
+     "new": "        sheet.content = replace(start, wires=list(ripped.kept))\n        lint_before = lint_key(self.design)\n        names = turn()\n"
+    }
+   ]
+  },
+  {
+   "label": "baseline: lint counted after the block's carry",
+   "mutations": [
+    {
+     "file": "src/kicad_skill/domain/schematic/changes.py",
+     "old": "        lint_before = lint_key(self.design)\n        views = sheet.geometry().parts\n        ripped",
+     "new": "        views = sheet.geometry().parts\n        ripped"
+    },
+    {
+     "file": "src/kicad_skill/domain/schematic/changes.py",
+     "old": "        names = turn()\n        pins_after = _pin_points(sheet)\n",
+     "new": "        names = turn()\n        lint_before = lint_key(self.design)\n        pins_after = _pin_points(sheet)\n"
+    }
+   ]
+  },
+  {
+   "label": "budget: one step more than allowed (> for >=)",
+   "file": "src/kicad_skill/domain/schematic/reroute.py",
+   "old": "        if self.used >= self.steps:\n",
+   "new": "        if self.used > self.steps:\n"
+  },
+  {
+   "label": "budget: a fresh one per entry",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "wires=kept, budget=self.budget)",
+   "new": "wires=kept, budget=SearchBudget(self.budget.steps))"
+  },
+  {
+   "label": "budget: the steps before counted after the turn",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "        taken = self.budget.used\n        kept = sheet.content.wires\n",
+   "new": "        taken = 0\n        kept = sheet.content.wires\n"
+  },
+  {
+   "label": "brief: a block turn not judged as a symbol turn",
+   "file": "src/kicad_skill/adapters/operations/schematic_review.py",
+   "old": "\"routed again for a turn, which is refused as a symbol turn is, and when more than \"",
+   "new": "\"routed again for a turn, which is refused when more than \"",
+   "tests": [
+    "tests/test_schematic_review.py::test_the_brief_tells_that_a_block_turn_is_refused_as_a_symbol_turn_is"
+   ]
   }
  ]
 }
@@ -33955,8 +38723,13 @@ of 90 moves applied (25 `NO_CLEAN_CORNERS`) and 6 of 90 turns; THT, whole blocks
 
 Run: `.venv/bin/python /home/srvadmin/.claude/plugins/cache/bitranox-skills/bitranox/12.2.4/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-21.json --timeout 300 --log-dir <scratchpad>/arms-21-logs`
 Expected: baseline green first and last, every arm KILLED. Measured on this task's code: baseline GREEN first and last,
-59 of 59 arms KILLED, each on an assertion (none by error): the 55 of the block itself and four for its place in Tasks
-15-19's code (the key by name, the key's parts in any order, the brief's example, the receipt cap). Dropped as
+70 of 70 arms KILLED, each on an assertion (none by error): the 55 of the block itself, four for its place in Tasks
+15-19's code (the key by name, the key's parts in any order, the brief's example, the receipt cap), and 11 for Task
+20's Q6 rule and route search budget as block turns reach them: a long block turn kept whatever the lint, one refused
+whatever the lint, the lint compared with `<=`, warnings before errors, crossings before warnings, the lint counted
+after the rip-up, the lint counted after the block's carry, one budget step more than allowed, a fresh budget per
+entry, the steps before counted after the turn, and the brief's block-turn sentence dropped. The battery's tests
+include `tests/test_schematic_reroute.py`, whose `lint_lower` cases the order arms need. Dropped as
 equivalent: putting the block's own frame among the frames `_block_landed` holds it against (`others = frames`), since
 the own frame is held against its OWN new place, which holds the carried members and itself by construction and holds
 the old joint box only when it did not move. Four arms survived a first run and gained a test each before this commit:
@@ -33970,7 +38743,7 @@ was narrowed from `-self.angle`, which `turned` refuses with a ValueError, to `3
 - [ ] **Step 7: Gate and commit**
 
 Gate as in Global Constraints; on `ALL GATES PASSED`, write the message to a file in its own command, then `git
-add` the thirteen files of **Files** and `git commit -F <file>`. Subject: `Schematic blocks: move or turn a netlist
+add` the fourteen files of **Files** and `git commit -F <file>`. Subject: `Schematic blocks: move or turn a netlist
 block or a list of parts as one`.
 
 ### Task 22: block entries on boards
@@ -34043,14 +38816,16 @@ What this task decides (the questions the decomposition leaves open):
 - Create (scratch, not committed): `<scratchpad>/arms-22.json`
 
 **Interfaces:**
-- Consumes (at Task 21's commit, as at 6f95f0f: Tasks 14 and 17 moved `board_moves.py`'s and `proposal.py`'s JSON
-  readers into `adapters/input_files.py` and `proposal_files.py`, and Tasks 18 and 19 added the schematic tools
-  to `server.py`, none of which this task touches): `domain.placement._moved`, `_find`, `_placement`, `_check_movable`,
-  `_new_placement`, `_child_edits`, `_zone_edits`, `_apply`, `turn_group(text, reference, rotate, *, along=())`,
-  `shift_group(text, references, by)`; `domain.pcb.frame.outline_points(footprint)`,
-  `FootprintFrame(origin, angle).to_board(local)`; `domain.pcb.roles.Roles.blocks: Mapping[str, str]` (every
-  reference, `""` for none); `board_moves.decoupling_of(roles)`, `route_moved(pcb, applied, roles, *, order,
-  settings)`; `placement_review.journal_calls(envelopes, copy)`; `llm_runner.read_journal(path, *, commands)`.
+- Consumes (at Task 21's commit, as at 6f95f0f except where named: Tasks 14 and 17 moved `board_moves.py`'s and
+  `proposal.py`'s JSON readers into `adapters/input_files.py` and `proposal_files.py` and dropped their re-exports, so
+  the tests import `InputError`, `MAX_JSON_VALUES` and the proposal folder names from there; Task 16 made
+  `placement_review.journal_calls` one call of the shared reader in `judge_journal.py`; Tasks 18 and 19 added the
+  schematic tools to `server.py`; none of these is a hunk of this task): `domain.placement._moved`, `_find`,
+  `_placement`, `_check_movable`, `_new_placement`, `_child_edits`, `_zone_edits`, `_apply`, `turn_group(text,
+  reference, rotate, *, along=())`, `shift_group(text, references, by)`; `domain.pcb.frame.outline_points(footprint)`,
+  `FootprintFrame(origin, angle).to_board(local)`; `domain.pcb.roles.Roles.blocks: Mapping[str, str]` (every reference,
+  `""` for none); `board_moves.decoupling_of(roles)`, `route_moved(pcb, applied, roles, *, order, settings)`;
+  `placement_review.journal_calls(envelopes, copy)`; `llm_runner.read_journal(path, *, commands)`.
 - Produces:
   - `kicad_skill.domain.placement.turn_block(text: str, references: Sequence[str], rotate: float) -> str`
     (raises `PlacementError`: no part, a whole number of full turns, a part missing, ambiguous, locked or holding
@@ -34094,7 +38869,7 @@ What this task decides (the questions the decomposition leaves open):
 - `nearest_fit` / `board nearest-fit`: it fits one part.
 - The pre-existing second message every refused moves list carries ("moves: Tuple should have at least 1 item after
   validation, not 0", pydantic's length check on a tuple whose elements failed; present at 6f95f0f for a part
-  move with an unknown key): a finding for the backlog, not this task.
+  move with an unknown key): recorded in the backlog (`OPEN-WORK.md` [99]), not this task.
 
 **STOP conditions** - stop and report rather than improvise, if:
 - a file listed above does not hold the quoted text of a replacement;
@@ -34330,14 +39105,10 @@ def test_a_block_turn_reads_the_board_once_whatever_the_number_of_its_parts() ->
 In `tests/test_board_moves_input.py`, replace:
 
 ```text
-from kicad_skill.adapters.operations.board_moves import (
-    MAX_JSON_VALUES,
-    FitData,
-    moves_file,
-    moves_request,
-    nearest_board_fit,
-)
-from kicad_skill.adapters.operations.inputs import InputError
+from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
+from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
+from kicad_skill.adapters.operations.board_draw import routes_file
+from kicad_skill.adapters.operations.board_moves import FitData, moves_file, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.routing_inputs import Keep, RoleFilesInput
 from kicad_skill.composition import build_testing
 
@@ -34348,15 +39119,16 @@ if TYPE_CHECKING:
 with:
 
 ```text
+from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
+from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
+from kicad_skill.adapters.operations.board_draw import routes_file
 from kicad_skill.adapters.operations.board_moves import (
-    MAX_JSON_VALUES,
     FitData,
     move_entry,
     moves_file,
     moves_request,
     nearest_board_fit,
 )
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.routing_inputs import MAX_MOVED_PARTS, Keep, RoleFilesInput
 from kicad_skill.composition import build_testing
 from kicad_skill.domain.pcb.moves import BlockMove, PartMove
@@ -34524,9 +39296,9 @@ with:
 In `tests/test_board_judge.py`, replace:
 
 ```text
+from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesRequest, moves_file, moves_request
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.results import Answer, RefusedData
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.composition import build_testing
@@ -34537,9 +39309,9 @@ from kicad_skill.domain.pcb.geometry import read_board
 with:
 
 ```text
+from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesRequest, moves_file, moves_request
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_runner import read_journal
 from kicad_skill.adapters.operations.placement_review import journal_calls
 from kicad_skill.adapters.operations.proposal import ChangeCall, encode_changes
@@ -34630,8 +39402,8 @@ def test_a_key_equal_to_the_one_before_is_not_better_and_nothing_is_written(tmp_
 In `tests/test_proposal.py`, replace:
 
 ```text
-    write_proposal,
-    write_rejudged,
+    input_name,
+    proposal_folder,
 )
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, PartMoveInput
 from kicad_skill.domain.pcb.placement_key import PlacementKey
@@ -34642,8 +39414,8 @@ from kicad_skill.domain.pcb.render import RenderError
 with:
 
 ```text
-    write_proposal,
-    write_rejudged,
+    input_name,
+    proposal_folder,
 )
 from kicad_skill.adapters.operations.routing_inputs import MAX_MOVED_PARTS, BlockMoveInput, MovesInput, PartMoveInput
 from kicad_skill.domain.pcb.placement_key import PlacementKey
@@ -34892,8 +39664,8 @@ from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_config import LlmSettings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, RUNNER_RULES, TARGET_CHARS, JournalEnvelope
 ```
 
 with:
@@ -34904,8 +39676,8 @@ from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.board_judge import JudgeData
 from kicad_skill.adapters.operations.board_moves import moves_file, moves_request
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
-from kicad_skill.adapters.operations.inputs import InputError
 from kicad_skill.adapters.operations.llm_config import LlmSettings
+from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, RUNNER_RULES, TARGET_CHARS, JournalEnvelope
 ```
 
 In `tests/test_placement_review.py`, replace:
@@ -34977,9 +39749,9 @@ In `tests/test_mcp_server.py`, replace:
 
 import pytest
 from mcp_helpers import ToolCall, mcp_session
+from test_placement_review_kicad import claude_on_path
 
 from kicad_skill.adapters.kicad_cli.runner import run_git
-from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 ```
 
 with:
@@ -34990,9 +39762,9 @@ import pytest
 from mcp_helpers import ToolCall, mcp_session
 from role_fixtures import board as role_board
 from role_fixtures import part
+from test_placement_review_kicad import claude_on_path
 
 from kicad_skill.adapters.kicad_cli.runner import run_git
-from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 ```
 
 In `tests/test_mcp_server.py`, replace:
@@ -36023,12 +40795,11 @@ with:
 In `src/kicad_skill/adapters/operations/board_judge.py`, replace:
 
 ```text
-
+from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, applied_moves, apply_board_moves
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
-from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput
 from kicad_skill.domain.pcb.geometry import read_board
@@ -36039,7 +40810,7 @@ from kicad_skill.domain.pcb.placement_key import is_routed, placement_key
 with:
 
 ```text
-
+from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.board_moves import (
@@ -36050,7 +40821,6 @@ from kicad_skill.adapters.operations.board_moves import (
     move_entry,
 )
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
-from kicad_skill.adapters.operations.inputs import existing_file
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.routing_inputs import Keep, MoveEntryInput
 from kicad_skill.domain.pcb.geometry import read_board
@@ -36457,7 +41227,7 @@ Run: `.venv/bin/python -m pytest tests/test_pcb_moves.py tests/test_board_moves_
 tests/test_proposal.py tests/test_review_apply.py tests/test_placement_review.py tests/test_mcp_server.py
 tests/test_footprint_move.py tests/test_board_moves_grounds.py tests/test_board_judge_kicad.py --doctest-modules
 src/kicad_skill/domain/placement.py src/kicad_skill/domain/pcb/moves.py -q -rs`
-Expected: `268 passed`, nothing skipped on a POSIX host with kicad-cli; `tests/test_mcp_server.py`'s 12 among them
+Expected: `271 passed`, nothing skipped on a POSIX host with kicad-cli; `tests/test_mcp_server.py`'s 14 among them
 (measured on this task's code).
 
 The MCP test starts `python -m kicad_skill mcp` with only the configuration-layer variables in its environment
@@ -36684,14 +41454,32 @@ at Task 22's commit, and every message or output it quotes was printed by a run 
 
 What this task decides:
 
-- **Docs describe what is built, Q6 and Q7 still open.** The turn's length rule is described as built (the wire a
-  turn draws is shorter than 1.5 times the wire it deleted, `turn-too-long` otherwise) and the generator as trailing
-  arguments (`schematic review ROOT GENERATOR...`, `--` before an argument starting with `-`, the MCP tool's
-  generator a list). A different answer to Q6 changes the `turn` bullet and the `turn-too-long` row of the rules
-  page's new section, the design's turn entry and the CHANGELOG's `Schematic.write` entry; one to Q7 changes step 1
-  of the rules page's review workflow, the design's **Generator** paragraph, the review's CHANGELOG entry and the
-  `schematic review` usage lines in SKILL.md (`schematic review ROOT GENERATOR...`). Each such sentence names the
-  rule once, so the change is a reword in those places.
+- **The docs state the rules the user answered, as Tasks 18, 20 and 21 built them.** Q6, the turn's length rule
+  (D-M3-18): "A turn whose drawn wires stay under 1.5x the deleted ones is kept as built; a longer one is kept only
+  when the sheet's lint count (errors, then warnings, then crossings) gets strictly lower. The parallel-run and
+  no-new-error checks still apply." It is told in the `turn` bullet and the `turn-too-long` row of the rules page's
+  new section (the row quotes the detail Step 4's run 11 prints), the design's turn entry and the CHANGELOG's
+  `Schematic.write` entry. Q7, the generator's form: "Trailing words (Recommended)": "As built." (`schematic review
+  ROOT GENERATOR...`, `--` before an argument starting with `-`). L6, what the MCP tool may run (D-M3-20): "The MCP
+  tool takes no command: it reads the generator from a small file you commit beside the root sheet (e.g. the pwm SMD
+  one names 'python attiny/schematic.py smd'); without that file the tool refuses." It is told as Task 18 built it:
+  `schematic_review` takes `review: {netlist, llm_model, llm_max_usd}` and runs the `argv` of
+  `schematic-generator.json` beside the root, `{"argv": [...], "workdir": "."}` (`workdir` read against the file's
+  folder; at most 64 words of 1 to 4096 characters with no control character; the file at most 64 KiB), and with no
+  such file refuses with `GeneratorFileMissingError` naming the path and the format (Step 4's run 17). Every line
+  that named `review: {generator, ...}` changes: step 1 of the rules page's review workflow, the design's
+  **Generator** paragraph, the review's CHANGELOG entry, SKILL.md's tool line and the server's texts (Task 18's
+  text kept), and the README's MCP paragraph says it.
+- **The amendments of Tasks 13 to 22 are told where a reader meets them**: the route search budget of a list's turns
+  (`LIST_SEARCH_STEPS`, 10,000,000 steps) and its refusal `route-budget-spent` (rules page row and `turn` bullet, the
+  CHANGELOG's refusal list, the design's turn entry; Step 4's run 16); the review refused before the agent starts
+  when the approved drawing joins other pins than the netlist (`NetlistDiffersError`, run 14), and a list joining
+  other pins never kept or proposed; apply-review writing the stored sheets only once the generator reproduces them
+  (`data.reproduced`, run 19) and judging again when it does not or when the stored key's only refusals are stale
+  entries (run 18); judge-changes refusing a workspace under `proposals/` (`ProposalsWorkspaceError`, run 15); a
+  receipt that does not read naming both kicad_skill versions (run 15's last line); and both reviews reading their
+  judge's journal as a stream, user-visible for `board review-placement` (a CHANGELOG "Changed" line, with Task 16's
+  measured peaks: 32 MB read as a list, 2.1 MB streamed, for 40 calls of 20,000 numbers).
 - **Where the change list goes in the schematic rules page**: a section of its own, "Changing a generated drawing:
   the change list and the schematic review", after "Drawing a design from code" (which draws what the list
   changes) and before "Restructuring a netlist-style schematic", with a sentence in step 6 of the drawing workflow
@@ -36699,7 +41487,7 @@ What this task decides:
   kinds, `from` and the refusals the agent's judge reports by name, and the review workflow a person follows.
 - **`from` is described as the code checks it**: where the part, label or block sits when its entry comes, which is
   where the generator draws it unless an earlier entry of the list moved it (Task 20's rebase finding: a turn listed
-  after a move of its unit names where the move put the origin; measured below, Step 4's transcript 17).
+  after a move of its unit names where the move put the origin; measured below, Step 4's run 10).
 - **The help texts and the MCP texts that predate Tasks 20 to 22 are reworded**, as M2's Task 11 reworded the
   `board` summaries: the `schematic` group's summary named only the check and the judge; `schematic review` and
   `schematic_review` said the agent proposes "moves of its symbols and labels" (it proposes turns and block entries
@@ -36766,8 +41554,10 @@ named) are answered on the rules page the bullet links, the page a reader of SKI
 - Step 2 does not fail with the assertion failure it names (a collection or import error is not the RED);
 - a command, option, file name or message a replacement names is not what that command prints at Task 22's commit
   (Step 4's runs);
-- Q6 or Q7 was answered differently from the built form before this task runs: reword the sentences "What this task
-  decides" lists, rerun Step 4, then go on;
+- a rule the docs state differs from the code at Task 22's commit: Q6's length rule (a turn drawing 1.5 times the
+  wire it deleted or more is kept only when `lint_lower` holds), the budget `LIST_SEARCH_STEPS`, L6's generator file
+  (`GENERATOR_FILE`, `GeneratorFile`, `GeneratorFileMissingError`), `NetlistDiffersError`,
+  `ProposalsWorkspaceError` or `data.reproduced`;
 - the gate fails twice after one reasonable fix attempt.
 
 - [ ] **Step 1: Write the failing test**
@@ -36913,17 +41703,25 @@ with:
 ### Added
 
 - `schematic review ROOT [--netlist FILE] [--llm-model M] [--llm-max-usd USD] GENERATOR...` (MCP `schematic_review`
-  with `root` and `review: {generator, netlist, llm_model, llm_max_usd}`, the generator a list of arguments): Claude
-  Code, run headless, reviews how readable a generated schematic is and proposes a change list for it; the sheets
-  themselves are never written. `GENERATOR...` is the command that draws ROOT with kicad_skill, as typed in the
-  folder the review starts from (`--` before it when one of its arguments starts with `-`); `--netlist` defaults to
-  `<root>.net` beside ROOT. The root, the netlist, the generator's program, `claude` and `kicad-cli` are checked
+  with `root` and `review: {netlist, llm_model, llm_max_usd}`): Claude Code, run headless, reviews how readable a
+  generated schematic is and proposes a change list for it; the sheets themselves are never written. `GENERATOR...`
+  is the command that draws ROOT with kicad_skill, as typed in the folder the review starts from (`--` before it
+  when one of its arguments starts with `-`); `--netlist` defaults to `<root>.net` beside ROOT. The MCP tool takes
+  no generator: it runs only the one the file `schematic-generator.json` beside the root names, `{"argv": [...],
+  "workdir": "."}` (at most 64 KiB; `argv` at most 64 words, the program and its arguments run without a shell,
+  each 1 to 4096 characters with no control character; `workdir` read against the file's folder); with no such file it
+  is refused (`GeneratorFileMissingError: no .../schematic-generator.json: the MCP tool runs only the generator that
+  file names; commit one beside the root sheet, such as {"argv": ["python", "attiny/schematic.py", "smd"],
+  "workdir": "../.."} ...`). The root, the netlist, the generator's program, `claude` and `kicad-cli` are checked
   before anything runs (`GeneratorMissingError: the generator nosuchgen is not on PATH; name it with its path`).
   The generator runs first with the list approved so far (`sheet-changes.json` beside ROOT) into a temporary folder,
-  and that drawing's key is the one to beat. The agent works on read-only copies of that drawing and its PDF, with
-  the schematic rules page, fenced to `schematic judge-changes`, `schematic check` and `--help`, writing only under
-  `proposals/`. The list its judge kept last is judged again by the review, and when it makes the drawing better a
-  folder `<root>.review-<YYYYmmdd-HHMMSS>/` is written beside ROOT and the answer is `yes` with its path
+  and that drawing's key is the one to beat. When that drawing joins other pins than the netlist, the review is
+  refused before the agent starts (`NetlistDiffersError: the approved drawing of .../top.kicad_sch joins other pins
+  than the netlist .../top.net: update the board's netlist from the schematic, or name the right one with
+  --netlist`). The agent works on read-only copies of that drawing and its PDF, with the schematic rules page,
+  fenced to `schematic judge-changes`, `schematic check` and `--help`, writing only under `proposals/`. The list its
+  judge kept last is judged again by the review, and when it makes the drawing better and joins the netlist's pins
+  a folder `<root>.review-<YYYYmmdd-HHMMSS>/` is written beside ROOT and the answer is `yes` with its path
   (`data.proposal`): `changes.json` (the whole list), `report.json` (the key before and after, the sha256 of every
   input: the sheets and project beside ROOT, the approved list, the netlist and each file the generator's command
   names; the generator's setup; the agent's run), the judged sheets under `judged/`, `before.pdf` and `after.pdf`.
@@ -36936,15 +41734,21 @@ with:
   `judge-best.json` (judged from the approved list when missing). It runs the generator with the list into a
   temporary folder (each run stopped at 300 s, its process tree killed), and counts the key, lowest best: entries
   refused or stale (plus one when kicad-cli's netlist of the result joins other pins than the board's), ERC errors,
-  lint errors, lint warnings, crossings. A strictly better list is kept as `proposals/best-changes.json` with its
-  sheets under `proposals/best/` (answer `yes`); `data.refused` and `data.stale` name each entry that could not be
+  lint errors, lint warnings, crossings. A strictly better list whose sheets join the netlist's pins is kept as
+  `proposals/best-changes.json` with its sheets under `proposals/best/` (answer `yes`); a workspace at or under the
+  `proposals/` folder beside a `schematic-setup.json` is refused (`ProposalsWorkspaceError: .../proposals is at or
+  under .../proposals, where a review's agent writes: a judge runs only in the workspace beside it, ...`), so the
+  agent cannot judge with a setup of its own. `data.refused` and `data.stale` name each entry that could not be
   applied, with its reason (`"reason": "wire-overlap", "detail": "wires (54.61, 50.8)-(97.79, 50.8) and (88.9,
   50.8)-(105.41, 50.8) lie on one stretch"`). A generator that wrote no `drag-receipt.json` into the temporary
   folder is refused (`ReceiptMissingError: the generator wrote no drag-receipt.json into ...: its kicad_skill does
   not apply a change list (update the kicad_skill the generator imports)`), as is one that changed a file beside the
   real root (`RealFolderWrittenError: the generator changed top.kicad_sch beside ...: its kicad_skill ignores
   KICAD_SKILL_DESIGN_OUT and wrote the real sheets (update the kicad_skill the generator imports)`), one that timed
-  out or failed (the end of its output in the error), and one whose receipt has another protocol.
+  out or failed (the end of its output in the error), and one whose receipt has another protocol or does not read;
+  a receipt written by another kicad_skill names both versions (`ReceiptProtocolError: the generator's
+  drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge runs
+  kicad_skill 0.5.0): use the same kicad_skill for the generator and the review`).
 - `schematic apply-review PROPOSAL [--accept] [--force]` (MCP `schematic_apply_review` with `proposal`, `accept`
   and `force`): writes what a schematic review proposed, through the write guard. It merges `changes.json` into the
   `sheet-changes.json` beside the root by what each entry changes (a move or a turn of one unit, a label by its net
@@ -36952,7 +41756,9 @@ with:
   follows the approved ones, and a list holding two entries for one thing is refused (`changes.json holds two
   entries for the move of R2 unit 1 on top.kicad_sch (entries 0 and 1); apply-review replaces entries by what they
   move, so keep one of them`). With the entries as the review wrote them and a merge that changes none of them, the
-  judged sheets, their project, the merged list and the receipt are written as they are (`step: written`).
+  judged sheets, their project, the merged list and the receipt are written as they are (`step: written`), once
+  the generator, run again with that list, writes the same files byte for byte (`data.reproduced`); when it does
+  not, or when the only refusals the stored key counts are stale entries, the list is judged again as below.
   Otherwise the first call runs the generator with the merged list and judges it again, drops the entries it finds
   stale (`data.stale`) and judges the rest once more: when nothing is refused and the result is better than the
   drawing as approved, it is stored in the folder (`rejudged/`) and the answer is `no` (`step: rejudged`), and
@@ -36964,14 +41770,17 @@ with:
   writes, so moves on top of a generator's drawing survive every generator run (`Sheet.write` reads none). An entry
   moves a symbol (`move`), moves a label, hierarchical label or power symbol (`label`, one on a wire's middle only
   along that wire), turns a symbol (`turn`, 90, 180 or 270 degrees, its wires deleted and routed again, refused for
-  a part with more than 6 wired pins or when the drawing gets less readable), or moves or turns a block (`block`, a
+  a part with more than 6 wired pins or when the drawing gets less readable; a turn drawing 1.5 times the wire it
+  deleted or more is kept only when the lint gets strictly lower: errors, then warnings, then crossings; all turns
+  of one list share a route search budget of 10,000,000 steps), or moves or turns a block (`block`, a
   netlist block by its name or a list of parts, about the centre of the members' bodies, its own wires and frame
   along). It names its sheet by file name and where the generator draws the part, label or block. An entry whose
   part is not there any more is stale: skipped with a warning (`entry 0 (move of R2 unit 1 on top.kicad_sch) is
   stale and skipped: R2 unit 1 sits at (76.2, 50.8), not at (78.74, 50.8)`). An entry that would change a
   connection or damage the drawing is refused, by reason (`connections-changed`, `body-overlap`, `wire-overlap`,
   `wire-on-wire`, `diagonal`, `left-frame`, `off-wire-label`, `no-clean-corners`, `turn-too-many-pins`,
-  `no-route`, `turn-new-lint-error`, `turn-new-crossing`, `turn-too-long`, `turn-parallel-run`), and stops the
+  `no-route`, `turn-new-lint-error`, `turn-new-crossing`, `turn-too-long`, `turn-parallel-run`,
+  `route-budget-spent`), and stops the
   write with `ChangeListError`, writing no sheet (`design/sheet-changes.json: 1 entry refused, no sheet written:
   entry 0 (move of R2 unit 1 on top.kicad_sch) wire-overlap: ... Delete it from design/sheet-changes.json and write
   again; design/drag-receipt.json lists every entry`). Every write that read a list writes `drag-receipt.json`
@@ -37003,6 +41812,9 @@ with:
 - A moves file's refusal names the entry's kind in each problem's place: `moves.0.part.rotate: Input should be less
   than or equal to 360` (`moves.0.rotate` before); a block entry's sit under `moves.0.block` (`moves.0.block: Value
   error, name a block or list the parts, one of the two`).
+- `board review-placement` reads its judge's journal as a stream and holds only the calls it keeps, so its memory
+  no longer grows with the number of judge calls: 40 calls of 20,000 numbers each peaked at 32 MB read as a list,
+  and peak at 2.1 MB.
 
 ### Fixed
 
@@ -37136,8 +41948,12 @@ What each kind does:
   changes; one anywhere else (a wire end, a stub end, a pin) takes the point it sits on along, as a symbol's pin does.
 - **turn**: never dragged. The part's wires are deleted up to their far points, the symbol turned, and each pin routed
   back on the grid. It is kept only when the drawing stays as readable: connections unchanged, no lint error and no
-  wire crossing added, the wires it draws shorter than 1.5 times the wires it deleted, and no stretch of wire added
-  running 1.27 mm beside another. A part with more than 6 wired pins is not turned.
+  wire crossing added, no stretch of wire added running 1.27 mm beside another, and the wires it draws shorter than
+  1.5 times the wires it deleted or else the lint strictly lower (fewer errors, else as many and fewer warnings, else
+  as many of both and fewer crossings): a longer route is worth it only when it makes the sheet cleaner. A part with
+  more than 6 wired pins is not turned. All turns of one list share one route search budget of 10,000,000 steps
+  (about 53 s of searching), so a list's routing time is bounded whatever it holds; a turn that needs a step more is
+  refused.
 - **block**: the wires that join only members, with the labels and flags on them, move rigidly with the members, and
   so does a frame holding every member and no other unit, with the free texts in it. The wires to other parts are
   dragged for a move and deleted and routed again for a turn, which is refused when more than 6 member pins are on
@@ -37154,22 +41970,23 @@ Each entry ends one of three ways, listed in the receipt:
 - **refused**: the change would damage the drawing; the sheet is put back as it was before the entry, and the later
   entries still run. The reasons:
 
-| Reason                | The entry would                                                                                                          |
-|-----------------------|--------------------------------------------------------------------------------------------------------------------------|
-| `connections-changed` | add a `problems()` line the drawing before it did not have: the connections no longer match the netlist                  |
-| `body-overlap`        | put the symbol's (or the block's) body on another one                                                                    |
-| `wire-overlap`        | leave two wires on one stretch                                                                                           |
-| `wire-on-wire`        | put a wire's end on another wire's middle                                                                                |
-| `diagonal`            | leave a wire drawn at an angle                                                                                           |
-| `left-frame`          | take the symbol out of the frame it sat in (one outside every frame: out of the page's drawing area)                     |
-| `off-wire-label`      | move a label on a wire's middle off that wire                                                                            |
-| `no-clean-corners`    | need corners, and no corner choice passes the checks above (the detail names the first choice's reason)                  |
-| `turn-too-many-pins`  | turn a part with more than 6 wired pins (a block: more than 6 member pins on wires to other parts)                       |
-| `no-route`            | turn a part one of whose pins finds no route back                                                                        |
-| `turn-new-lint-error` | add a lint error                                                                                                         |
-| `turn-new-crossing`   | add a wire crossing                                                                                                      |
-| `turn-too-long`       | draw 1.5 times the wire it deleted or more (`it draws 33.02 mm of wire for 17.78 mm deleted; at most 1.5 times as long`) |
-| `turn-parallel-run`   | add a stretch of wire running 1.27 mm beside another                                                                     |
+| Reason                | The entry would                                                                                                                                                                                                                                                |
+|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `connections-changed` | add a `problems()` line the drawing before it did not have: the connections no longer match the netlist                                                                                                                                                        |
+| `body-overlap`        | put the symbol's (or the block's) body on another one                                                                                                                                                                                                          |
+| `wire-overlap`        | leave two wires on one stretch                                                                                                                                                                                                                                 |
+| `wire-on-wire`        | put a wire's end on another wire's middle                                                                                                                                                                                                                      |
+| `diagonal`            | leave a wire drawn at an angle                                                                                                                                                                                                                                 |
+| `left-frame`          | take the symbol out of the frame it sat in (one outside every frame: out of the page's drawing area)                                                                                                                                                           |
+| `off-wire-label`      | move a label on a wire's middle off that wire                                                                                                                                                                                                                  |
+| `no-clean-corners`    | need corners, and no corner choice passes the checks above (the detail names the first choice's reason)                                                                                                                                                        |
+| `turn-too-many-pins`  | turn a part with more than 6 wired pins (a block: more than 6 member pins on wires to other parts)                                                                                                                                                             |
+| `no-route`            | turn a part one of whose pins finds no route back                                                                                                                                                                                                              |
+| `turn-new-lint-error` | add a lint error                                                                                                                                                                                                                                               |
+| `turn-new-crossing`   | add a wire crossing                                                                                                                                                                                                                                            |
+| `turn-too-long`       | draw 1.5 times the wire it deleted or more and leave the lint no lower (`it draws 33.02 mm of wire for 17.78 mm deleted, 1.86 times as long; past 1.5 times a turn must lower the lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 1, 0)`) |
+| `turn-parallel-run`   | add a stretch of wire running 1.27 mm beside another                                                                                                                                                                                                           |
+| `route-budget-spent`  | need a route search step after the list's turns used up their budget (with a budget of 10 steps: `the turns of one list may take 10 route search steps; the entries before this one took 0 and this turn needed more`)                                         |
 
 A refused entry stops a real write: `design.write` raises `ChangeListError`, writes no sheet, and writes the receipt
 beside the root:
@@ -37197,33 +42014,48 @@ The review needs `claude` (logged in) and `kicad-cli`, and a generator: a progra
 `kicad_skill` and calls `design.write(ROOT)`, importing a `kicad_skill` that applies change lists (this version or
 newer). The board's netlist is the oracle every judged drawing must reproduce.
 
-1. `kicad-skill schematic review ROOT [--netlist BOARD.net] [--llm-model M] [--llm-max-usd USD] GENERATOR...` (MCP
-   `schematic_review` with `root` and `review: {generator, netlist, llm_model, llm_max_usd}`), from the folder the
-   generator is run from: `GENERATOR...` is its command line as you would type it there, split by your shell (`--`
-   before it when one of its arguments starts with `-`; the MCP tool takes it as a list). `--netlist` defaults to
-   `<root>.net` beside ROOT. The root, the netlist, the generator's program, `claude` and `kicad-cli` are checked
-   before anything runs (`GeneratorMissingError: the generator nosuchgen is not on PATH; name it with its path`).
+1. `kicad-skill schematic review ROOT [--netlist BOARD.net] [--llm-model M] [--llm-max-usd USD] GENERATOR...`, from
+   the folder the generator is run from: `GENERATOR...` is its command line as you would type it there, split by your
+   shell (`--` before it when one of its arguments starts with `-`). `--netlist` defaults to `<root>.net` beside
+   ROOT. The MCP tool `schematic_review` takes `root` and `review: {netlist, llm_model, llm_max_usd}` and no
+   generator: it runs only the one named by `schematic-generator.json` beside ROOT, committed with the project,
+   `{"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}` (`argv` the program and its arguments,
+   run without a shell, at most 64 words of 1 to 4096 characters with no control character; `workdir` read against
+   the file's folder, default `.`; the file at most 64 KiB). Without that file the tool is refused
+   (`GeneratorFileMissingError: no .../schematic-generator.json: the MCP tool runs only the generator that file
+   names; commit one beside the root sheet, such as ...`), so an MCP client can run no program the project did not
+   name. The root, the netlist, the generator's program, `claude` and `kicad-cli` are checked before anything runs
+   (`GeneratorMissingError: the generator nosuchgen is not on PATH; name it with its path`).
 2. The generator runs first with the list approved so far (the `sheet-changes.json` beside ROOT, if any) into a
    temporary folder: that drawing's key is the one to beat. Each generator run is stopped at 300 s, its whole process
    tree killed. A generator whose `kicad_skill` ignores `KICAD_SKILL_DESIGN_OUT` writes no receipt there and is refused
    (`ReceiptMissingError: the generator wrote no drag-receipt.json into ...: its kicad_skill does not apply a change
    list (update the kicad_skill the generator imports)`); one that changes a sheet, project, list or receipt beside
-   ROOT is refused naming the files (`RealFolderWrittenError`).
+   ROOT is refused naming the files (`RealFolderWrittenError`). A receipt of another protocol, or one that does not
+   read, is refused naming both kicad_skill versions when they differ (`ReceiptProtocolError: the generator's
+   drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge runs
+   kicad_skill 0.5.0): use the same kicad_skill for the generator and the review`). When the approved drawing joins
+   other pins than the netlist, the review stops here, before the agent starts, since every list would be judged
+   against that netlist (`NetlistDiffersError: the approved drawing of .../top.kicad_sch joins other pins than the
+   netlist .../top.net: update the board's netlist from the schematic, or name the right one with --netlist`).
 3. Claude Code works in a folder of its own on read-only copies of that drawing (and a PDF of it), with this page and
    the approved list as `proposals/changes.json`. It may run `kicad-skill schematic judge-changes`, `kicad-skill
    schematic check` and `--help`, and write only under `proposals/`. Each list it makes is a whole list (a copy of the
    approved one, changed), judged by `schematic judge-changes`: the generator runs with it, the sheets it writes must
    join the board's netlist's pins (kicad-cli's netlist), and the key is counted, lowest best: entries refused or
    stale (plus one when the pins differ from the netlist), ERC errors, lint errors, lint warnings, crossings. Only a
-   strictly better list is kept.
-4. The list its judge kept last is judged again by the review itself; a kept list with two entries of one key is
-   passed over for the last one without. When it makes the drawing better, a folder `<root>.review-<YYYYmmdd-HHMMSS>/`
-   is written beside ROOT and the answer is `yes` (`data.proposal`): `changes.json` (the whole list), `report.json`
-   (the keys before and after, every input's sha256, the generator's setup, the agent's run), the judged sheets under
-   `judged/`, and `before.pdf` and `after.pdf`. The sheets themselves are never written. Otherwise the answer is `no`
-   and nothing is written. An agent that ends with an error before any judged list is an error (exit 2), as is a review
-   whose every judged list ended in an error; the run stops at its cost cap (`--llm-max-usd`, default `[llm] max_usd`)
-   or at its timeout (3600 s) and proposes what it reached.
+   strictly better list whose sheets join the netlist's pins is kept. The judge refuses to run in a folder at or under
+   `proposals/` beside a `schematic-setup.json` (`ProposalsWorkspaceError`), so the agent cannot judge with a setup it
+   wrote there.
+4. The list its judge kept last is judged again by the review itself, reading the judge's journal as a stream; a kept
+   list with two entries of one key is passed over for the last one without. When it makes the drawing better and joins
+   the netlist's pins, a folder `<root>.review-<YYYYmmdd-HHMMSS>/` is written beside ROOT and the answer is `yes`
+   (`data.proposal`): `changes.json` (the whole list), `report.json` (the keys before and after, every input's sha256,
+   the generator's setup, the agent's run), the judged sheets under `judged/`, and `before.pdf` and `after.pdf`. The
+   sheets themselves are never written. Otherwise the answer is `no` and nothing is written. An agent that ends with an
+   error before any judged list is an error (exit 2), as is a review whose every judged list ended in an error; the run
+   stops at its cost cap (`--llm-max-usd`, default `[llm] max_usd`) or at its timeout (3600 s) and proposes what it
+   reached.
 5. Look at both PDFs. Delete from `changes.json` an entry you do not want, or change it.
 6. `kicad-skill schematic apply-review FOLDER [--force]` (MCP `schematic_apply_review` with `proposal`, `accept`,
    `force`) merges `changes.json` into the `sheet-changes.json` beside ROOT by key: an approved entry with the key of
@@ -37233,7 +42065,10 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    changes.json holds two entries for the move of R2 unit 1 on top.kicad_sch (entries 0 and 1); apply-review replaces
    entries by what they move, so keep one of them`). With the entries as the review wrote them and a merge that
    changes none of them, the judged sheets, their project, the merged list and the receipt are written as they are
-   (`step: written`, answer `yes`). Otherwise the call runs the generator with the merged list and judges it again;
+   (`step: written`, answer `yes`), once the generator, run again with the list they were judged with, writes the
+   same files byte for byte (`data.reproduced: true`). When it no longer does (a module the generator imports was
+   edited since the review, say), or when the only refusals the stored key counts are stale entries, the list is
+   judged again as below instead. Otherwise the call runs the generator with the merged list and judges it again;
    entries the generator finds stale are dropped (`data.stale`) and the rest judged once more. When nothing is
    refused and it ends better than the drawing as approved, the result is stored in the folder (`rejudged/`, `step:
    rejudged`, answer `no`); then `kicad-skill schematic apply-review FOLDER --accept` writes it (refused if
@@ -37398,7 +42233,8 @@ rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`,
 `board_problems` and `board_area` take `files: {roles, netlist}`; `net_rename`
 takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, netlist, llm_model,
 llm_max_usd}`; `board_apply_review` takes `proposal`, `accept` and `force`; `schematic_review` takes `root` and
-`review: {generator, netlist, llm_model, llm_max_usd}`.
+`review: {netlist, llm_model, llm_max_usd}` and runs only the generator `schematic-generator.json` beside the root
+names (`{"argv": [...], "workdir": "."}`).
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
@@ -37415,8 +42251,8 @@ caps_along}], roles, netlist, keep: better|always}`;
 `board_problems` and `board_area` take `files: {roles, netlist}`; `net_rename`
 takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, netlist, llm_model,
 llm_max_usd}`; `board_apply_review` and `schematic_apply_review` take `proposal`, `accept` and `force`;
-`schematic_review` takes `root` and `review: {generator, netlist, llm_model, llm_max_usd}`, the generator a list of
-arguments.
+`schematic_review` takes `root` and `review: {netlist, llm_model, llm_max_usd}` and runs only the generator
+`schematic-generator.json` beside the root names (`{"argv": [...], "workdir": "."}`).
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
@@ -37543,6 +42379,7 @@ operation as its CLI command and returns the same envelope. Writes go through th
 read-only tools say so in their annotations.
 
 ## Python API
+
 ```
 
 with:
@@ -37552,9 +42389,11 @@ with:
 `board_area_render`, `board_nearest_fit`, `board_pour_check`, `board_apply_moves`,
 `board_draw_routes`, `board_steer_routes`, `schematic_review` and `schematic_apply_review`. Each
 one runs the same operation as its CLI command and returns the same envelope. Writes go through the same guard. The
-read-only tools say so in their annotations.
+read-only tools say so in their annotations. `schematic_review` takes no generator: it runs only the one named by
+`schematic-generator.json` beside the root sheet (`{"argv": [...], "workdir": "."}`), which the project commits.
 
 ## Python API
+
 ```
 
 In `src/kicad_skill/adapters/mcp_server/server.py`, replace:
@@ -37564,7 +42403,7 @@ routes none and writes the seed with the best placement key, for board_review_pl
 board_review_placement lets Claude Code propose part moves in a folder beside the board, never writing the board;
 board_apply_review writes what such a folder proposes (trimmed: judged again first, then accept=true writes it);
 schematic_review lets Claude Code propose moves of a generated schematic's symbols and labels in a folder beside
-its root sheet, never writing the sheets;
+its root sheet, never writing the sheets; it runs the generator named in schematic-generator.json beside the root;
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
@@ -37581,8 +42420,9 @@ board_review_placement lets Claude Code propose part moves in a folder beside th
 board_apply_review writes what such a folder proposes (trimmed: judged again first, then accept=true writes it);
 schematic_check runs ERC and compares a schematic's pins with the netlist and the board;
 schematic_review lets Claude Code propose moves and turns of a generated schematic's symbols, labels and blocks in a
-folder beside its root sheet, never writing the sheets; schematic_apply_review merges such a folder's list into the
-sheet-changes.json beside the root and writes the drawing (edited: judged again first, then accept=true writes it);
+folder beside its root sheet, never writing the sheets; it runs the generator named in schematic-generator.json beside
+the root; schematic_apply_review merges such a folder's list into the sheet-changes.json beside the root and writes
+the drawing (edited: judged again first, then accept=true writes it);
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part and block moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
@@ -37594,26 +42434,27 @@ and reroute=true; data.changed_nets names every net whose copper changed and dat
 In `src/kicad_skill/adapters/mcp_server/server.py`, replace:
 
 ```text
-#: schematic_review's text, its bound formatted from the constant that sets it.
+#: schematic_review's text, its bound and file name formatted from the constants that set them.
 _SCHEMATIC_REVIEW_TEXT = (
     "Let Claude Code (the claude command, logged in) review how readable a generated schematic is and propose moves "
-    "of its symbols and labels. root is the root .kicad_sch the generator writes; review.generator is the command "
-    "that draws it, as a list of arguments run without a shell (a relative path is read against the server's working "
-    "folder); review.netlist the board's .net the judged sheets must join the pins of (default: <root>.net beside "
-    "root). The generator runs first with the change list approved so far (sheet-changes.json beside root), whose "
+    "of its symbols and labels. root is the root .kicad_sch the generator writes. The tool runs a program with the "
+    f"user's rights: only the project's own generator, which {GENERATOR_FILE} beside root names "
+    '({"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}: the program and its arguments, run '
+    'without a shell, in workdir relative to that file\'s folder, default "."); without that file the tool refuses. '
+    "review.netlist is the board's .net the judged sheets must join the pins of (default: <root>.net beside root); "
 ```
 
 with:
 
 ```text
-#: schematic_review's text, its bound formatted from the constant that sets it.
+#: schematic_review's text, its bound and file name formatted from the constants that set them.
 _SCHEMATIC_REVIEW_TEXT = (
     "Let Claude Code (the claude command, logged in) review how readable a generated schematic is and propose moves "
-    "and turns of its symbols, labels and blocks. root is the root .kicad_sch the generator writes; review.generator "
-    "is the command "
-    "that draws it, as a list of arguments run without a shell (a relative path is read against the server's working "
-    "folder); review.netlist the board's .net the judged sheets must join the pins of (default: <root>.net beside "
-    "root). The generator runs first with the change list approved so far (sheet-changes.json beside root), whose "
+    "and turns of its symbols, labels and blocks. root is the root .kicad_sch the generator writes. The tool runs a "
+    f"program with the user's rights: only the project's own generator, which {GENERATOR_FILE} beside root names "
+    '({"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}: the program and its arguments, run '
+    'without a shell, in workdir relative to that file\'s folder, default "."); without that file the tool refuses. '
+    "review.netlist is the board's .net the judged sheets must join the pins of (default: <root>.net beside root); "
 ```
 
 In `src/kicad_skill/adapters/mcp_server/server.py`, replace:
@@ -37624,11 +42465,14 @@ In `src/kicad_skill/adapters/mcp_server/server.py`, replace:
         (data.changed names them). changes.json is merged into the sheet-changes.json beside the root, an entry
         replacing the one that moves the same part or label. With the entries as the review wrote them and a merge
         that changes none, the judged sheets, their project, the merged list and the receipt are written (answer
-        yes). Otherwise a call without accept runs the generator with the merged list and judges it again (entries
-        it finds stale are dropped, data.stale, and the rest judged once more): when nothing is refused and it ends
-        better than the drawing as approved, the result is stored and the answer is no with data.step "rejudged"
-        and its key; otherwise data.step is "refused" or "not-better" and nothing is stored. A call with
-        accept=true then writes the stored result (refused when changes.json changed again)."""
+        yes), once the generator, run again with the list they were judged with, writes the same files byte for
+        byte (data.reproduced); when it does not, or when the stored key's only refusals are stale entries, the
+        list is judged again as below. Otherwise a call without accept runs the generator with the merged list and
+        judges it again (entries it finds stale are dropped, data.stale, and the rest judged once more): when
+        nothing is refused and it ends better than the drawing as approved, the result is stored and the answer is
+        no with data.step "rejudged" and its key; otherwise data.step is "refused" or "not-better" and nothing is
+        stored. A call with accept=true then writes the stored result (refused when changes.json changed again;
+        judged again and stored for the next accept when the generator no longer draws it)."""
         return _envelope(lambda: apply_schematic_review(proposal, accept=accept, force=force))
 
 
@@ -37642,11 +42486,15 @@ with:
         (data.changed names them). changes.json is merged into the sheet-changes.json beside the root, an entry
         replacing the one of its kind for the same thing (a move or a turn of one unit, a label, a block). With the
         entries as the review wrote them and a merge that changes none, the judged sheets, their project, the merged
-        list and the receipt are written (answer yes). Otherwise a call without accept runs the generator with the
-        merged list and judges it again (entries it finds stale are dropped, data.stale, and the rest judged once more):
-        when nothing is refused and it ends better than the drawing as approved, the result is stored and the answer is
-        no with data.step "rejudged" and its key; otherwise data.step is "refused" or "not-better" and nothing is
-        stored. A call with accept=true then writes the stored result (refused when changes.json changed again)."""
+        list and the receipt are written (answer yes), once the generator, run again with the list they were judged
+        with, writes the same files byte for byte (data.reproduced); when it does not, or when the stored key's only
+        refusals are stale entries, the list is judged again as below. Otherwise a call without accept runs the
+        generator with the merged list and judges it again (entries it finds stale are dropped, data.stale, and the
+        rest judged once more): when nothing is refused and it ends better than the drawing as approved, the result
+        is stored and the answer is no with data.step "rejudged" and its key; otherwise data.step is "refused" or
+        "not-better" and nothing is stored. A call with accept=true then writes the stored result (refused when
+        changes.json changed again; judged again and stored for the next accept when the generator no longer draws
+        it)."""
         return _envelope(lambda: apply_schematic_review(proposal, accept=accept, force=force))
 
 
@@ -37664,6 +42512,10 @@ _REVIEW_HELP = (
     "The generator runs first with the change list approved so far (sheet-changes.json beside ROOT): that drawing's "
     "key is the one to beat. The agent works on copies and judges each change list it makes with schematic "
     "judge-changes; the list its judge kept last is judged again here, and when it makes the drawing better a "
+    "folder <name>.review-<YYYYmmdd-HHMMSS> is written beside ROOT: changes.json (the whole list), report.json "
+    "(keys before and after, every input's sha256, the agent's calls and cost), the judged sheets and before/after "
+    "PDFs. The sheets are never written: schematic apply-review writes the list. The answer is yes when a proposal "
+    "was written, no when no list made the drawing better.\n\n"
 ```
 
 with:
@@ -37676,8 +42528,13 @@ _REVIEW_HELP = (
     "turns of its symbols, labels and blocks beside it. GENERATOR is the command that draws ROOT (a script writing it "
     "with kicad_skill), run as given from this folder; put -- before it when one of its arguments starts with -.\n\n"
     "The generator runs first with the change list approved so far (sheet-changes.json beside ROOT): that drawing's "
-    "key is the one to beat. The agent works on copies and judges each change list it makes with schematic "
-    "judge-changes; the list its judge kept last is judged again here, and when it makes the drawing better a "
+    "key is the one to beat; when its sheets join other pins than the netlist, the review is refused before the "
+    "agent starts. The agent works on copies and judges each change list it makes with schematic judge-changes; the "
+    "list its judge kept last is judged again here, and when it makes the drawing better and joins the netlist's "
+    "pins a folder <name>.review-<YYYYmmdd-HHMMSS> is written beside ROOT: changes.json (the whole list), report.json "
+    "(keys before and after, every input's sha256, the agent's calls and cost), the judged sheets and before/after "
+    "PDFs. The sheets are never written: schematic apply-review writes the list. The answer is yes when a proposal "
+    "was written, no when no list made the drawing better.\n\n"
 ```
 
 In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
@@ -37732,6 +42589,40 @@ def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare:
 In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
 
 ```text
+
+    The schematic review's judging command, run in the review's workspace: schematic-setup.json there names the
+    generator, the real root sheet, the board's netlist and the approved list; judge-best.json the key to beat
+    (judged here from the approved list when missing). The generator writes into a temporary folder; a generator
+    that writes the real sheets is refused. The key, lowest best: entries refused or stale (plus one when the
+    sheets join other pins than the board's netlist), ERC errors, lint errors, lint warnings, crossings. A better
+    list is kept as proposals/best-changes.json with its sheets under proposals/best/; the answer is yes when it was
+    kept.
+
+    \f
+    Example:
+```
+
+with:
+
+```text
+
+    The schematic review's judging command, run in the review's workspace: schematic-setup.json there names the
+    generator, the real root sheet, the board's netlist and the approved list; judge-best.json the key to beat
+    (judged here from the approved list when missing). A working folder at or under a proposals/ folder beside a
+    schematic-setup.json is refused, so the agent cannot judge with a setup it wrote. The generator writes into a
+    temporary folder; a generator that writes the real sheets is refused, and a receipt that does not read names
+    both kicad_skill versions. The key, lowest best: entries refused or stale (plus one when the sheets join other
+    pins than the board's netlist), ERC errors, lint errors, lint warnings, crossings. A better list whose sheets
+    join the netlist's pins is kept as proposals/best-changes.json with its sheets under proposals/best/; the answer
+    is yes when it was kept.
+
+    \f
+    Example:
+```
+
+In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
+
+```text
 def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json_out: bool, json_bare: bool) -> None:
     """Write what a schematic review proposed in the folder PROPOSAL beside the root sheet.
 
@@ -37740,12 +42631,16 @@ def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json
     beside the root (they are named). changes.json is merged into the sheet-changes.json beside the root by what
     each entry moves: an entry replaces the one of the same part (or the same label), never adds a second. With
     the entries as the review wrote them and a merge that changes none of them, the judged sheets stored in
-    PROPOSAL, their project, the merged list and the receipt are written as they are. Otherwise the first call
+    PROPOSAL, their project, the merged list and the receipt are written as they are, once the generator, run
+    again with the list they were judged with, writes the same files byte for byte (data.reproduced); when it does
+    not, or when the only refusals the stored key counts are stale entries, the list is judged again as below
+    instead. Otherwise the first call
     runs the generator with the merged list and judges it again (netlist, ERC, lint; entries the generator finds
     stale are dropped and the rest judged once more): when nothing is refused and it ends better than the drawing
     as approved, the result is stored in PROPOSAL and the answer is no with its key (step rejudged); otherwise the
     key is shown and nothing is stored (step refused or not-better). Run it again with --accept to write the stored
-    result (refused if changes.json changed again). The answer is yes when the design was written.
+    result (refused if changes.json changed again; judged again and stored for the next --accept when the generator
+    no longer draws it). The answer is yes when the design was written.
 
     \f
     Example:
@@ -37762,13 +42657,16 @@ def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json
     the root (they are named). changes.json is merged into the sheet-changes.json beside the root by what each entry
     changes: an entry replaces the one of its kind for the same thing (a move or a turn of one unit, a label, a
     block), never adds a second. With the entries as the review wrote them and a merge that changes none of them,
-    the judged sheets stored in PROPOSAL, their project, the merged list and the receipt are written as they are.
-    Otherwise the first call runs the generator with the merged list and judges it again (netlist, ERC, lint;
-    entries the generator finds stale are dropped and the rest judged once more): when nothing is refused and it
-    ends better than the drawing as approved, the result is stored in PROPOSAL and the answer is no with its key
-    (step rejudged); otherwise the key is shown and nothing is stored (step refused or not-better). Run it again
-    with --accept to write the stored result (refused if changes.json changed again). The answer is yes when the
-    design was written.
+    the judged sheets stored in PROPOSAL, their project, the merged list and the receipt are written as they are,
+    once the generator, run again with the list they were judged with, writes the same files byte for byte
+    (data.reproduced); when it does not, or when the only refusals the stored key counts are stale entries, the list
+    is judged again as below instead. Otherwise the first call runs the generator with the merged list and judges it
+    again (netlist, ERC, lint; entries the generator finds stale are dropped and the rest judged once more): when
+    nothing is refused and it ends better than the drawing as approved, the result is stored in PROPOSAL and the
+    answer is no with its key (step rejudged); otherwise the key is shown and nothing is stored (step refused or
+    not-better). Run it again with --accept to write the stored result (refused if changes.json changed again;
+    judged again and stored for the next --accept when the generator no longer draws it). The answer is yes when
+    the design was written.
 
     \f
     Example:
@@ -37945,6 +42843,13 @@ there (the generator was edited since) is reported and not applied.
 
 ## 4. Memory, errors, testing
 
+**Memory.** One board or one design per run, bounded by the existing file guards. A change list is capped by a byte
+limit on its file and by an entry count, as the moves file is. The journal grows by one line per agent command,
+the report by the agent's calls (bounded by its turns). Nothing is held per item beyond the current design, before
+and after.
+
+**Errors.**
+
 ```
 
 with:
@@ -37974,9 +42879,15 @@ origin, the label or the block's centre, unless an earlier entry of the list mov
 - turn a symbol: sheet, reference, unit, from, angle (90, 180, 270). A turn is never dragged: the part's wires are
   deleted to their far points, the symbol is turned about its origin, and each pin is routed back on the grid
   (`domain/schematic/reroute.py`, shortest job first, a failed one moved to the front, at most 64 attempts). It is
-  accepted only when the connections are unchanged, it adds no lint error and no crossing, the wire it draws is
-  shorter than 1.5 times the wire it deleted, and it adds no 1.27 mm parallel run; a part with more than 6 wired
-  pins is not turned. Otherwise the part stays unturned and the reason is reported.
+  accepted only when the connections are unchanged, it adds no lint error, no crossing and no 1.27 mm parallel run, and
+  the wire it draws is shorter than 1.5 times the wire it deleted or else the lint gets strictly lower (`lint_lower`:
+  errors, then warnings, then crossings, the order the user ranked them in): a longer route is kept only when it makes
+  the sheet cleaner. A part with more than 6 wired pins is not turned. All turns of one list take their route searches
+  from one budget of `LIST_SEARCH_STEPS` (10,000,000 steps, about 53 s of searching at the measured 5.3 microseconds a
+  step at most), so a list stays well under the judge's 300 s generator timeout; a turn that needs a step more is
+  refused (`route-budget-spent`). Otherwise the part stays unturned and the reason is reported (`turn-too-long`: `it
+  draws 33.02 mm of wire for 17.78 mm deleted, 1.86 times as long; past 1.5 times a turn must lower the lint (errors,
+  warnings, crossings), which went from (0, 0, 0) to (0, 1, 0)`).
 - move or turn a block: sheet, a netlist block's name (the part's sheet path normalised as the board side does) or
   a list of parts, from, dx, dy, angle. The members turn about the centre of the box around their symbol bodies,
   snapped to the grid so the turned pins stay on it, then shift. Wires that join only members, the tags on them,
@@ -37997,48 +42908,67 @@ so a review never writes the real sheets. There a refused entry is listed and th
 from the list, and no sheet is written.
 
 **Receipt.** Every write that reads a change list, and every judge's write, writes `drag-receipt.json` beside its
-output: `protocol` 1, the kicad_skill version, the entries applied, stale and refused with each reason, and the
-design's lint key (errors, warnings, crossings) before and after the list, computed inside the generator's
-process: kicad_skill reads no `.kicad_sch`, so the judge could not lint the written files itself. A missing receipt
-or another protocol is refused: a generator whose kicad_skill does not know the change list (an older install)
-writes no receipt where the judge looks. Such a generator writes the real sheets instead, so the judge also hashes
-every file a design write touches beside the real root (`*.kicad_sch`, the project, `sheet-changes.json`,
-`drag-receipt.json`) before and after each run and refuses any change. The receipt detects the generator that
-ignores the folder, the hashes the damage it did: one that writes sheets identical to the real ones changes no hash
-and is refused by its missing receipt.
+output: `protocol` 1, the kicad_skill version, the entries applied, stale and refused with each reason, and the design's
+lint key (errors, warnings, crossings) before and after the list, computed inside the generator's process: kicad_skill
+reads no `.kicad_sch`, so the judge could not lint the written files itself. A missing receipt or another protocol is
+refused: a generator whose kicad_skill does not know the change list (an older install) writes no receipt where the
+judge looks. Such a generator writes the real sheets instead, so the judge also hashes every file a design write touches
+beside the real root (`*.kicad_sch`, the project, `sheet-changes.json`, `drag-receipt.json`) before and after each run
+and refuses any change. The receipt detects the generator that ignores the folder, the hashes the damage it did: one
+that writes sheets identical to the real ones changes no hash and is refused by its missing receipt. A receipt that does
+not read names both kicad_skill versions when they differ, the writer's from the receipt and the judge's own, so a
+version skew is named rather than guessed.
 
 **Judge.** `schematic judge-changes --changes FILE`, run in the review's workspace, judges a whole candidate list
-against the drawing as approved. The generator setup (its argv, the folder it runs from, the real root, the
-board's netlist, the approved list, a timeout) is read from `schematic-setup.json`, staged by the review outside
-`proposals/`, so the agent's Bash rule names only the list. The generator runs with the list into a fresh temp
-folder; the key, lowest best: entries refused or stale (plus one when the netlist kicad-cli exports from the result
-joins other pins than the board's: an oracle independent of kicad_skill's own connection model), ERC errors, lint
-errors, lint warnings, crossings. A strictly better list is kept under `proposals/`, the best key held in
-`judge-best.json` outside it; without one, the first call judges the approved list itself. Before and after are
-produced the same way, with no library tables beside them: the netlist reads the symbols embedded in the sheets,
-and kicad-cli's ERC without the tables reported warnings only, while the key counts errors.
+against the drawing as approved. The generator setup (its argv, the folder it runs from, the real root, the board's
+netlist, the approved list, a timeout) is read from `schematic-setup.json`, staged by the review outside `proposals/`,
+so the agent's Bash rule names only the list. The generator runs with the list into a fresh temp folder; the key, lowest
+best: entries refused or stale (plus one when the netlist kicad-cli exports from the result joins other pins than the
+board's: an oracle independent of kicad_skill's own connection model), ERC errors, lint errors, lint warnings,
+crossings. A strictly better list whose sheets join the netlist's pins is kept under `proposals/`, the best key held in
+`judge-best.json` outside it; without one, the first call judges the approved list itself. A workspace at or under the
+`proposals/` folder beside a `schematic-setup.json` is refused (`ProposalsWorkspaceError`): there the agent could write
+a setup of its own and have it judged. Before and after are produced the same way, with no library tables beside them:
+the netlist reads the symbols embedded in the sheets, and kicad-cli's ERC without the tables reported warnings only,
+while the key counts errors.
 
-**Generator.** `schematic review ROOT GENERATOR...`: the command as trailing arguments, split by the calling shell
-(a command string would need splitting by kicad-skill, which has no correct splitter for Windows paths); the MCP
-tool takes it as a list. It runs from the folder the review started in, its program made absolute up front, and is
-fixed when the run is staged; the agent cannot change it. It runs as a subprocess in its own process group, killed
-as a tree on timeout, with an explicit encoding, its output read from a temp file.
+**Generator.** `schematic review ROOT GENERATOR...`: the command as trailing arguments, split by the calling shell (a
+command string would need splitting by kicad-skill, which has no correct splitter for Windows paths). It runs from the
+folder the review started in. The MCP tool takes no generator: an MCP client is a model, and a program it names would
+run with the user's rights, so the tool runs only the one the project committed in `schematic-generator.json` beside the
+root, `{"argv": [...], "workdir": "."}` (`argv` at most 64 words of 1 to 4096 characters with no control character,
+`workdir` read against the file's folder, the file at most 64 KiB), and refuses a root without it
+(`GeneratorFileMissingError`, naming the path and the format); its annotations say it runs a project program
+(destructive, open world). Either way the program is made absolute up front and fixed when the run is staged; the agent
+cannot change it. It runs as a subprocess in its own process group, killed as a tree on timeout, with an explicit
+encoding, its output read from a temp file.
 
-**Review.** The review judges the approved drawing once (the before key; a generator that ignores the folder is
-refused here, before the agent starts), stages its judged sheets read-only with a PDF for the agent, and re-judges
-the last kept list holding one entry per key itself. The proposal's `report.json` stores the whole generator setup,
-so apply-review can judge again.
+**Review.** The review judges the approved drawing once (the before key; a generator that ignores the folder is refused
+here, before the agent starts, and so is an approved drawing joining other pins than the netlist, `NetlistDiffersError`:
+every list would be judged against that netlist, so none could be kept), stages its judged sheets read-only with a PDF
+for the agent, and re-judges the last kept list holding one entry per key itself. The proposal's `report.json` stores
+the whole generator setup, so apply-review can judge again. Both reviews read their judge's journal as a stream
+(`judge_journal`), holding only the calls they keep, so a run's length does not decide the memory it takes.
 
-**Apply.** `schematic apply-review PROPOSAL` merges the proposal's entries into the `sheet-changes.json` beside the
-root by key: a move and a turn of one unit (sheet, reference, unit) are two keys, a label is keyed by sheet, net
-and `from` on the grid, a block by sheet and its name or its sorted parts. An approved entry is replaced in place,
-a new key follows; a list with two entries of one key is refused, so a part is never moved twice by stacking. An
-untouched proposal whose merge changes nothing writes the stored judged sheets; otherwise the merged list is judged
-again (generator, netlist, ERC, receipt, no LLM), the entries the generator finds stale (it puts the part elsewhere
-now) dropped and the rest judged once more, and written only by a second call with `--accept`. The list goes
-through the write guard like a design file.
+**Apply.** `schematic apply-review PROPOSAL` merges the proposal's entries into the `sheet-changes.json` beside the root
+by key: a move and a turn of one unit (sheet, reference, unit) are two keys, a label is keyed by sheet, net and `from`
+on the grid, a block by sheet and its name or its sorted parts. An approved entry is replaced in place, a new key
+follows; a list with two entries of one key is refused, so a part is never moved twice by stacking. An untouched
+proposal whose merge changes nothing writes the stored judged sheets once the generator, run again with that list,
+writes the same files byte for byte (`reproduced`); when it does not (a module it imports was edited), or when the
+stored key's only refusals are stale entries, the list is judged again. Otherwise the merged list is judged again
+(generator, netlist, ERC, receipt, no LLM), the entries the generator finds stale (it puts the part elsewhere now)
+dropped and the rest judged once more, and written only by a second call with `--accept`. The list goes through the
+write guard like a design file.
 
 ## 4. Memory, errors, testing
+
+**Memory.** One board or one design per run, bounded by the existing file guards. A change list is capped by a byte
+limit on its file and by an entry count, as the moves file is. The journal grows by one line per agent command and is
+read as a stream, holding only the kept calls; the report by the agent's calls (bounded by its turns). Nothing is held
+per item beyond the current design, before and after.
+
+**Errors.**
 
 ```
 
@@ -38130,8 +43060,8 @@ python3 <bitranox plugin>/skills/docs-md-table-formatting/reformat_tables.py --c
 
 Run: `.venv/bin/python -m pytest tests/test_command_lists.py tests/test_skill_md.py tests/test_cli_docstring_examples.py
 tests/test_mcp_server.py tests/test_packaging.py tests/test_llm_config.py tests/test_claude_code_rules.py -q`
-Expected: all pass (measured: the set with `test_plugin_manifest.py`, `test_schematic_review.py`,
-`test_schematic_apply.py` and the three touched modules' doctests, 229 passed).
+Expected: `121 passed` (measured; the set with `test_plugin_manifest.py`, `test_schematic_review.py`,
+`test_schematic_apply.py` and the three touched modules' doctests, 228 passed).
 
 Then check the docs against the commands themselves, from a scratch folder outside the repository, with the
 stand-in generator as the user's generator and a stand-in `claude` on `PATH` (a Python script that writes two lists
@@ -38179,7 +43109,8 @@ lines; a line that differs is a STOP:
     move and a turn of R2 naming the generator's place: `step` `rejudged`, the turn in `data.stale` with `R2 unit 1
     sits at (78.74, 50.8), not at (76.2, 50.8)` (a turn after a move of its unit names where the move put it).
 11. Through `KICAD_SKILL_DESIGN_OUT`: a turn of R2 by 90 refused `turn-too-long` with `it draws 33.02 mm of wire for
-    17.78 mm deleted; at most 1.5 times as long`; a block of `["R1", "R2"]` at `[0, 0]` stale with `block R1+R2 on
+    17.78 mm deleted, 1.86 times as long; past 1.5 times a turn must lower the lint (errors, warnings, crossings),
+    which went from (0, 0, 0) to (0, 1, 0)`; a block of `["R1", "R2"]` at `[0, 0]` stale with `block R1+R2 on
     top.kicad_sch is centred at (63.5, 50.8), not at (0, 0)`, and at `[63.5, 50.8]` applied, moved and turned.
 12. On test_board_judge's crossed board with its `left`/`right` netlist: `board judge-moves copy.kicad_pcb --moves
     FILE --netlist copy.net` with `[{"block": "right", "rotate": 180}]` answers `yes`, `moved` `R2`, `R4`,
@@ -38191,6 +43122,29 @@ lines; a line that differs is a STOP:
     `sheet-changes.json` outside git gives `Verdict.ALLOW generated output, overwritten freely` there and
     `Verdict.ALLOW_WITH_BACKUP` at this commit; `proposal._capped_json` on a 62-byte file under `report.json`'s cap
     peaks at 7,408,786 bytes there (tracemalloc), `proposal_files.read_capped_json` at 132,004 here.
+
+14. The stand-in's `extra-part` mode with `--netlist design/top.net`: `NetlistDiffersError: the approved drawing of
+    .../top.kicad_sch joins other pins than the netlist .../top.net: update the board's netlist from the schematic,
+    or name the right one with --netlist`, exit 2, no proposal folder.
+15. `schematic judge-changes` in `ws/proposals/` beside `ws/schematic-setup.json`: `ProposalsWorkspaceError:
+    .../ws/proposals is at or under .../ws/proposals, where a review's agent writes: a judge runs only in the
+    workspace beside it, .../ws`; the stand-in's `old-protocol` mode: `ReceiptProtocolError: the generator's
+    drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge
+    runs kicad_skill 0.5.0): use the same kicad_skill for the generator and the review`.
+16. `apply_changes` on the stand-in's drawing with a turn of R2 and `search_steps=10`: refused `route-budget-spent`
+    with `the turns of one list may take 10 route search steps; the entries before this one took 0 and this turn
+    needed more`.
+17. `project_review` (the MCP tool's input) for `design/top.kicad_sch` with no generator file:
+    `GeneratorFileMissingError: no .../design/schematic-generator.json: the MCP tool runs only the generator that file
+    names; commit one beside the root sheet, such as {"argv": ["python", "attiny/schematic.py", "smd"], "workdir":
+    "../.."} (argv: the program and its arguments, run without a shell; workdir: the folder it runs in, relative to this
+    file's folder, default ".")`.
+18. An approved list and an agent list both holding a move of R9, which the stand-in does not draw (the warning
+    `entry 1 (move of R9 unit 1 on top.kicad_sch) is stale and skipped: R9 unit 1 is not on top.kicad_sch`): the
+    stored key counts 1 refused, so the untouched `apply-review` answers `step` `rejudged`, `trimmed` false, R9 in
+    `data.stale`; `--accept` writes it (`step` `written`, `reproduced` true).
+19. A generator wrapper importing `layout.py`, edited after the review (`PAD = 1024` appends comment lines to the
+    sheet): the untouched `apply-review` answers `step` `rejudged`, `reproduced` false; `--accept` writes it.
 
 Last, every command and option the docs name is in its `--help`: `kicad-skill schematic --help`, `schematic review
 --help`, `schematic apply-review --help`, `schematic judge-changes --help`, `board apply-moves --help`.
@@ -38212,7 +43166,9 @@ pages and command lists`.
 - any of Tasks 13-23 is not committed with the gate green;
 - the generator's interpreter in the copy imports a `kicad_skill` that is not this checkout (Step 1's check): the
   judge would then refuse every call for a missing receipt, which costs agent turns and measures nothing;
-- Q6 or Q7 of the decomposition is still open in a way that changes the commands below.
+- the `kicad-skill` command on `PATH` does not run this checkout (Step 1's second check): `kicad-skill --version`
+  alone cannot show it, because a stale install prints the same version number (F23 found a 0.5.0 that child
+  processes imported), so the run would spend the go on another build.
 
 - [ ] **Step 1: Copy pwm and point its generator at this checkout**
 
@@ -38221,17 +43177,23 @@ Copy the pwm-pump-controller repository's committed state into a fresh folder ou
 this checkout (an editable install, or `PYTHONPATH=<checkout>/src` exported for the whole run), and prove it:
 `<python> -c "import kicad_skill; print(kicad_skill.__file__)"` prints a path under the checkout. Run the generator
 once by hand (`cd <copy> && <python> attiny/schematic.py smd`) and record the SHA-256 of every
-`attiny/smd/*.kicad_sch` it wrote (the before state).
+`attiny/smd/*.kicad_sch` it wrote (the before state). Then prove the `kicad-skill` on `PATH` is this checkout's:
+`command -v kicad-skill` names a script whose first line is the interpreter of an environment where
+`<that interpreter> -c "import kicad_skill; print(kicad_skill.__file__)"` prints a path under the checkout, and
+`kicad-skill --version` prints the checkout's version (`src/kicad_skill/__init__conf__.py`). Record both lines.
 
 - [ ] **Step 2: Review, apply, accept**
 
 From `<copy>`, each with `--json`, keeping every envelope:
 `kicad-skill schematic review attiny/smd/pwm_attiny_smd.kicad_sch --netlist attiny/smd/pwm_attiny_smd.net <python>
-attiny/schematic.py smd` (the generator as trailing arguments, Q7's recommended form; with the design's form, the
-same command as one `--generator` string), then `kicad-skill schematic apply-review <proposal>`, and `--accept` when
-the answer says the list was trimmed and judged again. Then run the generator once more by hand and check that its
-`drag-receipt.json` beside the root lists every entry applied and none refused, and that `kicad-skill schematic
-check` on the root answers as the proposal's after key says.
+attiny/schematic.py smd` (the generator as trailing arguments, Q7: "Trailing words (Recommended)"), then
+`kicad-skill schematic apply-review <proposal>`, and `--accept` when the answer says the list was judged again. Then
+run the generator once more by hand and check the written drawing against the proposal's after key field by field:
+its `drag-receipt.json` beside the root lists every entry applied and none refused or stale (the key's `refused`
+part, together with the netlist below), its `lint_after` holds the key's `lint_errors`, `lint_warnings` and
+`crossings`, and `kicad-skill schematic check <root> --netlist attiny/smd/pwm_attiny_smd.net --json` answers with
+`data.erc.failing` equal to the key's `erc_errors` and `data.netlist.same` true. `schematic check` runs ERC and the
+netlist comparison only, so it cannot confirm the lint counts; those come from the receipt.
 
 - [ ] **Step 3: Record**
 
