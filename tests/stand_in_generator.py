@@ -19,7 +19,9 @@ variables, as they reach a real generator. A mode makes it misbehave the way a r
 * ``old-shape``: write, then name :data:`OTHER_VERSION` as the writer and add a field this receipt lacks, as a
   kicad_skill of another version could;
 * ``fails``: print ``--noise`` lines and a last line to stderr and exit 3;
-* ``hangs``: start a child that sleeps (its pid written to ``--pid-file``), then sleep: the judge must stop both.
+
+The hanging generator is ``stand_in_hang.py``: it imports only the standard library, so it reaches its hang well
+inside a short timeout.
 """
 
 from __future__ import annotations
@@ -27,9 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 from kicad_skill.domain.schematic.symbols import SymbolLibrary
@@ -72,7 +72,6 @@ MODES = (
     "old-protocol",
     "old-shape",
     "fails",
-    "hangs",
 )
 
 #: What the receipt-editing modes change in the receipt's JSON.
@@ -90,13 +89,6 @@ class _Source:
         if library != "Stand":
             raise LookupError(f"symbol library {library!r} not found")
         return LIBRARY
-
-
-def _hang(pid_file: Path) -> None:
-    # The child outlives its parent's own sleep, so only a kill of the whole tree ends it within a test.
-    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    pid_file.write_text(str(sleeper.pid), encoding="utf-8")
-    time.sleep(120)
 
 
 def _fail(noise: int) -> None:
@@ -153,8 +145,6 @@ def main() -> None:
     parser.add_argument("--pid-file", type=Path)
     parser.add_argument("--noise", type=int, default=0)
     args = parser.parse_args()
-    if args.mode == "hangs":
-        _hang(args.pid_file)
     if args.mode == "fails":
         _fail(args.noise)
     design = _draw(args.mode)

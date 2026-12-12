@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 STAND_IN = Path(__file__).with_name("stand_in_generator.py")
+HANG_STAND_IN = Path(__file__).with_name("stand_in_hang.py")
 TOP = "top.kicad_sch"
 R2_AT = [76.2, 50.8]
 CLEAN = SchematicKey(refused=0, erc_errors=0, lint_errors=0, lint_warnings=0, crossings=0)
@@ -131,15 +132,17 @@ def workspace(
     approved: tuple[dict[str, Any], ...] | None = None,
     timeout: float = 120,
     extra: tuple[str, ...] = (),
+    script: Path | None = None,
 ) -> Workspace:
-    """A workspace whose setup runs the stand-in in ``mode``, ``approved`` its approved list (``None``: none)."""
+    """A workspace whose setup runs ``script`` (the full stand-in by default) in ``mode``, ``approved`` its approved
+    list (``None``: none)."""
     folder, real = tmp_path / "ws", tmp_path / "real"
     folder.mkdir(parents=True)
     real.mkdir()
     root = real / TOP
     changes = None if approved is None else str(change_list(real / SHEET_CHANGES, *approved))
     setup = GeneratorSetup(
-        argv=(sys.executable, str(STAND_IN), str(root), mode, *extra),
+        argv=(sys.executable, str(script or STAND_IN), str(root), mode, *extra),
         workdir=str(tmp_path),
         root=str(root),
         netlist=str(tmp_path / "board.net"),
@@ -557,20 +560,19 @@ def _exited(pid: int) -> bool:
 
 def test_a_hanging_generator_is_killed_within_its_timeout(tmp_path: Path) -> None:
     pid_file = tmp_path / "sleeper.pid"
-    ws = workspace(tmp_path, "hangs", timeout=3, extra=("--pid-file", str(pid_file)))
+    ws = workspace(tmp_path, "hangs", timeout=3, extra=("--pid-file", str(pid_file)), script=HANG_STAND_IN)
     started = time.monotonic()
     error = attempt(lambda: _run(ws, tmp_path))
     elapsed = time.monotonic() - started
     assert isinstance(error, GeneratorTimeoutError), error
     assert "longer than 3 s" in str(error)
     assert 3 <= elapsed < 13
-    assert pid_file.is_file()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the grandchild's end is read through POSIX signals")
 def test_a_hanging_generator_s_children_are_killed_with_it(tmp_path: Path) -> None:
     pid_file = tmp_path / "sleeper.pid"
-    ws = workspace(tmp_path, "hangs", timeout=3, extra=("--pid-file", str(pid_file)))
+    ws = workspace(tmp_path, "hangs", timeout=3, extra=("--pid-file", str(pid_file)), script=HANG_STAND_IN)
     error = attempt(lambda: _run(ws, tmp_path))
     assert isinstance(error, GeneratorTimeoutError), error
     sleeper = int(pid_file.read_text(encoding="utf-8"))
