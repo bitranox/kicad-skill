@@ -226,7 +226,7 @@ class ChangeListError(ValueError):
         named = "; ".join(_refused(o) for o in self.refused)
         super().__init__(
             f"{changes}: {len(self.refused)} {'entry' if one else 'entries'} refused, no sheet written: {named}. "
-            f"Delete {'it' if one else 'them'} from {changes} and write again; {receipt} lists every entry"
+            f"Remove {'it' if one else 'them'} from {changes} and write again; {receipt} lists every entry"
         )
 
 

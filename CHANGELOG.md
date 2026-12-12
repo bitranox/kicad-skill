@@ -88,7 +88,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `no-route`, `turn-new-lint-error`, `turn-new-crossing`, `turn-too-long`, `turn-parallel-run`,
   `route-budget-spent`), and stops the
   write with `ChangeListError`, writing no sheet (`design/sheet-changes.json: 1 entry refused, no sheet written:
-  entry 0 (move of R2 unit 1 on top.kicad_sch) wire-overlap: ... Delete it from design/sheet-changes.json and write
+  entry 0 (move of R2 unit 1 on top.kicad_sch) wire-overlap: ... Remove it from design/sheet-changes.json and write
   again; design/drag-receipt.json lists every entry`). Every write that read a list writes `drag-receipt.json`
   beside the root: the entries applied, stale and refused with their reasons, the lint before and after, and the
   files written. For a review's judge, `KICAD_SKILL_SHEET_CHANGES` names another list and `KICAD_SKILL_DESIGN_OUT`

@@ -570,7 +570,7 @@ A refused entry stops a real write: `design.write` raises `ChangeListError`, wri
 beside the root:
 
 ```text
-ChangeListError: design/sheet-changes.json: 1 entry refused, no sheet written: entry 0 (move of R2 unit 1 on top.kicad_sch) wire-overlap: wires (54.61, 50.8)-(97.79, 50.8) and (88.9, 50.8)-(105.41, 50.8) lie on one stretch. Delete it from design/sheet-changes.json and write again; design/drag-receipt.json lists every entry
+ChangeListError: design/sheet-changes.json: 1 entry refused, no sheet written: entry 0 (move of R2 unit 1 on top.kicad_sch) wire-overlap: wires (54.61, 50.8)-(97.79, 50.8) and (88.9, 50.8)-(105.41, 50.8) lie on one stretch. Remove it from design/sheet-changes.json and write again; design/drag-receipt.json lists every entry
 ```
 
 **The receipt.** Every write that read a list writes `drag-receipt.json` beside the root it wrote: `protocol` (1),
