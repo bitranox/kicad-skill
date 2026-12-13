@@ -20,6 +20,7 @@ from kicad_skill.domain.schematic.changes import (
     FlagMove,
     Refusal,
     SymbolMove,
+    SymbolTurn,
     apply_changes,
 )
 from kicad_skill.schematic import Schematic
@@ -193,3 +194,26 @@ def test_a_part_moved_by_its_flag_s_wire_toward_the_flag_takes_the_flag_and_its_
     assert content.flags == [((50.8, 41.91), 0)]
     assert (ABOVE, (50.8, 41.91)) in content.wires
     assert [f.message for f in changed.design.lint() if f.rule == "label-needs-wire"] == []
+
+
+@pytest.mark.parametrize("own_wire", ["pin-first", "flag-first"])
+def test_a_flag_s_own_wire_drawn_in_either_point_order_is_its_own_for_a_flag_move(
+    library: SymbolLibrary, own_wire: str
+) -> None:
+    changed = apply_changes(_lone(library, own_wire=own_wire), [flag(0, 0, at=ABOVE)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [(ABOVE, 0)]  # its wire drawn again where it was, from the pin
+    assert [w for w in content.wires if ABOVE in w] == [(PIN_1, ABOVE)]
+    assert changed.design.problems() == []
+
+
+@pytest.mark.parametrize("own_wire", ["pin-first", "flag-first"])
+def test_a_flag_s_own_wire_drawn_in_either_point_order_turns_with_its_pin(
+    library: SymbolLibrary, own_wire: str
+) -> None:
+    turned = apply_changes(_lone(library, own_wire=own_wire), [SymbolTurn(TOP, "R1", 1, R1_AT, 90)], root_file=TOP)
+    drawn = apply_changes(_lone(library), [SymbolTurn(TOP, "R1", 1, R1_AT, 90)], root_file=TOP)
+    assert [(o.status, o.detail) for o in turned.outcomes] == [(ChangeStatus.APPLIED, "")]
+    assert turned.design.root.content.flags == drawn.design.root.content.flags
+    assert turned.design.problems() == []

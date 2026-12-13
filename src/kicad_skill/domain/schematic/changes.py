@@ -635,8 +635,13 @@ class _Pass(Generic[S]):
         wires = sheet.content.wires
         stub = _own_wire(sheet, at, rotation)
         leaves, length = (stub[0], math.dist(*stub)) if stub is not None else (at, FLAG_STUB)
+        own = None if stub is None else _undirected(stub)
         target = _shift(leaves, change)
-        lines = [(a, b) for a, b in wires if (a, b) != stub and (inside(leaves, a, b) or leaves in (key(a), key(b)))]
+        lines = [
+            (a, b)
+            for a, b in wires
+            if _undirected((a, b)) != own and (inside(leaves, a, b) or leaves in (key(a), key(b)))
+        ]
         on_line = any(inside(target, a, b) or target in (key(a), key(b)) for a, b in lines)
         if target != leaves and not on_line:
             detail = f"the flag's wire leaves its line at {_pos(leaves)}, and {_pos(target)} is on no wire through it"
@@ -644,7 +649,7 @@ class _Pass(Generic[S]):
         end = key(to_sheet(target, rotation, (0.0, length)))  # library y up: toward the flag's graphic
         sheet.content = replace(
             sheet.content,
-            wires=[*(w for w in wires if w != stub), (target, end)],
+            wires=[*(w for w in wires if _undirected(w) != own), (target, end)],
             flags=[(end, r) if p == at else (p, r) for p, r in sheet.content.flags],
         )
         layout = sheet.geometry()
@@ -752,8 +757,8 @@ class _Pass(Generic[S]):
         lint_before = lint_key(self.design, memo=self.memo)
         views = sheet.geometry().parts
         stubs = _flag_stubs(sheet, starts)
-        own = {s.wire for s in stubs}
-        loose = [w for w in start.wires if (key(w[0]), key(w[1])) not in own]
+        own = {_undirected(s.wire) for s in stubs}
+        loose = [w for w in start.wires if _undirected(w) not in own]
         ripped = rip_up(loose, starts=starts, stops=_items(sheet))
         pins_before = _pin_points(sheet)
         sheet.content = replace(start, wires=list(ripped.kept))
@@ -932,6 +937,16 @@ def _flag_wire(wires: Sequence[Segment], at: Point, rotation: int) -> Segment | 
             if here == at and there != at and key(to_sheet(there, rotation, (0.0, math.dist(a, b)))) == at:
                 return there, here
     return None
+
+
+def _undirected(wire: Segment) -> Segment:
+    """``wire`` on the grid with its ends in one order, so a wire compares equal whichever end it was drawn from.
+
+    :func:`_flag_wire` gives a flag's own wire as (the point it leaves, the flag's point), and a generator may have
+    drawn it the other way round (``stub=0``, the wire its own).
+    """
+    a, b = key(wire[0]), key(wire[1])
+    return (a, b) if a <= b else (b, a)
 
 
 def _own_wire(sheet: Sheet, at: Point, rotation: int) -> Segment | None:
