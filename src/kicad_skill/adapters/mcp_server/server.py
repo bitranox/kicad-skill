@@ -129,7 +129,8 @@ schematic_check runs ERC and compares a schematic's pins with the netlist and th
 schematic_review lets Claude Code propose moves and turns of a generated schematic's symbols, labels and blocks in a
 folder beside its root sheet, never writing the sheets; it runs the generator named in schematic-generator.json beside
 the root; schematic_apply_review merges such a folder's list into the sheet-changes.json beside the root and writes
-the drawing (edited: judged again first, then accept=true writes it);
+the drawing (edited: judged again first, then accept=true writes it), running only that same generator, which must
+be the one the review ran;
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part and block moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
@@ -145,8 +146,9 @@ _READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_
 _WRITE_OUTPUTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True)
 _WRITE_DESIGN = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False)
 _WRITE_NEW = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False)
-# schematic_review runs a program of the project's (its generator file names it) with the user's rights: what that
-# program does is not the tool's to bound, so a client is told it may destroy and reaches outside the server.
+# schematic_review and schematic_apply_review run a program of the project's (its generator file names it) with the
+# user's rights: what that program does is not the tool's to bound, so a client is told it may destroy and reaches
+# outside the server.
 _RUNS_PROJECT_PROGRAM = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
 )
@@ -338,10 +340,12 @@ def _register_design_tools(server: MCPServer[Any]) -> None:
             lambda: refill_zones(board, schematic_parity=schematic_parity, fail_on=Severity(fail_on), force=force)
         )
 
-    @server.tool(annotations=_WRITE_DESIGN)
+    @server.tool(annotations=_RUNS_PROJECT_PROGRAM)
     def schematic_apply_review(*, proposal: str, accept: bool = False, force: bool = False) -> dict[str, Any]:
         """Write what a schematic review proposed in the folder proposal beside the root sheet, through the write
-        guard. Refused when a sheet, the root's project, the sheet-changes.json beside the root, the approved list,
+        guard. The tool runs a program with the user's rights: only the project's own generator, which
+        schematic-generator.json beside the root names, to check the stored sheets reproduce and to judge a changed
+        list again. Refused when a sheet, the root's project, the sheet-changes.json beside the root, the approved list,
         the netlist or a file of the generator's command changed since the review, or one was added beside the root
         (data.changed names them). changes.json is merged into the sheet-changes.json beside the root, an entry
         replacing the one of its kind for the same thing (a move or a turn of one unit, a label, a block); the
@@ -355,9 +359,8 @@ def _register_design_tools(server: MCPServer[Any]) -> None:
         is stored and the answer is no with data.step "rejudged" and its key; otherwise data.step is "refused" or
         "not-better" and nothing is stored. A call with accept=true then writes the stored result (refused when
         changes.json changed again; judged again and stored for the next accept when the generator no longer draws
-        it). The generator is the one schematic-generator.json beside the root names; the command the proposal's
-        report.json stores must equal it (GeneratorDiffersError otherwise), and without that file the tool
-        refuses."""
+        it). The command the proposal's report.json stores must equal the generator file's (GeneratorDiffersError
+        otherwise, nothing runs), and without that file the tool refuses."""
         return _envelope(lambda: apply_schematic_review(proposal, project_generator, accept=accept, force=force))
 
 

@@ -1014,3 +1014,20 @@ def test_the_mcp_tool_runs_only_the_generator_file_s_command_and_refuses_without
     assert differs.text.startswith(f"{prefix}GeneratorDiffersError: the generator named"), differs.text
     assert not marker.exists(), "the generator file names a command the review did not run: nothing ran"
     assert {name: sha for name, sha in hashes(_real(setup)).items() if name != GENERATOR_FILE} == unchanged
+
+
+def test_the_mcp_tool_says_it_runs_the_project_s_generator_and_is_annotated_destructive_and_open_world(
+    tmp_path: Path,
+) -> None:
+    tools, _ = mcp_session([], errlog=tmp_path / "server.err")
+    tool = next(tool for tool in tools if tool.name == "schematic_apply_review")
+    hints = tool.annotations
+    assert hints is not None
+    assert (hints.read_only_hint, hints.destructive_hint, hints.idempotent_hint, hints.open_world_hint) == (
+        False,
+        True,
+        False,
+        True,
+    )
+    text = " ".join((tool.description or "").split())
+    assert f"runs a program with the user's rights: only the project's own generator, which {GENERATOR_FILE}" in text
