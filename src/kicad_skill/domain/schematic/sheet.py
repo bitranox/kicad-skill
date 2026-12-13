@@ -429,10 +429,10 @@ class Sheet:
 
     def _unit_blocks(self, u: _Unit, at: Point, steps: list[Point]) -> str | None:
         """What of unit ``u`` a flag's wire from ``at`` over ``steps`` would cross: its body first, then a pin."""
-        view = self._part_view(u)
-        if view.outline is not None and cuts(at, steps[-1], view.outline):
+        outline = _unit_outline(u)
+        if outline is not None and cuts(at, steps[-1], outline):
             return f"through the body of {u.part.ref}"
-        for pin in view.pins:
+        for pin in _pin_views(u):
             line = pin.line
             if line.drawn and any(on_wire(p, line.tip, line.base) for p in steps):
                 return f"over pin {u.part.ref}.{pin.number}"
@@ -549,7 +549,7 @@ class Sheet:
     def geometry(self) -> SheetGeometry:
         """The sheet as it will appear on the page: outlines, pins, wires, labels, power symbols, shown text."""
         return SheetGeometry(
-            parts=tuple(self._part_view(u) for u in self.content.units),
+            parts=tuple(_part_view(u) for u in self.content.units),
             wires=tuple(self.content.wires),
             labels=tuple(
                 LabelView(t.name, t.at, t.rotation, t.shape is not None) for t in self.content.tags if not t.is_power
@@ -561,23 +561,6 @@ class Sheet:
                 for s in self.content.sheets
             ),
         )
-
-    def _part_view(self, u: _Unit) -> PartView:
-        nets = u.part.pins
-        pins = tuple(
-            PinView(
-                u.part.ref, p.number, u.placed.pins[p.number], _placed(u, p.end or p.at), p.kind, nets.get(p.number)
-            )
-            for p in u.symbol.unit_pins(u.unit)
-        )
-        spots = _unit_spots(u)
-        (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
-        fields = (
-            FieldView(u.part.ref, key(ref_at), ref_justify),
-            FieldView(u.part.value, key(value_at), value_justify),
-        )
-        outline = _outline(u.symbol, u.unit, u.at, u.rotation, mirror=u.mirror)
-        return PartView(u.part.ref, u.unit, outline, pins, fields, u.part.value)
 
     def _power_views(self) -> list[PowerView]:
         views = [self._power_view(t.name, f"power:{t.name}", t.at, t.rotation) for t in self.content.tags if t.is_power]
@@ -727,7 +710,7 @@ class SheetWriter:
         return node
 
     def part(self, u: _Unit) -> list[Any]:
-        spots = _unit_spots(u)
+        spots = _unit_spots(u, _unit_outline(u), tuple(pin.line for pin in _pin_views(u)))
         (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
         props = [
             _prop("Reference", u.part.ref, ref_at, **_level(u.rotation, mirror=u.mirror, justify=ref_justify)),
@@ -930,6 +913,33 @@ def _placed(u: _Unit, local: Point) -> Point:
     return to_sheet(u.at, u.rotation, local, mirror=u.mirror)
 
 
+def _pin_views(u: _Unit) -> tuple[PinView, ...]:
+    """``u``'s pins as placed: connection point, inner end, type and net."""
+    nets = u.part.pins
+    return tuple(
+        PinView(u.part.ref, p.number, u.placed.pins[p.number], _placed(u, p.end or p.at), p.kind, nets.get(p.number))
+        for p in u.symbol.unit_pins(u.unit)
+    )
+
+
+def _unit_outline(u: _Unit) -> Box | None:
+    """``u``'s body on the sheet, pins left out; None when it draws no graphics."""
+    return _outline(u.symbol, u.unit, u.at, u.rotation, mirror=u.mirror)
+
+
+def _part_view(u: _Unit) -> PartView:
+    """``u`` as the lint sees it; its outline and pins are drawn once and its text is set beside them."""
+    pins = _pin_views(u)
+    outline = _unit_outline(u)
+    spots = _unit_spots(u, outline, tuple(pin.line for pin in pins))
+    (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
+    fields = (
+        FieldView(u.part.ref, key(ref_at), ref_justify),
+        FieldView(u.part.value, key(value_at), value_justify),
+    )
+    return PartView(u.part.ref, u.unit, outline, pins, fields, u.part.value)
+
+
 def _outline(
     lib: LibSymbol, unit: int, at: Point, rotation: int, *, mirror: bool = False
 ) -> tuple[float, float, float, float] | None:
@@ -960,9 +970,6 @@ class FieldRoom:
 
 def field_room(symbol: LibSymbol, unit: int, at: Point, orient: Orientation) -> FieldRoom:
     """The room around unit ``unit`` of ``symbol`` with its origin at ``at``: box, body and pin lines on the sheet."""
-    x0, y0, x1, y1 = symbol.unit_body(unit)
-    corners = [to_sheet(at, orient.rotation, c, mirror=orient.mirror) for c in ((x0, y0), (x1, y1))]
-    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
     pins = tuple(
         PinLine(
             to_sheet(at, orient.rotation, p.at, mirror=orient.mirror),
@@ -971,12 +978,23 @@ def field_room(symbol: LibSymbol, unit: int, at: Point, orient: Orientation) -> 
         for p in symbol.unit_pins(unit)
     )
     body = _outline(symbol, unit, at, orient.rotation, mirror=orient.mirror)
-    return FieldRoom((min(xs), min(ys), max(xs), max(ys)), body, pins)
+    return FieldRoom(_unit_box(symbol, unit, at, orient), body, pins)
 
 
-def _unit_spots(u: _Unit) -> FieldSpots:
-    """Where ``u``'s reference and value go: their spots beside the part, each shifted by its own move."""
-    room = field_room(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror))
+def _unit_box(symbol: LibSymbol, unit: int, at: Point, orient: Orientation) -> Box:
+    """x0, y0, x1, y1 of unit ``unit`` of ``symbol`` with its pins, origin at ``at`` (sheet coordinates)."""
+    x0, y0, x1, y1 = symbol.unit_body(unit)
+    corners = [to_sheet(at, orient.rotation, c, mirror=orient.mirror) for c in ((x0, y0), (x1, y1))]
+    xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _unit_spots(u: _Unit, body: Box | None, pins: tuple[PinLine, ...]) -> FieldSpots:
+    """Where ``u``'s reference and value go beside its ``body`` and ``pins``, each shifted by its own move.
+
+    The caller passes the outline and pin lines it has already drawn, so they are not drawn twice.
+    """
+    room = FieldRoom(_unit_box(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror)), body, pins)
     spots = place_fields(room, u.fields, reference=u.part.ref, value=u.part.value)
     return FieldSpots(
         reference=_shifted_spot(spots.reference, u.shifts.reference),
