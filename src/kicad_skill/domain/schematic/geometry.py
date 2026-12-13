@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["GRID", "Orientation", "Point", "inside", "key", "on_grid", "to_sheet"]
+__all__ = ["GRID", "Orientation", "Point", "inside", "key", "on_grid", "on_wire", "to_sheet"]
 
 GRID = 1.27  # pins and wire ends only connect on this grid (mm)
 _GRID_TOLERANCE = 1e-4  # in grid steps: float noise, far below any real offset
@@ -71,3 +71,9 @@ def inside(p: Point, a: Point, b: Point) -> bool:
     if a[0] == b[0] == p[0]:
         return min(a[1], b[1]) < p[1] < max(a[1], b[1])
     return False
+
+
+def on_wire(p: Point, a: Point, b: Point) -> bool:
+    """True when ``p`` lies on the horizontal or vertical segment a-b, its ends included."""
+    p, a, b = key(p), key(a), key(b)
+    return p in (a, b) or inside(p, a, b)

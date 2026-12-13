@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from kicad_skill.domain.schematic.geometry import on_wire
 from kicad_skill.schematic import Orientation, inside, key, on_grid, to_sheet
 
 ABOVE = (0.0, 3.81)  # a pin 3.81 mm above the symbol origin, in library coordinates (y up)
@@ -53,3 +54,13 @@ def test_a_mirrored_symbol_is_turned_first_then_flipped_left_to_right_on_the_she
 def test_an_orientation_refuses_anything_but_a_quarter_turn() -> None:
     with pytest.raises(ValueError, match="rotation 45"):
         Orientation(45)
+
+
+def test_a_point_is_on_a_wire_between_its_ends_or_at_one_of_them() -> None:
+    a, b = (0.0, 0.0), (10.16, 0.0)
+    assert on_wire((5.08, 0.0), a, b)
+    assert on_wire((0.0, 0.0), a, b)
+    assert on_wire((10.16, 0.0), b, a)
+    assert not on_wire((12.7, 0.0), a, b)
+    assert not on_wire((5.08, 1.27), a, b)
+    assert on_wire((0.0, 2.5400000001), (0.0, 0.0), (0.0, 2.54))

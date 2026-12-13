@@ -105,7 +105,7 @@ from kicad_skill.domain.schematic.drag import (
     wire_on_wire,
     wire_overlap,
 )
-from kicad_skill.domain.schematic.geometry import Point, inside, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.geometry import Point, inside, key, on_grid, on_wire, to_sheet
 from kicad_skill.domain.schematic.hierarchy import SheetMemo
 from kicad_skill.domain.schematic.lint import FieldName, cuts, field_box, field_strays, near_bodies, text_clash
 from kicad_skill.domain.schematic.reroute import (
@@ -637,12 +637,8 @@ class _Pass(Generic[S]):
         leaves, length = (stub[0], math.dist(*stub)) if stub is not None else (at, FLAG_STUB)
         own = None if stub is None else _undirected(stub)
         target = _shift(leaves, change)
-        lines = [
-            (a, b)
-            for a, b in wires
-            if _undirected((a, b)) != own and (inside(leaves, a, b) or leaves in (key(a), key(b)))
-        ]
-        on_line = any(inside(target, a, b) or target in (key(a), key(b)) for a, b in lines)
+        lines = [(a, b) for a, b in wires if _undirected((a, b)) != own and on_wire(leaves, a, b)]
+        on_line = any(on_wire(target, a, b) for a, b in lines)
         if target != leaves and not on_line:
             detail = f"the flag's wire leaves its line at {_pos(leaves)}, and {_pos(target)} is on no wire through it"
             return _refused(Refusal.OFF_LINE_FLAG, detail)
@@ -817,7 +813,7 @@ class _Pass(Generic[S]):
         if middle is None:
             moves = {at: target}
             return self._drag(sheet, moves, stubs=_stub_moves(sheet, moves))
-        if not inside(target, *middle) and target not in (key(middle[0]), key(middle[1])):
+        if not on_wire(target, *middle):
             detail = f"{change.net} sits on the middle of the wire {_pos(middle[0])}-{_pos(middle[1])}"
             return _refused(Refusal.OFF_WIRE_LABEL, f"{detail} and may only slide along it")
         tags = [replace(t, at=target) if t is tag else t for t in sheet.content.tags]

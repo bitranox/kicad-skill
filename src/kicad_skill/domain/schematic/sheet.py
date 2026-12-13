@@ -15,7 +15,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Literal
 
 from kicad_skill.domain.schematic.connectivity import Drawing, NameTag, PinAt, Port, Wire, check, connect
-from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, inside, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, on_wire, to_sheet
 from kicad_skill.domain.schematic.lint import (
     DECOUPLING_DISTANCE,
     Box,
@@ -406,7 +406,7 @@ class Sheet:
         end = steps[-1]
         for a, b in self.content.wires:
             ka, kb = key(a), key(b)
-            if (inside(at, ka, kb) or at in (ka, kb)) and (inside(steps[0], ka, kb) or steps[0] in (ka, kb)):
+            if on_wire(at, ka, kb) and on_wire(steps[0], ka, kb):
                 return f"along the wire {_pos(ka)}-{_pos(kb)}"
         for u in self.content.units:
             view = self._part_view(u)
@@ -414,7 +414,7 @@ class Sheet:
                 return f"through the body of {u.part.ref}"
             for pin in view.pins:
                 tip, base = key(pin.at), key(pin.end)
-                if tip != base and any(inside(p, tip, base) or p in (tip, base) for p in steps):
+                if tip != base and any(on_wire(p, tip, base) for p in steps):
                     return f"over pin {u.part.ref}.{pin.number}"
         return None
 
