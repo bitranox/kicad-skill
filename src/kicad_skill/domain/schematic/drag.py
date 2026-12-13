@@ -171,9 +171,12 @@ def _ends_on_middles(wires: Sequence[Segment]) -> set[Point]:
     return {end for w in keyed for end in w if any(inside(end, *v) for v in keyed)}
 
 
-def wire_on_wire(before: Sequence[Segment], after: Sequence[Segment]) -> str | None:
-    """A wire end of ``after`` on another wire's middle (a tee) at a point ``before`` had no such end."""
-    new = sorted(_ends_on_middles(after) - _ends_on_middles(before))
+def wire_on_wire(before: Sequence[Segment], after: Sequence[Segment], *, tee: Point | None = None) -> str | None:
+    """A wire end of ``after`` on another wire's middle (a tee) at a point ``before`` had no such end.
+
+    ``tee`` is the one point where the change means to start a tee (a flag's own wire leaving its line there).
+    """
+    new = sorted(_ends_on_middles(after) - _ends_on_middles(before) - ({key(tee)} if tee is not None else set()))
     return None if not new else f"a wire end lands on the middle of another wire at {_pos(new[0])}"
 
 

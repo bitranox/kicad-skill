@@ -60,6 +60,7 @@ __all__ = [
     "label_box",
     "lint_design",
     "lint_sheet",
+    "near_bodies",
     "text_clash",
     "text_width",
 ]
@@ -683,28 +684,32 @@ def _field_distance(layout: SheetGeometry) -> list[Finding]:
     ]
 
 
-def _power_near_body(layout: SheetGeometry) -> list[Finding]:
-    """A power symbol or ``PWR_FLAG`` whose graphic stands closer than :data:`POWER_CLEARANCE` to a part's body.
+def near_bodies(power: PowerView, parts: Iterable[PartView]) -> list[Finding]:
+    """Each part body ``power``'s graphic stands closer than :data:`POWER_CLEARANCE` to, as a finding.
 
-    One sitting on a pin of the part is not counted against that part's body: ``label-needs-wire`` reports it
+    A symbol sitting on a pin of a part is not counted against that part's body: ``label-needs-wire`` reports it
     already (a symbol on a pin, not on a wire of its own), so one defect weighs once in the lint's count.
     """
+    if power.outline is None:
+        return []
+    name = "power flag" if power.flag else f"power symbol {power.name}"
     found: list[Finding] = []
-    for power in layout.powers:
-        if power.outline is None:
+    for part in parts:
+        if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:
             continue
-        name = "power flag" if power.flag else f"power symbol {power.name}"
-        for part in layout.parts:
-            if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:
-                continue
-            gap = box_gap(power.outline, part.outline)
-            if gap < POWER_CLEARANCE - _EPS:
-                message = (
-                    f"{name} at {_pos(power.at)} stands {_mm(gap)} mm from the body of {part.ref}; "
-                    f"keep {number(POWER_CLEARANCE)} mm clear, so it does not read as that part's"
-                )
-                found.append(Finding("power-near-body", "warning", message, power.at, (part.ref,)))
+        gap = box_gap(power.outline, part.outline)
+        if gap < POWER_CLEARANCE - _EPS:
+            message = (
+                f"{name} at {_pos(power.at)} stands {_mm(gap)} mm from the body of {part.ref}; "
+                f"keep {number(POWER_CLEARANCE)} mm clear, so it does not read as that part's"
+            )
+            found.append(Finding("power-near-body", "warning", message, power.at, (part.ref,)))
     return found
+
+
+def _power_near_body(layout: SheetGeometry) -> list[Finding]:
+    """A power symbol or ``PWR_FLAG`` whose graphic stands closer than :data:`POWER_CLEARANCE` to a part's body."""
+    return [finding for power in layout.powers for finding in near_bodies(power, layout.parts)]
 
 
 def text_clash(layout: SheetGeometry, owner: str, field: FieldView) -> str | None:

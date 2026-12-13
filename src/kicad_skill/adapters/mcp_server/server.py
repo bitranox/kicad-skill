@@ -349,7 +349,7 @@ def _register_design_tools(server: MCPServer[Any]) -> None:
         the netlist or a file of the generator's command changed since the review, or one was added beside the root
         (data.changed names them). changes.json is merged into the sheet-changes.json beside the root, an entry
         replacing the one of its kind for the same thing (a move or a turn of one unit, a label, a block, a part's
-        text); the
+        text, a flag); the
         approved entries changes.json does not name come first, then changes.json in its own order. With the
         entries as the review wrote them and a merge that changes none, the judged sheets, their project, the merged
         list and the receipt are written (answer yes), once the generator, run again with the list they were judged

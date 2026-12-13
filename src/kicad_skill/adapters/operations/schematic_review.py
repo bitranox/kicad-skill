@@ -122,7 +122,7 @@ from kicad_skill.adapters.operations.schematic_proposal import (
     schematic_inputs,
     write_schematic_proposal,
 )
-from kicad_skill.domain.schematic.lint import FIELD_DISTANCE
+from kicad_skill.domain.schematic.lint import FIELD_DISTANCE, POWER_CLEARANCE
 from kicad_skill.domain.schematic.reroute import TURN_LENGTH_FACTOR, TURN_MAX_PINS
 
 if TYPE_CHECKING:
@@ -214,11 +214,16 @@ ENTRY_KINDS = (
     '`{"kind": "field", "sheet": "top.kicad_sch", "ref": "U3", "unit": 1, "field": "value", "from": [152.4, 83.82], '
     '"dx": -2.54, "dy": 0}` (the part\'s `reference` or `value` text, `from` its symbol\'s origin; refused when the '
     "text then lies over other text, a body, a power symbol, a label or a wire, or stands more than "
-    f"{FIELD_DISTANCE:g} mm from its own body or nearer another part's body than its own). A "
+    f"{FIELD_DISTANCE:g} mm from its own body or nearer another part's body than its own) and a flag move "
+    '`{"kind": "flag", "sheet": "top.kicad_sch", "from": [113.03, 105.41], "dx": -2.54, "dy": 0}` (the '
+    "`PWR_FLAG` standing at `from`: the point where its own wire leaves its line slides by `dx` and `dy` along "
+    "that line, the wire is drawn again from there and the flag stands at its end; a flag drawn on its line "
+    "itself gets a wire of its own, even with `dx` and `dy` 0; refused when the new point is on no wire through "
+    f"the old one or the flag then stands closer than {POWER_CLEARANCE:g} mm to a part's body). A "
     "list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`), one entry for a "
     "label (its `sheet`, `net` and `from`), one for a block (its `sheet` and its `block`, or its `parts` in any "
-    "order) and one for a part's text (its `sheet`, `ref`, `unit` and `field`): a list with two for one is never "
-    "proposed"
+    "order), one for a part's text (its `sheet`, `ref`, `unit` and `field`) and one for a flag (its `sheet` and "
+    "`from`): a list with two for one is never proposed"
 )
 
 _BRIEF = """You review how readable a KiCad schematic is, with the `kicad-skill` command line. A generator \

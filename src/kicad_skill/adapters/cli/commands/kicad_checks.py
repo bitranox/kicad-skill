@@ -273,7 +273,7 @@ def cli_schematic_check(*, schematic: str, netlist: str | None, fail_on: str, js
     metavar="FILE",
     help='A change list: {"changes": [{"kind": "move", "sheet": "top.kicad_sch", "ref": "R2", "unit": 1, '
     '"from": [76.2, 50.8], "dx": 2.54, "dy": 0}, {"kind": "label", ...}, {"kind": "turn", ...}, '
-    '{"kind": "block", ...}, {"kind": "field", ...}]}.',
+    '{"kind": "block", ...}, {"kind": "field", ...}, {"kind": "flag", ...}]}.',
 )
 @output_options
 def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare: bool) -> None:
@@ -382,7 +382,7 @@ def cli_schematic_apply_review(
     or a file the generator's command names changed since the review, or a sheet, project or list was added beside
     the root (they are named). changes.json is merged into the sheet-changes.json beside the root by what each entry
     changes: an entry replaces the one of its kind for the same thing (a move or a turn of one unit, a label, a
-    block, a part's text), never adds a second; the approved entries changes.json does not name come first, then
+    block, a part's text, a flag), never adds a second; the approved entries changes.json does not name come first, then
     changes.json in its own order. With the entries as the review wrote them and a merge that changes none of them,
     the judged sheets stored in PROPOSAL, their project, the merged list and the receipt are written as they are,
     once the generator, run again with the list they were judged with, writes the same files byte for byte

@@ -106,7 +106,7 @@ from kicad_skill.adapters.operations.schematic_review import (
     stage_review,
 )
 from kicad_skill.composition import build_testing
-from kicad_skill.domain.schematic.lint import FIELD_DISTANCE
+from kicad_skill.domain.schematic.lint import FIELD_DISTANCE, POWER_CLEARANCE
 from kicad_skill.domain.schematic.reroute import TURN_LENGTH_FACTOR
 
 if TYPE_CHECKING:
@@ -276,7 +276,7 @@ def test_the_brief_names_the_judge_the_check_the_rules_page_the_drawing_and_the_
 def test_the_entry_kinds_are_told_in_one_place_that_the_brief_holds_whole() -> None:
     brief = review_brief(STAGED)
     assert brief.count(ENTRY_KINDS) == 1
-    assert brief.count('"kind":') == ENTRY_KINDS.count('"kind":') == 5, "no kind is named outside ENTRY_KINDS"
+    assert brief.count('"kind":') == ENTRY_KINDS.count('"kind":') == 6, "no kind is named outside ENTRY_KINDS"
     assert '{"changes": [...]}' in brief, "the template's braces are written as braces"
 
 
@@ -291,6 +291,12 @@ def test_the_brief_tells_the_turn_s_length_rule_as_the_user_chose_it() -> None:
 def test_the_brief_tells_when_a_text_move_is_refused_with_the_lint_s_own_distance() -> None:
     assert '"field": "value"' in ENTRY_KINDS
     assert f"stands more than {FIELD_DISTANCE:g} mm from its own body or nearer another part's body" in ENTRY_KINDS
+
+
+def test_the_brief_tells_that_a_flag_slides_along_its_line_and_keeps_the_lint_s_clearance() -> None:
+    assert '"kind": "flag"' in ENTRY_KINDS
+    assert "the point where its own wire leaves its line slides by `dx` and `dy` along that line" in ENTRY_KINDS
+    assert f"stands closer than {POWER_CLEARANCE:g} mm to a part's body" in ENTRY_KINDS
 
 
 def test_the_brief_tells_that_a_block_turn_is_refused_as_a_symbol_turn_is() -> None:

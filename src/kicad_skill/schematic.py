@@ -74,7 +74,15 @@ from kicad_skill.adapters.kicad_files.schematic_files import (
 )
 from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, encode_sheet_changes, read_sheet_changes
 from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolDirs, SymbolLibrary
-from kicad_skill.domain.schematic.changes import BlockChange, FieldMove, FieldName, LabelMove, SymbolMove, SymbolTurn
+from kicad_skill.domain.schematic.changes import (
+    BlockChange,
+    FieldMove,
+    FieldName,
+    FlagMove,
+    LabelMove,
+    SymbolMove,
+    SymbolTurn,
+)
 from kicad_skill.domain.schematic.connectivity import Drawing, Group, NameTag, PinAt, Port, Wire, check, connect
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, inside, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.lint import (
@@ -133,6 +141,7 @@ __all__ = [
     "FieldName",
     "Finding",
     "Fit",
+    "FlagMove",
     "Group",
     "Hang",
     "LabelMove",

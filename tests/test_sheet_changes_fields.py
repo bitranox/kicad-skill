@@ -1,4 +1,4 @@
-"""The change-list file's text entries: read, written back, keyed, merged and named, like every other kind."""
+"""The change-list file's text and flag entries: read, written back, keyed and merged, like every other kind."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     SHEET_CHANGES,
     FieldEntry,
     FieldKey,
+    FlagEntry,
+    FlagKey,
     MoveEntry,
     change_of,
     encode_sheet_changes,
@@ -21,7 +23,7 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     merge_by_key,
     read_sheet_changes,
 )
-from kicad_skill.domain.schematic.changes import FieldMove, FieldName
+from kicad_skill.domain.schematic.changes import FieldMove, FieldName, FlagMove
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -93,3 +95,27 @@ def test_a_merge_replaces_a_text_entry_of_the_same_key_and_refuses_two_in_one_li
     assert merge_by_key(approved, [proposed], changes_name="changes.json") == (approved[1], proposed)
     with pytest.raises(InputError, match=f"two entries for the value text of U3 unit 1 on {TOP}"):
         merge_by_key([], [proposed, approved[0]], changes_name="changes.json")
+
+
+FLAG = {"kind": "flag", "sheet": "mcu.kicad_sch", "from": [113.03, 105.41], "dx": -2.54, "dy": 0}
+
+
+def test_a_flag_entry_maps_to_its_change_and_back() -> None:
+    entry = FlagEntry.model_validate(FLAG)
+    assert change_of(entry) == FlagMove("mcu.kicad_sch", (113.03, 105.41), -2.54, 0.0)
+    assert entry_of(change_of(entry)) == entry
+
+
+def test_a_flag_entry_is_keyed_by_where_the_flag_stands_and_merged_by_it() -> None:
+    entry = FlagEntry.model_validate(FLAG)
+    assert entry_key(entry) == FlagKey("mcu.kicad_sch", (113.03, 105.41))
+    assert str(entry_key(entry)) == "the power flag at (113.03, 105.41) on mcu.kicad_sch"
+    other = FlagEntry.model_validate({**FLAG, "from": [113.03, 106.68]})
+    assert entry_key(other) != entry_key(entry)
+    proposed = FlagEntry.model_validate({**FLAG, "dx": 2.54})
+    assert merge_by_key([entry, other], [proposed], changes_name="changes.json") == (other, proposed)
+
+
+def test_a_flag_entry_without_a_shift_is_refused(tmp_path: Path) -> None:
+    entry = {key: value for key, value in FLAG.items() if key != "dy"}
+    assert _refusal(tmp_path, entry).startswith("changes.0.flag.dy: Field required"), _refusal(tmp_path, entry)

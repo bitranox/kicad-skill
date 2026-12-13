@@ -40,6 +40,14 @@ own (``field-far``, the lint's ``field-distance``), or lies over a pin's line (`
 every text off the pin lines, so a review may not put one there). The shift stays with the unit, so a later move or
 turn of the symbol carries the text along.
 
+A flag move (:class:`FlagMove`) slides the point where a ``PWR_FLAG``'s own wire leaves its line along that line (a
+flag drawn on the point itself, ``stub=0``, slides that point and gets a wire of its own,
+:data:`~kicad_skill.domain.schematic.sheet.FLAG_STUB` long); the wire is drawn again from the new point toward the
+flag's graphic, as long as before, and the flag stands at its end, so the flag never lands on a bend, a pin or a
+junction. It is refused when the new point is off every wire through the old one (``off-line-flag``), when the
+flag's graphic then stands closer than :data:`~kicad_skill.domain.schematic.lint.POWER_CLEARANCE` to a part's body
+(``flag-near-body``, the lint's ``power-near-body``), or by the move checks above.
+
 A symbol turn (:class:`SymbolTurn`) never drags: its pins' wires are deleted up to their far points, the symbol
 is turned about its origin, and each pin is routed back on the grid
 (:mod:`~kicad_skill.domain.schematic.reroute`). A symbol with more than
@@ -99,7 +107,7 @@ from kicad_skill.domain.schematic.drag import (
 )
 from kicad_skill.domain.schematic.geometry import Point, inside, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.hierarchy import SheetMemo
-from kicad_skill.domain.schematic.lint import FieldName, cuts, field_box, field_strays, text_clash
+from kicad_skill.domain.schematic.lint import FieldName, cuts, field_box, field_strays, near_bodies, text_clash
 from kicad_skill.domain.schematic.reroute import (
     LIST_SEARCH_STEPS,
     TURN_LENGTH_FACTOR,
@@ -116,7 +124,7 @@ from kicad_skill.domain.schematic.reroute import (
     turned,
     wired_points,
 )
-from kicad_skill.domain.schematic.sheet import PAPER, Placed, Sheet, free_area
+from kicad_skill.domain.schematic.sheet import FLAG_STUB, PAPER, Placed, Sheet, free_area
 from kicad_skill.domain.sexpr import number
 
 if TYPE_CHECKING:
@@ -135,6 +143,7 @@ __all__ = [
     "ChangedDesign",
     "FieldMove",
     "FieldName",
+    "FlagMove",
     "LabelMove",
     "LintKey",
     "Refusal",
@@ -244,6 +253,31 @@ class FieldMove:
         _require_grid(f"move of {self.ref}'s {self.field.value}", *self.at, self.dx, self.dy)
 
 
+@dataclass(frozen=True)
+class FlagMove:
+    """Slide the ``PWR_FLAG`` standing at ``at`` on sheet ``sheet`` along its line by ``dx``, ``dy`` mm.
+
+    What moves is the point where the flag's own wire leaves the line; the wire and the flag follow.
+
+    Attributes:
+        sheet: the sheet's file name; the root's own file for the root sheet.
+        at: where the flag stands where the generator puts it; an entry whose flag stands elsewhere is stale.
+        dx: the shift right, mm, on the grid.
+        dy: the shift down, mm, on the grid.
+
+    Raises:
+        ValueError: ``at``, ``dx`` or ``dy`` is off the 1.27 mm grid.
+    """
+
+    sheet: str
+    at: Point
+    dx: float
+    dy: float
+
+    def __post_init__(self) -> None:
+        _require_grid(f"move of the power flag at {_pos(self.at)}", *self.at, self.dx, self.dy)
+
+
 #: A quarter turn, counterclockwise on the sheet.
 TurnAngle: TypeAlias = Literal[90, 180, 270]
 _ANGLES = (90, 180, 270)
@@ -332,7 +366,7 @@ class BlockChange:
         return self.block if self.block is not None else "+".join(self.parts)
 
 
-SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn | BlockChange | FieldMove
+SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn | BlockChange | FieldMove | FlagMove
 
 
 class ChangeStatus(str, Enum):
@@ -364,6 +398,8 @@ class Refusal(str, Enum):
     FIELD_OVERLAP = "field-overlap"
     FIELD_FAR = "field-far"
     FIELD_OVER_PIN = "field-over-pin"
+    OFF_LINE_FLAG = "off-line-flag"
+    FLAG_NEAR_BODY = "flag-near-body"
 
 
 @dataclass(frozen=True)
@@ -534,6 +570,8 @@ class _Pass(Generic[S]):
             verdict = self._block(sheet, change)
         elif isinstance(change, FieldMove):
             verdict = self._field(sheet, change)
+        elif isinstance(change, FlagMove):
+            verdict = self._flag(sheet, change)
         else:
             verdict = self._label(sheet, change)
         if verdict.status is not ChangeStatus.APPLIED:
@@ -586,6 +624,34 @@ class _Pass(Generic[S]):
         if stray is not None:
             return _refused(Refusal.FIELD_FAR, stray.message)
         return _APPLIED
+
+    def _flag(self, sheet: Sheet, change: FlagMove) -> _Verdict:
+        """Slide the flag's leaving point along its line and draw its wire and the flag again from there."""
+        at = key(change.at)
+        rotation = next((r for p, r in sheet.content.flags if p == at), None)
+        if rotation is None:
+            return _stale(f"no power flag at {_pos(at)} on {change.sheet}")
+        wires = sheet.content.wires
+        stub = _own_wire(sheet, at, rotation)
+        leaves, length = (stub[0], math.dist(*stub)) if stub is not None else (at, FLAG_STUB)
+        target = _shift(leaves, change)
+        lines = [(a, b) for a, b in wires if (a, b) != stub and (inside(leaves, a, b) or leaves in (key(a), key(b)))]
+        on_line = any(inside(target, a, b) or target in (key(a), key(b)) for a, b in lines)
+        if target != leaves and not on_line:
+            detail = f"the flag's wire leaves its line at {_pos(leaves)}, and {_pos(target)} is on no wire through it"
+            return _refused(Refusal.OFF_LINE_FLAG, detail)
+        end = key(to_sheet(target, rotation, (0.0, length)))  # library y up: toward the flag's graphic
+        sheet.content = replace(
+            sheet.content,
+            wires=[*(w for w in wires if w != stub), (target, end)],
+            flags=[(end, r) if p == at else (p, r) for p, r in sheet.content.flags],
+        )
+        layout = sheet.geometry()
+        flag = next(p for p in layout.powers if p.flag and key(p.at) == end)
+        crowded = near_bodies(flag, layout.parts)
+        if crowded:
+            return _refused(Refusal.FLAG_NEAR_BODY, crowded[0].message)
+        return self._checked(sheet, wires, tee=target)
 
     def _turn(self, sheet: Sheet, change: SymbolTurn) -> _Verdict:
         index = _unit_index(sheet, change)
@@ -790,13 +856,16 @@ class _Pass(Generic[S]):
         detail = f"none of {len(corner_choices(count))} corner choices is clean; the first: {reason}: {first.detail}"
         return _refused(Refusal.NO_CLEAN_CORNERS, detail)
 
-    def _checked(self, sheet: Sheet, wires_before: Sequence[Segment]) -> _Verdict:
-        """The sheet's drawing as it stands, checked against ``wires_before`` and the problems known so far."""
+    def _checked(self, sheet: Sheet, wires_before: Sequence[Segment], *, tee: Point | None = None) -> _Verdict:
+        """The sheet's drawing as it stands, checked against ``wires_before`` and the problems known so far.
+
+        ``tee`` is the one point where the entry means to start a tee (a flag's wire leaving its line).
+        """
         wires = sheet.content.wires
         checks: list[tuple[Refusal, Callable[[], str | None]]] = [
             (Refusal.DIAGONAL, lambda: diagonal_wire(wires_before, wires)),
             (Refusal.WIRE_OVERLAP, lambda: wire_overlap(wires_before, wires)),
-            (Refusal.WIRE_ON_WIRE, lambda: wire_on_wire(wires_before, wires)),
+            (Refusal.WIRE_ON_WIRE, lambda: wire_on_wire(wires_before, wires, tee=tee)),
             (Refusal.CONNECTIONS_CHANGED, self._new_problem),
         ]
         for refusal, check in checks:
@@ -1105,7 +1174,7 @@ def _readable(
     return _APPLIED if found is None else _refused(Refusal.TURN_PARALLEL_RUN, found)
 
 
-def _shift(p: Point, change: SymbolMove | LabelMove) -> Point:
+def _shift(p: Point, change: SymbolMove | LabelMove | FlagMove) -> Point:
     return key((p[0] + change.dx, p[1] + change.dy))
 
 

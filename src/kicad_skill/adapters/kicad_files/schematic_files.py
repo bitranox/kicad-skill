@@ -27,9 +27,10 @@ from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, read_s
 from kicad_skill.adapters.kicad_files.symbol_dirs import SymbolLibrary
 from kicad_skill.adapters.kicad_files.text_files import read_text, write_if_changed
 from kicad_skill.domain.schematic import hierarchy, sheet
-from kicad_skill.domain.schematic.changes import BlockChange, FieldMove, LabelMove, SymbolTurn, apply_changes
+from kicad_skill.domain.schematic.changes import BlockChange, FieldMove, FlagMove, LabelMove, SymbolTurn, apply_changes
 from kicad_skill.domain.schematic.netlist import Netlist, parse_netlist
 from kicad_skill.domain.schematic.project_settings import project_text
+from kicad_skill.domain.sexpr import number
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -313,6 +314,8 @@ def _named(change: SheetChange) -> str:
         return f"block {change.name} on {change.sheet}"
     if isinstance(change, FieldMove):
         return f"{change.field.value} text of {change.ref} unit {change.unit} on {change.sheet}"
+    if isinstance(change, FlagMove):
+        return f"power flag at ({number(change.at[0])}, {number(change.at[1])}) on {change.sheet}"
     return f"move of {change.ref} unit {change.unit} on {change.sheet}"
 
 

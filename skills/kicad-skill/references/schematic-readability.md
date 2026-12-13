@@ -505,7 +505,8 @@ The file is one JSON object, its entries applied in order, each to the drawing t
   {"kind": "turn", "sheet": "mcu.kicad_sch", "ref": "R8", "unit": 1, "from": [101.6, 76.2], "angle": 90},
   {"kind": "block", "sheet": "mcu.kicad_sch", "block": "mcu", "from": [114.3, 88.9], "dx": 0, "dy": 5.08},
   {"kind": "block", "sheet": "mcu.kicad_sch", "parts": ["R7", "D7"], "from": [152.4, 50.8], "angle": 180},
-  {"kind": "field", "sheet": "out.kicad_sch", "ref": "U3", "field": "value", "from": [152.4, 83.82], "dx": -2.54, "dy": 0}
+  {"kind": "field", "sheet": "out.kicad_sch", "ref": "U3", "field": "value", "from": [152.4, 83.82], "dx": -2.54, "dy": 0},
+  {"kind": "flag", "sheet": "mcu.kicad_sch", "from": [113.03, 105.41], "dx": -2.54, "dy": 0}
 ]}
 ```
 
@@ -516,6 +517,7 @@ The file is one JSON object, its entries applied in order, each to the drawing t
 | `turn`  | unit `unit` of part `ref`, turned counterclockwise about its origin by `angle`          | the symbol's origin  |
 | `block` | the units of block `block`, or of the parts in `parts`, turned by `angle`, then shifted | the block's centre   |
 | `field` | the `reference` or `value` text (`field`) of unit `unit` of part `ref`, shifted         | the symbol's origin  |
+| `flag`  | the `PWR_FLAG`: where its own wire leaves its line, slid along that line by `dx`, `dy`  | where the flag stands |
 
 A turn's `angle` is 90, 180 or 270, and the origin stays where it is. A block entry gives exactly one of `block`, a
 netlist block named as the board side names it (`mcu` for SKiDL's `/mcu1/`), and `parts`, at most 64 references; it
@@ -554,6 +556,10 @@ What each kind does:
 - **field**: only the text moves, no wire and no connection; the shift stays with the unit, so a later move or turn
   of the symbol carries it along. It is refused when the text then lies over something or away from its part, as the
   lint's `text-overlap` and `field-distance` see it.
+- **flag**: the wire is drawn again from the new point toward the flag's graphic, as long as before, and the flag
+  stands at its end; a flag drawn on its line itself (`power_flag(at, stub=0)`) gets a wire of its own, 2.54 mm long,
+  even with `dx` and `dy` 0. Refused when the new point is on no wire through the old one, or the flag then stands
+  closer than 2.54 mm to a part's body (the lint's `power-near-body`).
 - **block**: the wires that join only members, with the labels and flags on them, move rigidly with the members, and
   so does a frame holding every member and no other unit, with the free texts in it. The wires to other parts are
   dragged for a move and deleted and routed again for a turn, which is refused when more than 6 member pins are on
@@ -589,6 +595,8 @@ Each entry ends one of three ways, listed in the receipt:
 | `field-overlap`       | leave a part's text over other text, another part's body, a power symbol, a label or a wire (`U3 '74AHCT1G125' overlaps the body of R10`)                                                                                                                            |
 | `field-far`           | leave a part's text more than 5.08 mm from its own body, or nearer another part's body than its own                                                                                                                                                                  |
 | `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer never puts one there)                                                                                                                                                                 |
+| `off-line-flag`       | slide a flag's wire off its line: the new point is on no wire through the old one                                                                                                                                                                                    |
+| `flag-near-body`      | leave a flag's graphic closer than 2.54 mm to a part's body                                                                                                                                                                                                          |
 | `route-budget-spent`  | need a route search step after the list's turns used up their budget (with a budget of 10 steps: `the turns of one list may take 10 route search steps; the entries before this one took 0 and this turn needed more`)                                               |
 
 A refused entry stops a real write: `design.write` raises `ChangeListError`, writes no sheet, and writes the receipt
