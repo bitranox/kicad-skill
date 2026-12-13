@@ -217,7 +217,10 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     draws a wire of its own, 2.54 mm from `at` toward the flag's graphic, and puts the flag at its free end, so `at`
     may be a bend, a tee or the middle of a line (the sheet draws the junction dot there) and the flag never sits on
     one. A wire that would run into a part's body, over a pin or along the line itself is refused, the message naming
-    the rotation that clears it; a move or turn of what the wire leaves takes the wire and the flag along. **drawer**.
+    the rotation that clears it; a move or turn of what the wire leaves takes the wire and the flag along. **lint()**
+    `label-needs-wire` (warning) for a flag on a pin, a bend or a tee; `power-near-body` (warning): a power symbol's or
+    `PWR_FLAG`'s graphic closer than 2.54 mm to a part's body, where it reads as that part's (one on a pin of that
+    part is `label-needs-wire`'s finding alone).
 20. Every unused pin gets a no-connect flag (`sheet.no_connect(u3["7"])`). **problems()** for a flag on no pin or on a
     connected pin; **ERC** (`pin_not_connected`) for a missing flag, since `problems()` accepts a pin the netlist
     leaves open.
@@ -268,6 +271,8 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     part's rotation, in 1.27 mm characters; **refused** for an unknown side; **Layout**: a helper puts the text on a
     side the part's pins do not use, or `"corner"` for a part with pins on all four sides, and refuses
     (`OverlapError`) text that would cover something it placed before;
+    **lint()** `field-distance` (warning): a reference or value whose text stands more than 5.08 mm from its own body,
+    or nearer another part's body than its own;
     **lint()** `text-overlap` (warning): reference or value text over other text, another part's body, a wire, a label
     or a power symbol, and a wire through a label's text other than the label's own line (a ground drop running down
     through a column of header labels). The netlist's other fields reach the sheet as hidden properties (`LCSC`, MPN and the like; the

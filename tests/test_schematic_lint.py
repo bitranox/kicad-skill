@@ -169,13 +169,37 @@ def test_a_power_symbol_on_a_pin_or_where_two_wires_meet_is_a_warning(library: S
     assert [f.at for f in found] == [r1["1"], corner]  # in the order drawn
 
 
-def test_a_power_symbol_on_its_own_wire_end_and_a_flag_anywhere_are_clean(library: SymbolLibrary) -> None:
+def test_a_power_symbol_on_its_own_wire_end_and_a_flag_on_its_own_wire_are_clean(library: SymbolLibrary) -> None:
     sheet = _sheet(library)
     tee = (25.4, 25.4)
     for end in ((35.56, 25.4), (15.24, 25.4), (25.4, 30.48)):
         sheet.wire(tee, end)
     sheet.power("GND", (25.4, 30.48))
-    sheet.power_flag(tee)  # a flag names no net and is no part: it may mark a junction
+    sheet.power_flag(tee)  # on a wire of its own, 2.54 mm above the tee
+    assert _rules(sheet.lint(), "label-needs-wire") == []
+
+
+def test_a_power_flag_on_a_tee_a_bend_or_a_pin_is_a_warning(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _resistors("R1"))
+    r1 = sheet.place("R1", (63.5, 25.4))
+    tee, corner = (25.4, 25.4), (50.8, 38.1)
+    for end in ((35.56, 25.4), (15.24, 25.4), (25.4, 30.48)):
+        sheet.wire(tee, end)
+    sheet.wire((38.1, 38.1), corner, (50.8, 50.8))
+    for at in (tee, corner, r1["1"]):
+        sheet.power_flag(at, stub=0)
+    found = _rules(sheet.lint(), "label-needs-wire")
+    assert [f.message for f in found] == [
+        "power flag at (25.4, 25.4) sits where 3 wires meet; put it at the free end of its own wire",
+        "power flag at (50.8, 38.1) sits where 2 wires meet; put it at the free end of its own wire",
+        f"power flag at ({r1['1'][0]:g}, {r1['1'][1]:g}) sits on a pin; put it at the free end of its own wire",
+    ]
+
+
+def test_a_power_flag_at_the_end_of_one_wire_is_clean(library: SymbolLibrary) -> None:
+    sheet = _sheet(library)
+    sheet.wire((25.4, 25.4), (25.4, 22.86))
+    sheet.power_flag((25.4, 22.86), stub=0)  # a generator that drew the flag's wire itself
     assert _rules(sheet.lint(), "label-needs-wire") == []
 
 

@@ -28,6 +28,9 @@ def _netlist() -> Netlist:
             "C3": ("Device:C", "100n"),
             "R4": ("Device:R", "1k"),
             "R5": ("Device:R", "1k"),
+            "R6": ("Device:R", "1k"),
+            "R7": ("Device:R", "1k"),
+            "R9": ("Device:R", "1k"),
         },
         {
             "VIN": {("U1", "1"), ("C1", "1")},
@@ -78,6 +81,11 @@ def _ugly(library: SymbolLibrary) -> Sheet:
     for y, name in ((152.4, "UPPER"), (154.94, "LOWER")):  # header pins one pin apart, joined by name
         sheet.wire((254.0, y), (259.08, y))
         sheet.label(name, (254.0, y), rotation=180)  # LOWER's text rises toward UPPER's line
+    sheet.place("R6", (101.6, 228.6), fields="right")
+    sheet.place("R7", (107.95, 228.6), fields="right")  # its body nearer R6's texts than R6's own
+    sheet.place("R9", (153.67, 228.6))
+    sheet.wire((139.7, 228.6), (149.86, 228.6))
+    sheet.power("+5V", (149.86, 228.6))  # its graphic 2.03 mm from R9's body
     return sheet
 
 
@@ -102,6 +110,9 @@ def test_an_ugly_sheet_yields_exactly_the_findings_it_was_built_for(library: Sym
             ("flow-direction", "info", (109.22, 101.6)),
             ("net-name-case", "error", None),
             ("hierarchical-label-once", "warning", (25.4, 190.5)),
+            ("field-distance", "warning", (103.886, 227.33)),
+            ("field-distance", "warning", (103.886, 229.87)),
+            ("power-near-body", "warning", (149.86, 228.6)),
         ]
     )
 

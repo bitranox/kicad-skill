@@ -348,8 +348,8 @@ def test_a_block_turn_with_as_many_boundary_pins_as_the_cap_is_searched(library:
     assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)  # routed, then judged
     assert done.detail == (
         "it draws 180.34 mm of wire for 60.96 mm deleted, 2.96 times as long; at 1.5 times or more a turn must lower "
-        "the lint (errors, warnings, crossings), which went from (0, 2, 0) to (0, 2, 0)"
-    )
+        "the lint (errors, warnings, crossings), which went from (0, 2, 0) to (0, 4, 0)"
+    )  # the turned J1 lands nearer J2's texts than J2's body: two field-distance warnings
 
 
 def _peak(library: SymbolLibrary, count: int) -> int:

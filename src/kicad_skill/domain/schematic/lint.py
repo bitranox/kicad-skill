@@ -35,7 +35,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DECOUPLING_DISTANCE",
+    "FIELD_DISTANCE",
     "LABEL_LINE_SPACING",
+    "POWER_CLEARANCE",
     "RULES",
     "Box",
     "FieldView",
@@ -48,8 +50,11 @@ __all__ = [
     "Severity",
     "SheetBoxView",
     "SheetGeometry",
+    "Stray",
+    "box_gap",
     "cuts",
     "field_box",
+    "field_strays",
     "label_box",
     "lint_design",
     "lint_sheet",
@@ -67,7 +72,9 @@ RULES = (
     "label-spacing",
     "wire-through-body",
     "text-overlap",
+    "field-distance",
     "power-orientation",
+    "power-near-body",
     "text-not-level",
     "label-anchor",
     "decoupling-distance",
@@ -84,6 +91,12 @@ DECOUPLING_DISTANCE = 12.7
 # half its size off its wire (LABEL_OFFSET_RATIO), so on lines 2.54 mm apart it sits nearer the
 # line above than its own and reads as that line's name.
 LABEL_LINE_SPACING = 5.08
+# mm a part's reference or value may stand from its own body (graphics, pins left out): four grid steps. The text
+# Sheet sets beside a body stands at most 3.49 mm off it on pwm's sheets; past the pins of a part with pins on all
+# four sides it stood 8.7 mm off.
+FIELD_DISTANCE = 5.08
+# mm a power symbol's or PWR_FLAG's graphic keeps from another part's body: two grid steps, the gap Layout leaves.
+POWER_CLEARANCE = 2.54
 
 _FONT = 1.27
 _UNIT = _FONT / 21  # KiCad's stroke font: every advance is a whole number of these
@@ -405,6 +418,7 @@ def _label_needs_wire(layout: SheetGeometry) -> list[Finding]:
     pins = {key(pin.at) for pin in _all_pins(layout)}
     items = [(f"label {lab.name}", lab.at) for lab in layout.labels]
     items += [(f"power symbol {power.name}", power.at) for power in _symbols(layout)]
+    items += [("power flag", power.at) for power in layout.powers if power.flag]
     arms = _wire_arms(layout, (at for _, at in items))
     ends = Counter(key(p) for wire in layout.wires for p in wire)
     found: list[Finding] = []
@@ -587,6 +601,88 @@ def _text_overlap(layout: SheetGeometry) -> list[Finding]:
             if cuts(a, b, t.box)
         ]
     return found + _wires_through_labels(layout)
+
+
+def _mm(distance: float) -> str:
+    """A measured distance as a message shows it: to 0.01 mm."""
+    return number(round(distance, 2))
+
+
+def box_gap(a: Box, b: Box) -> float:
+    """The shortest distance between two boxes; 0 when they touch or overlap."""
+    dx = max(a[0] - b[2], b[0] - a[2], 0.0)
+    dy = max(a[1] - b[3], b[1] - a[3], 0.0)
+    return math.hypot(dx, dy)
+
+
+@dataclass(frozen=True)
+class Stray:
+    """A shown field standing away from its part: the field, the sentence saying how, and the parts it names."""
+
+    field: FieldView
+    message: str
+    items: tuple[str, ...]
+
+
+def field_strays(part: PartView, others: Iterable[PartView], limit: float = FIELD_DISTANCE) -> list[Stray]:
+    """How each of ``part``'s shown fields strays from its body, one per field that does.
+
+    A field strays when its text stands more than ``limit`` mm from the part's own body, or nearer
+    another part's body than its own: either way a reader matches it to the wrong part, or looks for
+    it. A part drawing no graphics (``outline`` ``None``) has no body to measure from and gives none.
+    """
+    if part.outline is None:
+        return []
+    bodies = [(other.ref, other.outline) for other in others if other.ref != part.ref and other.outline is not None]
+    strays: list[Stray] = []
+    for field in part.fields:
+        box = field_box(field)
+        own = box_gap(box, part.outline)
+        near = min(((box_gap(box, body), ref) for ref, body in bodies), default=None)
+        text = f"{part.ref} text {field.text!r} at {_pos(field.at)}"
+        if near is not None and near[0] < own - _EPS:
+            message = (
+                f"{text} stands nearer the body of {near[1]} ({_mm(near[0])} mm) than its own "
+                f"({_mm(own)} mm); move it next to {part.ref}"
+            )
+            strays.append(Stray(field, message, (part.ref, near[1])))
+        elif own > limit + _EPS:
+            message = f"{text} stands {_mm(own)} mm from its body; keep it within {number(limit)} mm, beside the body"
+            strays.append(Stray(field, message, (part.ref,)))
+    return strays
+
+
+def _field_distance(layout: SheetGeometry) -> list[Finding]:
+    """A reference or value far from its own part, or nearer another part's body than its own."""
+    return [
+        Finding("field-distance", "warning", stray.message, stray.field.at, stray.items)
+        for part in layout.parts
+        for stray in field_strays(part, layout.parts)
+    ]
+
+
+def _power_near_body(layout: SheetGeometry) -> list[Finding]:
+    """A power symbol or ``PWR_FLAG`` whose graphic stands closer than :data:`POWER_CLEARANCE` to a part's body.
+
+    One sitting on a pin of the part is not counted against that part's body: ``label-needs-wire`` reports it
+    already (a symbol on a pin, not on a wire of its own), so one defect weighs once in the lint's count.
+    """
+    found: list[Finding] = []
+    for power in layout.powers:
+        if power.outline is None:
+            continue
+        name = "power flag" if power.flag else f"power symbol {power.name}"
+        for part in layout.parts:
+            if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:
+                continue
+            gap = box_gap(power.outline, part.outline)
+            if gap < POWER_CLEARANCE - _EPS:
+                message = (
+                    f"{name} at {_pos(power.at)} stands {_mm(gap)} mm from the body of {part.ref}; "
+                    f"keep {number(POWER_CLEARANCE)} mm clear, so it does not read as that part's"
+                )
+                found.append(Finding("power-near-body", "warning", message, power.at, (part.ref,)))
+    return found
 
 
 def _wires_through_labels(layout: SheetGeometry) -> list[Finding]:
@@ -852,7 +948,9 @@ def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING
         *_label_spacing(layout),
         *_through_body(layout),
         *_text_overlap(layout),
+        *_field_distance(layout),
         *_power_orientation(layout),
+        *_power_near_body(layout),
         *_text_level(layout),
         *_label_anchor(layout),
         *_decoupling(layout, decoupling_distance),
