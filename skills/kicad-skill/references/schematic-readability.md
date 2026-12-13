@@ -672,7 +672,8 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    `changes.json` changed again). Otherwise `step` is `refused` or `not-better` and nothing is stored. A sheet, the
    root's project, the list beside ROOT, the netlist or a file the generator's command names that changed since the
    review, or a sheet, project or list added beside ROOT, refuses it (`step: inputs-changed`, `data.changed` names
-   them). Every file goes through the write guard, `sheet-changes.json` included: a tracked one with uncommitted
+   them); KiCad's autosave copy of a sheet (`_autosave-top.kicad_sch`, written while the sheet is open) is no sheet
+   and changes nothing. Every file goes through the write guard, `sheet-changes.json` included: a tracked one with uncommitted
    changes needs `--force`.
 7. Commit `sheet-changes.json` with the generator: the next generator run draws the same result.
 

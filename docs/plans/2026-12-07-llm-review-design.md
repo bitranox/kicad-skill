@@ -138,7 +138,10 @@ reads no `.kicad_sch`, so the judge could not lint the written files itself. A m
 refused: a generator whose kicad_skill does not know the change list (an older install) writes no receipt where the
 judge looks. Such a generator writes the real sheets instead, so the judge also hashes every file a design write touches
 beside the real root (`*.kicad_sch`, the project, `sheet-changes.json`, `drag-receipt.json`) before and after each run
-and refuses any change. The receipt detects the generator that ignores the folder, the hashes the damage it did: one
+and refuses any change. KiCad's own side files are no design sheets and are left out, here and in the review's and
+apply-review's inputs alike (one predicate, `write_guard.is_design_sheet`; failure-modes F3): its autosave copy
+`_autosave-<sheet>` beside an open sheet (the prefix read from KiCad 10.0.8's binaries), while its locks
+(`~<file>.lck`) and its backup and history folders (`<project>-backups/`, `.history/`) are no `.kicad_sch` file. The receipt detects the generator that ignores the folder, the hashes the damage it did: one
 that writes sheets identical to the real ones changes no hash and is refused by its missing receipt. A receipt that does
 not read names both kicad_skill versions when they differ, the writer's from the receipt and the judge's own, so a
 version skew is named rather than guessed.

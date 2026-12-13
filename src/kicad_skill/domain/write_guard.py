@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from pathlib import PurePath
 
 __all__ = [
+    "AUTOSAVE_PREFIX",
     "CHANGE_LISTS",
     "DESIGN_SUFFIXES",
     "LIBRARY_TABLES",
@@ -50,6 +51,7 @@ __all__ = [
     "change_summary",
     "decide",
     "is_design_file",
+    "is_design_sheet",
     "is_project_file",
     "lock_name",
     "parse_lock",
@@ -191,6 +193,25 @@ def is_project_file(path: PurePath) -> bool:
         (True, False)
     """
     return path.suffix in PROJECT_SUFFIXES or path.name in LIBRARY_TABLES
+
+
+#: The prefix KiCad gives the autosave copy of a file it has open, written beside it: ``_autosave-top.kicad_sch``.
+#: Read from KiCad 10.0.8's own binaries (libkicommon: the file-name prefix ``_autosave-``, and ``_autosave-*``,
+#: ``*-backups/`` and ``.history/`` in the exclusions of its local history), not from a run of the editor.
+AUTOSAVE_PREFIX = "_autosave-"
+
+
+def is_design_sheet(name: str) -> bool:
+    """True for a design's sheet file: a ``.kicad_sch`` that is not KiCad's autosave copy of one.
+
+    KiCad's other side files beside a design are no ``.kicad_sch``: its locks end in ``.lck``, its backups and
+    history are folders.
+
+    Example:
+        >>> is_design_sheet("top.kicad_sch"), is_design_sheet("_autosave-top.kicad_sch"), is_design_sheet("top.net")
+        (True, False, False)
+    """
+    return name.endswith(".kicad_sch") and not name.startswith(AUTOSAVE_PREFIX)
 
 
 def lock_name(path: PurePath) -> str:

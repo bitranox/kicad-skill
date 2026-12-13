@@ -69,6 +69,7 @@ from kicad_skill.adapters.operations.proposal_files import (
     read_capped_json,
 )
 from kicad_skill.adapters.operations.schematic_judge import MAX_ARGS, GeneratorRun, GeneratorSetup, SchematicKey
+from kicad_skill.domain.write_guard import is_design_sheet
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -335,14 +336,17 @@ def at_most(items: Iterable[_T], cap: int, *, what: str) -> list[_T]:
 
 
 def _folder_sheets(folder: Path) -> list[Path]:
-    """The sheets (``*.kicad_sch`` files) in ``folder``, sorted; the listing stops past :data:`MAX_SHEETS`.
+    """The sheets in ``folder``, sorted; the listing stops past :data:`MAX_SHEETS`.
+
+    A sheet is a ``*.kicad_sch`` file other than KiCad's autosave copy of one
+    (:func:`~kicad_skill.domain.write_guard.is_design_sheet`).
 
     Raises:
         InputError: the folder cannot be listed, or holds more than :data:`MAX_SHEETS` sheets.
     """
     try:
         with os.scandir(folder) as entries:
-            sheets = (Path(entry.path) for entry in entries if entry.name.endswith(".kicad_sch") and entry.is_file())
+            sheets = (Path(entry.path) for entry in entries if is_design_sheet(entry.name) and entry.is_file())
             found = at_most(sheets, MAX_SHEETS, what=f"sheets in {folder}")
     except OSError as error:
         raise InputError(f"cannot list the root sheet's folder {folder}: {error.strerror}") from None

@@ -512,6 +512,29 @@ def _write_once_started(started: Path, sheet: Path, go: Path) -> None:
     go.write_text("go", encoding="utf-8")
 
 
+#: An honest generator during whose run KiCad, open on the real root, writes its autosave copy beside it.
+AUTOSAVED_GENERATOR = """\
+import runpy, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+(root.parent / ("_autosave-" + root.name)).write_text("(kicad_sch autosaved)", encoding="utf-8")
+sys.argv = [{stand_in!r}, str(root)]
+runpy.run_path({stand_in!r}, run_name="__main__")
+"""
+
+
+def test_an_autosave_kicad_writes_beside_the_real_root_during_a_run_is_not_a_real_sheet_written(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "autosaved.py"
+    script.write_text(AUTOSAVED_GENERATOR.format(stand_in=str(STAND_IN)), encoding="utf-8")
+    ws = workspace(tmp_path, script=script)
+    out = _run(ws, tmp_path, move(2))
+    assert (out / RECEIPT).is_file()
+    assert (ws.root.parent / f"_autosave-{TOP}").is_file(), "the autosave was written during the run"
+
+
 def test_a_real_sheet_another_process_writes_during_an_honest_run_is_refused_naming_both_causes(
     tmp_path: Path,
 ) -> None:

@@ -83,6 +83,7 @@ from kicad_skill.adapters.operations.llm_runner import PROPOSALS, JournalEnvelop
 from kicad_skill.adapters.operations.proposal_files import file_sha256
 from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
 from kicad_skill.domain.check.report import Severity
+from kicad_skill.domain.write_guard import is_design_sheet
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -525,8 +526,9 @@ def generator_path(env: Mapping[str, str] = os.environ) -> GeneratorPath:
 def _touched(folder: Path, root: Path) -> dict[str, str]:
     """The SHA-256 of every file in ``folder`` a design write to ``root`` can touch, by name.
 
-    The sheets (``*.kicad_sch``, the children are written beside the root), the root's ``.kicad_pro``, the change
-    list and the receipt. Only these are held, one hash each, however many other files the folder holds.
+    The sheets (``*.kicad_sch``, the children are written beside the root, KiCad's autosave copies not:
+    :func:`~kicad_skill.domain.write_guard.is_design_sheet`), the root's ``.kicad_pro``, the change list and the
+    receipt. Only these are held, one hash each, however many other files the folder holds.
     """
     names = {root.with_suffix(".kicad_pro").name, SHEET_CHANGES, RECEIPT}
     if not folder.is_dir():
@@ -534,7 +536,7 @@ def _touched(folder: Path, root: Path) -> dict[str, str]:
     return {
         entry.name: file_sha256(entry)
         for entry in folder.iterdir()
-        if (entry.suffix == ".kicad_sch" or entry.name in names) and entry.is_file()
+        if (is_design_sheet(entry.name) or entry.name in names) and entry.is_file()
     }
 
 

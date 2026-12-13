@@ -91,7 +91,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   not-reproducible`, `data.unreproduced` names the files): a generator must draw the same files for the same inputs,
   or none of its proposals can ever be written. Refused when a sheet, the root's project, the list beside the root, the
   approved list, the netlist or a file the generator's command names changed since the review, or a sheet, project
-  or list was added beside the root (`step: inputs-changed`, `data.changed` names them).
+  or list was added beside the root (`step: inputs-changed`, `data.changed` names them). KiCad's autosave copy of a
+  sheet (`_autosave-top.kicad_sch`, written beside a sheet KiCad has open) is no sheet: neither the review, the
+  judge's check of the real folder nor apply-review counts it.
 - `Schematic.write` applies the change list `sheet-changes.json` beside the root to a copy of the design before it
   writes, so moves on top of a generator's drawing survive every generator run. `Sheet.write` reads none, and while
   `KICAD_SKILL_DESIGN_OUT` or `KICAD_SKILL_SHEET_CHANGES` is set it writes nothing and raises

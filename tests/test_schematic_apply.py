@@ -625,6 +625,15 @@ def test_a_changed_input_is_named_before_anything_else_and_nothing_is_written(
     assert (hashes(real), checks.roots) == (before, [])
 
 
+def test_an_autosave_kicad_writes_beside_the_root_after_the_review_changes_nothing(tmp_path: Path, runs: Runs) -> None:
+    """KiCad 10 names its autosave copy of a sheet ``_autosave-<sheet>`` beside it: not a sheet of the design."""
+    setup = real_design(tmp_path, runs)
+    read = proposal(setup, runs)
+    (_real(setup) / f"_autosave-{TOP}").write_text("(kicad_sch autosaved)\n", encoding="utf-8")
+    data = applied(read.folder)
+    assert (data.step, data.changed) == (SchematicApplyStep.WRITTEN, ())
+
+
 def test_a_malformed_list_beside_the_root_is_an_input_error(tmp_path: Path, runs: Runs) -> None:
     setup = real_design(tmp_path, runs, approved=(move(12), IN_LEFT, move(4)))
     read = proposal(setup, runs)
