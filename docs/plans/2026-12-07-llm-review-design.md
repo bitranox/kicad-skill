@@ -269,3 +269,29 @@ keyed its seeds with the roles of the board and the roles file only, without the
 `group-spread` warnings of the netlist's blocks were missing from its key, while the review judged with the netlist
 (found by the final review's code reading; the two counts were not measured again). `place-auto` has keyed its seeds
 with the netlist since, as `board judge-moves --netlist` does.
+
+## Measured: the schematic review on pwm's SMD schematic
+
+One run, 2026-12-13 14:43:37, kicad-skill at d02d805 (`kicad-skill version 0.5.0`), Claude Code 2.1.346, model opus, on a copy of pwm at
+08df59e (its committed state, no `sheet-changes.json`), generator `<pwm .venv>/bin/python attiny/schematic.py smd` with this
+checkout's `kicad_skill` first on `PYTHONPATH`. One review: a single observation, not a distribution.
+
+| Step                                 | Result                                                                            |
+|--------------------------------------|-----------------------------------------------------------------------------------|
+| Key of the approved drawing (before) | 0 refused, 0 ERC errors, 0 lint errors, 0 warnings, 0 crossings; netlist the same |
+| `schematic review` (cap 10 USD, 1 h) | 39.8 s, 10 turns, 0.472 USD, ended normally (`success`)                           |
+| Judge calls                          | 1 (the empty list, to read the score), 0 errored, 0 kept                          |
+| Proposal                             | none: nothing kept, so `apply-review` and `--accept` had nothing to write         |
+
+The agent read the score, saw every count of the key at zero, and stopped: a key at its floor cannot get strictly
+lower, so no change list can be kept. It named two points in `drawing.pdf` the key does not count: U3's reference and
+value printed well away from the symbol on the output buffer sheet (rule 28), and the GNDA `PWR_FLAG` sitting on NT1's
+wire on the MCU sheet; it judged both to need the generator, not a change list. Not measured by this run: what a
+review changes on a drawing the key has room on.
+
+Two checks without the agent, same build: the THT variant draws with the same all-zero key (0 lint errors, 0 warnings,
+0 crossings, from its `drag-receipt.json` drawn with an empty list), and seven older pwm generators (ecb8244 to
+064899e, before the user's last review rounds) no longer draw at all: the drawer refuses each with a typed error (an
+overlapping label, a power symbol on its own wire end, frames past the sheet border). So no pwm drawing this build can
+draw leaves the key any room. Why (inferred, not measured): the drawer refuses at draw time much of what the lint
+counts, and the user's review rounds removed the rest.
