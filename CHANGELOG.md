@@ -12,7 +12,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   with `root` and `review: {netlist, llm_model, llm_max_usd}`): Claude Code, run headless, reviews how readable a
   generated schematic is and proposes a change list for it; the sheets themselves are never written. `GENERATOR...`
   is the command that draws ROOT with kicad_skill, as typed in the folder the review starts from (`--` before it
-  when one of its arguments starts with `-`); `--netlist` defaults to `<root>.net` beside ROOT. The MCP tool takes
+  when one of its arguments starts with `-`; at most 64 words, each 1 to 4096 characters with no control character,
+  the rule `schematic-generator.json` keeps too); `--netlist` defaults to `<root>.net` beside ROOT. The MCP tool takes
   no generator: it runs only the one the file `schematic-generator.json` beside the root names, `{"argv": [...],
   "workdir": "."}` (at most 64 KiB; `argv` at most 64 words, the program and its arguments run without a shell,
   each 1 to 4096 characters with no control character; `workdir` read against the file's folder); with no such file it

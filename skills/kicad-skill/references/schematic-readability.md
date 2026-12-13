@@ -594,7 +594,8 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
 
 1. `kicad-skill schematic review ROOT [--netlist BOARD.net] [--llm-model M] [--llm-max-usd USD] GENERATOR...`, from
    the folder the generator is run from: `GENERATOR...` is its command line as you would type it there, split by your
-   shell (`--` before it when one of its arguments starts with `-`). `--netlist` defaults to `<root>.net` beside
+   shell (`--` before it when one of its arguments starts with `-`), its words held to the same rule as the file's
+   below. `--netlist` defaults to `<root>.net` beside
    ROOT. The MCP tool `schematic_review` takes `root` and `review: {netlist, llm_model, llm_max_usd}` and no
    generator: it runs only the one named by `schematic-generator.json` beside ROOT, committed with the project,
    `{"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}` (`argv` the program and its arguments,

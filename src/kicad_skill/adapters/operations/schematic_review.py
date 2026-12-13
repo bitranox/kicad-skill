@@ -58,14 +58,13 @@ import shutil
 import stat
 import tempfile
 import time
-import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING
 
-from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from kicad_skill.adapters.claude_code.rules import SCHEMATIC_RULES_PAGE, schematic_rules
 from kicad_skill.adapters.input_files import InputError, capped_json, existing_file, validated
@@ -100,6 +99,7 @@ from kicad_skill.adapters.operations.schematic_judge import (
     SETUP,
     DrawingChecks,
     GeneratorSetup,
+    GeneratorWord,
     JudgeBest,
     KeptList,
     SchematicJudged,
@@ -289,16 +289,6 @@ class GeneratorFileMissingError(InputError):
         )
 
 
-def _no_control(value: str) -> str:
-    """Refuse a control character (NUL, a line break, an escape): none belongs in a command's word or a folder."""
-    if any(unicodedata.category(character) == "Cc" for character in value):
-        raise ValueError("must not hold a control character")
-    return value
-
-
-_FileWord = Annotated[str, Field(min_length=1, max_length=4096), AfterValidator(_no_control)]
-
-
 class GeneratorFile(BaseModel, frozen=True, extra="forbid"):
     """:data:`GENERATOR_FILE`: the project's own generator, as committed beside its root sheet.
 
@@ -308,8 +298,8 @@ class GeneratorFile(BaseModel, frozen=True, extra="forbid"):
         workdir: the folder the generator runs in, relative to the file's folder.
     """
 
-    argv: tuple[_FileWord, ...] = Field(min_length=1, max_length=MAX_ARGS)
-    workdir: _FileWord = "."
+    argv: tuple[GeneratorWord, ...] = Field(min_length=1, max_length=MAX_ARGS)
+    workdir: GeneratorWord = "."
 
 
 class ReviewSchematicToolInput(BaseModel, frozen=True, extra="forbid"):
@@ -335,9 +325,7 @@ class ReviewSchematicInput(ReviewSchematicToolInput, frozen=True, extra="forbid"
             path is read against the folder the review starts in.
     """
 
-    generator: tuple[Annotated[str, Field(min_length=1, max_length=4096)], ...] = Field(
-        min_length=1, max_length=MAX_ARGS
-    )
+    generator: tuple[GeneratorWord, ...] = Field(min_length=1, max_length=MAX_ARGS)
 
 
 @dataclass(frozen=True)

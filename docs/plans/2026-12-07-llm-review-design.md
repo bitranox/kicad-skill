@@ -159,7 +159,8 @@ while the key counts errors.
 
 **Generator.** `schematic review ROOT GENERATOR...`: the command as trailing arguments, split by the calling shell (a
 command string would need splitting by kicad-skill, which has no correct splitter for Windows paths). It runs from the
-folder the review started in. The MCP tool takes no generator: an MCP client is a model, and a program it names would
+folder the review started in; its words follow the rule the generator file's do (below), one word type for the CLI,
+the file and the judge's setup. The MCP tool takes no generator: an MCP client is a model, and a program it names would
 run with the user's rights, so the tool runs only the one the project committed in `schematic-generator.json` beside the
 root, `{"argv": [...], "workdir": "."}` (`argv` at most 64 words of 1 to 4096 characters with no control character,
 `workdir` read against the file's folder, the file at most 64 KiB), and refuses a root without it

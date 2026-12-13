@@ -644,7 +644,7 @@ def test_a_change_list_of_many_small_values_is_refused_before_it_is_parsed(tmp_p
 #: A character JSON writes as six bytes (``\\u0001``): the most any kept character can cost.
 _WIDE = "\x01"
 
-#: The widest character a file name may hold (a control character may not): four bytes of UTF-8.
+#: The widest character a file name or a generator's word may hold (a control character may not): four bytes of UTF-8.
 _FAT = "\U0001f600"
 
 
@@ -667,7 +667,7 @@ def _longest_report(drawn: Drawn) -> SchematicReport:
     root = _FAT * 245 + ".kicad_sch"
     path = _WIDE * (MAX_INPUT_NAME - len(root) - 1) + "/" + root
     setup = GeneratorSetup(
-        argv=tuple(_wide_name(i, MAX_INPUT_NAME) for i in range(MAX_ARGS)),
+        argv=tuple(_wide_name(i, MAX_INPUT_NAME, _FAT) for i in range(MAX_ARGS)),  # a word holds no control character
         workdir=_WIDE * MAX_INPUT_NAME,
         root=path,
         netlist=_WIDE * MAX_INPUT_NAME,

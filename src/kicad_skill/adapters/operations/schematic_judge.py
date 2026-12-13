@@ -51,6 +51,7 @@ import subprocess  # nosec B404 - the generator's argv comes from the staged set
 import sys
 import tempfile
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Annotated, Protocol, cast
@@ -93,6 +94,7 @@ __all__ = [
     "BEST_LOCK_TIMEOUT",
     "COMMAND",
     "DEFAULT_GENERATOR_TIMEOUT",
+    "GENERATOR_WORD_CHARS",
     "KICAD_CHECKS",
     "LOG_BYTES",
     "LOG_LINES",
@@ -105,6 +107,7 @@ __all__ = [
     "GeneratorRun",
     "GeneratorSetup",
     "GeneratorTimeoutError",
+    "GeneratorWord",
     "JudgeBest",
     "JudgeBusyError",
     "KeptList",
@@ -162,9 +165,11 @@ LOG_LINES = 20
 #: The largest setup or best-key file read, in bytes: a setup holds an argv and four paths.
 _MAX_SMALL_JSON = 64 << 10
 
-#: The most arguments a generator's argv may hold, and the longest one.
+#: The most words a generator's command may hold (the program and its arguments).
 MAX_ARGS = 64
-_MAX_ARG_CHARS = 4096
+
+#: The longest word of a generator's command, or path the judge is given, in characters.
+GENERATOR_WORD_CHARS = 4096
 
 # Windows has no sessions: a new process group lets taskkill /T reach the tree. The constant exists only on
 # Windows; elsewhere Popen requires creationflags to be 0.
@@ -178,8 +183,18 @@ def _no_nul(value: str) -> str:
     return value
 
 
-_Arg = Annotated[str, Field(max_length=_MAX_ARG_CHARS), AfterValidator(_no_nul)]
-_PathText = Annotated[str, Field(min_length=1, max_length=_MAX_ARG_CHARS), AfterValidator(_no_nul)]
+def _no_control(value: str) -> str:
+    """Refuse a control character (NUL, a line break, an escape): none belongs in a command's word or a folder."""
+    if any(unicodedata.category(character) == "Cc" for character in value):
+        raise ValueError("must not hold a control character")
+    return value
+
+
+#: A word of a generator's command (the program, an argument) or the folder it runs in, wherever one is given: on the
+#: CLI, in ``schematic-generator.json`` or in a judge's setup. A word with a line break could not be written into
+#: ``schematic-generator.json``, so a proposal a CLI review made with one could never be applied over MCP.
+GeneratorWord = Annotated[str, Field(min_length=1, max_length=GENERATOR_WORD_CHARS), AfterValidator(_no_control)]
+_PathText = Annotated[str, Field(min_length=1, max_length=GENERATOR_WORD_CHARS), AfterValidator(_no_nul)]
 _Count = Annotated[int, Field(strict=True, ge=0)]
 
 
@@ -197,7 +212,7 @@ class GeneratorSetup(BaseModel, frozen=True, extra="forbid"):
         timeout: seconds the generator may run before it is killed with everything it started.
     """
 
-    argv: tuple[_Arg, ...] = Field(min_length=1, max_length=MAX_ARGS)
+    argv: tuple[GeneratorWord, ...] = Field(min_length=1, max_length=MAX_ARGS)
     workdir: _PathText
     root: _PathText
     netlist: _PathText

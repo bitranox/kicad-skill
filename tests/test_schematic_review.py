@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from click.testing import CliRunner
+from pydantic import ValidationError
 from review_agent import RESULT
 from test_schematic_judge import CLEAN, CROWDED, STAND_IN, TOP, Checks, attempt, change_list, move
 
@@ -60,6 +61,7 @@ from kicad_skill.adapters.operations.results import Answer
 from kicad_skill.adapters.operations.schematic_judge import (
     BEST,
     COMMAND,
+    GENERATOR_WORD_CHARS,
     SETUP,
     GeneratorSetup,
     JudgeBest,
@@ -82,6 +84,7 @@ from kicad_skill.adapters.operations.schematic_review import (
     ENTRY_KINDS,
     GENERATOR_FILE,
     MAX_GENERATOR_FILE_BYTES,
+    GeneratorFile,
     GeneratorFileMissingError,
     GeneratorMissingError,
     NetlistDiffersError,
@@ -815,6 +818,36 @@ def test_the_cli_takes_the_generator_after_the_root_with_its_own_options_after_a
     found = design(tmp_path)
     code, reply = _cli([str(found.root), "--", str(tmp_path / "gone.py"), "--variant", "smd"])
     assert (code, reply["type"]) == (2, "GeneratorMissingError")
+
+
+#: Generator words each entry point must refuse alike: a control character (NUL, a line break, an escape, C1), an
+#: empty word and one past the longest a word may be.
+_BAD_WORDS = ["gen.py\x00", "gen.py\nrm", "\x1b[2J", "a\x85b", "a\tb", "", "x" * (GENERATOR_WORD_CHARS + 1)]
+
+
+@pytest.mark.parametrize("word", _BAD_WORDS, ids=["nul", "line-break", "escape", "c1", "tab", "empty", "too-long"])
+def test_a_generator_word_the_generator_file_refuses_is_refused_by_the_cli_and_the_judge_s_setup(word: str) -> None:
+    """A word that cannot go into schematic-generator.json cannot go into a review either: a proposal the CLI
+    reviewed with it could never be applied over MCP."""
+    with pytest.raises(ValidationError):
+        GeneratorFile(argv=("python", word))
+    with pytest.raises(ValidationError):
+        ReviewSchematicInput(generator=("python", word))
+    with pytest.raises(ValidationError):
+        GeneratorSetup(argv=("python", word), workdir=".", root="top.kicad_sch", netlist="top.net")
+
+
+def test_a_generator_word_of_the_longest_length_passes_every_entry_point() -> None:
+    word = "x" * GENERATOR_WORD_CHARS
+    assert GeneratorFile(argv=("python", word)).argv[1] == word
+    assert ReviewSchematicInput(generator=("python", word)).generator[1] == word
+    assert GeneratorSetup(argv=("python", word), workdir=".", root="top.kicad_sch", netlist="top.net").argv[1] == word
+
+
+def test_the_cli_refuses_a_generator_word_holding_a_control_character_before_anything_runs(tmp_path: Path) -> None:
+    found = design(tmp_path)
+    code, reply = _cli([str(found.root), "--", sys.executable, "gen.py", "a\tb"])
+    assert (code, reply["type"], "control character" in reply["message"]) == (2, "ValidationError", True)
 
 
 def test_the_cli_refuses_a_review_without_a_generator() -> None:
