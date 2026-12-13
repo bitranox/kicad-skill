@@ -138,9 +138,40 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   does not have is refused as input (`the board has no block 'middle'; its blocks are left, right`), as is an entry
   naming both a block and parts, or neither. The placement review's agent may propose block moves, and its
   `changes.json` and `board apply-review` keep a block by its name.
+- Two more kinds of `sheet-changes.json` entry, judged, refused, keyed and merged like the others. A text move
+  `{"kind": "field", "sheet": "out.kicad_sch", "ref": "U3", "unit": 1, "field": "value", "from": [152.4, 83.82],
+  "dx": -2.54, "dy": 0}` shifts a part's `reference` or `value` text (`from` is the symbol's origin; the shift goes
+  along when the symbol moves or turns later); it is refused as `field-overlap` when the text then lies over other
+  text, a body (its own part's included), a power symbol, a label or a wire, and as `field-far` when it stands more
+  than 5.08 mm from its own body or nearer another part's body than its own. A flag move `{"kind": "flag", "sheet":
+  "mcu.kicad_sch", "from": [113.03, 105.41], "dx": -2.54, "dy": 0}` slides the point where the `PWR_FLAG` standing at
+  `from` leaves its line along that line and draws its wire again from there; a flag drawn on its line itself gets
+  a wire of its own even with `dx` and `dy` 0. It is refused as `off-line-flag` when the new point is on no wire
+  through the old one, and as `flag-near-body` when the flag's graphic then stands closer than 2.54 mm to a part's
+  body. `schematic review` may propose both. A text move is also refused as `field-over-pin` when the text then lies
+  over a pin's line.
+- Lint rules `field-distance` (warning: a reference or value more than 5.08 mm from its own body, or nearer another
+  part's body than its own) and `power-near-body` (warning: a power symbol's or `PWR_FLAG`'s graphic closer than
+  2.54 mm to a part's body; one on a pin of that part is `label-needs-wire`'s finding alone); `label-needs-wire` now
+  covers a `PWR_FLAG` on a pin, a bend or a tee. The new warnings change the lint counts a change list's long turn or
+  reroute is judged by (it is kept only when the lint falls), so an entry approved before can be kept or refused
+  differently at its next write.
 
 ### Changed
 
+- `Sheet.power_flag(at, rotation=0, stub=FLAG_STUB)` draws the flag on a wire of its own, 2.54 mm from `at` toward
+  its graphic, and returns where the flag stands; the sheet draws the junction dot where that wire meets the line,
+  so a flag never sits on a bend, a pin or a junction. A generator calling it unchanged draws the wire from this
+  version on; `stub=0` puts the flag on `at` itself as before. A wire that would run into a part's body, over a pin
+  or along the line at `at` raises `ValueError` naming the rotation that clears it. A change list's move, turn or
+  block entry takes the flag and its wire along with the pin or label the wire leaves, as it took a flag standing on
+  the pin; `problems()` names a flag whose wire meets nothing. `Layout.chain(..., flags=True)` puts each flag one
+  `gap` off the line the same way; `Line.flags` still lists where each flag's wire leaves the line.
+- `place(..., fields="corner")` puts the reference above and the value below the corners of the part's body (its
+  graphics, pins left out), the right corners first, then the left ones where a pin line runs through the text,
+  and past the pins' ends only where pins block both: a part with pins on all four sides printed its text up to
+  8.8 mm off its body.
+- `text-overlap` counts a part's own body as an obstacle for its reference and value.
 - The write guard protects a file named `sheet-changes.json` as it protects a design file: a tracked one with
   uncommitted changes is refused unless forced, and one git cannot restore gets a `.bak`. It was written as
   generated output before.

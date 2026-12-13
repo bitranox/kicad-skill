@@ -33,8 +33,8 @@ You can use it in three ways:
   headless, can review a placement and propose part moves in a folder beside the board
   (`board review-placement`); `board apply-review` writes them once you have looked.
 - For a schematic your own script draws with `kicad_skill`, Claude Code can review how readable it is
-  and propose moves and turns of its symbols, labels and blocks (`schematic review`), each judged
-  against the board's netlist, ERC and the readability lint. `schematic apply-review` writes them into
+  and propose moves and turns of its symbols, labels and blocks, and moves of part texts and power flags
+  (`schematic review`), each judged against the board's netlist, ERC and the readability lint. `schematic apply-review` writes them into
   `sheet-changes.json` beside the root, a list the script applies on every run.
 - It never writes a file that KiCad has open. A tracked file with uncommitted
   changes is written only with `--force`, and a `.bak` keeps the old content. Each write reports
