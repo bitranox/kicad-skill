@@ -149,7 +149,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   a wire of its own even with `dx` and `dy` 0. It is refused as `off-line-flag` when the new point is on no wire
   through the old one, and as `flag-near-body` when the flag's graphic then stands closer than 2.54 mm to a part's
   body. `schematic review` may propose both. A text move is also refused as `field-over-pin` when the text then lies
-  over a pin's line.
+  over a pin's line, its own part's or another's; a flag move also by the move checks. From Python the two kinds
+  are `FieldMove`, naming its text by `FieldName` (an unknown name raises `ValueError`), and `FlagMove`, which
+  `kicad_skill.schematic` exports beside the other kinds.
 - Lint rules `field-distance` (warning: a reference or value more than 5.08 mm from its own body, or nearer another
   part's body than its own) and `power-near-body` (warning: a power symbol's or `PWR_FLAG`'s graphic closer than
   2.54 mm to a part's body; one on a pin of that part is `label-needs-wire`'s finding alone); `label-needs-wire` now
@@ -172,14 +174,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   symbol's junction before; a larger `gap` does not help. Draw that chain with `flags=False` and put each flag with
   `Sheet.power_flag`, the ground one off the drop sideways (`rotation=90` or `270`).
 - `place(..., fields="corner")` puts the reference above and the value below the corners of the part's body (its
-  graphics, pins left out), the right corners first, then the left ones where a pin line runs through the text,
-  and past the pins' ends only where pins block both: a part with pins on all four sides printed its text up to
-  8.8 mm off its body.
+  graphics, pins left out), the right corners first, then the left ones where a pin line of any placed part runs
+  through the text, and past the pins' ends only where pins block both: a part with pins on all four sides printed
+  its text up to 8.8 mm off its body.
 - `kicad_skill.schematic` offers `FLAG_STUB` (the length of a flag's wire, `power_flag`'s default) and the text
   placement a sheet draws with: `place_fields(field_room(symbol, unit, at, orient), side, reference=...,
-  value=...)` gives where a unit's reference and value go (`FieldSpots`). It no longer offers `field_spots`, whose
-  `"corner"` spot stands past the pins' ends, where a sheet no longer puts text;
-  `kicad_skill.domain.schematic.sheet.field_spots` is still there for the spots on a box.
+  value=...)` gives where a unit's reference and value go (`FieldSpots`), beside the unit's `FieldRoom`: its box,
+  its body and its pin lines (`PinLine`).
 - `text-overlap` counts a part's own body as an obstacle for its reference and value.
 - The write guard protects a file named `sheet-changes.json` as it protects a design file: a tracked one with
   uncommitted changes is refused unless forced, and one git cannot restore gets a `.bak`. It was written as
@@ -190,6 +191,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board review-placement` reads its judge's journal as a stream and holds only the calls it keeps, so its memory
   no longer grows with the number of judge calls: 40 calls of 20,000 numbers each peaked at 32 MB read as a list,
   and peak at 2.1 MB.
+
+### Removed
+
+- `kicad_skill.schematic` no longer offers `field_spots`, whose `"corner"` spot stands past the pins' ends, where a
+  sheet no longer puts text; import `place_fields` instead (`kicad_skill.domain.schematic.sheet.field_spots` is
+  still there for the spots on a box).
 
 ### Fixed
 
