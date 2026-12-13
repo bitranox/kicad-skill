@@ -48,9 +48,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   applied, with its reason (`"reason": "wire-overlap", "detail": "wires (54.61, 50.8)-(97.79, 50.8) and (88.9,
   50.8)-(105.41, 50.8) lie on one stretch"`). A generator that wrote no `drag-receipt.json` into the temporary
   folder is refused (`ReceiptMissingError: the generator wrote no drag-receipt.json into ...: its kicad_skill does
-  not apply a change list (update the kicad_skill the generator imports)`), as is one that changed a file beside the
-  real root (`RealFolderWrittenError: the generator changed top.kicad_sch beside ...: its kicad_skill ignores
-  KICAD_SKILL_DESIGN_OUT and wrote the real sheets (update the kicad_skill the generator imports)`), one that timed
+  not apply a change list (update the kicad_skill the generator imports)`), as is a run during which a file beside the
+  real root changed (`RealFolderWrittenError: top.kicad_sch beside ... changed while the generator ran: either
+  its kicad_skill ignores KICAD_SKILL_DESIGN_OUT and wrote the real sheets (update the kicad_skill the generator
+  imports), or another process wrote them meanwhile (run again once nothing else writes the design)`), one that timed
   out or failed (the end of its output in the error), and one whose receipt has another protocol or does not read;
   a receipt written by another kicad_skill names both versions (`ReceiptProtocolError: the generator's
   drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge runs

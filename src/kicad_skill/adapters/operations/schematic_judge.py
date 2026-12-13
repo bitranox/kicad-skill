@@ -254,7 +254,11 @@ class GeneratorTimeoutError(GeneratorError):
 
 
 class RealFolderWrittenError(GeneratorError):
-    """The generator changed files beside the real root: its kicad_skill ignores ``KICAD_SKILL_DESIGN_OUT``.
+    """Files beside the real root changed while the generator ran.
+
+    The hashes taken before and after the run cannot tell who wrote: the generator, whose kicad_skill ignores
+    ``KICAD_SKILL_DESIGN_OUT``, or another process (the user regenerating, an editor saving) meanwhile. The message
+    names both.
 
     Attributes:
         files: the names of the files added, changed or removed.
@@ -560,7 +564,8 @@ def run_generator(setup: GeneratorSetup, *, changes: Path, out: Path) -> Generat
 
     Raises:
         InputError: ``out`` is missing or not empty, or the receipt is not JSON within its caps or not a receipt.
-        RealFolderWrittenError: a file beside the real root was added, changed or removed.
+        RealFolderWrittenError: a file beside the real root was added, changed or removed while the generator ran,
+            by it or by another process.
         GeneratorTimeoutError: the generator ran past ``setup.timeout`` and was killed with its children.
         GeneratorFailedError: it could not start, exited non-zero, or its receipt names no root of ``setup.root``'s
             name.
@@ -574,8 +579,9 @@ def run_generator(setup: GeneratorSetup, *, changes: Path, out: Path) -> Generat
     code, log = _run(setup, changes=changes, out=folder_out)
     if changed := _differing(before, _touched(root.parent, root)):
         raise RealFolderWrittenError(
-            f"the generator changed {', '.join(changed)} beside {root}: its kicad_skill ignores "
-            f"{DESIGN_OUT_VARIABLE} and wrote the real sheets (update the kicad_skill the generator imports)",
+            f"{', '.join(changed)} beside {root} changed while the generator ran: either its kicad_skill ignores "
+            f"{DESIGN_OUT_VARIABLE} and wrote the real sheets (update the kicad_skill the generator imports), or "
+            "another process wrote them meanwhile (run again once nothing else writes the design)",
             log=log,
             files=changed,
         )

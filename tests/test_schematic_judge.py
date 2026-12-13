@@ -17,6 +17,7 @@ import json
 import os
 import select
 import sys
+import threading
 import time
 import tracemalloc
 from dataclasses import dataclass, field
@@ -441,6 +442,51 @@ def test_a_generator_that_ignores_the_folder_but_changes_nothing_is_refused_by_i
     error = attempt(lambda: _run(ws, tmp_path, move(2)))
     assert isinstance(error, ReceiptMissingError), error
     assert "does not apply a change list" in str(error)
+
+
+#: An honest generator that writes ``started`` and waits for ``go`` before it draws: argv ``root mode started go``.
+GATED_GENERATOR = """\
+import runpy, sys, time
+from pathlib import Path
+
+root, mode, started, go = sys.argv[1:5]
+Path(started).write_text("started", encoding="utf-8")
+deadline = time.monotonic() + 60
+while not Path(go).exists() and time.monotonic() < deadline:
+    time.sleep(0.02)
+sys.argv = [{stand_in!r}, root, mode]
+runpy.run_path({stand_in!r}, run_name="__main__")
+"""
+
+
+def _write_once_started(started: Path, sheet: Path, go: Path) -> None:
+    """Once ``started`` exists, write ``sheet`` as another program saving it would, then ``go``."""
+    deadline = time.monotonic() + 60
+    while not started.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    sheet.write_text("(kicad_sch saved by another program)", encoding="utf-8")
+    go.write_text("go", encoding="utf-8")
+
+
+def test_a_real_sheet_another_process_writes_during_an_honest_run_is_refused_naming_both_causes(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "gated.py"
+    script.write_text(GATED_GENERATOR.format(stand_in=str(STAND_IN)), encoding="utf-8")
+    started, go = tmp_path / "started", tmp_path / "go"
+    ws = workspace(tmp_path, script=script, extra=(str(started), str(go)))
+    # This test's process is the other process: it saves the real root while the generator, a child, waits.
+    writer = threading.Thread(target=_write_once_started, args=(started, ws.root, go))
+    writer.start()
+    try:
+        error = attempt(lambda: _run(ws, tmp_path, move(2)))
+    finally:
+        writer.join(timeout=60)
+    assert isinstance(error, RealFolderWrittenError), error
+    assert error.files == (TOP,)
+    message = str(error)
+    assert "ignores KICAD_SKILL_DESIGN_OUT" in message, "the generator's kicad_skill is one cause"
+    assert "another process" in message, "a write by another process while the generator ran is the other"
 
 
 def test_a_missing_receipt_is_refused(tmp_path: Path) -> None:

@@ -608,8 +608,9 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    temporary folder: that drawing's key is the one to beat. Each generator run is stopped at 300 s, its whole process
    tree killed. A generator whose `kicad_skill` ignores `KICAD_SKILL_DESIGN_OUT` writes no receipt there and is refused
    (`ReceiptMissingError: the generator wrote no drag-receipt.json into ...: its kicad_skill does not apply a change
-   list (update the kicad_skill the generator imports)`); one that changes a sheet, project, list or receipt beside
-   ROOT is refused naming the files (`RealFolderWrittenError`). A receipt of another protocol, or one that does not
+   list (update the kicad_skill the generator imports)`); a run during which a sheet, project, list or receipt beside
+   ROOT changes is refused naming the files (`RealFolderWrittenError`), whether the generator wrote them or another
+   program did meanwhile. A receipt of another protocol, or one that does not
    read, is refused naming both kicad_skill versions when they differ (`ReceiptProtocolError: the generator's
    drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge runs
    kicad_skill 0.5.0): use the same kicad_skill for the generator and the review`). When the approved drawing joins

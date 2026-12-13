@@ -69,8 +69,8 @@ _REVIEW_HELP = (
     "was written, no when no list made the drawing better.\n\n"
     f"The agent stops at its timeout ({AGENT_TIMEOUT:.0f} s) or at its cost cap and proposes what it reached; an "
     "agent that ends with an error before any judged list (not logged in, for one) is an error, exit 2, as is a "
-    "review whose every judged list ended in an error, and a generator that writes the real sheets (its kicad_skill "
-    "ignores KICAD_SKILL_DESIGN_OUT)."
+    "review whose every judged list ended in an error, and a run during which the real sheets changed (a generator "
+    "whose kicad_skill ignores KICAD_SKILL_DESIGN_OUT, or another program writing them meanwhile)."
 )
 
 
