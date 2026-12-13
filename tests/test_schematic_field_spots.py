@@ -2,29 +2,23 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING
 
 import pytest
 from kicad_fixtures import make_netlist, needs_library
 
 from kicad_skill.domain.schematic.geometry import Orientation
-from kicad_skill.domain.schematic.lint import cuts, field_box
+from kicad_skill.domain.schematic.lint import box_gap, cuts, field_box
 from kicad_skill.domain.schematic.sheet import field_room
 from kicad_skill.schematic import Layout, OverlapError, Sheet
 
 if TYPE_CHECKING:
-    from kicad_skill.domain.schematic.lint import Box, PartView
+    from kicad_skill.domain.schematic.lint import PartView
     from kicad_skill.schematic import SymbolLibrary
 
 pytestmark = needs_library
 
 BUFFER = ("74xGxx:74AHCT1G125", "74AHCT1G125")  # a triangle with pins on all four sides (pwm's U3)
-
-
-def _gap(a: Box, b: Box) -> float:
-    """The shortest distance between two boxes, 0 when they touch or overlap."""
-    return math.hypot(max(a[0] - b[2], b[0] - a[2], 0.0), max(a[1] - b[3], b[1] - a[3], 0.0))
 
 
 def _buffer_view(library: SymbolLibrary) -> PartView:
@@ -36,7 +30,7 @@ def _buffer_view(library: SymbolLibrary) -> PartView:
 def test_corner_text_stands_beside_the_body_not_past_the_pins(library: SymbolLibrary) -> None:
     view = _buffer_view(library)
     assert view.outline is not None
-    gaps = [round(_gap(field_box(f), view.outline), 2) for f in view.fields]
+    gaps = [round(box_gap(field_box(f), view.outline), 2) for f in view.fields]
     assert gaps == [0.76, 0.95]  # past the pin ends they stood 8.72 and 8.82 mm off (pwm's U3)
     _, y0, x1, y1 = view.outline
     reference, value = ((f.at, f.justify) for f in view.fields)
