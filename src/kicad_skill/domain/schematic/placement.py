@@ -49,7 +49,7 @@ from kicad_skill.domain.schematic.placement_shapes import (
     snap_up,
     text_box,
 )
-from kicad_skill.domain.schematic.sheet import field_room
+from kicad_skill.domain.schematic.sheet import field_room, flag_end
 from kicad_skill.domain.schematic.values import capacitance
 from kicad_skill.domain.sexpr import number
 
@@ -856,7 +856,7 @@ class Layout:
         a bend, the middle of the line) shows a junction dot and the flag sits on none of them.
         """
         symbol = self.sheet.library.load(_POWER_FLAG)
-        end = to_sheet(at, rotation, (0.0, self.gap))  # library y up: toward the flag's graphic
+        end = flag_end(at, rotation, self.gap)
         value = to_sheet(end, rotation, symbol.fields.get("Value", (0.0, 0.0)))
         stub = Box(min(at[0], end[0]), min(at[1], end[1]), max(at[0], end[0]), max(at[1], end[1]))
         try:

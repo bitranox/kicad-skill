@@ -57,6 +57,7 @@ __all__ = [
     "SheetWriter",
     "field_room",
     "field_spots",
+    "flag_end",
     "free_area",
     "notes_area",
     "place_fields",
@@ -76,6 +77,15 @@ FLAG_STUB = 2 * GRID
 _WRITTEN_FIELDS = frozenset({"Reference", "Value", "Footprint", "Datasheet"})
 _EDGE = 1e-6  # graphics ending this close to the connection point count as ending on it
 _UPRIGHT = Orientation()
+
+
+def flag_end(at: Point, rotation: int, length: float) -> Point:
+    """Where a wire ``length`` mm long leaving ``at`` toward a ``PWR_FLAG``'s graphic at ``rotation`` ends.
+
+    Up at rotation 0, left at 90, down at 180, right at 270: the flag's graphic stands at library y up from its
+    pin, so the drawer, the placer and a review's move all put the flag at this point.
+    """
+    return to_sheet(at, rotation, (0.0, length))
 
 
 class SheetError(ValueError):
@@ -387,7 +397,7 @@ class Sheet:
         if stub < 0 or not on_grid((stub, 0.0)):
             raise ValueError(f"stub {number(stub)} is not 0 or a positive multiple of the 1.27 mm grid")
         self.library.load(_POWER_FLAG)
-        end = to_sheet(key(at), rotation, (0.0, stub))  # library y up: the flag's graphic stands that way
+        end = flag_end(key(at), rotation, stub)
         if stub:
             blocked = self._flag_wire_blocked(key(at), rotation, stub)
             if blocked is not None:
@@ -402,7 +412,7 @@ class Sheet:
         Its grid points past ``at`` may not lie on a wire through ``at`` (it would run along the line it marks) or
         on a pin's line, and the wire may not enter a part's body.
         """
-        steps = [key(to_sheet(at, rotation, (0.0, GRID * k))) for k in range(1, round(stub / GRID) + 1)]
+        steps = [flag_end(at, rotation, GRID * k) for k in range(1, round(stub / GRID) + 1)]
         end = steps[-1]
         for a, b in self.content.wires:
             ka, kb = key(a), key(b)

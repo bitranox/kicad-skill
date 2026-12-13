@@ -124,7 +124,7 @@ from kicad_skill.domain.schematic.reroute import (
     turned,
     wired_points,
 )
-from kicad_skill.domain.schematic.sheet import FLAG_STUB, PAPER, Placed, Sheet, free_area
+from kicad_skill.domain.schematic.sheet import FLAG_STUB, PAPER, Placed, Sheet, flag_end, free_area
 from kicad_skill.domain.sexpr import number
 
 if TYPE_CHECKING:
@@ -642,7 +642,7 @@ class _Pass(Generic[S]):
         if target != leaves and not on_line:
             detail = f"the flag's wire leaves its line at {_pos(leaves)}, and {_pos(target)} is on no wire through it"
             return _refused(Refusal.OFF_LINE_FLAG, detail)
-        end = key(to_sheet(target, rotation, (0.0, length)))  # library y up: toward the flag's graphic
+        end = flag_end(target, rotation, length)
         sheet.content = replace(
             sheet.content,
             wires=[*(w for w in wires if _undirected(w) != own), (target, end)],
@@ -930,7 +930,7 @@ def _flag_wire(wires: Sequence[Segment], at: Point, rotation: int) -> Segment | 
     """
     for a, b in wires:
         for here, there in ((key(a), key(b)), (key(b), key(a))):
-            if here == at and there != at and key(to_sheet(there, rotation, (0.0, math.dist(a, b)))) == at:
+            if here == at and there != at and flag_end(there, rotation, math.dist(a, b)) == at:
                 return there, here
     return None
 
@@ -991,7 +991,7 @@ def _turn_stubs(sheet: Sheet, stubs: Sequence[_Stub], moved: Mapping[Point, Poin
         join, at = stub.wire
         start = moved.get(join, join)
         rotation = (stub.rotation + angle) % 360
-        end = key(to_sheet(start, rotation, (0.0, stub.length)))  # library y up: toward the flag's graphic
+        end = flag_end(start, rotation, stub.length)
         wires.append((start, end))
         flags = [(end, rotation) if (p, r) == (at, stub.rotation) else (p, r) for p, r in flags]
     sheet.content = replace(content, wires=wires, flags=flags)
