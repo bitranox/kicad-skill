@@ -261,3 +261,15 @@ def test_a_flag_move_that_takes_the_flag_out_of_its_frame_is_refused(library: Sy
         Refusal.LEFT_FRAME,
         "it leaves its frame 'Chain'",
     )
+
+
+def test_a_flag_move_after_a_move_that_carried_the_flag_names_where_the_flag_stands_then(
+    library: SymbolLibrary,
+) -> None:
+    """R1 moved up by 2.54 mm carries the flag on its pin 1 from ABOVE to (50.8, 41.91); the flag entry names that."""
+    entries = [SymbolMove(TOP, "R1", 1, R1_AT, 0, -2.54), flag(0, 0, at=(50.8, 41.91))]
+    changed = apply_changes(_lone(library), entries, root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")] * 2
+    named_by_the_generator = [entries[0], flag(0, 0, at=ABOVE)]
+    stale = apply_changes(_lone(library), named_by_the_generator, root_file=TOP).outcomes[1]
+    assert (stale.status, stale.detail) == (ChangeStatus.STALE, f"no power flag at (50.8, 44.45) on {TOP}")

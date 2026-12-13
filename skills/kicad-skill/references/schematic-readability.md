@@ -530,9 +530,10 @@ turns by `angle` (0, the default, 90, 180 or 270) about its centre, then shifts 
 is the centre of the box around the members' symbol bodies (their outlines, pins left out), snapped to the nearest
 1.27 mm grid point.
 
-`sheet` is a sheet's bare file name, the root's own file for the root sheet. `from` is where the symbol, label or
-block sits when its entry comes: where the generator draws it, unless an earlier entry of the list moved it, so a turn
-listed after a move of its unit names in `from` where that move put the origin. Every coordinate and shift lies on the
+`sheet` is a sheet's bare file name, the root's own file for the root sheet. `from` is where the symbol, label, block
+or flag sits when its entry comes: where the generator draws it, unless an earlier entry of the list moved it, so a
+turn or a text move listed after a move of its unit names in `from` where that move put the origin, and a flag an
+earlier move, turn or block entry carried names where it stands after that entry. Every coordinate and shift lies on the
 1.27 mm grid, within +-1000 mm. The list is read as untrusted input and refused as a whole (`InputError`, every problem
 named) before anything is drawn: a file over 2 MiB, more than 65536 JSON values, more than 256 entries, an unknown
 `kind` or key, a name over 256 characters or holding a control character, a `sheet` that is a path, a number off the

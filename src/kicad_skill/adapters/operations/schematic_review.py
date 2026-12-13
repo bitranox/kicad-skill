@@ -198,9 +198,8 @@ ENTRY_KINDS = (
     "turn is refused when it adds a lint error, a wire crossing or a stretch of wire 1.27 mm beside another, when "
     f"its new wires are {TURN_LENGTH_FACTOR:g} times as long as the deleted ones or longer and the lint (errors, "
     "then warnings, then crossings) does not get lower, when the part has more than "
-    f"{TURN_MAX_PINS} wired pins, or when the turns of the list have used up its route search budget; a "
-    "turn listed after a move of its unit names in `from` where that move put the "
-    'origin), a label move `{"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], '
+    f"{TURN_MAX_PINS} wired pins, or when the turns of the list have used up its route search budget), a label "
+    'move `{"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], '
     '"dx": 2.54, "dy": 0}` (a label, hierarchical label or power symbol; one on a wire\'s middle may only slide '
     'along that wire) and a block move or turn `{"kind": "block", "sheet": "top.kicad_sch", "block": "mcu", '
     '"from": [101.6, 76.2], "dx": 0, "dy": 5.08, "angle": 0}` (the units of the netlist block `block`, named as '
@@ -220,8 +219,11 @@ ENTRY_KINDS = (
     "`PWR_FLAG` standing at `from`: the point where its own wire leaves its line slides by `dx` and `dy` along "
     "that line, the wire is drawn again from there and the flag stands at its end; a flag drawn on its line "
     "itself gets a wire of its own, even with `dx` and `dy` 0; refused when the new point is on no wire through "
-    f"the old one or the flag then stands closer than {POWER_CLEARANCE:g} mm to a part's body). A "
-    "list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`), one entry for a "
+    f"the old one or the flag then stands closer than {POWER_CLEARANCE:g} mm to a part's body). Each entry applies "
+    "to the drawing the entries before it left, so a turn or a text move listed after a move of its unit names in "
+    "`from` where that move put the origin, and a flag an earlier entry carried names in `from` where it stands "
+    "after that entry. A list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and "
+    "`unit`), one entry for a "
     "label (its `sheet`, `net` and `from`), one for a block (its `sheet` and its `block`, or its `parts` in any "
     "order), one for a part's text (its `sheet`, `ref`, `unit` and `field`) and one for a flag (its `sheet` and "
     "`from`): a list with two for one is never proposed"
@@ -234,7 +236,8 @@ schematic judge-changes ...`, `kicad-skill schematic check ...` and `--help` are
 rules in `{rules}`, in this folder. The drawing as it is now is in `{drawing}/` (read-only copies; the root sheet is \
 `{root}`) and drawn in `{pdf}`, one page a sheet. A change list is a JSON file `{{"changes": [...]}}` whose entries \
 apply in order: {kinds}. `sheet` is a sheet's file name; every number lies on the 1.27 mm grid, y pointing down. \
-`from` is where the generator itself puts the symbol's origin or the label, before any entry. `{approved}` holds the \
+`from` is where the symbol's origin, the label, the block's centre or the flag stands when its entry comes: where the \
+generator itself puts it, unless an earlier entry of the list moved it. `{approved}` holds the \
 list approved so far, already applied in `{drawing}/`: a part, label or flag it moves sits at its `from` plus that \
 entry's shift (a flag drawn on its line itself one flag wire further, at that wire's free end), and a text move shifts \
 only the text, its `from` staying the symbol's origin; so change that entry rather than adding a second one for it. A \

@@ -15,8 +15,9 @@ review made on top of that drawing, and ``Schematic.write`` applies it
       {"kind": "flag", "sheet": "mcu.kicad_sch", "from": [113.03, 105.41], "dx": -2.54, "dy": 0}
     ]}
 
-``sheet`` is a sheet's bare file name (the root's own file for the root sheet), ``from`` where the generator puts
-the symbol's origin or the label, ``dx`` and ``dy`` the shift in mm (y down), ``angle`` a turn counterclockwise
+``sheet`` is a sheet's bare file name (the root's own file for the root sheet), ``from`` where the symbol's origin,
+the label, the block's centre or the flag stands when its entry comes (where the generator puts it, unless an earlier
+entry moved it), ``dx`` and ``dy`` the shift in mm (y down), ``angle`` a turn counterclockwise
 about the symbol's origin (90, 180 or 270). A ``block`` entry names a netlist block (``block``) or lists its parts
 (``parts``, at most :data:`MAX_BLOCK_PARTS`), exactly one of the two; its ``from`` is the block's centre, it turns
 about that by ``angle`` (0, the default, for none) and then shifts by ``dx``, ``dy`` (default 0). A ``field`` entry
@@ -472,8 +473,9 @@ def merge_by_key(
     The approved entries whose key ``changes`` lacks come first, in the approved order; then ``changes`` whole, in
     its own order, each of its entries replacing the approved one of its key (user decision on the final review's
     D2, "The judged list's order wins"). The judged order is kept because an entry may depend on one before it: a
-    turn listed after a move of its unit names in ``from`` where that move put the origin, so moving the turn ahead
-    of the move would make it stale. When ``changes`` holds every approved key, the merge is ``changes`` itself.
+    turn or a text move listed after a move of its unit names in ``from`` where that move put the origin (a flag an
+    earlier entry carried, where it stands after that entry), so moving it ahead of the move would make it stale.
+    When ``changes`` holds every approved key, the merge is ``changes`` itself.
 
     ``changes_name`` names the ``changes`` list in a refusal; the approved list is the ``sheet-changes.json``
     beside the root.

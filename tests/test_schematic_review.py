@@ -1063,3 +1063,16 @@ def test_staging_the_drawing_copies_its_files_as_streams(tmp_path: Path) -> None
                 path.chmod(0o600)
         peaks.append(peak)
     assert max(peaks) < 4 << 20, peaks
+
+
+def test_the_brief_tells_that_every_entry_after_a_move_names_where_that_move_left_its_thing() -> None:
+    """A text or flag entry after a move, turn or block entry that carried its part or flag is resolved against the
+    drawing that entry left, as a turn is: written with the generator's point, it is stale."""
+    brief = review_brief(STAGED)
+    assert "`from` is where the generator itself puts the symbol's origin or the label, before any entry" not in brief
+    assert "`from` is where the symbol's origin, the label, the block's centre or the flag stands when its entry " in (
+        brief
+    )
+    turn = "so a turn or a text move listed after a move of its unit names in `from` where that move put the origin"
+    assert turn in ENTRY_KINDS
+    assert "a flag an earlier entry carried names in `from` where it stands after that entry" in ENTRY_KINDS

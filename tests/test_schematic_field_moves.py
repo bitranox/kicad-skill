@@ -268,3 +268,14 @@ def test_a_later_entry_that_puts_a_pin_line_or_a_text_on_a_moved_text_is_refused
     assert (outcome.status, outcome.refusal) == (ChangeStatus.REFUSED, refusal)
     assert outcome.detail == f"it would spoil the moved text of U3 unit 1: {detail}"
     assert drawing(changed.design) == drawing(approved)
+
+
+def test_a_text_move_after_a_move_of_its_unit_names_where_that_move_put_the_origin(library: SymbolLibrary) -> None:
+    """As the brief says: each entry applies to the drawing the entries before it left."""
+    moved_origin = (76.2, 53.34)  # R2_AT moved 2.54 mm down
+    entries = [move("R2", R2_AT, 0, 2), text(VALUE, 2.54, 0, at=moved_origin)]
+    changed = apply_changes(chain(library), entries, root_file=TOP)
+    assert [o.status for o in changed.outcomes] == [ChangeStatus.APPLIED] * 2
+    assert _r2_fields(changed.design)[1].at == (78.74, 56.261)
+    stale = apply_changes(chain(library), [entries[0], text(VALUE, 2.54, 0)], root_file=TOP).outcomes[1]
+    assert (stale.status, stale.detail) == (ChangeStatus.STALE, "R2 unit 1 sits at (76.2, 53.34), not at (76.2, 50.8)")
