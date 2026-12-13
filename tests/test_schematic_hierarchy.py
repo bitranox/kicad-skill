@@ -38,7 +38,7 @@ def draw_regulator(sheet: Sheet) -> None:
     sheet.power_flag((38.1, 50.8))
     sheet.power("+5V", u1["OUT"])
     sheet.power("GND", u1["GND"])
-    sheet.power_flag(u1["GND"])
+    sheet.power_flag(u1["GND"], stub=0)  # on the pin, beside GND: a wire up would run over the pin into U1
 
 
 def draw_divider_sheet(sheet: Sheet, *, by_name: bool = False) -> None:

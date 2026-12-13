@@ -213,14 +213,19 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     symbol at a rotation other than 0 (`PWR_FLAG` excepted). A power symbol, like a hierarchical label (rule 16), stands at the free
     end of a wire of its own, never on a pin or a junction: a chain's ground symbol hangs on a stub below the bus's
     last corner, a decoupled supply pin's symbol on a stub above the corner its capacitors' wire leaves from.
-    **lint()** `label-needs-wire` (warning). A `PWR_FLAG` names no net and may mark a junction.
+    **lint()** `label-needs-wire` (warning). A `PWR_FLAG` names no net and stands the same way: `sheet.power_flag(at)`
+    draws a wire of its own, 2.54 mm from `at` toward the flag's graphic, and puts the flag at its free end, so `at`
+    may be a bend, a tee or the middle of a line (the sheet draws the junction dot there) and the flag never sits on
+    one. A wire that would run into a part's body, over a pin or along the line itself is refused, the message naming
+    the rotation that clears it; a move or turn of what the wire leaves takes the wire and the flag along. **drawer**.
 20. Every unused pin gets a no-connect flag (`sheet.no_connect(u3["7"])`). **problems()** for a flag on no pin or on a
     connected pin; **ERC** (`pin_not_connected`) for a missing flag, since `problems()` accepts a pin the netlist
     leaves open.
 21. A rail that enters through a connector gets a `PWR_FLAG` (`sheet.power_flag(at)`): only a power-output pin drives a
     rail for ERC, and a connector's passive pin does not, so without the flag ERC reports `power_pin_not_driven` there.
     **Layout** `chain(..., flags=True)` puts a flag on each net of the line, its ground bus included, that holds a power
-    input and no power output (use it on the sheet where the rail enters; off by default). **problems()** for a flag
+    input and no power output, each on a wire of its own one `gap` off the line (use it on the sheet where the rail
+    enters; off by default). **problems()** for a flag
     that touches nothing or sits on the middle of a wire; **ERC** for a missing one. The finished sheet has 0 ERC
     errors.
 22. Each unit of a part is placed once. **problems()** for a unit placed twice, and for a part on two sheets or on
@@ -247,8 +252,9 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     `sheet.power("AGND", at)` raises `LookupError` ("no symbol 'AGND' in library 'power'"); **problems()** for a wire
     drawn from one ground to another ("a wire joins nets ..."); **drawer** for one tie and its note. KiCad's ERC does
     not follow a net tie: a `PWR_FLAG` on one ground does not drive the other, and ERC reports `power_pin_not_driven` on
-    the other ground's power symbols. Put a `sheet.power_flag(at)` on the ground the connector's flag does not reach, at
-    the tie (`at`: the point `Layout.power_pin` returns for the tie's pin on that ground, where its power symbol sits).
+    the other ground's power symbols. Put a `sheet.power_flag(at)` on the ground the connector's flag does not reach,
+    on that ground's line at the tie (`at`: a bend or the middle of the wire from the tie's pin; the flag stands on its
+    own wire off it, never on the power symbol's stub).
     **ERC** for a missing flag.
 27. Values in RKM notation (IEC 60062): `4k7`, `10k`, `100n`, `2R2`, `1M`. A rating only where it matters: `47u/50V`,
     the 1 % tolerance of a divider resistor. RKM covers resistance and capacitance; a fuse's value is its current
@@ -445,9 +451,11 @@ sheet.write(Path("output.kicad_sch"))  # raises SheetError while problems() is n
   items.
 - `no_connect(at)` puts a no-connect flag on the pin at `at` (`u3["7"]`); the netlist must leave that pin open (in no
   net, or alone in its net).
-- `power_flag(at, rotation=0)` puts KiCad's `power:PWR_FLAG` at `at`, which must be a wire end, a pin, a label or a
-  power symbol on the rail. The flag names no net. Use it, never `power("PWR_FLAG", at)`: `power()` names a net after
-  its symbol.
+- `power_flag(at, rotation=0, stub=FLAG_STUB)` puts KiCad's `power:PWR_FLAG` on a wire `stub` mm long (2.54 by
+  default) that leaves `at`, a point of the rail, toward the flag's graphic, and returns where the flag stands;
+  `stub=0` puts it on `at` itself, which must then be a wire end, a pin, a label or a power symbol. The flag names no
+  net. A wire that would run into a body, over a pin or along the line at `at` raises `ValueError` naming the
+  rotation that clears it. Use it, never `power("PWR_FLAG", at)`: `power()` names a net after its symbol.
 - `notes(title, lines)` writes text in the area left of the title block, below the drawing.
 - `position_on_page()` moves the whole drawing above the title block, centred, on the grid; call it after drawing.
 - `problems()` lists every way the drawing disagrees with the netlist: a wire joining two nets; a net drawn in two

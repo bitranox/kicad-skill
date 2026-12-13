@@ -32,8 +32,9 @@ def _twisted(divider: Netlist, library: SymbolLibrary, *, flags: bool) -> Sheet:
     sheet = Sheet(divider, library, project="flags" if flags else "noflags")
     draw_twisted(sheet)
     if flags:
-        sheet.power_flag((20.32, 55.88))  # on VIN, at the end of R1's wire, where its label sits
-        sheet.power_flag((63.5, 91.44))  # on GND, at C1's power symbol
+        # stub=0: each flag on the point itself, so the drawing ERC judges is the one without flags plus the flags
+        sheet.power_flag((20.32, 55.88), stub=0)  # on VIN, at the end of R1's wire, where its label sits
+        sheet.power_flag((63.5, 91.44), stub=0)  # on GND, at C1's power symbol
     return sheet
 
 

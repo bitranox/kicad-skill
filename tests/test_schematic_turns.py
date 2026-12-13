@@ -384,13 +384,16 @@ def test_a_run_stops_at_a_label_it_passes_and_the_wire_beyond_stays(library: Sym
     assert changed.design.problems() == []
 
 
-def _no_wire_design(library: SymbolLibrary) -> Schematic:
-    """R3 with no wire at all: a no-connect flag on pin 1, a label X and a power flag on pin 2."""
+def _no_wire_design(library: SymbolLibrary, *, stub: float = 0.0) -> Schematic:
+    """R3 with no wire to another part: a no-connect flag on pin 1, a label X and a power flag on pin 2.
+
+    With ``stub`` the flag stands on a wire of its own that long, running left off pin 2.
+    """
     design = Schematic(make_netlist({"R3": ("Device:R", "1k")}, {"X": {("R3", "2")}}), library)
     r3 = design.root.place("R3", (101.6, 76.2))
     design.root.no_connect(r3["1"])
     design.root.label("X", r3["2"], rotation=270)  # on the lower pin, its text pointing down, away from the part
-    design.root.power_flag(r3["2"])
+    design.root.power_flag(r3["2"], rotation=90, stub=stub)
     assert design.problems() == []
     return design
 
@@ -402,10 +405,21 @@ def test_a_part_with_no_wired_pin_turns_and_the_flag_and_label_on_its_pins_turn_
     content = changed.design.root.content
     assert content.no_connects == [(97.79, 76.2)]
     assert [(t.at, t.rotation) for t in content.tags] == [((105.41, 76.2), 0)]  # still pointing away
-    assert content.flags == [((105.41, 76.2), 90)]
+    assert content.flags == [((105.41, 76.2), 180)]
     half = apply_changes(design, [SymbolTurn(TOP, "R3", 1, (101.6, 76.2), 180)], root_file=TOP)
     assert [(o.status, o.detail) for o in half.outcomes] == [(ChangeStatus.APPLIED, "")]
     assert half.lint_before == half.lint_after  # no wire drawn, the lint as it was: no length to judge
+
+
+def test_a_flag_on_a_wire_of_its_own_turns_with_its_pin_and_its_wire_with_it(library: SymbolLibrary) -> None:
+    design = _no_wire_design(library, stub=2.54)
+    assert design.root.content.flags == [((99.06, 80.01), 90)]  # left of pin 2, on its wire
+    changed = apply_changes(design, [SymbolTurn(TOP, "R3", 1, (101.6, 76.2), 90)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [((105.41, 78.74), 180)]  # pin 2 went to (105.41, 76.2); the wire turned down with it
+    assert content.wires == [((105.41, 76.2), (105.41, 78.74))]
+    assert changed.design.problems() == []
 
 
 def test_a_turn_landing_on_another_body_is_refused_before_any_route(library: SymbolLibrary) -> None:

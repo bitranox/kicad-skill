@@ -247,9 +247,21 @@ class _Builder:
                 self.drawing.problems.append(f"label {tag.name} at {_pos(p)} reaches no pin")
 
     def report_loose_ends(self) -> None:
+        """A wire end touching nothing; named by the power flag at the wire's other end when the wire is the flag's own.
+
+        The flag's own wire is the only thing its point holds besides the flag, so the flag then reaches nothing
+        either; a flag on a bend or a pin reaches its line, and the loose end is the bare wire's.
+        """
+        flags = {f for f in map(key, self.flags) if len(self.ends[f]) == 1 and self.touches[f] == 1}
         for p, members in self.ends.items():
             if len(members) == 1 and not self.touches[p] and not self.wires_through(p):
-                self.drawing.problems.append(f"wire end at {_pos(p)} is connected to nothing")
+                wire = self.wires[members[0]]
+                far = key(wire.b) if key(wire.a) == p else key(wire.a)
+                if far in flags:
+                    message = f"power flag at {_pos(far)} connects to nothing: its wire ends loose at {_pos(p)}"
+                else:
+                    message = f"wire end at {_pos(p)} is connected to nothing"
+                self.drawing.problems.append(message)
 
     def groups(self) -> list[Group]:
         pins: dict[int, set[PinRef]] = defaultdict(set)

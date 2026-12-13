@@ -153,6 +153,26 @@ def test_a_label_and_a_tee_on_the_block_s_own_wire_go_along_and_the_tee_is_not_n
         assert labels == [((88.9, 53.34), 90), ((91.44, 50.8), 0)]
 
 
+@pytest.mark.parametrize(
+    ("change", "flag", "wire"),
+    [
+        (block(dy=2.54), ((73.66, 49.53), 90), ((76.2, 49.53), (73.66, 49.53))),
+        (block(angle=90), ((78.74, 59.69), 180), ((78.74, 57.15), (78.74, 59.69))),
+    ],
+    ids=["move", "turn"],
+)
+def test_a_flag_on_a_wire_of_its_own_off_a_boundary_pin_goes_along_with_the_pin(
+    library: SymbolLibrary, change: BlockChange, flag: tuple[Point, int], wire: tuple[Point, Point]
+) -> None:
+    design = amp(library)
+    design.root.power_flag((76.2, 46.99), rotation=90)  # left off R2's pin 1, whose wire runs to R1
+    changed = apply_changes(design, [change], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    assert changed.design.root.content.flags == [flag]
+    assert wire in changed.design.root.content.wires
+    assert changed.design.problems() == []
+
+
 def test_a_block_named_by_its_parts_moves_as_the_block_named_by_the_netlist(library: SymbolLibrary) -> None:
     design = amp(library)
     by_name = apply_changes(design, [block(dy=2.54)], root_file=TOP).design

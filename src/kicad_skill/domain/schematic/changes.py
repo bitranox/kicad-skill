@@ -17,7 +17,10 @@ ways (:class:`ChangeStatus`):
 A symbol move takes the wire ends on the symbol's pins along; a wire left diagonal gets one corner, the
 one keeping its original direction from its fixed end tried first, then the other, at most 16
 combinations per entry (:func:`~kicad_skill.domain.schematic.drag.corner_choices`). The labels, power
-symbols, power flags and no-connect flags on its pins move with it. A label (or hierarchical label, or
+symbols, power flags and no-connect flags on its pins move with it, and so does a power flag on a wire of
+its own leaving one of them (:meth:`~kicad_skill.domain.schematic.sheet.Sheet.power_flag`): its wire and the
+flag go along as one piece, by the same shift, so the flag stays at the free end of a straight wire; a turn
+turns them with the pin. A label (or hierarchical label, or
 power symbol) on a wire's middle, a tee included, may only slide along that wire, its ends included, and no
 wire changes; anywhere else (a wire end, a pin) it takes the point it sits on along, with the wire ends and
 everything else there, the same way as a symbol's pins.
@@ -68,6 +71,8 @@ is capped by its file reader.
 from __future__ import annotations
 
 import copy
+import math
+from collections import Counter
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeAlias, TypeVar
@@ -519,7 +524,7 @@ class _Pass(Generic[S]):
         if len(wired) > TURN_MAX_PINS:
             detail = f"{change.ref} unit {change.unit} has {len(wired)} wired pins"
             return _refused(Refusal.TURN_TOO_MANY_PINS, f"{detail}; a turn takes at most {TURN_MAX_PINS}")
-        return self._rerouted(sheet, wired, lambda: _turn_units(sheet, [index], None, change.angle))
+        return self._rerouted(sheet, wired, lambda: _turn_units(sheet, [index], None, change.angle), angle=change.angle)
 
     def _block(self, sheet: Sheet, change: BlockChange) -> _Verdict:
         members = _members(self.blocks, sheet, change)
@@ -563,7 +568,7 @@ class _Pass(Generic[S]):
         if found is not None:
             return found
         before = _carried_wires(start.wires, block, carry)
-        return self._rerouted(sheet, edge, lambda: _carry_block(sheet, block, carry), before=before)
+        return self._rerouted(sheet, edge, lambda: _carry_block(sheet, block, carry), angle=carry.angle, before=before)
 
     def _block_landed(self, sheet: Sheet, views: Sequence[PartView], block: _Block) -> _Verdict | None:
         """A refusal when the carried block's units or frame land on another body or leave the frame they sat in."""
@@ -589,26 +594,32 @@ class _Pass(Generic[S]):
         starts: Sequence[Point],
         turn: Callable[[], set[str]],
         *,
+        angle: int,
         before: Sequence[Segment] | None = None,
     ) -> _Verdict:
         """Rip up the wires at ``starts``, ``turn`` the units (it names the ones it turned), route the pins back.
 
         ``turn`` moves the units, and everything on their pins, in ``sheet.content`` (a block's turn moves the
         block's own wires too); the leads' starts and far points are followed through the pin points it moved, and
-        the routes are drawn among the wires as ``turn`` left them. The checks compare the drawing with ``before``:
-        the sheet's wires before the entry, the block's own carried along (by default the sheet's wires as they
-        are), so a tee or a run the block carried along unchanged is not new.
+        the routes are drawn among the wires as ``turn`` left them. A power flag on a wire of its own leaving one of
+        ``starts`` is not ripped up: its wire and the flag turn ``angle`` with the pin. The checks compare the
+        drawing with ``before``: the sheet's wires before the entry, the block's own carried along (by default the
+        sheet's wires as they are), so a tee or a run the block carried along unchanged is not new.
         """
         start = sheet.content
         baseline = start.wires if before is None else before
         lint_before = lint_key(self.design, memo=self.memo)
         views = sheet.geometry().parts
-        ripped = rip_up(start.wires, starts=starts, stops=_items(sheet))
+        stubs = _flag_stubs(sheet, starts)
+        own = {s.wire for s in stubs}
+        loose = [w for w in start.wires if (key(w[0]), key(w[1])) not in own]
+        ripped = rip_up(loose, starts=starts, stops=_items(sheet))
         pins_before = _pin_points(sheet)
         sheet.content = replace(start, wires=list(ripped.kept))
         names = turn()
         pins_after = _pin_points(sheet)
         moved = {at: pins_after[pin] for pin, at in pins_before.items()}
+        _turn_stubs(sheet, stubs, moved, angle)
         found = self._landed(sheet, views, names)
         if found is not None:
             return found
@@ -677,11 +688,13 @@ class _Pass(Generic[S]):
         """Draw the corner choices for ``moves`` in turn, each from the drawing before; keep the first clean one.
 
         The wire ends on a moved point move, and so do the labels, power symbols, power flags and no-connect
-        flags there. ``carried`` wires are already where they go (a block's own) and are drawn as they are;
+        flags there; a power flag on a wire of its own leaving a moved point moves with its wire by the same
+        shift. ``carried`` wires are already where they go (a block's own) and are drawn as they are;
         ``before`` is the sheet's wires before the entry when the sheet's drawing is not (the sheet's own by default).
         """
         start = sheet.content
         wires_before = start.wires if before is None else before
+        moves = {**moves, **_stub_moves(sheet, moves)}
 
         def drawn(choice: int) -> _Verdict:
             sheet.content = replace(
@@ -739,6 +752,79 @@ def _unit_index(sheet: Sheet, change: SymbolMove | SymbolTurn) -> int | _Verdict
     if at != key(change.at):
         return _stale(f"{change.ref} unit {change.unit} sits at {_pos(at)}, not at {_pos(change.at)}")
     return index
+
+
+@dataclass(frozen=True)
+class _Stub:
+    """A power flag on a wire of its own: the wire (the point it leaves, the flag's point), rotation and length."""
+
+    wire: Segment
+    rotation: int
+    length: float
+
+
+def _flag_wire(wires: Sequence[Segment], at: Point, rotation: int) -> Segment | None:
+    """The wire ending at ``at`` that runs from there away from the flag's graphic, as (its other end, ``at``).
+
+    Only the direction is checked; :func:`_own_wire` decides whether that wire is the flag's own.
+    """
+    for a, b in wires:
+        for here, there in ((key(a), key(b)), (key(b), key(a))):
+            if here == at and there != at and key(to_sheet(there, rotation, (0.0, math.dist(a, b)))) == at:
+                return there, here
+    return None
+
+
+def _own_wire(sheet: Sheet, at: Point, rotation: int) -> Segment | None:
+    """The flag at ``at``'s own wire, as (the point it leaves its line, the flag's point); None when it has none.
+
+    A wire is the flag's own when it runs from the flag's point away from its graphic and the point holds nothing
+    else: no other wire end, no wire through it, no pin, label, no-connect flag or sheet pin. A flag drawn on a bend
+    or a wire end of its line (``stub=0``) has none, even where one of the line's wires runs that way.
+    """
+    wires = [(key(a), key(b)) for a, b in sheet.content.wires]
+    ends = sum(at in w for w in wires)
+    if ends != 1 or Counter(_items(sheet))[at] != 1 or any(inside(at, a, b) for a, b in wires):
+        return None
+    return _flag_wire(wires, at, rotation)
+
+
+def _flag_stubs(sheet: Sheet, joins: Collection[Point]) -> list[_Stub]:
+    """The power flags standing at the free end of a wire of their own that leaves one of ``joins``.
+
+    The wire is the flag's alone (:func:`_own_wire`), so it goes where the flag goes.
+    """
+    keyed = {key(p) for p in joins}
+    stubs: list[_Stub] = []
+    for at, rotation in sheet.content.flags:
+        wire = _own_wire(sheet, at, rotation)
+        if wire is not None and wire[0] in keyed and wire[1] not in keyed:
+            stubs.append(_Stub(wire, rotation, math.dist(*wire)))
+    return stubs
+
+
+def _stub_moves(sheet: Sheet, moves: Mapping[Point, Point]) -> dict[Point, Point]:
+    """Where each flag on a wire of its own leaving a point of ``moves`` goes: shifted as that point is."""
+    shifted: dict[Point, Point] = {}
+    for stub in _flag_stubs(sheet, moves):
+        join, at = stub.wire
+        new = moves[join]
+        shifted[at] = key((at[0] + new[0] - join[0], at[1] + new[1] - join[1]))
+    return shifted
+
+
+def _turn_stubs(sheet: Sheet, stubs: Sequence[_Stub], moved: Mapping[Point, Point], angle: int) -> None:
+    """Draw each flag's own wire again off its pin where ``moved`` took it, turned ``angle``, the flag at its end."""
+    content = sheet.content
+    wires, flags = list(content.wires), list(content.flags)
+    for stub in stubs:
+        join, at = stub.wire
+        start = moved.get(join, join)
+        rotation = (stub.rotation + angle) % 360
+        end = key(to_sheet(start, rotation, (0.0, stub.length)))  # library y up: toward the flag's graphic
+        wires.append((start, end))
+        flags = [(end, rotation) if (p, r) == (at, stub.rotation) else (p, r) for p, r in flags]
+    sheet.content = replace(content, wires=wires, flags=flags)
 
 
 def _items(sheet: Sheet) -> list[Point]:

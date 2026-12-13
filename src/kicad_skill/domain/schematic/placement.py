@@ -144,7 +144,8 @@ class Line:
         parts: every part it placed by reference, the hanging columns included.
         rails: each net drawn along the line by name, and the ground bus under its name.
         ground: the ground bus, if anything dropped to ground.
-        flags: where it put a ``PWR_FLAG`` (with ``flags=True``), in the order drawn.
+        flags: where each ``PWR_FLAG``'s wire leaves the line (with ``flags=True``), in the order drawn;
+            the flag stands one ``gap`` off that point, at the free end of its wire.
         ground_symbol: where the bus's ground symbol sits, on its own wire one ``gap`` below the
             bus's last corner; ``None`` when nothing dropped to ground.
     """
@@ -849,16 +850,25 @@ class Layout:
         return ("power_in" in kinds or self.power_symbol(net) is not None) and "power_out" not in kinds
 
     def _flag(self, net: str, at: Point, rotation: int) -> bool:
-        """A ``PWR_FLAG`` at ``at`` if it and its text cover nothing; whether it went there."""
+        """A ``PWR_FLAG`` on a wire one ``gap`` long off ``at``, if wire, flag and text cover nothing; whether it went.
+
+        The flag stands at the wire's free end, as a power symbol stands at the end of its stub, so ``at`` (a tee,
+        a bend, the middle of the line) shows a junction dot and the flag sits on none of them.
+        """
         symbol = self.sheet.library.load(_POWER_FLAG)
-        value = to_sheet(at, rotation, symbol.fields.get("Value", (0.0, 0.0)))
+        end = to_sheet(at, rotation, (0.0, self.gap))  # library y up: toward the flag's graphic
+        value = to_sheet(end, rotation, symbol.fields.get("Value", (0.0, 0.0)))
+        stub = Box(min(at[0], end[0]), min(at[1], end[1]), max(at[0], end[0]), max(at[1], end[1]))
         try:
             self._claim(
-                f"power flag on {net}", [outline(symbol, at, Orientation(rotation)), text_box(value, "", "PWR_FLAG")]
+                f"power flag on {net}",
+                [stub, outline(symbol, end, Orientation(rotation)), text_box(value, "", "PWR_FLAG")],
             )
         except OverlapError:
             return False
-        self.sheet.power_flag(at, rotation=rotation)
+        self.sheet.power_flag(at, rotation=rotation, stub=self.gap)
+        self._tagged[key(end)] = "power flag"
+        self._grow(stub)
         return True
 
     def _chain_flag(self, run: _Run, taps: Sequence[Point]) -> None:

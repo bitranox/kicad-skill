@@ -6,6 +6,7 @@ import pytest
 from kicad_fixtures import make_netlist, needs_library
 from placement_fixtures import mcu_block, power_block
 
+from kicad_skill.domain.schematic.geometry import key
 from kicad_skill.schematic import (
     ByPin,
     Fit,
@@ -60,10 +61,11 @@ def test_flags_mark_each_powered_net_no_power_output_drives(library: SymbolLibra
     line = Layout(sheet).chain(POWER_ITEMS, start=(0.0, 0.0), flags=True)
     assert line.ground is not None
     vin = line.rails["VIN"]
-    assert line.flags == ((line.parts["D2"]["K"][0], vin.y), (line.ground.x0, line.ground.y))
-    assert sorted((v.at, v.rotation) for v in sheet.geometry().powers if v.flag) == sorted(
-        [((line.parts["D2"]["K"][0], vin.y), 0), ((line.ground.x0, line.ground.y), 180)]
-    )
+    tee, corner = (line.parts["D2"]["K"][0], vin.y), (line.ground.x0, line.ground.y)
+    assert line.flags == (tee, corner)  # where each flag's wire leaves the line
+    up, down = key((tee[0], tee[1] - 2.54)), key((corner[0], corner[1] + 2.54))  # one gap off, the wire's end
+    assert sorted((v.at, v.rotation) for v in sheet.geometry().powers if v.flag) == sorted([(up, 0), (down, 180)])
+    assert {(tee, up), (corner, down)} <= set(sheet.wire_points())
     assert sheet.problems() == []
     assert [f for f in sheet.lint() if f.severity == "error"] == []
 
@@ -82,6 +84,24 @@ def test_a_flag_on_a_net_without_columns_gets_its_own_point_on_the_line(library:
     assert vin[1] == 0.0
     assert line.parts["J1"]["1"][0] < vin[0] < line.parts["U1"]["IN"][0]
     assert sheet.problems() == []
+
+
+def test_a_layout_flag_claims_its_graphic_at_the_wire_s_free_end(library: SymbolLibrary) -> None:
+    netlist = make_netlist(
+        {
+            "J1": ("Connector_Generic:Conn_01x02", "PWR"),
+            "U1": ("Regulator_Linear:L7805", "L7805"),
+            "R9": ("Device:R", "1k"),
+        },
+        {"VIN": {("J1", "1"), ("U1", "1")}, "GND": {("J1", "2"), ("U1", "2")}, "+5V": {("U1", "3")}},
+    )
+    layout = Layout(Sheet(netlist, library))
+    line = layout.chain(["J1", "U1"], start=(0.0, 0.0), flags=True)
+    assert line.flags[0] == (6.35, 0.0)  # the wire leaves the line here; the flag stands 2.54 mm above
+    with pytest.raises(OverlapError, match=r"overlap power flag on VIN near \(5.334, -5.08\)"):
+        layout.part("R9", (6.35, -3.81), facing={"1": "left", "2": "right"})  # level with the flag, above its wire
+    with pytest.raises(ValueError, match=r"power flag sits at \(6.35, -2.54\) at the end of its own wire"):
+        layout.wire((6.35, -2.54), (12.7, -2.54))
 
 
 def test_series_parts_run_left_to_right_on_one_line_with_their_input_left(library: SymbolLibrary) -> None:

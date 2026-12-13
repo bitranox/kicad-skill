@@ -9,11 +9,14 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from kicad_fixtures import make_netlist, needs_library
 
+from kicad_skill.domain.schematic.geometry import Orientation
 from kicad_skill.domain.sexpr import Symbol, head, loads
 from kicad_skill.schematic import Netlist, Sheet, SheetError, SymbolLibrary, field_spots, free_area, notes_area
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from kicad_skill.schematic import Placed, Point
 
 pytestmark = needs_library
 
@@ -337,8 +340,8 @@ def test_a_power_flag_is_written_as_kicads_pwr_flag_and_names_no_net(
 ) -> None:
     sheet = Sheet(divider, library)
     draw_divider(sheet)
-    sheet.power_flag((38.1, 55.88))
-    sheet.power_flag((50.8, 91.44), rotation=180)
+    sheet.power_flag((38.1, 55.88), stub=0)
+    sheet.power_flag((50.8, 91.44), rotation=180, stub=0)
     assert sheet.problems() == []
     tree = loads(sheet.write(tmp_path / "flags.kicad_sch").read_text(encoding="utf-8"))
     flags = [s for s in _items(tree, "symbol") if _prop(s, "Reference").startswith("#FLG")]
@@ -355,8 +358,8 @@ def test_a_power_flag_that_touches_nothing_or_a_wire_middle_is_a_problem(
 ) -> None:
     sheet = Sheet(divider, library)
     draw_divider(sheet)
-    sheet.power_flag((25.4, 25.4))
-    sheet.power_flag((38.1, 53.34))  # the middle of the wire from U1.IN down to the VIN label
+    sheet.power_flag((25.4, 25.4), stub=0)
+    sheet.power_flag((38.1, 53.34), stub=0)  # the middle of the wire from U1.IN down to the VIN label
     assert sheet.problems() == [
         "power flag at (25.4, 25.4) connects to nothing",
         "power flag at (38.1, 53.34) lies on the middle of a wire",
@@ -368,14 +371,130 @@ def test_a_power_flag_at_a_wire_end_keeps_that_end_from_being_loose(divider: Net
     draw_divider(sheet)
     sheet.wire((38.1, 55.88), (30.48, 55.88))
     assert sheet.problems() == ["wire end at (30.48, 55.88) is connected to nothing"]
-    sheet.power_flag((30.48, 55.88))
+    sheet.power_flag((30.48, 55.88), stub=0)
     assert sheet.problems() == []
+
+
+def test_a_power_flag_stands_on_a_wire_of_its_own_off_the_line(divider: Netlist, library: SymbolLibrary) -> None:
+    sheet = Sheet(divider, library)
+    draw_divider(sheet)
+    middle = (82.55, 72.39)  # on the wire from R1.2 / R2.1 over to C1
+    end = sheet.power_flag(middle)
+    assert end == (82.55, 69.85)  # one stub (2.54 mm) up, toward the flag's graphic
+    assert (middle, end) in sheet.wire_points()
+    assert [(v.at, v.rotation) for v in sheet.geometry().powers if v.flag] == [(end, 0)]
+    assert middle in sheet.drawing().junctions  # the stub meets the line in a tee: a dot there
+    assert sheet.problems() == []
+
+
+def test_a_power_flag_on_a_bend_makes_the_bend_a_junction(library: SymbolLibrary) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    corner = (50.8, 50.8)
+    sheet.wire((38.1, 50.8), corner, (50.8, 63.5))
+    sheet.power_flag(corner)
+    assert sheet.drawing().junctions == [corner]  # three wire ends: the two legs and the flag's wire
+    assert [v.at for v in sheet.geometry().powers if v.flag] == [(50.8, 48.26)]
+
+
+@pytest.mark.parametrize(
+    ("rotation", "end"), [(0, (50.8, 48.26)), (90, (48.26, 50.8)), (180, (50.8, 53.34)), (270, (53.34, 50.8))]
+)
+def test_a_power_flag_s_wire_runs_toward_its_graphic(library: SymbolLibrary, rotation: int, end: Point) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    assert sheet.power_flag((50.8, 50.8), rotation=rotation) == end
+    assert sheet.wire_points() == [((50.8, 50.8), end)]
+
+
+def _one_resistor(library: SymbolLibrary, *, rotation: int = 0) -> tuple[Sheet, Placed]:
+    sheet = Sheet(make_netlist({"R1": ("Device:R", "1k")}, {}), library)
+    return sheet, sheet.place("R1", (50.8, 50.8), orient=Orientation(rotation=rotation))
+
+
+def test_a_power_flag_whose_wire_would_run_into_a_body_is_refused_naming_the_rotation_that_clears_it(
+    library: SymbolLibrary,
+) -> None:
+    sheet, r1 = _one_resistor(library)
+    with pytest.raises(
+        ValueError,
+        match=r"^power flag at \(50\.8, 54\.61\) at rotation 0: its wire would run "
+        r"through the body of R1; turn it \(rotation=180\)$",
+    ):
+        sheet.power_flag(r1["2"])  # R1's lower pin: up runs into the body
+    assert (sheet.wire_points(), sheet.content.flags) == ([], [])  # nothing drawn
+    assert sheet.power_flag(r1["2"], rotation=180) == (50.8, 57.15)
+
+
+def test_a_power_flag_whose_wire_would_run_over_a_pin_is_refused(library: SymbolLibrary) -> None:
+    sheet, _ = _one_resistor(library, rotation=90)  # lying flat: pin 1's line runs from (46.99, 50.8) to the body
+    with pytest.raises(ValueError, match=r"its wire would run over pin R1\.1; turn it \(rotation=180\)$"):
+        sheet.power_flag((46.99, 53.34))  # up onto pin 1's tip
+    assert sheet.content.flags == []
+
+
+@pytest.mark.parametrize(
+    ("legs", "clears"),
+    [
+        ([((50.8, 38.1), (50.8, 63.5))], 90),  # a vertical line: up and down run along it, left is clear
+        ([((50.8, 38.1), (50.8, 63.5)), ((38.1, 50.8), (50.8, 50.8))], 270),  # and a leg in from the left
+    ],
+    ids=["line", "tee"],
+)
+def test_a_power_flag_whose_wire_would_run_along_its_line_is_refused_naming_the_first_clear_turn(
+    library: SymbolLibrary, legs: list[tuple[Point, Point]], clears: int
+) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    for a, b in legs:
+        sheet.wire(a, b)
+    with pytest.raises(
+        ValueError,
+        match=rf"^power flag at \(50\.8, 50\.8\) at rotation 0: its wire would run along the wire \(50\.8, 38\.1\)-"
+        rf"\(50\.8, 63\.5\); turn it \(rotation={clears}\)$",
+    ):
+        sheet.power_flag((50.8, 50.8))
+    assert sheet.power_flag((50.8, 50.8), rotation=clears) != (50.8, 50.8)
+
+
+def test_a_power_flag_with_no_clear_rotation_is_told_to_draw_its_own_wire(library: SymbolLibrary) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    sheet.wire((50.8, 38.1), (50.8, 63.5))
+    sheet.wire((38.1, 50.8), (63.5, 50.8))
+    with pytest.raises(ValueError, match=r"and at every other rotation too; draw its wire yourself and pass stub=0$"):
+        sheet.power_flag((50.8, 50.8))
+
+
+def test_a_flag_whose_wire_meets_nothing_is_named_by_the_flag(library: SymbolLibrary) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    sheet.power_flag((25.4, 25.4))
+    assert sheet.problems() == ["power flag at (25.4, 22.86) connects to nothing: its wire ends loose at (25.4, 25.4)"]
+
+
+def test_a_loose_wire_off_a_flag_on_a_bend_is_the_wire_s_own_problem(library: SymbolLibrary) -> None:
+    sheet, r1 = _one_resistor(library)
+    sheet.wire(r1["1"], (50.8, 43.18), (55.88, 43.18))  # R1's pin up to a bend, then on to a loose end
+    sheet.power_flag((50.8, 43.18), stub=0)  # on the bend: it reaches R1's net through the wire
+    assert sheet.problems() == ["wire end at (55.88, 43.18) is connected to nothing"]
+
+
+def test_a_power_flag_with_stub_0_stands_on_the_point_and_draws_no_wire(library: SymbolLibrary) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    assert sheet.power_flag((50.8, 50.8), stub=0) == (50.8, 50.8)
+    assert sheet.wire_points() == []
+    assert sheet.content.flags == [((50.8, 50.8), 0)]
+
+
+@pytest.mark.parametrize("stub", [-2.54, 1.0])
+def test_a_power_flag_stub_off_the_grid_or_negative_is_refused(library: SymbolLibrary, stub: float) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    with pytest.raises(ValueError, match=r"^stub "):
+        sheet.power_flag((50.8, 50.8), stub=stub)
+    assert sheet.wire_points() == []
+    assert sheet.content.flags == []
 
 
 def test_flags_move_with_the_drawing(divider: Netlist, library: SymbolLibrary, tmp_path: Path) -> None:
     sheet = Sheet(divider, library)
     draw_divider(sheet)
-    sheet.power_flag((38.1, 55.88))
+    sheet.power_flag((38.1, 55.88), stub=0)
     sheet.frame((25.4, 38.1), (101.6, 96.52), "Power supply")
     sheet.position_on_page()
     dx, dy = sheet.offset

@@ -122,6 +122,17 @@ def test_the_list_beside_the_root_is_applied_and_the_receipt_written_beside_it(
     assert drawing(design) == drawing(chain(library)), "the caller's design is never changed"
 
 
+def test_a_written_move_takes_a_flag_on_a_wire_of_its_own_along_with_the_pin(
+    library: SymbolLibrary, tmp_path: Path
+) -> None:
+    _list(tmp_path, [move("R3", (114.3, 76.2), 2, 2)])
+    chain(library, "tags").write(tmp_path / TOP)
+    assert [(e.index, e.entry.kind) for e in _receipt(tmp_path).applied] == [(0, "move")]
+    text = _r2(tmp_path)
+    assert '(lib_id "power:PWR_FLAG")\n\t\t(at 116.84 85.09 180)' in text
+    assert "(xy 116.84 82.55)\n\t\t\t(xy 116.84 85.09)" in text  # its wire, straight below the moved pin
+
+
 def test_the_list_the_environment_names_wins_over_the_one_beside_the_root(
     library: SymbolLibrary, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

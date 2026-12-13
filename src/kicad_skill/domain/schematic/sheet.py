@@ -15,7 +15,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Literal
 
 from kicad_skill.domain.schematic.connectivity import Drawing, NameTag, PinAt, Port, Wire, check, connect
-from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, inside, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.lint import (
     DECOUPLING_DISTANCE,
     Box,
@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.schematic.symbols import LibSymbol, SymbolLibrary
 
 __all__ = [
+    "FLAG_STUB",
     "PAPER",
     "FieldRoom",
     "FieldSpots",
@@ -66,6 +67,8 @@ __all__ = [
 FILE_VERSION = 20250114
 FONT = 1.27
 _POWER_FLAG = "power:PWR_FLAG"
+#: How far a ``PWR_FLAG`` stands off the line it marks, on a wire of its own: two grid steps.
+FLAG_STUB = 2 * GRID
 # The fields the writer sets itself; every other field of a netlist part is written hidden, so
 # a BOM taken from the sheet keeps it (LCSC, MPN, ...).
 _WRITTEN_FIELDS = frozenset({"Reference", "Value", "Footprint", "Datasheet"})
@@ -210,10 +213,14 @@ def _shifted(content: _Content, shift: Point) -> _Content:
     )
 
 
+def _pos(p: Point) -> str:
+    return f"({number(p[0])}, {number(p[1])})"
+
+
 def _require_grid(*points: Point) -> None:
     for p in points:
         if not on_grid(p):
-            raise ValueError(f"point ({number(p[0])}, {number(p[1])}) is off the 1.27 mm connection grid")
+            raise ValueError(f"point {_pos(p)} is off the 1.27 mm connection grid")
 
 
 def _segments(points: tuple[Point, ...], first: Literal["h", "v"]) -> list[tuple[Point, Point]]:
@@ -334,16 +341,72 @@ class Sheet:
         self.library.load(f"power:{name}")
         self.content.tags.append(_Tag(name, key(at), rotation, is_power=True))
 
-    def power_flag(self, at: Point, *, rotation: int = 0) -> None:
-        """KiCad's ``power:PWR_FLAG`` with its pin at ``at``: the net there is powered from off the sheet.
+    def power_flag(self, at: Point, *, rotation: int = 0, stub: float = FLAG_STUB) -> Point:
+        """KiCad's ``power:PWR_FLAG`` on a wire of its own off ``at``: the net there is powered from off the sheet.
 
         ERC reports a power input pin no power output drives (``power_pin_not_driven``); a net fed
         through a connector or another sheet has no such output here, and the flag tells ERC it is
-        driven. The flag names no net. ``at`` must be a wire end, a pin, a label or a power symbol.
+        driven. The flag names no net. It stands at the free end of a wire ``stub`` mm long that
+        leaves ``at`` toward the flag's graphic (up at rotation 0, left at 90, down at 180, right at
+        270), so the flag never sits on a bend, a pin or a junction itself, and where the stub meets
+        a line (a bend, the middle of a wire) the sheet draws a junction dot. ``at`` is a point of
+        the rail: on a wire, a pin, a label or a power symbol. ``stub=0`` puts the flag on ``at``
+        itself, for a generator that drew the flag's wire: ``at`` is then that wire's free end.
+
+        The wire may not run through a part's body, over a pin's line or along a wire through ``at``
+        (the line it marks); such a flag is refused, the message naming the rotation that clears it.
+        That check draws each part's outline and pins once per call.
+
+        Returns:
+            Where the flag stands: the free end of its wire (``at`` itself with ``stub=0``).
+
+        Raises:
+            ValueError: ``at`` is off the grid, ``stub`` is negative or off the grid, ``rotation`` is
+                not 0, 90, 180 or 270, or the wire would run through a body, over a pin or along the line.
         """
         _require_grid(at)
+        if stub < 0 or not on_grid((stub, 0.0)):
+            raise ValueError(f"stub {number(stub)} is not 0 or a positive multiple of the 1.27 mm grid")
         self.library.load(_POWER_FLAG)
-        self.content.flags.append((key(at), rotation))
+        end = to_sheet(key(at), rotation, (0.0, stub))  # library y up: the flag's graphic stands that way
+        if stub:
+            blocked = self._flag_wire_blocked(key(at), rotation, stub)
+            if blocked is not None:
+                raise ValueError(self._flag_refusal(key(at), rotation, stub, blocked))
+            self.content.wires.append((key(at), end))
+        self.content.flags.append((end, rotation))
+        return end
+
+    def _flag_wire_blocked(self, at: Point, rotation: int, stub: float) -> str | None:
+        """What a flag's wire ``stub`` mm long off ``at`` at ``rotation`` would run through or along; None if clear.
+
+        Its grid points past ``at`` may not lie on a wire through ``at`` (it would run along the line it marks) or
+        on a pin's line, and the wire may not enter a part's body.
+        """
+        steps = [key(to_sheet(at, rotation, (0.0, GRID * k))) for k in range(1, round(stub / GRID) + 1)]
+        end = steps[-1]
+        for a, b in self.content.wires:
+            ka, kb = key(a), key(b)
+            if (inside(at, ka, kb) or at in (ka, kb)) and (inside(steps[0], ka, kb) or steps[0] in (ka, kb)):
+                return f"along the wire {_pos(ka)}-{_pos(kb)}"
+        for u in self.content.units:
+            view = self._part_view(u)
+            if view.outline is not None and cuts(at, end, view.outline):
+                return f"through the body of {u.part.ref}"
+            for pin in view.pins:
+                tip, base = key(pin.at), key(pin.end)
+                if tip != base and any(inside(p, tip, base) or p in (tip, base) for p in steps):
+                    return f"over pin {u.part.ref}.{pin.number}"
+        return None
+
+    def _flag_refusal(self, at: Point, rotation: int, stub: float, blocked: str) -> str:
+        """The refusal of a flag whose wire is ``blocked``, naming the first other rotation that clears it."""
+        refused = f"power flag at {_pos(at)} at rotation {rotation}: its wire would run {blocked}"
+        for turn in (180, 90, 270):
+            other = (rotation + turn) % 360
+            if self._flag_wire_blocked(at, other, stub) is None:
+                return f"{refused}; turn it (rotation={other})"
+        return f"{refused}, and at every other rotation too; draw its wire yourself and pass stub=0"
 
     def no_connect(self, at: Point) -> None:
         """A no-connect flag on the pin at ``at``: that pin stays unconnected on purpose.

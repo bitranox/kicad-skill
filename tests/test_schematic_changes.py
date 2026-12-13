@@ -39,7 +39,7 @@ TOP = "top.kicad_sch"
 FLAT = Orientation(rotation=90)  # a resistor lying flat: pin 1 left, pin 2 right
 R2_AT = (76.2, 50.8)
 
-Variant = Literal["plain", "out-wire", "x-end-right", "x-end-below", "flat-r3", "tags", "x-crossing"]
+Variant = Literal["plain", "out-wire", "x-end-right", "x-end-below", "flat-r3", "tags", "tags-on-pin", "x-crossing"]
 
 
 def _r3_wire(net: str, at: tuple[float, float], top_y: float) -> Callable[[Sheet], None]:
@@ -62,7 +62,14 @@ def _tags(sheet: Sheet) -> None:
     r3 = sheet.place("R3", (114.3, 76.2))
     sheet.no_connect(r3["1"])
     sheet.power("+5V", r3["2"])
-    sheet.power_flag(r3["2"])
+    sheet.power_flag(r3["2"], rotation=180)  # on a wire of its own down from the pin, away from R3's body
+
+
+def _tags_on_pin(sheet: Sheet) -> None:
+    r3 = sheet.place("R3", (114.3, 76.2))
+    sheet.no_connect(r3["1"])
+    sheet.power("+5V", r3["2"])
+    sheet.power_flag(r3["2"], stub=0)  # on the pin itself, as a generator that drew no wire for it
 
 
 def _crossing(sheet: Sheet) -> None:
@@ -82,6 +89,7 @@ _R3: dict[Variant, tuple[dict[str, set[PinRef]], Callable[[Sheet], None]]] = {
     "x-end-below": ({"X": {("R3", "1")}, "GND": {("R3", "2")}}, _r3_wire("X", (88.9, 66.04), 55.88)),
     "flat-r3": ({}, _flat_r3),
     "tags": ({"+5V": {("R3", "2")}}, _tags),
+    "tags-on-pin": ({"+5V": {("R3", "2")}}, _tags_on_pin),
     "x-crossing": ({"X": {("R3", "1")}, "GND": {("R3", "2"), ("C9", "2")}, "+5V": {("C9", "1")}}, _crossing),
 }
 
@@ -178,7 +186,37 @@ def test_the_labels_power_symbols_flags_and_no_connects_on_a_moved_pin_move_with
     content = changed.design.root.content
     assert content.no_connects == [(116.84, 74.93)]
     assert [(t.name, t.at) for t in content.tags if t.name == "+5V"] == [("+5V", (116.84, 82.55))]
-    assert content.flags == [((116.84, 82.55), 0)]
+    assert content.flags == [((116.84, 85.09), 180)]  # one stub below the moved pin, as it stood below the old one
+    assert ((116.84, 82.55), (116.84, 85.09)) in content.wires  # its wire went along, straight
+    assert ((114.3, 80.01), (114.3, 82.55)) not in content.wires
+
+
+def test_a_flag_drawn_on_the_pin_itself_moves_with_the_pin(library: SymbolLibrary) -> None:
+    changed = apply_changes(chain(library, "tags-on-pin"), [move("R3", (114.3, 76.2), 2, 2)], root_file=TOP)
+    assert changed.outcomes[0].status is ChangeStatus.APPLIED
+    assert changed.design.root.content.flags == [((116.84, 82.55), 0)]
+
+
+def test_a_flag_on_a_wire_of_its_own_off_a_moved_label_goes_along(library: SymbolLibrary) -> None:
+    design = chain(library)
+    design.root.power_flag((88.9, 50.8))  # its wire up from OUT's label, at the end of R2's wire
+    changed = apply_changes(design, [label("OUT", (88.9, 50.8), 0, 4)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [((88.9, 53.34), 0)]
+    assert ((88.9, 55.88), (88.9, 53.34)) in content.wires
+    assert changed.design.problems() == []
+
+
+def test_a_flag_whose_point_holds_another_wire_stays_where_it_stands(library: SymbolLibrary) -> None:
+    design = chain(library)
+    design.root.power_flag((88.9, 50.8))  # its wire up from OUT's label ...
+    design.root.wire((88.9, 48.26), (93.98, 48.26))  # ... but its point is a bend of a line going on: not its own
+    changed = apply_changes(design, [label("OUT", (88.9, 50.8), 0, 4)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [((88.9, 48.26), 0)]
+    assert ((88.9, 48.26), (93.98, 48.26)) in content.wires
 
 
 def test_a_label_at_a_wire_end_takes_the_end_along(library: SymbolLibrary) -> None:
