@@ -107,7 +107,7 @@ from kicad_skill.domain.schematic.drag import (
 )
 from kicad_skill.domain.schematic.geometry import Point, inside, key, on_grid, on_wire, to_sheet
 from kicad_skill.domain.schematic.hierarchy import SheetMemo
-from kicad_skill.domain.schematic.lint import FieldName, cuts, field_box, field_strays, near_bodies, text_clash
+from kicad_skill.domain.schematic.lint import FieldName, field_box, field_strays, near_bodies, text_clash
 from kicad_skill.domain.schematic.reroute import (
     LIST_SEARCH_STEPS,
     TURN_LENGTH_FACTOR,
@@ -900,7 +900,7 @@ def _over_pin(parts: Sequence[PartView], ref: str, field: FieldView) -> str | No
     box = field_box(field)
     for part in parts:
         for pin in part.pins:
-            if key(pin.end) != key(pin.at) and cuts(pin.at, pin.end, box):
+            if pin.line.under(box):
                 return f"{ref} text {field.text!r} at {_pos(field.at)} lies over the line of pin {pin.ref}.{pin.number}"
     return None
 

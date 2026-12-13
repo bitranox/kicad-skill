@@ -24,6 +24,7 @@ from kicad_skill.domain.schematic.lint import (
     Finding,
     LabelView,
     PartView,
+    PinLine,
     PinView,
     PortView,
     PowerView,
@@ -432,8 +433,8 @@ class Sheet:
         if view.outline is not None and cuts(at, steps[-1], view.outline):
             return f"through the body of {u.part.ref}"
         for pin in view.pins:
-            tip, base = key(pin.at), key(pin.end)
-            if tip != base and any(on_wire(p, tip, base) for p in steps):
+            line = pin.line
+            if line.drawn and any(on_wire(p, line.tip, line.base) for p in steps):
                 return f"over pin {u.part.ref}.{pin.number}"
         return None
 
@@ -949,12 +950,12 @@ class FieldRoom:
     Attributes:
         box: x0, y0, x1, y1 of the unit with its pins (sheet coordinates).
         body: x0, y0, x1, y1 of its graphics alone, pins left out; None when it draws none.
-        pins: each pin's line as (connection point, inner end where it meets the body).
+        pins: each pin's line.
     """
 
     box: Box
     body: Box | None = None
-    pins: tuple[tuple[Point, Point], ...] = ()
+    pins: tuple[PinLine, ...] = ()
 
 
 def field_room(symbol: LibSymbol, unit: int, at: Point, orient: Orientation) -> FieldRoom:
@@ -963,7 +964,7 @@ def field_room(symbol: LibSymbol, unit: int, at: Point, orient: Orientation) -> 
     corners = [to_sheet(at, orient.rotation, c, mirror=orient.mirror) for c in ((x0, y0), (x1, y1))]
     xs, ys = [c[0] for c in corners], [c[1] for c in corners]
     pins = tuple(
-        (
+        PinLine(
             to_sheet(at, orient.rotation, p.at, mirror=orient.mirror),
             to_sheet(at, orient.rotation, p.end or p.at, mirror=orient.mirror),
         )
@@ -1068,10 +1069,10 @@ def place_fields(room: FieldRoom, side: str, *, reference: str, value: str) -> F
     )
 
 
-def _clear_spot(spots: tuple[Spot, ...], text: str, pins: tuple[tuple[Point, Point], ...]) -> Spot | None:
-    """The first of ``spots`` where ``text`` cuts no pin line; None when it cuts one at every spot."""
+def _clear_spot(spots: tuple[Spot, ...], text: str, pins: tuple[PinLine, ...]) -> Spot | None:
+    """The first of ``spots`` where ``text`` lies over no pin line; None when it lies over one at every spot."""
     for at, justify in spots:
         box = field_box(FieldView(text, key(at), justify))
-        if not any(cuts(a, b, box) for a, b in pins):
+        if not any(line.under(box) for line in pins):
             return at, justify
     return None

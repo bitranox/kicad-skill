@@ -46,6 +46,7 @@ __all__ = [
     "Finding",
     "LabelView",
     "PartView",
+    "PinLine",
     "PinView",
     "PortView",
     "PowerView",
@@ -155,6 +156,31 @@ _CAPACITOR = re.compile(r"C\d")
 
 
 @dataclass(frozen=True)
+class PinLine:
+    """A pin's line on the sheet, from its connection point to where it meets the body, both on the grid.
+
+    A pin of length 0 has no line, only its connection point: it is not :attr:`drawn`, and nothing lies over it.
+    The drawer, a review's text and flag moves and the lint all judge a pin's line through this one record.
+
+    Attributes:
+        tip: the connection point, where a wire ends.
+        base: the inner end, where the line meets the body.
+    """
+
+    tip: Point
+    base: Point
+
+    @property
+    def drawn(self) -> bool:
+        """True when the pin has a line: its two ends differ."""
+        return self.tip != self.base
+
+    def under(self, box: Box) -> bool:
+        """True when the pin's line runs into ``box`` (along its edge does not); never for a pin of length 0."""
+        return self.drawn and cuts(self.tip, self.base, box)
+
+
+@dataclass(frozen=True)
 class PinView:
     """A placed pin: connection point, inner end of its line, electrical type and netlist net."""
 
@@ -164,6 +190,11 @@ class PinView:
     end: Point
     kind: str
     net: str | None
+
+    @property
+    def line(self) -> PinLine:
+        """The pin's line, its ends on the grid."""
+        return PinLine(key(self.at), key(self.end))
 
 
 @dataclass(frozen=True)
@@ -562,7 +593,7 @@ def _over_pins(part: PartView, wires: Sequence[tuple[Point, Point]]) -> list[Fin
     """A wire that touches a pin's line anywhere but its connection point runs over the pin."""
     found: list[Finding] = []
     for pin in part.pins:
-        if key(pin.end) == key(pin.at):
+        if not pin.line.drawn:
             continue
         for wire in wires:
             p = _meets(wire, pin.at, pin.end)

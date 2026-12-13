@@ -72,6 +72,6 @@ def test_layout_claims_the_corner_text_where_it_stands(library: SymbolLibrary) -
 def test_field_room_holds_each_pin_line_from_its_tip_to_the_body(library: SymbolLibrary) -> None:
     room = field_room(library.load(BUFFER[0]), 1, (50.8, 50.8), Orientation())
     assert room.body is not None
-    lines = dict(room.pins)
+    lines = {line.tip: line.base for line in room.pins}
     out = next(tip for tip in lines if tip[0] > room.body[2])  # the output pin runs right, off the tip
     assert lines[out][0] == room.body[2]  # its line starts at the body's right edge
