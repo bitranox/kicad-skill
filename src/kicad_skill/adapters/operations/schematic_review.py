@@ -122,6 +122,7 @@ from kicad_skill.adapters.operations.schematic_proposal import (
     schematic_inputs,
     write_schematic_proposal,
 )
+from kicad_skill.domain.schematic.lint import FIELD_DISTANCE
 from kicad_skill.domain.schematic.reroute import TURN_LENGTH_FACTOR, TURN_MAX_PINS
 
 if TYPE_CHECKING:
@@ -209,10 +210,15 @@ ENTRY_KINDS = (
     "generator draws them, snapped to the nearest 1.27 mm grid point; wires among the members, and a frame "
     "holding the members and no other part, move with them, and wires to other parts are dragged for a move and "
     "routed again for a turn, which is refused as a symbol turn is, and when more than "
-    f"{TURN_MAX_PINS} member pins are on such wires). A "
+    f"{TURN_MAX_PINS} member pins are on such wires) and a text move "
+    '`{"kind": "field", "sheet": "top.kicad_sch", "ref": "U3", "unit": 1, "field": "value", "from": [152.4, 83.82], '
+    '"dx": -2.54, "dy": 0}` (the part\'s `reference` or `value` text, `from` its symbol\'s origin; refused when the '
+    "text then lies over other text, a body, a power symbol, a label or a wire, or stands more than "
+    f"{FIELD_DISTANCE:g} mm from its own body or nearer another part's body than its own). A "
     "list holds at most one move and one turn for a part's unit (its `sheet`, `ref` and `unit`), one entry for a "
-    "label (its `sheet`, `net` and `from`) and one for a block (its `sheet` and its `block`, or its `parts` in any "
-    "order): a list with two for one is never proposed"
+    "label (its `sheet`, `net` and `from`), one for a block (its `sheet` and its `block`, or its `parts` in any "
+    "order) and one for a part's text (its `sheet`, `ref`, `unit` and `field`): a list with two for one is never "
+    "proposed"
 )
 
 _BRIEF = """You review how readable a KiCad schematic is, with the `kicad-skill` command line. A generator \

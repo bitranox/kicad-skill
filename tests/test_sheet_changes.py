@@ -42,7 +42,15 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     entry_of,
     read_sheet_changes,
 )
-from kicad_skill.domain.schematic.changes import BlockChange, LabelMove, Refusal, SymbolMove, SymbolTurn
+from kicad_skill.domain.schematic.changes import (
+    BlockChange,
+    FieldMove,
+    FieldName,
+    LabelMove,
+    Refusal,
+    SymbolMove,
+    SymbolTurn,
+)
 from kicad_skill.domain.schematic.geometry import GRID
 
 if TYPE_CHECKING:
@@ -311,10 +319,11 @@ def test_the_longest_list_fits_under_the_byte_cap(tmp_path: Path) -> None:
     number = -501.65000000000003  # -395 grid steps: the longest repr of a grid value within +-1000 mm
     assert len(json.dumps(number)) == 19
     entry = {
-        "kind": "move",
+        "kind": "field",  # the longest kind: a move's keys and a field
         "sheet": WIDE * 245 + ".kicad_sch",
         "ref": WIDE * MAX_TEXT,
         "unit": MAX_TEXT,
+        "field": "reference",
         "from": [number, number],
         "dx": number,
         "dy": number,
@@ -323,7 +332,8 @@ def test_the_longest_list_fits_under_the_byte_cap(tmp_path: Path) -> None:
     assert len(raw) < MAX_SHEET_CHANGES_BYTES, len(raw)
     path = (tmp_path / SHEET_CHANGES).resolve()
     path.write_bytes(raw)
-    longest = SymbolMove(WIDE * 245 + ".kicad_sch", WIDE * MAX_TEXT, MAX_TEXT, (-501.65, -501.65), -501.65, -501.65)
+    sheet, ref, at = WIDE * 245 + ".kicad_sch", WIDE * MAX_TEXT, (-501.65, -501.65)
+    longest = FieldMove(sheet, ref, MAX_TEXT, FieldName.REFERENCE, at, -501.65, -501.65)
     assert _read(path) == (longest,) * MAX_SHEET_CHANGES
 
 
@@ -345,8 +355,8 @@ def test_a_list_of_the_longest_block_entries_is_held_to_ten_by_the_byte_cap(tmp_
 
 
 def test_the_receipt_of_the_fullest_list_reads_back_under_its_cap(tmp_path: Path) -> None:
-    """As many of the longest block entries as a list file holds written unescaped, every other entry a refused move
-    at its longest, every detail and written name at its longest: the generator's receipt still reads back."""
+    """As many of the longest block entries as a list file holds written unescaped, every other entry a refused text
+    move at its longest, every detail and written name at its longest: the generator's receipt still reads back."""
     sheet = WIDE * 245 + ".kicad_sch"
     parts = [WIDE * (MAX_TEXT - 3) + f"{i:03}" for i in range(MAX_BLOCK_PARTS)]
     block = {"kind": "block", "sheet": sheet, "parts": parts, "from": [0, 0]}
@@ -354,7 +364,8 @@ def test_the_receipt_of_the_fullest_list_reads_back_under_its_cap(tmp_path: Path
     while len(json.dumps({"changes": [block] * (blocks + 1)}, ensure_ascii=False).encode()) < MAX_SHEET_CHANGES_BYTES:
         blocks += 1
     assert blocks == 31, blocks
-    move = {"kind": "move", "sheet": sheet, "ref": WIDE * MAX_TEXT, "unit": MAX_TEXT, "from": [0, 0], "dx": 0, "dy": 0}
+    text = {"ref": WIDE * MAX_TEXT, "unit": MAX_TEXT, "field": "reference", "from": [0, 0], "dx": 0, "dy": 0}
+    move = {"kind": "field", "sheet": sheet, **text}
     detail = WIDE * MAX_DETAIL
     applied = [
         ReceiptEntry.model_validate({"index": i, "entry": block, "reason": None, "detail": detail})

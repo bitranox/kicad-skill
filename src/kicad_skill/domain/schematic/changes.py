@@ -1,4 +1,4 @@
-"""Changes to finished sheets: a list of symbol and label moves and symbol turns applied to a copy of a design.
+"""Changes to finished sheets: a list of symbol, label and text moves and symbol turns applied to a copy of a design.
 
 A generator draws its design the same way every run; a change list (``sheet-changes.json``) records the
 moves a person or a review made on top of it. :func:`apply_changes` applies the list to a deep copy of
@@ -31,6 +31,14 @@ first that adds no diagonal wire, no two wires on one stretch, no wire end on an
 ``problems()`` line the drawing before the entry did not have is kept. When none passes, the move is
 refused: with the failing check's reason when the move needs no corner, else as ``no-clean-corners``
 naming the direction-keeping choice's reason.
+
+A text move (:class:`FieldMove`) shifts a part's reference or value text and nothing else: no wire changes and no
+connection. It is refused when the text then lies over other text, another part's body, a power symbol, a label or
+a wire (``field-overlap``, the obstacles of the lint's ``text-overlap``), or stands more than
+:data:`~kicad_skill.domain.schematic.lint.FIELD_DISTANCE` from its own body or nearer another part's body than its
+own (``field-far``, the lint's ``field-distance``), or lies over a pin's line (``field-over-pin``: the drawer keeps
+every text off the pin lines, so a review may not put one there). The shift stays with the unit, so a later move or
+turn of the symbol carries the text along.
 
 A symbol turn (:class:`SymbolTurn`) never drags: its pins' wires are deleted up to their far points, the symbol
 is turned about its origin, and each pin is routed back on the grid
@@ -91,6 +99,7 @@ from kicad_skill.domain.schematic.drag import (
 )
 from kicad_skill.domain.schematic.geometry import Point, inside, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.hierarchy import SheetMemo
+from kicad_skill.domain.schematic.lint import FieldName, cuts, field_box, field_strays, text_clash
 from kicad_skill.domain.schematic.reroute import (
     LIST_SEARCH_STEPS,
     TURN_LENGTH_FACTOR,
@@ -116,7 +125,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.schematic.blocks import Grouping
     from kicad_skill.domain.schematic.drag import Segment
     from kicad_skill.domain.schematic.hierarchy import SchematicBase
-    from kicad_skill.domain.schematic.lint import PartView
+    from kicad_skill.domain.schematic.lint import FieldView, PartView
 
 __all__ = [
     "BlockAngle",
@@ -124,6 +133,8 @@ __all__ = [
     "ChangeOutcome",
     "ChangeStatus",
     "ChangedDesign",
+    "FieldMove",
+    "FieldName",
     "LabelMove",
     "LintKey",
     "Refusal",
@@ -200,6 +211,37 @@ class LabelMove:
 
     def __post_init__(self) -> None:
         _require_grid(f"move of label {self.net}", *self.at, self.dx, self.dy)
+
+
+@dataclass(frozen=True)
+class FieldMove:
+    """Move the reference or value text of unit ``unit`` of part ``ref`` on sheet ``sheet`` by ``dx``, ``dy`` mm.
+
+    Attributes:
+        sheet: the sheet's file name; the root's own file for the root sheet.
+        ref: the part's reference.
+        unit: the unit, 1 for a single-unit part.
+        field: the reference or the value.
+        at: the symbol's origin where the generator puts it; an entry whose symbol sits elsewhere is stale.
+        dx: the shift right, mm, on the grid.
+        dy: the shift down, mm, on the grid.
+
+    Raises:
+        ValueError: ``unit`` is below 1, or ``at``, ``dx`` or ``dy`` is off the 1.27 mm grid.
+    """
+
+    sheet: str
+    ref: str
+    unit: int
+    field: FieldName
+    at: Point
+    dx: float
+    dy: float
+
+    def __post_init__(self) -> None:
+        if self.unit < 1:
+            raise ValueError(f"{self.ref}: unit {self.unit} is below 1")
+        _require_grid(f"move of {self.ref}'s {self.field.value}", *self.at, self.dx, self.dy)
 
 
 #: A quarter turn, counterclockwise on the sheet.
@@ -290,7 +332,7 @@ class BlockChange:
         return self.block if self.block is not None else "+".join(self.parts)
 
 
-SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn | BlockChange
+SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn | BlockChange | FieldMove
 
 
 class ChangeStatus(str, Enum):
@@ -319,6 +361,9 @@ class Refusal(str, Enum):
     TURN_TOO_LONG = "turn-too-long"
     TURN_PARALLEL_RUN = "turn-parallel-run"
     ROUTE_BUDGET_SPENT = "route-budget-spent"
+    FIELD_OVERLAP = "field-overlap"
+    FIELD_FAR = "field-far"
+    FIELD_OVER_PIN = "field-over-pin"
 
 
 @dataclass(frozen=True)
@@ -487,6 +532,8 @@ class _Pass(Generic[S]):
             verdict = self._turn(sheet, change)
         elif isinstance(change, BlockChange):
             verdict = self._block(sheet, change)
+        elif isinstance(change, FieldMove):
+            verdict = self._field(sheet, change)
         else:
             verdict = self._label(sheet, change)
         if verdict.status is not ChangeStatus.APPLIED:
@@ -514,6 +561,31 @@ class _Pass(Generic[S]):
             if found is not None:
                 return _refused(Refusal.LEFT_FRAME, found)
         return self._drag(sheet, moves)
+
+    def _field(self, sheet: Sheet, change: FieldMove) -> _Verdict:
+        """Shift the text, then refuse it where the lint would report it: over something, or away from its part."""
+        index = _unit_index(sheet, change)
+        if isinstance(index, _Verdict):
+            return index
+        units = sheet.content.units
+        unit = units[index]
+        shifts = unit.shifts.plus(change.field, change.dx, change.dy)
+        sheet.content = replace(
+            sheet.content, units=[*units[:index], replace(unit, shifts=shifts), *units[index + 1 :]]
+        )
+        layout = sheet.geometry()
+        part = next(v for v in layout.parts if (v.ref, v.unit) == (change.ref, change.unit))
+        field = part.field(change.field)
+        clash = text_clash(layout, part.ref, field)
+        if clash is not None:
+            return _refused(Refusal.FIELD_OVERLAP, clash)
+        over = _over_pin(layout.parts, part.ref, field)
+        if over is not None:
+            return _refused(Refusal.FIELD_OVER_PIN, over)
+        stray = next((s for s in field_strays(part, layout.parts) if s.field == field), None)
+        if stray is not None:
+            return _refused(Refusal.FIELD_FAR, stray.message)
+        return _APPLIED
 
     def _turn(self, sheet: Sheet, change: SymbolTurn) -> _Verdict:
         index = _unit_index(sheet, change)
@@ -742,7 +814,17 @@ class _Pass(Generic[S]):
         return None
 
 
-def _unit_index(sheet: Sheet, change: SymbolMove | SymbolTurn) -> int | _Verdict:
+def _over_pin(parts: Sequence[PartView], ref: str, field: FieldView) -> str | None:
+    """Where ``ref``'s moved text ``field`` lies over a pin's line (the drawer never sets one there); None if clear."""
+    box = field_box(field)
+    for part in parts:
+        for pin in part.pins:
+            if key(pin.end) != key(pin.at) and cuts(pin.at, pin.end, box):
+                return f"{ref} text {field.text!r} at {_pos(field.at)} lies over the line of pin {pin.ref}.{pin.number}"
+    return None
+
+
+def _unit_index(sheet: Sheet, change: SymbolMove | SymbolTurn | FieldMove) -> int | _Verdict:
     """The index of the unit ``change`` names on ``sheet``, or a stale verdict when it is not there."""
     units = sheet.content.units
     index = next((i for i, u in enumerate(units) if (u.part.ref, u.unit) == (change.ref, change.unit)), None)

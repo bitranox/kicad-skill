@@ -19,6 +19,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from enum import Enum
 from itertools import combinations, pairwise
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,7 @@ __all__ = [
     "POWER_CLEARANCE",
     "RULES",
     "Box",
+    "FieldName",
     "FieldView",
     "Finding",
     "LabelView",
@@ -58,6 +60,7 @@ __all__ = [
     "label_box",
     "lint_design",
     "lint_sheet",
+    "text_clash",
     "text_width",
 ]
 
@@ -174,9 +177,20 @@ class FieldView:
     justify: str
 
 
+class FieldName(str, Enum):
+    """Which of a part's shown texts: its reference or its value."""
+
+    REFERENCE = "reference"
+    VALUE = "value"
+
+
 @dataclass(frozen=True)
 class PartView:
-    """One placed unit: its body outline (pins left out), its pins and its shown fields."""
+    """One placed unit: its body outline (pins left out), its pins and its shown fields.
+
+    Attributes:
+        fields: the shown texts, the reference first and the value second; :meth:`field` reads one by name.
+    """
 
     ref: str
     unit: int
@@ -184,6 +198,10 @@ class PartView:
     pins: tuple[PinView, ...]
     fields: tuple[FieldView, ...]
     value: str = ""
+
+    def field(self, name: FieldName) -> FieldView:
+        """The shown text ``name`` names."""
+        return self.fields[0] if name is FieldName.REFERENCE else self.fields[1]
 
 
 @dataclass(frozen=True)
@@ -574,8 +592,12 @@ def _texts(layout: SheetGeometry) -> list[_Text]:
 
 
 def _boxes(layout: SheetGeometry) -> list[tuple[str, str, Box]]:
-    """Every body, power symbol and label a field must keep clear of: (owner, description, box)."""
-    boxes = [(part.ref, f"the body of {part.ref}", part.outline) for part in layout.parts if part.outline is not None]
+    """Every body, power symbol and label a field must keep clear of: (owner, description, box).
+
+    A part's body has no owner, so its own reference and value must keep clear of it too; a power symbol's value
+    belongs beside its own graphic.
+    """
+    boxes = [("", f"the body of {part.ref}", part.outline) for part in layout.parts if part.outline is not None]
     boxes += [(_power_owner(p), f"the {p.name} symbol", p.outline) for p in layout.powers if p.outline is not None]
     boxes += [("", f"label {lab.name}", label_box(lab)) for lab in layout.labels]
     return boxes
@@ -683,6 +705,26 @@ def _power_near_body(layout: SheetGeometry) -> list[Finding]:
                 )
                 found.append(Finding("power-near-body", "warning", message, power.at, (part.ref,)))
     return found
+
+
+def text_clash(layout: SheetGeometry, owner: str, field: FieldView) -> str | None:
+    """What the shown text ``field`` of part ``owner`` lies over, as ``text-overlap`` says it; None when it is clear.
+
+    The same obstacles the lint looks at: other text, a body other than its own part's, a power symbol, a label and
+    a wire.
+    """
+    box = field_box(field)
+    what = f"{owner} {field.text!r}"
+    for text in _texts(layout):
+        if (text.owner, text.at, text.what) != (owner, field.at, what) and _overlap(box, text.box):
+            return f"{what} overlaps {text.what}"
+    for other, description, obstacle in _boxes(layout):
+        if other != owner and _overlap(box, obstacle):
+            return f"{what} overlaps {description}"
+    for a, b in layout.wires:
+        if cuts(a, b, box):
+            return f"{what} overlaps the wire {_pos(a)}-{_pos(b)}"
+    return None
 
 
 def _wires_through_labels(layout: SheetGeometry) -> list[Finding]:

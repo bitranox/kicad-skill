@@ -9,14 +9,17 @@ review made on top of that drawing, and ``Schematic.write`` applies it
       {"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], "dx": 2.54, "dy": 0},
       {"kind": "turn", "sheet": "mcu.kicad_sch", "ref": "R8", "unit": 1, "from": [101.6, 76.2], "angle": 90},
       {"kind": "block", "sheet": "mcu.kicad_sch", "block": "mcu", "from": [114.3, 88.9], "dx": 0, "dy": 5.08},
-      {"kind": "block", "sheet": "mcu.kicad_sch", "parts": ["R7", "D7"], "from": [152.4, 50.8], "angle": 180}
+      {"kind": "block", "sheet": "mcu.kicad_sch", "parts": ["R7", "D7"], "from": [152.4, 50.8], "angle": 180},
+      {"kind": "field", "sheet": "out.kicad_sch", "ref": "U3", "field": "value", "from": [152.4, 83.82], "dx": -2.54,
+       "dy": 0}
     ]}
 
 ``sheet`` is a sheet's bare file name (the root's own file for the root sheet), ``from`` where the generator puts
 the symbol's origin or the label, ``dx`` and ``dy`` the shift in mm (y down), ``angle`` a turn counterclockwise
 about the symbol's origin (90, 180 or 270). A ``block`` entry names a netlist block (``block``) or lists its parts
 (``parts``, at most :data:`MAX_BLOCK_PARTS`), exactly one of the two; its ``from`` is the block's centre, it turns
-about that by ``angle`` (0, the default, for none) and then shifts by ``dx``, ``dy`` (default 0). Every coordinate
+about that by ``angle`` (0, the default, for none) and then shifts by ``dx``, ``dy`` (default 0). A ``field`` entry
+shifts the ``reference`` or ``value`` text of a part's unit; its ``from`` is the symbol's origin. Every coordinate
 and shift lies on the 1.27 mm grid within +-1000 mm; ``unit`` defaults to 1. The reader refuses, before the list
 reaches the drawing, a file
 larger than :data:`MAX_SHEET_CHANGES_BYTES`, more JSON values than the shared cap, more than
@@ -34,7 +37,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias, cast
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from kicad_skill.adapters.input_files import InputError, capped_json, validated
-from kicad_skill.domain.schematic.changes import BlockChange, LabelMove, SymbolMove, SymbolTurn
+from kicad_skill.domain.schematic.changes import BlockChange, FieldMove, FieldName, LabelMove, SymbolMove, SymbolTurn
 from kicad_skill.domain.schematic.geometry import key, on_grid
 
 if TYPE_CHECKING:
@@ -54,6 +57,8 @@ __all__ = [
     "BlockEntry",
     "BlockKey",
     "EntryKey",
+    "FieldEntry",
+    "FieldKey",
     "LabelEntry",
     "LabelKey",
     "MoveEntry",
@@ -85,14 +90,15 @@ MAX_COORDINATE = 1000.0
 #: The most references a ``block`` entry may list: a block is a few parts of one sheet (pwm's largest has 11).
 MAX_BLOCK_PARTS = 64
 
-#: The largest list file, in bytes: 2 MiB. The longest entry is a ``move`` with a 255-character sheet name and a
-#: 256-character reference; written with every character escaped as JSON's longest form (12 bytes for a character
-#: outside the Basic Multilingual Plane), numbers in their longest repr (19 characters) and an indent of 2, it takes
-#: about 6.4 KB, so 256 such entries take about 1.6 MB (``test_the_longest_list_fits_under_the_byte_cap``). The
-#: encoder here writes UTF-8 unescaped and far less. A ``block`` entry listing :data:`MAX_BLOCK_PARTS` references
-#: of that length takes about 197 KB written so, so the cap holds ten of those and refuses a list of more by its
-#: size (``test_a_list_of_the_longest_block_entries_is_held_to_ten_by_the_byte_cap``): the cap bounds the bytes,
-#: the entry count bounds the work.
+#: The largest list file, in bytes: 2 MiB. The longest entry is a ``field`` entry (a ``move`` and 29 bytes more)
+#: with a 255-character sheet name and a 256-character reference; written with every character escaped as JSON's
+#: longest form (12 bytes for a character outside the Basic Multilingual Plane), numbers in their longest repr (19
+#: characters) and an indent of 2, it takes about 6.4 KB, so 256 such entries take about 1.6 MB
+#: (``test_the_longest_list_fits_under_the_byte_cap``). The encoder here writes UTF-8 unescaped and far less. A
+#: ``block`` entry listing :data:`MAX_BLOCK_PARTS` references of that length takes about 197 KB written so, so the
+#: cap holds ten of those and refuses a list of more by its size
+#: (``test_a_list_of_the_longest_block_entries_is_held_to_ten_by_the_byte_cap``): the cap bounds the bytes, the entry
+#: count bounds the work.
 MAX_SHEET_CHANGES_BYTES = 2 << 20
 
 #: A control character (C0, DEL, C1): never part of a name, and a line break in one would forge a log line.
@@ -229,11 +235,37 @@ class BlockEntry(BaseModel, frozen=True, extra="forbid", serialize_by_alias=True
         return self
 
 
+class FieldEntry(BaseModel, frozen=True, extra="forbid", serialize_by_alias=True):
+    """Move the reference or value text of unit ``unit`` of part ``ref`` on ``sheet`` by ``dx``, ``dy`` mm.
+
+    Attributes:
+        kind: ``field``.
+        sheet: the sheet's file name; the root's own file for the root sheet.
+        ref: the part's reference.
+        unit: the unit, 1 for a single-unit part.
+        field: ``reference`` or ``value``.
+        from_: the symbol's origin where the generator puts it (``from`` in the file).
+        dx: the shift right, mm.
+        dy: the shift down, mm.
+    """
+
+    kind: Literal["field"] = "field"
+    sheet: SheetFile
+    ref: _Text
+    unit: Annotated[int, Field(strict=True, ge=1, le=MAX_TEXT)] = 1
+    field: FieldName
+    from_: tuple[_Mm, _Mm] = Field(alias="from")
+    dx: _Mm
+    dy: _Mm
+
+
 #: One entry of the list, told apart by its ``kind``.
-SheetChangeEntry: TypeAlias = Annotated[MoveEntry | LabelEntry | TurnEntry | BlockEntry, Field(discriminator="kind")]
+SheetChangeEntry: TypeAlias = Annotated[
+    MoveEntry | LabelEntry | TurnEntry | BlockEntry | FieldEntry, Field(discriminator="kind")
+]
 
 #: Any one entry, as :func:`change_of` takes it.
-AnyEntry: TypeAlias = MoveEntry | LabelEntry | TurnEntry | BlockEntry
+AnyEntry: TypeAlias = MoveEntry | LabelEntry | TurnEntry | BlockEntry | FieldEntry
 
 
 class SheetChangesFile(BaseModel, frozen=True, extra="forbid"):
@@ -315,8 +347,28 @@ class BlockKey:
         return f"{what} on {self.sheet}"
 
 
+@dataclass(frozen=True)
+class FieldKey:
+    """What a ``field`` entry moves: one shown text of one unit of one part on one sheet.
+
+    Attributes:
+        sheet: the sheet's file name.
+        ref: the part's reference.
+        unit: the unit.
+        field: the reference or the value.
+    """
+
+    sheet: str
+    ref: str
+    unit: int
+    field: FieldName
+
+    def __str__(self) -> str:
+        return f"the {self.field.value} text of {self.ref} unit {self.unit} on {self.sheet}"
+
+
 #: What one entry moves; two keys of different kinds are never equal.
-EntryKey: TypeAlias = SymbolKey | LabelKey | BlockKey
+EntryKey: TypeAlias = SymbolKey | LabelKey | BlockKey | FieldKey
 
 
 def entry_key(entry: AnyEntry) -> EntryKey:
@@ -324,7 +376,7 @@ def entry_key(entry: AnyEntry) -> EntryKey:
 
     The review proposes only lists with one entry per key, and ``schematic apply-review`` merges by it and refuses a
     list with two. A label is told apart by where the generator puts it too, since one net can have several labels
-    on a sheet; a block by its name, or by its parts in any order.
+    on a sheet; a block by its name, or by its parts in any order; a text by its part's unit and which text it is.
 
     Example:
         >>> entry = LabelEntry.model_validate(
@@ -340,6 +392,8 @@ def entry_key(entry: AnyEntry) -> EntryKey:
         return SymbolKey(entry.kind, entry.sheet, entry.ref, entry.unit)
     if isinstance(entry, BlockEntry):
         return BlockKey(entry.sheet, entry.block, tuple(sorted(entry.parts)))
+    if isinstance(entry, FieldEntry):
+        return FieldKey(entry.sheet, entry.ref, entry.unit, entry.field)
     return LabelKey(entry.sheet, entry.net, key(entry.from_))
 
 
@@ -410,6 +464,8 @@ def change_of(entry: AnyEntry) -> SheetChange:
         return BlockChange(entry.sheet, entry.block, entry.parts, at, dx, dy, entry.angle)
     if isinstance(entry, MoveEntry):
         return SymbolMove(entry.sheet, entry.ref, entry.unit, at, dx, dy)
+    if isinstance(entry, FieldEntry):
+        return FieldMove(entry.sheet, entry.ref, entry.unit, entry.field, at, dx, dy)
     return LabelMove(entry.sheet, entry.net, at, dx, dy)
 
 
@@ -430,6 +486,9 @@ def entry_of(change: SheetChange) -> AnyEntry:
         return BlockEntry.model_validate({"kind": "block", **named, **common, "angle": change.angle})
     if isinstance(change, SymbolMove):
         return MoveEntry.model_validate({"kind": "move", "ref": change.ref, "unit": change.unit, **common})
+    if isinstance(change, FieldMove):
+        text = {"ref": change.ref, "unit": change.unit, "field": change.field.value}
+        return FieldEntry.model_validate({"kind": "field", **text, **common})
     return LabelEntry.model_validate({"kind": "label", "net": change.net, **common})
 
 

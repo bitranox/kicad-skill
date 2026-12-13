@@ -19,6 +19,7 @@ from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, insi
 from kicad_skill.domain.schematic.lint import (
     DECOUPLING_DISTANCE,
     Box,
+    FieldName,
     FieldView,
     Finding,
     LabelView,
@@ -47,6 +48,7 @@ __all__ = [
     "FLAG_STUB",
     "PAPER",
     "FieldRoom",
+    "FieldShifts",
     "FieldSpots",
     "Placed",
     "Sheet",
@@ -105,6 +107,20 @@ class Placed:
 
 
 @dataclass(frozen=True)
+class FieldShifts:
+    """How far a review moved a unit's reference and its value off their spots, mm, each by name."""
+
+    reference: Point = (0.0, 0.0)
+    value: Point = (0.0, 0.0)
+
+    def plus(self, name: FieldName, dx: float, dy: float) -> FieldShifts:
+        """These shifts with the text ``name`` moved ``dx``, ``dy`` further; the other text as it was."""
+        if name is FieldName.REFERENCE:
+            return replace(self, reference=key((self.reference[0] + dx, self.reference[1] + dy)))
+        return replace(self, value=key((self.value[0] + dx, self.value[1] + dy)))
+
+
+@dataclass(frozen=True)
 class _Unit:
     part: Part
     unit: int
@@ -114,6 +130,9 @@ class _Unit:
     symbol: LibSymbol
     placed: Placed
     fields: str
+    # The reference's and the value's shift off the spots ``fields`` gives them, mm: a review's text moves. They
+    # go along when the symbol moves or turns, as the spots do.
+    shifts: FieldShifts = FieldShifts()
 
 
 @dataclass(frozen=True)
@@ -936,9 +955,18 @@ def field_room(symbol: LibSymbol, unit: int, at: Point, orient: Orientation) -> 
 
 
 def _unit_spots(u: _Unit) -> FieldSpots:
-    """Where ``u``'s reference and value go."""
+    """Where ``u``'s reference and value go: their spots beside the part, each shifted by its own move."""
     room = field_room(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror))
-    return place_fields(room, u.fields, reference=u.part.ref, value=u.part.value)
+    spots = place_fields(room, u.fields, reference=u.part.ref, value=u.part.value)
+    return FieldSpots(
+        reference=_shifted_spot(spots.reference, u.shifts.reference),
+        value=_shifted_spot(spots.value, u.shifts.value),
+    )
+
+
+def _shifted_spot(spot: Spot, shift: Point) -> Spot:
+    (x, y), justify = spot
+    return key((x + shift[0], y + shift[1])), justify
 
 
 Spot = tuple[Point, str]  # text position, KiCad justify ("" = centred)

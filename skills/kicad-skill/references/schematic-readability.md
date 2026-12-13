@@ -504,7 +504,8 @@ The file is one JSON object, its entries applied in order, each to the drawing t
   {"kind": "label", "sheet": "top.kicad_sch", "net": "MID", "from": [63.5, 50.8], "dx": 2.54, "dy": 0},
   {"kind": "turn", "sheet": "mcu.kicad_sch", "ref": "R8", "unit": 1, "from": [101.6, 76.2], "angle": 90},
   {"kind": "block", "sheet": "mcu.kicad_sch", "block": "mcu", "from": [114.3, 88.9], "dx": 0, "dy": 5.08},
-  {"kind": "block", "sheet": "mcu.kicad_sch", "parts": ["R7", "D7"], "from": [152.4, 50.8], "angle": 180}
+  {"kind": "block", "sheet": "mcu.kicad_sch", "parts": ["R7", "D7"], "from": [152.4, 50.8], "angle": 180},
+  {"kind": "field", "sheet": "out.kicad_sch", "ref": "U3", "field": "value", "from": [152.4, 83.82], "dx": -2.54, "dy": 0}
 ]}
 ```
 
@@ -514,6 +515,7 @@ The file is one JSON object, its entries applied in order, each to the drawing t
 | `label` | the label, hierarchical label or power symbol showing `net`, shifted by `dx`, `dy`      | its connection point |
 | `turn`  | unit `unit` of part `ref`, turned counterclockwise about its origin by `angle`          | the symbol's origin  |
 | `block` | the units of block `block`, or of the parts in `parts`, turned by `angle`, then shifted | the block's centre   |
+| `field` | the `reference` or `value` text (`field`) of unit `unit` of part `ref`, shifted         | the symbol's origin  |
 
 A turn's `angle` is 90, 180 or 270, and the origin stays where it is. A block entry gives exactly one of `block`, a
 netlist block named as the board side names it (`mcu` for SKiDL's `/mcu1/`), and `parts`, at most 64 references; it
@@ -549,6 +551,9 @@ What each kind does:
   more than 6 wired pins is not turned. All turns of one list share one route search budget of 10,000,000 steps
   (about 53 s of searching), so a list's routing time is bounded whatever it holds; a turn that needs a step more is
   refused.
+- **field**: only the text moves, no wire and no connection; the shift stays with the unit, so a later move or turn
+  of the symbol carries it along. It is refused when the text then lies over something or away from its part, as the
+  lint's `text-overlap` and `field-distance` see it.
 - **block**: the wires that join only members, with the labels and flags on them, move rigidly with the members, and
   so does a frame holding every member and no other unit, with the free texts in it. The wires to other parts are
   dragged for a move and deleted and routed again for a turn, which is refused when more than 6 member pins are on
@@ -581,6 +586,9 @@ Each entry ends one of three ways, listed in the receipt:
 | `turn-new-crossing`   | add a wire crossing                                                                                                                                                                                                                                                  |
 | `turn-too-long`       | draw 1.5 times the wire it deleted or more and leave the lint no lower (`it draws 33.02 mm of wire for 17.78 mm deleted, 1.86 times as long; at 1.5 times or more a turn must lower the lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 1, 0)`) |
 | `turn-parallel-run`   | add a stretch of wire running 1.27 mm beside another                                                                                                                                                                                                                 |
+| `field-overlap`       | leave a part's text over other text, another part's body, a power symbol, a label or a wire (`U3 '74AHCT1G125' overlaps the body of R10`)                                                                                                                            |
+| `field-far`           | leave a part's text more than 5.08 mm from its own body, or nearer another part's body than its own                                                                                                                                                                  |
+| `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer never puts one there)                                                                                                                                                                 |
 | `route-budget-spent`  | need a route search step after the list's turns used up their budget (with a budget of 10 steps: `the turns of one list may take 10 route search steps; the entries before this one took 0 and this turn needed more`)                                               |
 
 A refused entry stops a real write: `design.write` raises `ChangeListError`, writes no sheet, and writes the receipt
