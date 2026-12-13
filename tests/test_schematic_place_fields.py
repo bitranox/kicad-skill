@@ -64,3 +64,11 @@ def test_the_public_module_offers_the_text_placement_a_sheet_draws_with_and_the_
     assert "field_spots" not in offered, "its corner spot stands past the pins, where a sheet no longer puts text"
     assert (public.place_fields, public.field_room) == (sheet.place_fields, sheet.field_room)
     assert public.FLAG_STUB == sheet.FLAG_STUB == 2 * GRID
+
+
+def test_a_pin_of_length_0_has_no_line_and_lies_under_no_text() -> None:
+    """The drawer, a review's text and flag checks and the lint all skip such a pin: only its point is there."""
+    point, pin = PinLine((2.54, 2.54), (2.54, 2.54)), PinLine((2.54, 0.0), (2.54, 5.08))
+    box = (0.0, 1.27, 5.08, 3.81)
+    assert (point.drawn, point.under(box)) == (False, False)
+    assert (pin.drawn, pin.under(box)) == (True, True)
