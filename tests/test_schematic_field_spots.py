@@ -1,0 +1,77 @@
+"""Where a part's reference and value go: beside its body, clear of its pins, for a part with pins on every side."""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING
+
+import pytest
+from kicad_fixtures import make_netlist, needs_library
+
+from kicad_skill.domain.schematic.geometry import Orientation
+from kicad_skill.domain.schematic.lint import cuts, field_box
+from kicad_skill.domain.schematic.sheet import field_room
+from kicad_skill.schematic import Layout, OverlapError, Sheet
+
+if TYPE_CHECKING:
+    from kicad_skill.domain.schematic.lint import Box, PartView
+    from kicad_skill.schematic import SymbolLibrary
+
+pytestmark = needs_library
+
+BUFFER = ("74xGxx:74AHCT1G125", "74AHCT1G125")  # a triangle with pins on all four sides (pwm's U3)
+
+
+def _gap(a: Box, b: Box) -> float:
+    """The shortest distance between two boxes, 0 when they touch or overlap."""
+    return math.hypot(max(a[0] - b[2], b[0] - a[2], 0.0), max(a[1] - b[3], b[1] - a[3], 0.0))
+
+
+def _buffer_view(library: SymbolLibrary) -> PartView:
+    sheet = Sheet(make_netlist({"U3": BUFFER}, {}), library, project="fields")
+    sheet.place("U3", (50.8, 50.8), fields="corner")
+    return sheet.geometry().parts[0]
+
+
+def test_corner_text_stands_beside_the_body_not_past_the_pins(library: SymbolLibrary) -> None:
+    view = _buffer_view(library)
+    assert view.outline is not None
+    gaps = [round(_gap(field_box(f), view.outline), 2) for f in view.fields]
+    assert gaps == [0.76, 0.95]  # past the pin ends they stood 8.72 and 8.82 mm off (pwm's U3)
+    _, y0, x1, y1 = view.outline
+    reference, value = ((f.at, f.justify) for f in view.fields)
+    assert reference == ((x1, round(y0 - 1.905, 3)), "left")  # above the body's top-right corner
+    assert value == ((x1, round(y1 + 1.905, 3)), "left")  # below its bottom-right corner
+
+
+def test_corner_text_cuts_no_pin_line(library: SymbolLibrary) -> None:
+    view = _buffer_view(library)
+    boxes = [field_box(f) for f in view.fields]
+    assert not [(p.number, i) for p in view.pins for i, box in enumerate(boxes) if cuts(p.at, p.end, box)]
+
+
+def test_the_written_sheet_puts_the_text_where_lint_sees_it(library: SymbolLibrary) -> None:
+    sheet = Sheet(make_netlist({"U3": BUFFER}, {}), library, project="fields")
+    sheet.place("U3", (50.8, 50.8), fields="corner")
+    reference, value = sheet.geometry().parts[0].fields
+    text = sheet.text()
+    assert f'(property "Reference" "U3"\n\t\t\t(at {reference.at[0]:g} {reference.at[1]:g} 0)' in text
+    assert f'(property "Value" "74AHCT1G125"\n\t\t\t(at {value.at[0]:g} {value.at[1]:g} 0)' in text
+
+
+def test_layout_claims_the_corner_text_where_it_stands(library: SymbolLibrary) -> None:
+    netlist = make_netlist({"U3": BUFFER, "R1": ("Device:R", "10k")}, {})
+    layout = Layout(Sheet(netlist, library, project="fields"))
+    layout.part("U3", (50.8, 50.8))  # pins on every side: the Layout picks "corner"
+    value = layout.sheet.geometry().parts[0].fields[1]
+    assert value.at == (55.88, 59.055)  # its text runs right to x 68.3, past U3's pins (x 63.5)
+    with pytest.raises(OverlapError, match=r"R1 would overlap U3 near \(55.88, 58.42\)"):  # the value's claim
+        layout.part("R1", (68.58, 59.69), facing={"1": "left", "2": "right"})  # its body on the value, clear of U3
+
+
+def test_field_room_holds_each_pin_line_from_its_tip_to_the_body(library: SymbolLibrary) -> None:
+    room = field_room(library.load(BUFFER[0]), 1, (50.8, 50.8), Orientation())
+    assert room.body is not None
+    lines = dict(room.pins)
+    out = next(tip for tip in lines if tip[0] > room.body[2])  # the output pin runs right, off the tip
+    assert lines[out][0] == room.body[2]  # its line starts at the body's right edge

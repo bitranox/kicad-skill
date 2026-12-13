@@ -255,8 +255,10 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     rating (`0.5A`). **drawer**.
 28. Reference and value stay next to their part, never over a wire, another part or other text: choose the side with
     `place(..., fields="right" | "left" | "above" | "below" | "corner" | "auto")`; `"corner"` puts the reference above
-    the top-right corner and the value below the bottom-right one; `"auto"`, the default, puts both beside an upright
-    part and the reference above and the value below a lying one. **built in**: the text reads level whatever the
+    the top-right corner of the part's body (its graphics, pins left out) and the value below the bottom-right one,
+    the left corners where a pin line runs through the text there, and past the pins' ends only where pins block
+    both corners; `"auto"`, the default, puts both beside an upright part and the reference above and the value
+    below a lying one. **built in**: the text reads level whatever the
     part's rotation, in 1.27 mm characters; **refused** for an unknown side; **Layout**: a helper puts the text on a
     side the part's pins do not use, or `"corner"` for a part with pins on all four sides, and refuses
     (`OverlapError`) text that would cover something it placed before;

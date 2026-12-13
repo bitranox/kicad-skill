@@ -49,6 +49,7 @@ from kicad_skill.domain.schematic.placement_shapes import (
     snap_up,
     text_box,
 )
+from kicad_skill.domain.schematic.sheet import field_room
 from kicad_skill.domain.schematic.values import capacitance
 from kicad_skill.domain.sexpr import number
 
@@ -301,7 +302,8 @@ class Layout:
         box = outline(symbol, at, orient, unit)
         sides: list[Facing] = [side for _, side in pin_facings(symbol, unit, at, orient).values()]
         chosen = fields or fields_for(sides, box)
-        return box, field_boxes(box, chosen, (ref, self._part(ref).value)), chosen
+        room = field_room(symbol, unit, at, orient)
+        return box, field_boxes(room, chosen, reference=ref, value=self._part(ref).value), chosen
 
     def _origin(self, ref: str, orient: Orientation, pin: str, target: Point, unit: int = 1) -> Point:
         local = pin_facings(self._symbol(ref), unit, (0.0, 0.0), orient)[pin][0]

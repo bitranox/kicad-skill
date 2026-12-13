@@ -12,11 +12,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, to_sheet
-from kicad_skill.domain.schematic.sheet import field_spots
+from kicad_skill.domain.schematic.sheet import place_fields
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
+    from kicad_skill.domain.schematic.sheet import FieldRoom
     from kicad_skill.domain.schematic.symbols import LibSymbol
 
 __all__ = [
@@ -201,7 +202,7 @@ def text_box(at: Point, justify: str, text: str) -> Box:
     return Box(x0, at[1] - TEXT_HEIGHT / 2, x0 + width, at[1] + TEXT_HEIGHT / 2)
 
 
-def field_boxes(box: Box, fields: str, texts: tuple[str, str]) -> list[Box]:
-    """The boxes of a part's reference and value text for the ``fields`` side (see ``field_spots``)."""
-    spots = field_spots((box.x0, box.y0, box.x1, box.y1), fields)
-    return [text_box(at, justify, text) for (at, justify), text in zip(spots, texts, strict=True)]
+def field_boxes(room: FieldRoom, fields: str, *, reference: str, value: str) -> list[Box]:
+    """The boxes of a part's reference and value text for the ``fields`` side (see ``place_fields``)."""
+    spots = place_fields(room, fields, reference=reference, value=value)
+    return [text_box(*spots.reference, reference), text_box(*spots.value, value)]

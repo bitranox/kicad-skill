@@ -18,6 +18,7 @@ from kicad_skill.domain.schematic.connectivity import Drawing, NameTag, PinAt, P
 from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, to_sheet
 from kicad_skill.domain.schematic.lint import (
     DECOUPLING_DISTANCE,
+    Box,
     FieldView,
     Finding,
     LabelView,
@@ -27,6 +28,8 @@ from kicad_skill.domain.schematic.lint import (
     PowerView,
     SheetBoxView,
     SheetGeometry,
+    cuts,
+    field_box,
     lint_design,
     lint_sheet,
 )
@@ -42,14 +45,18 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PAPER",
+    "FieldRoom",
+    "FieldSpots",
     "Placed",
     "Sheet",
     "SheetError",
     "SheetScope",
     "SheetWriter",
+    "field_room",
     "field_spots",
     "free_area",
     "notes_area",
+    "place_fields",
     "stored_field",
 ]
 
@@ -461,7 +468,8 @@ class Sheet:
             )
             for p in u.symbol.unit_pins(u.unit)
         )
-        (ref_at, ref_justify), (value_at, value_justify) = field_spots(_sheet_box(u), u.fields)
+        spots = _unit_spots(u)
+        (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
         fields = (
             FieldView(u.part.ref, key(ref_at), ref_justify),
             FieldView(u.part.value, key(value_at), value_justify),
@@ -617,7 +625,8 @@ class SheetWriter:
         return node
 
     def part(self, u: _Unit) -> list[Any]:
-        (ref_at, ref_justify), (value_at, value_justify) = field_spots(_sheet_box(u), u.fields)
+        spots = _unit_spots(u)
+        (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
         props = [
             _prop("Reference", u.part.ref, ref_at, **_level(u.rotation, mirror=u.mirror, justify=ref_justify)),
             _prop("Value", u.part.value, value_at, **_level(u.rotation, mirror=u.mirror, justify=value_justify)),
@@ -832,15 +841,57 @@ def _outline(
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def _sheet_box(u: _Unit) -> tuple[float, float, float, float]:
-    """The unit's own box on the sheet, the one its reference and value are set beside."""
-    x0, y0, x1, y1 = u.symbol.unit_body(u.unit)
-    corners = [to_sheet(u.at, u.rotation, c, mirror=u.mirror) for c in ((x0, y0), (x1, y1))]
+@dataclass(frozen=True)
+class FieldRoom:
+    """What a placed unit's reference and value are set beside.
+
+    Attributes:
+        box: x0, y0, x1, y1 of the unit with its pins (sheet coordinates).
+        body: x0, y0, x1, y1 of its graphics alone, pins left out; None when it draws none.
+        pins: each pin's line as (connection point, inner end where it meets the body).
+    """
+
+    box: Box
+    body: Box | None = None
+    pins: tuple[tuple[Point, Point], ...] = ()
+
+
+def field_room(symbol: LibSymbol, unit: int, at: Point, orient: Orientation) -> FieldRoom:
+    """The room around unit ``unit`` of ``symbol`` with its origin at ``at``: box, body and pin lines on the sheet."""
+    x0, y0, x1, y1 = symbol.unit_body(unit)
+    corners = [to_sheet(at, orient.rotation, c, mirror=orient.mirror) for c in ((x0, y0), (x1, y1))]
     xs, ys = [c[0] for c in corners], [c[1] for c in corners]
-    return min(xs), min(ys), max(xs), max(ys)
+    pins = tuple(
+        (
+            to_sheet(at, orient.rotation, p.at, mirror=orient.mirror),
+            to_sheet(at, orient.rotation, p.end or p.at, mirror=orient.mirror),
+        )
+        for p in symbol.unit_pins(unit)
+    )
+    body = _outline(symbol, unit, at, orient.rotation, mirror=orient.mirror)
+    return FieldRoom((min(xs), min(ys), max(xs), max(ys)), body, pins)
+
+
+def _unit_spots(u: _Unit) -> FieldSpots:
+    """Where ``u``'s reference and value go."""
+    room = field_room(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror))
+    return place_fields(room, u.fields, reference=u.part.ref, value=u.part.value)
 
 
 Spot = tuple[Point, str]  # text position, KiCad justify ("" = centred)
+
+
+@dataclass(frozen=True)
+class FieldSpots:
+    """Where a unit's reference and value go, each by name, so neither can take the other's place.
+
+    Attributes:
+        reference: the reference's text position and KiCad justify.
+        value: the value's.
+    """
+
+    reference: Spot
+    value: Spot
 
 
 _TEXT_GAP = FONT  # between a part's outline and its reference / value text
@@ -854,7 +905,8 @@ def field_spots(box: tuple[float, float, float, float], side: str) -> tuple[Spot
         box: x0, y0, x1, y1 of the part outline, pins included.
         side: ``"right"``, ``"left"``, ``"above"`` (both above), ``"below"`` (both below),
             ``"corner"`` (reference above the top-right corner, value below the bottom-right one,
-            both starting at the right edge: for a part with pins on every side), or ``"auto"``:
+            both starting at the right edge: for a part with pins on every side; :func:`place_fields`
+            sets them beside the body instead, where the pins leave room), or ``"auto"``:
             beside an upright part, reference above and value below a lying one.
     """
     x0, y0, x1, y1 = box
@@ -873,3 +925,43 @@ def field_spots(box: tuple[float, float, float, float], side: str) -> tuple[Spot
     if side == "corner":
         return (((x1, y0 - _HALF_LINE), "left"), ((x1, y1 + _HALF_LINE), "left"))
     raise ValueError(f"fields side {side!r} is not auto, right, left, above, below or corner")
+
+
+def place_fields(room: FieldRoom, side: str, *, reference: str, value: str) -> FieldSpots:
+    """Where a unit's reference and value go: :func:`field_spots` on its box, except ``"corner"`` beside its body.
+
+    ``"corner"`` (a part with pins on every side) sets the reference above a top corner of the body and the value
+    below a bottom corner, pins left out of the box, so the text stands next to the part rather than past the ends
+    of its pins: the right corners first (text running right from the body's right edge), then the left ones
+    (running left from its left edge). A text whose box (KiCad's stroke font, :func:`~.lint.field_box`) would cut a
+    pin line at both corners, and a unit that draws no graphics, keep :func:`field_spots`'s corner outside the pins.
+
+    Args:
+        room: the unit's box, body and pin lines (:func:`field_room`).
+        side: as :func:`field_spots` takes it.
+        reference: the reference's text, whose width decides whether a top corner is clear.
+        value: the value's text, whose width decides whether a bottom corner is clear.
+
+    Raises:
+        ValueError: ``side`` is not one of :func:`field_spots`'s sides.
+    """
+    box_reference, box_value = field_spots(room.box, side)
+    on_box = FieldSpots(reference=box_reference, value=box_value)
+    if side != "corner" or room.body is None:
+        return on_box
+    x0, y0, x1, y1 = room.body
+    above = (((x1, y0 - _HALF_LINE), "left"), ((x0, y0 - _HALF_LINE), "right"))
+    below = (((x1, y1 + _HALF_LINE), "left"), ((x0, y1 + _HALF_LINE), "right"))
+    return FieldSpots(
+        reference=_clear_spot(above, reference, room.pins) or on_box.reference,
+        value=_clear_spot(below, value, room.pins) or on_box.value,
+    )
+
+
+def _clear_spot(spots: tuple[Spot, ...], text: str, pins: tuple[tuple[Point, Point], ...]) -> Spot | None:
+    """The first of ``spots`` where ``text`` cuts no pin line; None when it cuts one at every spot."""
+    for at, justify in spots:
+        box = field_box(FieldView(text, key(at), justify))
+        if not any(cuts(a, b, box) for a, b in pins):
+            return at, justify
+    return None
