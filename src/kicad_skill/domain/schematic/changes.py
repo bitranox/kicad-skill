@@ -637,8 +637,8 @@ class _Pass(Generic[S]):
             return _stale(f"no power flag at {_pos(at)} on {change.sheet}")
         wires = sheet.content.wires
         stub = _own_wire(sheet, at, rotation)
-        leaves, length = (stub[0], math.dist(*stub)) if stub is not None else (at, FLAG_STUB)
-        own = None if stub is None else _undirected(stub)
+        leaves, length = (stub.leaves, math.dist(stub.leaves, stub.flag)) if stub is not None else (at, FLAG_STUB)
+        own = None if stub is None else _undirected(stub.segment)
         target = _shift(leaves, change)
         lines = [(a, b) for a, b in wires if _undirected((a, b)) != own and on_wire(leaves, a, b)]
         on_line = any(on_wire(target, a, b) for a, b in lines)
@@ -756,7 +756,7 @@ class _Pass(Generic[S]):
         lint_before = lint_key(self.design, memo=self.memo)
         views = sheet.geometry().parts
         stubs = _flag_stubs(sheet, starts)
-        own = {_undirected(s.wire) for s in stubs}
+        own = {_undirected(s.wire.segment) for s in stubs}
         loose = [w for w in start.wires if _undirected(w) not in own]
         ripped = rip_up(loose, starts=starts, stops=_items(sheet))
         pins_before = _pin_points(sheet)
@@ -918,38 +918,56 @@ def _unit_index(sheet: Sheet, change: SymbolMove | SymbolTurn | FieldMove) -> in
 
 
 @dataclass(frozen=True)
-class _Stub:
-    """A power flag on a wire of its own: the wire (the point it leaves, the flag's point), rotation and length."""
+class _FlagWire:
+    """A power flag's own wire, each end by its role.
 
-    wire: Segment
+    Attributes:
+        leaves: the point where the wire leaves the flag's line.
+        flag: the point where the flag stands, the wire's free end.
+    """
+
+    leaves: Point
+    flag: Point
+
+    @property
+    def segment(self) -> Segment:
+        """The wire as drawn from the point it leaves to the flag."""
+        return self.leaves, self.flag
+
+
+@dataclass(frozen=True)
+class _Stub:
+    """A power flag on a wire of its own: the wire, rotation and length."""
+
+    wire: _FlagWire
     rotation: int
     length: float
 
 
-def _flag_wire(wires: Sequence[Segment], at: Point, rotation: int) -> Segment | None:
-    """The wire ending at ``at`` that runs from there away from the flag's graphic, as (its other end, ``at``).
+def _flag_wire(wires: Sequence[Segment], at: Point, rotation: int) -> _FlagWire | None:
+    """The wire ending at ``at`` that runs from there away from the flag's graphic, its flag end at ``at``.
 
     Only the direction is checked; :func:`_own_wire` decides whether that wire is the flag's own.
     """
     for a, b in wires:
         for here, there in ((key(a), key(b)), (key(b), key(a))):
             if here == at and there != at and flag_end(there, rotation, math.dist(a, b)) == at:
-                return there, here
+                return _FlagWire(leaves=there, flag=here)
     return None
 
 
 def _undirected(wire: Segment) -> Segment:
     """``wire`` on the grid with its ends in one order, so a wire compares equal whichever end it was drawn from.
 
-    :func:`_flag_wire` gives a flag's own wire as (the point it leaves, the flag's point), and a generator may have
+    :func:`_flag_wire` gives a flag's own wire from the point it leaves to the flag's point, and a generator may have
     drawn it the other way round (``stub=0``, the wire its own).
     """
     a, b = key(wire[0]), key(wire[1])
     return (a, b) if a <= b else (b, a)
 
 
-def _own_wire(sheet: Sheet, at: Point, rotation: int) -> Segment | None:
-    """The flag at ``at``'s own wire, as (the point it leaves its line, the flag's point); None when it has none.
+def _own_wire(sheet: Sheet, at: Point, rotation: int) -> _FlagWire | None:
+    """The flag at ``at``'s own wire; None when it has none.
 
     A wire is the flag's own when it runs from the flag's point away from its graphic and the point holds nothing
     else: no other wire end, no wire through it, no pin, label, no-connect flag or sheet pin. A flag drawn on a bend
@@ -971,8 +989,8 @@ def _flag_stubs(sheet: Sheet, joins: Collection[Point]) -> list[_Stub]:
     stubs: list[_Stub] = []
     for at, rotation in sheet.content.flags:
         wire = _own_wire(sheet, at, rotation)
-        if wire is not None and wire[0] in keyed and wire[1] not in keyed:
-            stubs.append(_Stub(wire, rotation, math.dist(*wire)))
+        if wire is not None and wire.leaves in keyed and wire.flag not in keyed:
+            stubs.append(_Stub(wire, rotation, math.dist(wire.leaves, wire.flag)))
     return stubs
 
 
@@ -980,7 +998,7 @@ def _stub_moves(sheet: Sheet, moves: Mapping[Point, Point]) -> dict[Point, Point
     """Where each flag on a wire of its own leaving a point of ``moves`` goes: shifted as that point is."""
     shifted: dict[Point, Point] = {}
     for stub in _flag_stubs(sheet, moves):
-        join, at = stub.wire
+        join, at = stub.wire.leaves, stub.wire.flag
         new = moves[join]
         shifted[at] = key((at[0] + new[0] - join[0], at[1] + new[1] - join[1]))
     return shifted
@@ -991,7 +1009,7 @@ def _turn_stubs(sheet: Sheet, stubs: Sequence[_Stub], moved: Mapping[Point, Poin
     content = sheet.content
     wires, flags = list(content.wires), list(content.flags)
     for stub in stubs:
-        join, at = stub.wire
+        join, at = stub.wire.leaves, stub.wire.flag
         start = moved.get(join, join)
         rotation = (stub.rotation + angle) % 360
         end = flag_end(start, rotation, stub.length)
