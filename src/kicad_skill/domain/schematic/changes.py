@@ -637,7 +637,7 @@ class _Pass(Generic[S]):
             return _stale(f"no power flag at {_pos(at)} on {change.sheet}")
         wires = sheet.content.wires
         stub = _own_wire(sheet, at, rotation)
-        leaves, length = (stub.leaves, math.dist(stub.leaves, stub.flag)) if stub is not None else (at, FLAG_STUB)
+        leaves, length = (stub.leaves, stub.length) if stub is not None else (at, FLAG_STUB)
         own = None if stub is None else _undirected(stub.segment)
         target = _shift(leaves, change)
         lines = [(a, b) for a, b in wires if _undirected((a, b)) != own and on_wire(leaves, a, b)]
@@ -934,14 +934,23 @@ class _FlagWire:
         """The wire as drawn from the point it leaves to the flag."""
         return self.leaves, self.flag
 
+    @property
+    def length(self) -> float:
+        """The wire's length, mm."""
+        return math.dist(self.leaves, self.flag)
+
 
 @dataclass(frozen=True)
 class _Stub:
-    """A power flag on a wire of its own: the wire, rotation and length."""
+    """A power flag on a wire of its own: the wire and the flag's rotation."""
 
     wire: _FlagWire
     rotation: int
-    length: float
+
+    @property
+    def length(self) -> float:
+        """The flag's wire's length, mm."""
+        return self.wire.length
 
 
 def _flag_wire(wires: Sequence[Segment], at: Point, rotation: int) -> _FlagWire | None:
@@ -990,7 +999,7 @@ def _flag_stubs(sheet: Sheet, joins: Collection[Point]) -> list[_Stub]:
     for at, rotation in sheet.content.flags:
         wire = _own_wire(sheet, at, rotation)
         if wire is not None and wire.leaves in keyed and wire.flag not in keyed:
-            stubs.append(_Stub(wire, rotation, math.dist(wire.leaves, wire.flag)))
+            stubs.append(_Stub(wire, rotation))
     return stubs
 
 
