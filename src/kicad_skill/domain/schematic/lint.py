@@ -100,7 +100,8 @@ LABEL_LINE_SPACING = 5.08
 # Sheet sets beside a body stands at most 3.49 mm off it on pwm's sheets; past the pins of a part with pins on all
 # four sides it stood 8.7 mm off.
 FIELD_DISTANCE = 5.08
-# mm a power symbol's or PWR_FLAG's graphic keeps from another part's body: two grid steps, the gap Layout leaves.
+# mm a power symbol's or PWR_FLAG's graphic keeps from another part's body: two grid steps, equal to Layout's
+# DEFAULT gap. A fixed reading rule: a Layout given a wider gap leaves more room, and the lint still asks this much.
 POWER_CLEARANCE = 2.54
 
 _FONT = 1.27

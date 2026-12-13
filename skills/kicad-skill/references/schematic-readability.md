@@ -510,13 +510,13 @@ The file is one JSON object, its entries applied in order, each to the drawing t
 ]}
 ```
 
-| `kind`  | Changes                                                                                 | `from`               |
-|---------|-----------------------------------------------------------------------------------------|----------------------|
-| `move`  | unit `unit` (default 1) of part `ref`, shifted by `dx`, `dy` mm (y down)                | the symbol's origin  |
-| `label` | the label, hierarchical label or power symbol showing `net`, shifted by `dx`, `dy`      | its connection point |
-| `turn`  | unit `unit` of part `ref`, turned counterclockwise about its origin by `angle`          | the symbol's origin  |
-| `block` | the units of block `block`, or of the parts in `parts`, turned by `angle`, then shifted | the block's centre   |
-| `field` | the `reference` or `value` text (`field`) of unit `unit` of part `ref`, shifted         | the symbol's origin  |
+| `kind`  | Changes                                                                                 | `from`                |
+|---------|-----------------------------------------------------------------------------------------|-----------------------|
+| `move`  | unit `unit` (default 1) of part `ref`, shifted by `dx`, `dy` mm (y down)                | the symbol's origin   |
+| `label` | the label, hierarchical label or power symbol showing `net`, shifted by `dx`, `dy`      | its connection point  |
+| `turn`  | unit `unit` of part `ref`, turned counterclockwise about its origin by `angle`          | the symbol's origin   |
+| `block` | the units of block `block`, or of the parts in `parts`, turned by `angle`, then shifted | the block's centre    |
+| `field` | the `reference` or `value` text (`field`) of unit `unit` of part `ref`, shifted         | the symbol's origin   |
 | `flag`  | the `PWR_FLAG`: where its own wire leaves its line, slid along that line by `dx`, `dy`  | where the flag stands |
 
 A turn's `angle` is 90, 180 or 270, and the origin stays where it is. A block entry gives exactly one of `block`, a
@@ -555,11 +555,12 @@ What each kind does:
   refused.
 - **field**: only the text moves, no wire and no connection; the shift stays with the unit, so a later move or turn
   of the symbol carries it along. It is refused when the text then lies over something or away from its part, as the
-  lint's `text-overlap` and `field-distance` see it.
+  lint's `text-overlap` and `field-distance` see it, or over a pin's line (`field-over-pin`).
 - **flag**: the wire is drawn again from the new point toward the flag's graphic, as long as before, and the flag
   stands at its end; a flag drawn on its line itself (`power_flag(at, stub=0)`) gets a wire of its own, 2.54 mm long,
   even with `dx` and `dy` 0. Refused when the new point is on no wire through the old one, or the flag then stands
-  closer than 2.54 mm to a part's body (the lint's `power-near-body`).
+  closer than 2.54 mm to a part's body (the lint's `power-near-body`), and by the move checks
+  (`wire-overlap`, `wire-on-wire`, `connections-changed`).
 - **block**: the wires that join only members, with the labels and flags on them, move rigidly with the members, and
   so does a frame holding every member and no other unit, with the free texts in it. The wires to other parts are
   dragged for a move and deleted and routed again for a turn, which is refused when more than 6 member pins are on
@@ -594,7 +595,7 @@ Each entry ends one of three ways, listed in the receipt:
 | `turn-parallel-run`   | add a stretch of wire running 1.27 mm beside another                                                                                                                                                                                                                 |
 | `field-overlap`       | leave a part's text over other text, a part's body (its own too), a power symbol, a label or a wire (`U3 '74AHCT1G125' overlaps the body of R10`)                                                                                                                    |
 | `field-far`           | leave a part's text more than 5.08 mm from its own body, or nearer another part's body than its own                                                                                                                                                                  |
-| `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer never puts one there)                                                                                                                                                                 |
+| `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer sets a corner text off every pin line where a corner is clear; Layout keeps every text off them)                                                                                      |
 | `off-line-flag`       | slide a flag's wire off its line: the new point is on no wire through the old one                                                                                                                                                                                    |
 | `flag-near-body`      | leave a flag's graphic closer than 2.54 mm to a part's body                                                                                                                                                                                                          |
 | `route-budget-spent`  | need a route search step after the list's turns used up their budget (with a budget of 10 steps: `the turns of one list may take 10 route search steps; the entries before this one took 0 and this turn needed more`)                                               |

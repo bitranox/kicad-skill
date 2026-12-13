@@ -279,8 +279,8 @@ puts elsewhere is stale, as a move's is; the shift stays with the unit, so a lat
 it along, and two moves of one text add up. It is refused as `field-overlap` when the text then lies over other text,
 a body (its own part's included), a power symbol, a label or a wire (the obstacles `text-overlap` checks, through the
 shared `text_clash`, which now counts a part's own body for its texts), and as `field-far` when it then stands as
-`field-distance` reports, and as `field-over-pin` when it then lies over a pin's line, which the drawer never does
-either. The entry and the lint's views name a text by `FieldName`, never by its place in a pair. A flag move
+`field-distance` reports, and as `field-over-pin` when it then lies over any part's pin line, which Layout never
+does and the drawer avoids for a corner text wherever a corner is clear. The entry and the lint's views name a text by `FieldName`, never by its place in a pair. A flag move
 `{"kind": "flag", "sheet", "from", "dx", "dy"}` names the flag by where it stands (a flag names no net): the point
 where its own wire leaves its line slides by `dx`, `dy` and must stay on a wire through the old point
 (`off-line-flag` otherwise); the wire is drawn again from there toward the graphic, as long as before, the flag at its
@@ -292,8 +292,9 @@ the stale warning, the review's brief, the CLI and MCP texts and the rules page 
 
 **What stays out.** Moving a text off the 1.27 mm grid, or any field but the reference and value; turning a text; a
 flag move that changes its rotation or its wire's length; a power symbol entry (power symbols already stand on their
-own wire, and a move of the part they hang on takes them along); a lint rule for a text over a pin line (the
-drawer never draws one and the entry refuses one); a lint finding for a flag's wire crossing another wire (`crossing`
+own wire, and a move of the part they hang on takes them along); a lint rule for a text over a pin line (Layout
+never draws one, the drawer keeps a corner text off them, and the entry refuses one; a fixed-side text over the pin
+of a part placed by hand without Layout goes unreported); a lint finding for a flag's wire crossing another wire (`crossing`
 counts it already). A generator calling `power_flag` unchanged draws the wire from this version on; the changelog says so.
 
 ## 4. Memory, errors, testing

@@ -385,7 +385,8 @@ class Sheet:
 
         The wire may not run through a part's body, over a pin's line or along a wire through ``at``
         (the line it marks); such a flag is refused, the message naming the rotation that clears it.
-        That check draws each part's outline and pins once per call.
+        That check draws each part's outline and pins once per rotation it tries: once for a clear flag, up to four
+        times for a refused one, whose message names the first other rotation that clears it.
 
         Returns:
             Where the flag stands: the free end of its wire (``at`` itself with ``stub=0``).

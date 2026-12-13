@@ -1,4 +1,4 @@
-"""Changes to finished sheets: a list of symbol, label and text moves and symbol turns applied to a copy of a design.
+"""Changes to finished sheets: symbol, label, text, flag and block moves and turns, applied to a copy of a design.
 
 A generator draws its design the same way every run; a change list (``sheet-changes.json``) records the
 moves a person or a review made on top of it. :func:`apply_changes` applies the list to a deep copy of
@@ -36,9 +36,10 @@ A text move (:class:`FieldMove`) shifts a part's reference or value text and not
 connection. It is refused when the text then lies over other text, a part's body (its own too), a power symbol, a
 label or a wire (``field-overlap``, the obstacles of the lint's ``text-overlap``), or stands more than
 :data:`~kicad_skill.domain.schematic.lint.FIELD_DISTANCE` from its own body or nearer another part's body than its
-own (``field-far``, the lint's ``field-distance``), or lies over a pin's line (``field-over-pin``: the drawer keeps
-every text off the pin lines, so a review may not put one there). The shift stays with the unit, so a later move or
-turn of the symbol carries the text along.
+own (``field-far``, the lint's ``field-distance``), or lies over a pin's line, its own part's or another's
+(``field-over-pin``: the drawer sets a corner text off every part's pin lines where a corner is clear and any other
+text outside its own part's pins, and Layout keeps every text off other parts, so a review may not put one there).
+The shift stays with the unit, so a later move or turn of the symbol carries the text along.
 
 A flag move (:class:`FlagMove`) slides the point where a ``PWR_FLAG``'s own wire leaves its line along that line (a
 flag drawn on the point itself, ``stub=0``, slides that point and gets a wire of its own,
@@ -896,7 +897,7 @@ class _Pass(Generic[S]):
 
 
 def _over_pin(parts: Sequence[PartView], ref: str, field: FieldView) -> str | None:
-    """Where ``ref``'s moved text ``field`` lies over a pin's line (the drawer never sets one there); None if clear."""
+    """Where ``ref``'s moved text ``field`` lies over a part's pin line (:meth:`~.lint.PinLine.under`); else None."""
     box = field_box(field)
     for part in parts:
         for pin in part.pins:
