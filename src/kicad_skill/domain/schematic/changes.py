@@ -48,9 +48,12 @@ A flag move (:class:`FlagMove`) slides the point where a ``PWR_FLAG``'s own wire
 flag drawn on the point itself, ``stub=0``, slides that point and gets a wire of its own,
 :data:`~kicad_skill.domain.schematic.sheet.FLAG_STUB` long); the wire is drawn again from the new point toward the
 flag's graphic, as long as before, and the flag stands at its end, so the flag never lands on a bend, a pin or a
-junction. It is refused when the new point is off every wire through the old one (``off-line-flag``), when the
-flag's graphic then stands closer than :data:`~kicad_skill.domain.schematic.lint.POWER_CLEARANCE` to a part's body
-(``flag-near-body``, the lint's ``power-near-body``), or by the move checks above.
+junction. It is refused when two or more flags stand at its point (``flags-share-point``: each would need its own
+wire, and the entry names only the point), when the new point is off every wire through the old one
+(``off-line-flag``), when the flag's graphic then stands closer than
+:data:`~kicad_skill.domain.schematic.lint.POWER_CLEARANCE` to a part's body (``flag-near-body``, the lint's
+``power-near-body``), when the flag with its wire leaves a frame it sat in or the drawing area (``left-frame``, as a
+symbol move), or by the move checks above.
 
 A symbol turn (:class:`SymbolTurn`) never drags: its pins' wires are deleted up to their far points, the symbol
 is turned about its origin, and each pin is routed back on the grid
@@ -137,7 +140,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.schematic.blocks import Grouping
     from kicad_skill.domain.schematic.drag import Segment
     from kicad_skill.domain.schematic.hierarchy import SchematicBase
-    from kicad_skill.domain.schematic.lint import FieldView, PartView, SheetGeometry
+    from kicad_skill.domain.schematic.lint import FieldView, PartView, PowerView, SheetGeometry
 
 __all__ = [
     "BlockAngle",
@@ -407,6 +410,7 @@ class Refusal(str, Enum):
     FIELD_OVER_PIN = "field-over-pin"
     OFF_LINE_FLAG = "off-line-flag"
     FLAG_NEAR_BODY = "flag-near-body"
+    FLAGS_SHARE_POINT = "flags-share-point"
 
 
 @dataclass(frozen=True)
@@ -543,6 +547,20 @@ def _box_of(views: Sequence[PartView], ref: str, unit: int) -> Box | None:
     return _unit_box(next(v for v in views if (v.ref, v.unit) == (ref, unit)))
 
 
+def _flag_view(layout: SheetGeometry, at: Point) -> PowerView:
+    """The power flag standing at ``at`` as ``layout`` draws it."""
+    return next(p for p in layout.powers if p.flag and key(p.at) == at)
+
+
+def _flag_box(view: PowerView, wire: Segment) -> Box:
+    """The box around a flag: its graphic and its ``wire`` (a point at both ends for a flag with none)."""
+    xs, ys = [wire[0][0], wire[1][0]], [wire[0][1], wire[1][1]]
+    if view.outline is not None:
+        xs += [view.outline[0], view.outline[2]]
+        ys += [view.outline[1], view.outline[3]]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def _frames(sheet: Sheet) -> list[tuple[Box, str]]:
     frames = [((a[0], a[1], b[0], b[1]), f"its frame {title!r}") for a, b, title in sheet.content.frames]
     return [*frames, (free_area(sheet.paper), "the drawing area")]
@@ -628,9 +646,16 @@ class _Pass(Generic[S]):
     def _flag(self, sheet: Sheet, change: FlagMove) -> _Verdict:
         """Slide the flag's leaving point along its line and draw its wire and the flag again from there."""
         at = key(change.at)
-        rotation = next((r for p, r in sheet.content.flags if p == at), None)
-        if rotation is None:
+        rotations = [r for p, r in sheet.content.flags if p == at]
+        if not rotations:
             return _stale(f"no power flag at {_pos(at)} on {change.sheet}")
+        if len(rotations) > 1:
+            # each flag would need its own wire, and the entry names only the point they share
+            turned = " and ".join(map(str, rotations))
+            stand = f"{len(rotations)} power flags stand at {_pos(at)}, at rotations {turned}"
+            detail = f"{stand}; a flag entry moves one flag, so draw them apart first"
+            return _refused(Refusal.FLAGS_SHARE_POINT, detail)
+        (rotation,) = rotations
         wires = sheet.content.wires
         stub = _own_wire(_Meeting.of(sheet), at, rotation)
         leaves, length = (stub.leaves, stub.length) if stub is not None else (at, FLAG_STUB)
@@ -642,16 +667,20 @@ class _Pass(Generic[S]):
             detail = f"the flag's wire leaves its line at {_pos(leaves)}, and {_pos(target)} is on no wire through it"
             return _refused(Refusal.OFF_LINE_FLAG, detail)
         end = flag_end(target, rotation, length)
+        before = _flag_box(_flag_view(sheet.geometry(), at), (leaves, at))
         sheet.content = replace(
             sheet.content,
             wires=[*(w for w in wires if _undirected(w) != own), (target, end)],
             flags=[(end, r) if p == at else (p, r) for p, r in sheet.content.flags],
         )
         layout = sheet.geometry()
-        flag = next(p for p in layout.powers if p.flag and key(p.at) == end)
+        flag = _flag_view(layout, end)
         crowded = near_bodies(flag, layout.parts)
         if crowded:
             return _refused(Refusal.FLAG_NEAR_BODY, crowded[0].message)
+        lost = left_frame(before, _flag_box(flag, (target, end)), _frames(sheet))
+        if lost is not None:
+            return _refused(Refusal.LEFT_FRAME, lost)
         return self._checked(sheet, wires, tee=target)
 
     def _turn(self, sheet: Sheet, change: SymbolTurn) -> _Verdict:

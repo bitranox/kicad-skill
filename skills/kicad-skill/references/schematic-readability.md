@@ -566,9 +566,10 @@ What each kind does:
   spoil the moved text of U3 unit 1: U3 text '74AHCT1G125' at (58.42, 59.055) lies over the line of pin R1.1`).
 - **flag**: the wire is drawn again from the new point toward the flag's graphic, as long as before, and the flag
   stands at its end; a flag drawn on its line itself (`power_flag(at, stub=0)`) gets a wire of its own, 2.54 mm long,
-  even with `dx` and `dy` 0. Refused when the new point is on no wire through the old one, or the flag then stands
-  closer than 2.54 mm to a part's body (the lint's `power-near-body`), and by the move checks
-  (`wire-overlap`, `wire-on-wire`, `connections-changed`).
+  even with `dx` and `dy` 0. Refused when two or more flags stand at its point (`flags-share-point`), when the new
+  point is on no wire through the old one, when the flag then stands closer than 2.54 mm to a part's body (the lint's
+  `power-near-body`), when the flag and its wire leave a frame they sat in or the drawing area (`left-frame`), and by
+  the move checks (`wire-overlap`, `wire-on-wire`, `connections-changed`).
 - **block**: the wires that join only members, with the labels and flags on them, move rigidly with the members, and
   so does a frame holding every member and no other unit, with the free texts in it. The wires to other parts are
   dragged for a move and deleted and routed again for a turn, which is refused when more than 6 member pins are on
@@ -592,7 +593,7 @@ Each entry ends one of three ways, listed in the receipt:
 | `wire-overlap`        | leave two wires on one stretch                                                                                                                                                                                                                                       |
 | `wire-on-wire`        | put a wire's end on another wire's middle                                                                                                                                                                                                                            |
 | `diagonal`            | leave a wire drawn at an angle                                                                                                                                                                                                                                       |
-| `left-frame`          | take the symbol out of the frame it sat in (one outside every frame: out of the page's drawing area)                                                                                                                                                                 |
+| `left-frame`          | take the symbol, or a flag with its wire, out of the frame it sat in (one outside every frame: out of the page's drawing area)                                                                                                                                       |
 | `off-wire-label`      | move a label on a wire's middle off that wire                                                                                                                                                                                                                        |
 | `no-clean-corners`    | need corners, and no corner choice passes the checks above (the detail names the first choice's reason)                                                                                                                                                              |
 | `turn-too-many-pins`  | turn a part with more than 6 wired pins (a block: more than 6 member pins on wires to other parts)                                                                                                                                                                   |
@@ -606,6 +607,7 @@ Each entry ends one of three ways, listed in the receipt:
 | `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer sets a corner text off every pin line where a corner is clear; Layout keeps every text off them)                                                                                      |
 | `off-line-flag`       | slide a flag's wire off its line: the new point is on no wire through the old one                                                                                                                                                                                    |
 | `flag-near-body`      | leave a flag's graphic closer than 2.54 mm to a part's body                                                                                                                                                                                                          |
+| `flags-share-point`   | slide a flag where two or more flags stand on one point (each would need its own wire; the entry names only the point)                                                                                                                                               |
 | `route-budget-spent`  | need a route search step after the list's turns used up their budget (with a budget of 10 steps: `the turns of one list may take 10 route search steps; the entries before this one took 0 and this turn needed more`)                                               |
 
 A refused entry stops a real write: `design.write` raises `ChangeListError`, writes no sheet, and writes the receipt

@@ -149,8 +149,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   "mcu.kicad_sch", "from": [113.03, 105.41], "dx": -2.54, "dy": 0}` slides the point where the `PWR_FLAG` standing at
   `from` leaves its line along that line and draws its wire again from there; a flag drawn on its line itself gets
   a wire of its own even with `dx` and `dy` 0. It is refused as `off-line-flag` when the new point is on no wire
-  through the old one, and as `flag-near-body` when the flag's graphic then stands closer than 2.54 mm to a part's
-  body. `schematic review` may propose both. A text move is also refused as `field-over-pin` when the text then lies
+  through the old one, as `flag-near-body` when the flag's graphic then stands closer than 2.54 mm to a part's
+  body, as `flags-share-point` when two or more flags stand at `from`, and as `left-frame` when the flag and its wire
+  leave a frame they sat in or the drawing area. `schematic review` may propose both. A text move is also refused as `field-over-pin` when the text then lies
   over a pin's line, its own part's or another's; a flag move also by the move checks. From Python the two kinds
   are `FieldMove`, naming its text by `FieldName` (an unknown name raises `ValueError`), and `FlagMove`, which
   `kicad_skill.schematic` exports beside the other kinds.

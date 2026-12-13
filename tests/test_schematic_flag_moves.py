@@ -217,3 +217,47 @@ def test_a_flag_s_own_wire_drawn_in_either_point_order_turns_with_its_pin(
     assert [(o.status, o.detail) for o in turned.outcomes] == [(ChangeStatus.APPLIED, "")]
     assert turned.design.root.content.flags == drawn.design.root.content.flags
     assert turned.design.problems() == []
+
+
+def test_a_flag_move_at_a_point_holding_two_flags_is_refused_and_names_them(library: SymbolLibrary) -> None:
+    """Two flags drawn on one point (stub=0), turned apart: one entry cannot say which it moves."""
+    design = chain(library)
+    design.root.power_flag(LEAVES, stub=0)
+    design.root.power_flag(LEAVES, rotation=180, stub=0)
+    changed = apply_changes(design, [flag(0, 0, at=LEAVES)], root_file=TOP)
+    (outcome,) = changed.outcomes
+    assert (outcome.status, outcome.refusal) == (ChangeStatus.REFUSED, Refusal.FLAGS_SHARE_POINT)
+    assert outcome.detail == (
+        "2 power flags stand at (58.42, 50.8), at rotations 0 and 180; a flag entry moves one flag, so draw them "
+        "apart first"
+    )
+    assert drawing(changed.design) == drawing(design)
+
+
+def test_a_flag_move_that_takes_the_flag_off_the_drawing_area_is_refused(library: SymbolLibrary) -> None:
+    """The line runs up to (38.1, 2.54), above the page's border: the flag slid to its top end would stand off it."""
+    design = chain(library)
+    design.root.wire((38.1, 50.8), (38.1, 2.54))  # up from IN's wire end
+    design.root.power_flag((38.1, 30.48), stub=0)  # on the line, inside the drawing area
+    changed = apply_changes(design, [flag(0, -27.94, at=(38.1, 30.48))], root_file=TOP)
+    (outcome,) = changed.outcomes
+    assert (outcome.status, outcome.refusal, outcome.detail) == (
+        ChangeStatus.REFUSED,
+        Refusal.LEFT_FRAME,
+        "it leaves the drawing area",
+    )
+    assert drawing(changed.design) == drawing(design)
+
+
+def test_a_flag_move_that_takes_the_flag_out_of_its_frame_is_refused(library: SymbolLibrary) -> None:
+    design = chain(library, frame=True)  # the frame (30.48, 40.64)-(91.44, 60.96) around the chain
+    bend = (60.96, 43.18)
+    design.root.wire((60.96, 50.8), bend, (66.04, 43.18))  # up off the wire from R1 to R2, then right
+    design.root.power_flag(bend, stub=0)  # its graphic's top on the frame's edge; a wire of its own takes it past
+    changed = apply_changes(design, [flag(0, 0, at=bend)], root_file=TOP)
+    (outcome,) = changed.outcomes
+    assert (outcome.status, outcome.refusal, outcome.detail) == (
+        ChangeStatus.REFUSED,
+        Refusal.LEFT_FRAME,
+        "it leaves its frame 'Chain'",
+    )
