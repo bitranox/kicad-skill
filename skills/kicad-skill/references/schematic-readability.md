@@ -635,8 +635,11 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    stops at its cost cap (`--llm-max-usd`, default `[llm] max_usd`) or at its timeout (3600 s) and proposes what it
    reached.
 5. Look at both PDFs. Delete from `changes.json` an entry you do not want, or change it.
-6. `kicad-skill schematic apply-review FOLDER [--force]` (MCP `schematic_apply_review` with `proposal`, `accept`,
-   `force`) merges `changes.json` into the `sheet-changes.json` beside ROOT by key: the approved entries whose key
+6. `kicad-skill schematic apply-review FOLDER [--force] [--] GENERATOR...` (MCP `schematic_apply_review` with
+   `proposal`, `accept`, `force`) runs only the generator you name: GENERATOR is the command the review ran, given
+   again from the folder it ran in (the MCP tool reads `schematic-generator.json` beside ROOT and refuses without it).
+   It must equal the command `report.json` stores, its program made absolute as the review made it, else
+   `GeneratorDiffersError` names both and nothing runs. It merges `changes.json` into the `sheet-changes.json` beside ROOT by key: the approved entries whose key
    `changes.json` lacks come first, in their order, then `changes.json` whole in its own order, each entry replacing
    the approved one of its key (a turn listed after a move of its unit stays after it). The keys: a move and a turn
    each by sheet, part and unit (so a part has at most one of each), a label by sheet, net and `from`, a block by
@@ -650,7 +653,7 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    judged again as below instead. Otherwise the call runs the generator with the merged list and judges it again;
    entries the generator finds stale are dropped (`data.stale`) and the rest judged once more. When nothing is
    refused and it ends better than the drawing as approved, the result is stored in the folder (`rejudged/`, `step:
-   rejudged`, answer `no`); then `kicad-skill schematic apply-review FOLDER --accept` writes it (refused if
+   rejudged`, answer `no`); then `kicad-skill schematic apply-review FOLDER --accept GENERATOR...` writes it (refused if
    `changes.json` changed again). Otherwise `step` is `refused` or `not-better` and nothing is stored. A sheet, the
    root's project, the list beside ROOT, the netlist or a file the generator's command names that changed since the
    review, or a sheet, project or list added beside ROOT, refuses it (`step: inputs-changed`, `data.changed` names

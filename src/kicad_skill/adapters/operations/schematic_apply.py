@@ -37,6 +37,17 @@ each of its entries replacing the one of its key: a list holding every approved 
 Every write goes through the write guard, every file cleared before any is written: a KiCad lock on the root sheet
 refuses them all, and a tracked file with uncommitted changes (``sheet-changes.json`` included) is refused unless
 ``force``. A refusal writes nothing.
+
+The generator runs only as the caller names it, never as the proposal's ``report.json`` says (user decision on the
+final review's D1, "Same as review, must match"): the CLI takes its command as trailing words, as
+``schematic review`` does, the MCP tool reads the ``schematic-generator.json`` beside the root
+(:func:`~kicad_skill.adapters.operations.schematic_review.project_generator`). The command named is normalised as a
+review normalises it (:func:`~kicad_skill.adapters.operations.schematic_review.generator_argv`: the program made
+absolute, a path against the folder it runs in, a bare name on ``PATH``) and must equal the stored ``argv`` word for
+word, and the folder it runs in the stored ``workdir``; else :class:`GeneratorDiffersError` names both and nothing
+runs. The other words are compared as written: a relative path among them is read against that folder, which is why
+the folders must be the same. A proposal folder is written by whoever hands it over, so a command it names alone is
+never run.
 """
 
 from __future__ import annotations
@@ -44,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -68,6 +80,7 @@ from kicad_skill.adapters.operations.proposal_files import file_sha256
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.schematic_judge import (
     KICAD_CHECKS,
+    GeneratorSetup,
     SchematicKey,
     judge_sheet_changes,
     run_generator,
@@ -83,6 +96,7 @@ from kicad_skill.adapters.operations.schematic_proposal import (
     setup_path,
     write_schematic_rejudged,
 )
+from kicad_skill.adapters.operations.schematic_review import NamedGenerator, generator_argv
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -93,14 +107,60 @@ if TYPE_CHECKING:
 
 __all__ = [
     "COMMAND",
+    "GeneratorDiffersError",
+    "GeneratorSource",
     "SchematicApplyData",
     "SchematicApplyStep",
     "apply_schematic_review",
+    "given_generator",
     "merge_entries",
 ]
 
 #: The command's name, as its envelope carries it.
 COMMAND = "schematic apply-review"
+
+#: What names the generator apply-review may run, given the real root sheet the proposal's report names: the CLI's
+#: words (:func:`given_generator`) or the project's generator file beside the root
+#: (:func:`~kicad_skill.adapters.operations.schematic_review.project_generator`).
+GeneratorSource = Callable[[Path], NamedGenerator]
+
+
+class GeneratorDiffersError(InputError):
+    """The generator the caller names is not the one the review ran, as the proposal's report stores it.
+
+    Attributes:
+        named: the command named, its program made absolute as a review makes it.
+        named_workdir: the folder it would run in.
+        stored: the command the report stores.
+        stored_workdir: the folder the report stores.
+    """
+
+    def __init__(self, *, named: Sequence[str], named_workdir: str, stored: Sequence[str], stored_workdir: str) -> None:
+        self.named = tuple(named)
+        self.named_workdir = named_workdir
+        self.stored = tuple(stored)
+        self.stored_workdir = stored_workdir
+        super().__init__(
+            f"the generator named, {_shown(named)} in {named_workdir}, is not the one the review ran, "
+            f"{_shown(stored)} in {stored_workdir}: apply-review runs only the review's own generator, so name the "
+            "command the review ran, from the folder it ran in (MCP: the schematic-generator.json beside the root)"
+        )
+
+
+def _shown(argv: Sequence[str]) -> str:
+    """``argv`` as a refusal shows it: each word quoted, so a space inside one is visible."""
+    return "[" + ", ".join(repr(word) for word in argv) + "]"
+
+
+def given_generator(argv: Sequence[str], *, workdir: Path | None = None) -> GeneratorSource:
+    """The generator ``argv`` names, run in ``workdir`` (default: the working folder), as the CLI gives it."""
+    named = NamedGenerator(argv=tuple(argv), workdir=(workdir if workdir is not None else Path.cwd()).resolve())
+
+    def source(root: Path) -> NamedGenerator:
+        del root
+        return named
+
+    return source
 
 
 class SchematicApplyStep(str, Enum):
@@ -217,10 +277,11 @@ def merge_entries(approved: Sequence[AnyEntry], changes: Sequence[AnyEntry]) -> 
 
 @dataclass(frozen=True)
 class _Call:
-    """One call: the proposal as read, the real root sheet, and when the call started."""
+    """One call: the proposal as read, the real root sheet, the generator as named, and when the call started."""
 
     read: SchematicProposal
     root: Path
+    setup: GeneratorSetup
     started: float
 
 
@@ -251,14 +312,20 @@ class _Extras:
 
 
 def apply_schematic_review(
-    proposal: str | Path, *, accept: bool = False, force: bool = False, checks: DrawingChecks = KICAD_CHECKS
+    proposal: str | Path,
+    generator: GeneratorSource,
+    *,
+    accept: bool = False,
+    force: bool = False,
+    checks: DrawingChecks = KICAD_CHECKS,
 ) -> Outcome:
     """Write what the schematic review in the folder ``proposal`` proposed, or judge a changed list again.
 
-    See the module text for the two paths.
+    See the module text for the two paths, and for the generator that runs.
 
     Args:
         proposal: the proposal folder.
+        generator: names the generator, given the real root sheet; it must be the one the review ran.
         accept: write the re-judge an earlier call stored for ``changes.json`` as it is now.
         force: overwrite tracked files with uncommitted changes (``.bak`` files keep them); a KiCad lock refuses
             whatever it says.
@@ -269,6 +336,9 @@ def apply_schematic_review(
         stored (``rejudged``) included, or with the write guard's refusal (``RefusedData``).
 
     Raises:
+        GeneratorDiffersError: the generator named is not the one the review ran; nothing ran.
+        GeneratorFileMissingError: ``generator`` reads the root's generator file and there is none.
+        GeneratorMissingError: the program named is neither a file at its path nor on ``PATH``.
         InputError: the folder is not a schematic proposal, or a file in it is missing, too large, malformed or
             changed since it was stored; the root's folder cannot be listed or now holds more sheets than a review
             reads; ``changes.json`` or the ``sheet-changes.json`` beside the root holds two entries of one key, or
@@ -282,7 +352,8 @@ def apply_schematic_review(
     """
     started = time.monotonic()
     read = read_schematic_proposal(proposal)
-    call = _Call(read, setup_path(read.report.setup, read.report.setup.root), started)
+    root = setup_path(read.report.setup, read.report.setup.root)
+    call = _Call(read, root, _named_setup(read.report.setup, generator(root)), started)
     changed = changed_schematic_inputs(read)
     if changed:
         return _answer(call, SchematicApplyStep.INPUTS_CHANGED, _Extras(changed=tuple(changed)))
@@ -294,6 +365,29 @@ def apply_schematic_review(
         report = read.report
         return _write_reproduced(call, _Stored(read.judged, report.judged, report.after), force=force, checks=checks)
     return _rejudge(call, approved, merged, checks=checks)
+
+
+def _named_setup(stored: GeneratorSetup, named: NamedGenerator) -> GeneratorSetup:
+    """The setup that runs the ``named`` generator: ``stored`` with the named command and folder, once both equal it.
+
+    Raises:
+        GeneratorDiffersError: the normalised command or its folder differs from the stored one.
+        GeneratorMissingError: the named program is not there.
+    """
+    argv = generator_argv(named.argv, named.workdir)
+    workdir = named.workdir.resolve()
+    if argv != stored.argv or workdir != Path(stored.workdir).resolve():
+        raise GeneratorDiffersError(
+            named=argv, named_workdir=str(workdir), stored=stored.argv, stored_workdir=stored.workdir
+        )
+    return GeneratorSetup(
+        argv=argv,
+        workdir=str(workdir),
+        root=stored.root,
+        netlist=stored.netlist,
+        changes=stored.changes,
+        timeout=stored.timeout,
+    )
 
 
 def _approved(root: Path) -> tuple[AnyEntry, ...]:
@@ -408,7 +502,7 @@ def _reproduces(call: _Call, stored: _Stored, listed: bytes) -> bool:
         out.mkdir()
         path = staged / SHEET_CHANGES
         path.write_bytes(listed)
-        run = run_generator(call.read.report.setup, changes=path, out=out)
+        run = run_generator(call.setup, changes=path, out=out)
         return judged_files(run) == stored.files
 
 
@@ -493,7 +587,7 @@ def _judged(call: _Call, entries: Sequence[AnyEntry], *, work: Path, checks: Dra
     out.mkdir()
     listed = staged / SHEET_CHANGES
     listed.write_bytes(encode_entries(entries))
-    return judge_sheet_changes(call.read.report.setup, listed, out=out, checks=checks)
+    return judge_sheet_changes(call.setup, listed, out=out, checks=checks)
 
 
 def _rejudge(

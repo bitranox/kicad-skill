@@ -53,8 +53,13 @@ caps_along}], roles, netlist, keep: better|always}`;
 `board_problems` and `board_area` take `files: {roles, netlist}`; `net_rename`
 takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, netlist, llm_model,
 llm_max_usd}`; `board_apply_review` and `schematic_apply_review` take `proposal`, `accept` and `force`;
-`schematic_review` takes `root` and `review: {netlist, llm_model, llm_max_usd}` and runs only the generator
-`schematic-generator.json` beside the root names (`{"argv": [...], "workdir": "."}`).
+`schematic_review` takes `root` and `review: {netlist, llm_model, llm_max_usd}`. `schematic_review` and
+`schematic_apply_review` run only the generator `schematic-generator.json` beside the root names
+(`{"argv": [...], "workdir": "."}`) and refuse without that file (`GeneratorFileMissingError`). The CLI
+takes the generator as trailing words, from the folder the review ran in: `schematic apply-review FOLDER
+[--] GENERATOR...`, with `--` before them when one starts with `-`. Apply-review never runs the command a
+proposal's `report.json` stores: the one named (the CLI's words, or the MCP tool's generator file) must
+equal it, else `GeneratorDiffersError` names both and nothing runs.
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
 `pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
@@ -210,7 +215,7 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
   that would change a connection or damage the drawing raises `ChangeListError` and nothing is
   written; one whose part is no longer where it says is skipped with a warning; `drag-receipt.json`
   says what became of each. `kicad-skill schematic review ROOT GENERATOR...` lets Claude Code
-  propose such a list beside the root, and `schematic apply-review` merges it in.
+  propose such a list beside the root, and `schematic apply-review FOLDER GENERATOR...` merges it in.
 - The rules for a readable sheet and who checks each, the drawing workflow (helpers, `problems()`,
   `lint()`, write, look at a PDF render), the change list and the review, and restructuring a
   netlist-style sheet: [references/schematic-readability.md](references/schematic-readability.md).

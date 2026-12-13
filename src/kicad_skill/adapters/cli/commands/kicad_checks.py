@@ -28,7 +28,7 @@ from kicad_skill.adapters.operations import refill_zones as save_refilled_board
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
 from kicad_skill.adapters.operations.schematic_apply import COMMAND as APPLY_REVIEW
-from kicad_skill.adapters.operations.schematic_apply import apply_schematic_review
+from kicad_skill.adapters.operations.schematic_apply import apply_schematic_review, given_generator
 from kicad_skill.adapters.operations.schematic_judge import COMMAND, judge_changes
 from kicad_skill.adapters.operations.schematic_review import COMMAND as REVIEW_COMMAND
 from kicad_skill.adapters.operations.schematic_review import (
@@ -355,6 +355,7 @@ def cli_schematic_review(
 
 @cli_schematic.command("apply-review", context_settings=CLICK_CONTEXT_SETTINGS)
 @argument("proposal")
+@argument("generator", nargs=-1, required=True)
 @option(
     "--accept",
     is_flag=True,
@@ -363,8 +364,15 @@ def cli_schematic_review(
 )
 @option("--force", is_flag=True, default=False, help=_FORCE_HELP)
 @output_options
-def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json_out: bool, json_bare: bool) -> None:
+def cli_schematic_apply_review(
+    *, proposal: str, generator: tuple[str, ...], accept: bool, force: bool, json_out: bool, json_bare: bool
+) -> None:
     """Write what a schematic review proposed in the folder PROPOSAL beside the root sheet.
+
+    GENERATOR is the command the review ran, given again as schematic review takes it and run from the folder the
+    review ran in; put -- before it when one of its arguments starts with -. It must equal the command the
+    proposal's report.json stores (its program made absolute, as the review made it) and that folder the stored
+    one, else it is refused naming both and nothing runs: apply-review never runs a command a proposal folder names.
 
     Refused when a sheet, the root's project, the sheet-changes.json beside the root, the approved list, the netlist
     or a file the generator's command names changed since the review, or a sheet, project or list was added beside
@@ -389,10 +397,13 @@ def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json
         >>> from click.testing import CliRunner
         >>> from kicad_skill.adapters.cli.root import cli
         >>> from kicad_skill.composition import build_testing
-        >>> args = ["schematic", "apply-review", "notes.txt", "--json-bare"]
+        >>> args = ["schematic", "apply-review", "notes.txt", "python", "gen.py", "--json-bare"]
         >>> result = CliRunner().invoke(cli, args, obj=build_testing)
         >>> result.exit_code, json.loads(result.stdout)["type"]
         (2, 'InputError')
     """
-    action = partial(apply_schematic_review, proposal, accept=accept, force=force)
+
+    def action() -> Outcome:
+        return apply_schematic_review(proposal, given_generator(generator), accept=accept, force=force)
+
     run_operation(APPLY_REVIEW, output_mode(json_out=json_out, json_bare=json_bare), action)

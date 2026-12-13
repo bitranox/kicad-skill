@@ -59,22 +59,34 @@ def _with_netlist(setup: GeneratorSetup, tmp_path: Path, *, other_part: bool = F
     return setup
 
 
-def _cli(*args: str) -> tuple[int, dict[str, Any]]:
-    result = CliRunner().invoke(cli, ["schematic", "apply-review", *args, "--json-bare"], obj=build_testing)
+def _cli(folder: Path, setup: GeneratorSetup, *options: str) -> tuple[int, dict[str, Any]]:
+    """``schematic apply-review`` of ``folder``, the review's generator named again as its trailing words."""
+    args = ["schematic", "apply-review", "--json-bare", *options, str(folder), "--", *setup.argv]
+    result = CliRunner().invoke(cli, args, obj=build_testing)
     reply: dict[str, Any] = json.loads(result.stdout)
     return result.exit_code, reply
 
 
-def test_a_trimmed_list_is_judged_again_by_kicad_cli_then_accepted_and_written(tmp_path: Path, runs: Runs) -> None:
+@pytest.fixture
+def in_review_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """``tmp_path`` as the working folder: real_design's review ran there, so apply-review runs from there too."""
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_a_trimmed_list_is_judged_again_by_kicad_cli_then_accepted_and_written(
+    in_review_folder: Path, runs: Runs
+) -> None:
+    tmp_path = in_review_folder
     setup = real_design(tmp_path, runs)
     read = proposal(_with_netlist(setup, tmp_path), runs)
     trim(read.folder, move(4), IN_LEFT)
-    code, reply = _cli(str(read.folder))
+    code, reply = _cli(read.folder, setup)
     assert (code, reply["step"], reply["netlist_same"]) == (1, "rejudged", True)
     assert (reply["before"], reply["after"]) == (CROWDED.model_dump(), CLEAN.model_dump())
     stored = read.folder / REJUDGED_FOLDER / TOP
     assert failing_count(erc(stored), Severity.ERROR) == reply["after"]["erc_errors"] == 0
-    code, reply = _cli(str(read.folder), "--accept")
+    code, reply = _cli(read.folder, setup, "--accept")
     assert (code, reply["step"]) == (0, "written")
     real = tmp_path / "real"
     for name in (TOP, PROJECT, RECEIPT):
@@ -83,12 +95,13 @@ def test_a_trimmed_list_is_judged_again_by_kicad_cli_then_accepted_and_written(t
 
 
 def test_a_re_judge_whose_sheets_join_other_pins_than_kicad_s_netlist_stores_nothing(
-    tmp_path: Path, runs: Runs
+    in_review_folder: Path, runs: Runs
 ) -> None:
+    tmp_path = in_review_folder
     setup = real_design(tmp_path, runs)
     read = proposal(_with_netlist(setup, tmp_path, other_part=True), runs)
     trim(read.folder, move(4), IN_LEFT)
-    code, reply = _cli(str(read.folder))
+    code, reply = _cli(read.folder, setup)
     after: dict[str, Any] = reply["after"] or {}
     assert (code, reply["step"], reply["netlist_same"], after.get("refused")) == (1, "refused", False, 1)
     assert not (read.folder / REJUDGED_FOLDER).exists()

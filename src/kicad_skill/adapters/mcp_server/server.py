@@ -68,6 +68,7 @@ from kicad_skill.adapters.operations.schematic_apply import apply_schematic_revi
 from kicad_skill.adapters.operations.schematic_review import (
     GENERATOR_FILE,
     ReviewSchematicToolInput,
+    project_generator,
     project_review,
     review_schematic,
 )
@@ -354,8 +355,10 @@ def _register_design_tools(server: MCPServer[Any]) -> None:
         is stored and the answer is no with data.step "rejudged" and its key; otherwise data.step is "refused" or
         "not-better" and nothing is stored. A call with accept=true then writes the stored result (refused when
         changes.json changed again; judged again and stored for the next accept when the generator no longer draws
-        it)."""
-        return _envelope(lambda: apply_schematic_review(proposal, accept=accept, force=force))
+        it). The generator is the one schematic-generator.json beside the root names; the command the proposal's
+        report.json stores must equal it (GeneratorDiffersError otherwise), and without that file the tool
+        refuses."""
+        return _envelope(lambda: apply_schematic_review(proposal, project_generator, accept=accept, force=force))
 
 
 def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_section: object) -> None:

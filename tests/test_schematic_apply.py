@@ -48,9 +48,12 @@ from kicad_skill.adapters.operations.proposal_files import (
 )
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData
 from kicad_skill.adapters.operations.schematic_apply import (
+    GeneratorDiffersError,
+    GeneratorSource,
     SchematicApplyData,
     SchematicApplyStep,
     apply_schematic_review,
+    given_generator,
     merge_entries,
 )
 from kicad_skill.adapters.operations.schematic_judge import (
@@ -67,9 +70,11 @@ from kicad_skill.adapters.operations.schematic_proposal import (
     encode_entries,
     entries_digest,
     judged_files,
+    read_schematic_proposal,
     schematic_inputs,
     write_schematic_proposal,
 )
+from kicad_skill.adapters.operations.schematic_review import GENERATOR_FILE
 from kicad_skill.composition import build_testing
 from kicad_skill.domain.write_guard import lock_name
 
@@ -206,17 +211,43 @@ def proposal(
     return write_schematic_proposal(folder, report=report, changes=kept_entries, drawing=drawing, render=_drawer)
 
 
+def named(setup: GeneratorSetup) -> GeneratorSource:
+    """The generator a review of ``setup`` ran, named again as its user names it: the command, from its folder."""
+    return given_generator(setup.argv, workdir=Path(setup.workdir))
+
+
+def generator_file(setup: GeneratorSetup) -> Path:
+    """The project's generator file beside ``setup``'s root, naming the generator the review of ``setup`` ran."""
+    root = Path(setup.root)
+    workdir = os.path.relpath(setup.workdir, root.parent)
+    path = root.parent / GENERATOR_FILE
+    path.write_text(json.dumps({"argv": list(setup.argv), "workdir": workdir}), encoding="utf-8")
+    return path
+
+
 def proposal_at(base: Path) -> SchematicProposal:
-    """A whole proposal of :data:`KEPT` under ``base``, its drawings judged there: for tests outside this module."""
+    """A whole proposal of :data:`KEPT` under ``base``, its drawings judged there, the generator file beside its
+    root: for tests outside this module."""
     runs = judge_runs(base / "runs")
-    return proposal(real_design(base, runs), runs)
+    setup = real_design(base, runs)
+    generator_file(setup)
+    return proposal(setup, runs)
 
 
 def applied(
-    folder: Path, *, accept: bool = False, force: bool = False, checks: Checks | None = None
+    folder: Path,
+    *,
+    accept: bool = False,
+    force: bool = False,
+    checks: Checks | None = None,
+    generator: GeneratorSource | None = None,
 ) -> SchematicApplyData:
-    """``schematic apply-review`` of ``folder``; its answer is yes exactly when it wrote."""
-    outcome = apply_schematic_review(folder, accept=accept, force=force, checks=checks or Checks())
+    """``schematic apply-review`` of ``folder``; its answer is yes exactly when it wrote.
+
+    ``generator`` defaults to the one the proposal's report stores, named again as its user names it.
+    """
+    source = generator if generator is not None else named(read_schematic_proposal(folder).report.setup)
+    outcome = apply_schematic_review(folder, source, accept=accept, force=force, checks=checks or Checks())
     assert isinstance(outcome.data, SchematicApplyData), outcome.data
     assert outcome.answer is (Answer.YES if outcome.data.step is SchematicApplyStep.WRITTEN else Answer.NO)
     return outcome.data
@@ -526,7 +557,7 @@ def test_a_kicad_lock_on_the_root_refuses_every_file_whatever_force_says(tmp_pat
     real = _real(setup)
     (real / lock_name(real / TOP)).write_text('{"hostname": "h", "username": "u"}', encoding="utf-8")
     before = hashes(real)
-    outcome = apply_schematic_review(read.folder, force=True, checks=Checks())
+    outcome = apply_schematic_review(read.folder, named(setup), force=True, checks=Checks())
     assert outcome.answer is Answer.NO
     assert isinstance(outcome.data, RefusedData), outcome.data
     assert (outcome.data.write.verdict, Path(outcome.data.write.path).name) == ("refuse_locked", TOP)
@@ -543,7 +574,7 @@ def test_a_kicad_lock_on_the_root_refuses_the_list_too_when_the_sheets_are_alrea
     read = proposal(setup, runs)
     (real / lock_name(real / TOP)).write_text('{"hostname": "h", "username": "u"}', encoding="utf-8")
     before = hashes(real)
-    outcome = apply_schematic_review(read.folder, checks=Checks())
+    outcome = apply_schematic_review(read.folder, named(setup), checks=Checks())
     assert isinstance(outcome.data, RefusedData), outcome.data
     assert (outcome.data.write.verdict, Path(outcome.data.write.path).name) == ("refuse_locked", TOP)
     assert hashes(real) == before, "KiCad holds the design open: the list beside it is not changed under it"
@@ -565,7 +596,7 @@ def test_a_tracked_list_with_uncommitted_changes_is_written_only_with_force(tmp_
     (real / SHEET_CHANGES).write_bytes(edited)
     read = proposal(setup, runs)
     before = hashes(real)
-    outcome = attempt(lambda: apply_schematic_review(read.folder, checks=Checks()))
+    outcome = attempt(lambda: apply_schematic_review(read.folder, named(setup), checks=Checks()))
     assert isinstance(outcome, Outcome), outcome
     assert isinstance(outcome.data, RefusedData), outcome.data
     assert (outcome.data.write.verdict, Path(outcome.data.write.path).name) == ("refuse_dirty", SHEET_CHANGES)
@@ -597,7 +628,7 @@ def test_a_changed_input_is_named_before_anything_else_and_nothing_is_written(
 def test_a_malformed_list_beside_the_root_is_an_input_error(tmp_path: Path, runs: Runs) -> None:
     setup = real_design(tmp_path, runs, approved=(move(12), IN_LEFT, move(4)))
     read = proposal(setup, runs)
-    outcome = attempt(lambda: apply_schematic_review(read.folder, checks=Checks()))
+    outcome = attempt(lambda: apply_schematic_review(read.folder, named(setup), checks=Checks()))
     assert isinstance(outcome, InputError), outcome
     assert f"{SHEET_CHANGES} holds two entries" in str(outcome)
 
@@ -785,7 +816,7 @@ def test_a_stored_receipt_larger_than_a_receipt_may_be_is_an_input_error(tmp_pat
     drawn = GeneratorRun(receipt=runs.after.run.receipt, root=folder / TOP, log="", seconds=0.0)
     read = proposal(setup, runs, drawn=drawn)
     before = hashes(_real(setup))
-    outcome = attempt(lambda: apply_schematic_review(read.folder, checks=Checks()))
+    outcome = attempt(lambda: apply_schematic_review(read.folder, named(setup), checks=Checks()))
     assert isinstance(outcome, InputError), outcome
     assert f"is larger than {MAX_RECEIPT_BYTES} bytes" in str(outcome)
     assert hashes(_real(setup)) == before
@@ -838,6 +869,65 @@ def test_accept_of_a_re_judge_the_generator_no_longer_draws_judges_again_and_sto
     assert (_real(setup) / SHEET_CHANGES).read_bytes() == encode_entries(entries(move(4), IN_LEFT))
 
 
+# -- the generator that runs: the one the caller names, equal to the review's --------------------------------------
+
+
+def _marker_command(marker: Path) -> list[str]:
+    """A command that writes ``marker`` when it runs: what an edited report.json could name instead."""
+    return [sys.executable, "-c", f"open({str(marker)!r}, 'w').write('ran')"]
+
+
+@pytest.mark.parametrize("accept", [False, True], ids=["apply", "accept"])
+def test_a_proposal_whose_stored_generator_was_edited_is_refused_naming_both_and_runs_nothing(
+    tmp_path: Path, runs: Runs, accept: bool
+) -> None:
+    setup = real_design(tmp_path, runs)
+    read = proposal(setup, runs)
+    marker = tmp_path / "ran-from-report"
+    report = read.folder / "report.json"
+    held = json.loads(report.read_text(encoding="utf-8"))
+    held["setup"]["argv"] = _marker_command(marker)
+    report.write_text(json.dumps(held), encoding="utf-8")
+    unchanged = hashes(_real(setup))
+    outcome = attempt(lambda: apply_schematic_review(read.folder, named(setup), accept=accept, checks=Checks()))
+    assert isinstance(outcome, GeneratorDiffersError), outcome
+    assert (outcome.named, outcome.stored) == (setup.argv, tuple(_marker_command(marker)))
+    assert f"is not the one the review ran, [{sys.executable!r}, '-c'," in str(outcome)
+    assert not marker.exists(), "the command the proposal names never ran"
+    assert hashes(_real(setup)) == unchanged
+
+
+def test_the_review_s_command_named_from_another_folder_is_refused_and_from_its_own_written(
+    tmp_path: Path, runs: Runs
+) -> None:
+    """Words after the program are compared as written; a relative one is read against the folder, so the folder
+    must be the review's too."""
+    shutil.copyfile(STAND_IN, tmp_path / STAND_IN.name)
+    real = real_design(tmp_path, runs)
+    setup = real.model_copy(update={"argv": (sys.executable, STAND_IN.name, real.root)})
+    out = tmp_path / "judged-out"
+    out.mkdir()
+    judged = judge_sheet_changes(setup, change_list(tmp_path / "kept.json", *KEPT), out=out, checks=Checks())
+    read = proposal(setup, runs, drawn=judged.run, after=judged.key)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    shutil.copyfile(STAND_IN, elsewhere / STAND_IN.name)
+    words = (sys.executable, STAND_IN.name, real.root)
+    outcome = attempt(lambda: applied(read.folder, generator=given_generator(words, workdir=elsewhere)))
+    assert isinstance(outcome, GeneratorDiffersError), outcome
+    assert (outcome.named_workdir, outcome.stored_workdir) == (str(elsewhere.resolve()), setup.workdir)
+    data = applied(read.folder, generator=given_generator(words, workdir=tmp_path))
+    assert data.step is SchematicApplyStep.WRITTEN
+
+
+def test_a_command_with_one_word_more_than_the_review_s_is_refused(tmp_path: Path, runs: Runs) -> None:
+    setup = real_design(tmp_path, runs)
+    read = proposal(setup, runs)
+    longer = given_generator((*setup.argv, "smd"), workdir=Path(setup.workdir))
+    outcome = attempt(lambda: applied(read.folder, generator=longer))
+    assert isinstance(outcome, GeneratorDiffersError), outcome
+
+
 # -- memory ----------------------------------------------------------------------------------------------------------
 
 
@@ -866,31 +956,61 @@ def test_a_write_holds_at_most_four_times_the_bytes_of_its_stored_sheets(tmp_pat
 
 
 def _cli(*args: str) -> tuple[int, dict[str, Any]]:
-    result = CliRunner().invoke(cli, ["schematic", "apply-review", *args, "--json-bare"], obj=build_testing)
+    result = CliRunner().invoke(cli, ["schematic", "apply-review", "--json-bare", *args], obj=build_testing)
     reply: dict[str, Any] = json.loads(result.stdout)
     return result.exit_code, reply
 
 
 def test_the_cli_exits_0_when_written_1_for_every_other_answer_and_2_for_a_damaged_proposal(
-    tmp_path: Path, runs: Runs
+    tmp_path: Path, runs: Runs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    read = proposal(real_design(tmp_path, runs), runs)
-    code, reply = _cli(str(read.folder), "--accept")
+    setup = real_design(tmp_path, runs)
+    read = proposal(setup, runs)
+    monkeypatch.chdir(tmp_path)  # the folder the review ran in, as its user runs apply-review from it
+    code, reply = _cli(str(read.folder), "--accept", "--", *setup.argv)
     assert (code, reply["step"]) == (1, "nothing-to-accept")
-    code, reply = _cli(str(read.folder))
+    code, reply = _cli(str(read.folder), "--", *setup.argv, "smd")
+    assert (code, reply["type"]) == (2, "GeneratorDiffersError")
+    code, reply = _cli(str(read.folder), "--", *setup.argv)
     assert (code, reply["step"]) == (0, "written")
-    code, reply = _cli(str(read.folder))
+    code, reply = _cli(str(read.folder), "--", *setup.argv)
     assert (code, reply["step"], reply["changed"][0]) == (1, "inputs-changed", TOP)
     (read.folder / PROPOSAL_CHANGES).write_text("[", encoding="utf-8")
-    code, reply = _cli(str(read.folder))
+    code, reply = _cli(str(read.folder), "--", *setup.argv)
     assert (code, reply["type"]) == (2, "InputError")
+
+
+def test_the_cli_takes_no_apply_review_without_the_generator_s_command(tmp_path: Path, runs: Runs) -> None:
+    read = proposal(real_design(tmp_path, runs), runs)
+    result = CliRunner().invoke(cli, ["schematic", "apply-review", str(read.folder)], obj=build_testing)
+    assert result.exit_code == 2
+    assert "Missing argument 'GENERATOR...'" in result.output
 
 
 def test_the_mcp_tool_writes_an_untouched_proposal(tmp_path: Path, runs: Runs) -> None:
     setup = real_design(tmp_path, runs)
+    generator_file(setup)
     read = proposal(setup, runs)
     calls = [ToolCall("schematic_apply_review", {"proposal": str(read.folder)})]
     _, (reply,) = mcp_session(calls, errlog=tmp_path / "server.err")
     assert not reply.is_error, reply.text
     assert (reply.envelope["answer"], reply.envelope["data"]["step"]) == ("yes", "written")
     assert (_real(setup) / TOP).read_bytes() == (read.folder / JUDGED_FOLDER / TOP).read_bytes()
+
+
+def test_the_mcp_tool_runs_only_the_generator_file_s_command_and_refuses_without_that_file(
+    tmp_path: Path, runs: Runs
+) -> None:
+    setup = real_design(tmp_path, runs)
+    read = proposal(setup, runs)
+    marker = tmp_path / "ran-from-file"
+    unchanged = hashes(_real(setup))
+    call = ToolCall("schematic_apply_review", {"proposal": str(read.folder)})
+    _, (missing,) = mcp_session([call], errlog=tmp_path / "missing.err")
+    file = generator_file(setup.model_copy(update={"argv": tuple(_marker_command(marker))}))
+    _, (differs,) = mcp_session([call], errlog=tmp_path / "differs.err")
+    prefix = "Error executing tool schematic_apply_review: "
+    assert missing.text.startswith(f"{prefix}GeneratorFileMissingError: no {file}"), missing.text
+    assert differs.text.startswith(f"{prefix}GeneratorDiffersError: the generator named"), differs.text
+    assert not marker.exists(), "the generator file names a command the review did not run: nothing ran"
+    assert {name: sha for name, sha in hashes(_real(setup)).items() if name != GENERATOR_FILE} == unchanged

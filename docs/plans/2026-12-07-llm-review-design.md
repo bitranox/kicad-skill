@@ -169,10 +169,17 @@ encoding, its output read from a temp file.
 here, before the agent starts, and so is an approved drawing joining other pins than the netlist, `NetlistDiffersError`:
 every list would be judged against that netlist, so none could be kept), stages its judged sheets read-only with a PDF
 for the agent, and re-judges the last kept list holding one entry per key itself. The proposal's `report.json` stores
-the whole generator setup, so apply-review can judge again. Both reviews read their judge's journal as a stream
+the whole generator setup, so apply-review can judge again; apply-review never runs the command it stores, only the one
+its caller names, which must equal it (below). Both reviews read their judge's journal as a stream
 (`judge_journal`), holding only the calls they keep, so a run's length does not decide the memory it takes.
 
-**Apply.** `schematic apply-review PROPOSAL` merges the proposal's entries into the `sheet-changes.json` beside the root
+**Apply.** `schematic apply-review PROPOSAL GENERATOR...` runs only the generator its caller names, never the command a
+proposal folder stores (user decision 2026-12-13, "Same as review, must match"): the CLI takes it as trailing words, as
+`schematic review` does, the MCP tool reads `schematic-generator.json` beside the root and refuses without it. The
+command named is normalised as the review normalises it (the program made absolute: a path against the folder it runs
+in, a bare name on `PATH`) and must equal the stored `argv` word for word, run in the stored folder; the other words
+compare as written, a relative path among them read against that folder. Otherwise `GeneratorDiffersError` names both
+and nothing runs. It merges the proposal's entries into the `sheet-changes.json` beside the root
 by key: a move and a turn of one unit (sheet, reference, unit) are two keys, a label is keyed by sheet, net and `from`
 on the grid, a block by sheet and its name or its sorted parts. The approved entries whose key the proposal lacks
 come first, in their order, then the proposal's list in its own order, each entry replacing the approved one of its

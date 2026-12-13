@@ -55,8 +55,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   a receipt written by another kicad_skill names both versions (`ReceiptProtocolError: the generator's
   drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge runs
   kicad_skill 0.5.0): use the same kicad_skill for the generator and the review`).
-- `schematic apply-review PROPOSAL [--accept] [--force]` (MCP `schematic_apply_review` with `proposal`, `accept`
-  and `force`): writes what a schematic review proposed, through the write guard. It merges `changes.json` into the
+- `schematic apply-review PROPOSAL [--accept] [--force] [--] GENERATOR...` (MCP `schematic_apply_review` with
+  `proposal`, `accept` and `force`): writes what a schematic review proposed, through the write guard. It runs only
+  the generator its caller names, never the command the proposal's `report.json` stores: the CLI takes it as trailing
+  words, as `schematic review` does, the MCP tool reads `schematic-generator.json` beside the root and refuses
+  without it; the command named, its program made absolute as the review makes it, must equal the stored one and
+  run in the same folder, else `GeneratorDiffersError` names both and nothing runs. It merges `changes.json` into the
   `sheet-changes.json` beside the root by what each entry changes (a move or a turn of one unit, a label by its net
   and place, a block by its name or its parts in any order): the approved entries `changes.json` does not name come
   first, then `changes.json` in its own order, each entry replacing the approved one of its key, so a turn listed

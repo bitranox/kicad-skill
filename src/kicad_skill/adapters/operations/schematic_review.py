@@ -141,6 +141,7 @@ __all__ = [
     "GeneratorFile",
     "GeneratorFileMissingError",
     "GeneratorMissingError",
+    "NamedGenerator",
     "NetlistDiffersError",
     "ProjectReview",
     "ReviewSchematicInput",
@@ -151,6 +152,7 @@ __all__ = [
     "StagedReview",
     "agent_rules",
     "generator_argv",
+    "project_generator",
     "project_review",
     "read_generator_file",
     "read_review_calls",
@@ -354,6 +356,19 @@ class SchematicReviewRequest:
 
 
 @dataclass(frozen=True)
+class NamedGenerator:
+    """A generator as a caller names it: its command and the folder it runs in.
+
+    Attributes:
+        argv: the program and its arguments as given; :func:`generator_argv` makes the program absolute.
+        workdir: the folder it runs in, absolute; a relative path in ``argv`` is read against it.
+    """
+
+    argv: tuple[str, ...]
+    workdir: Path
+
+
+@dataclass(frozen=True)
 class ProjectReview:
     """A review of the project's own generator, as the MCP tool runs it.
 
@@ -490,6 +505,21 @@ def read_generator_file(root: Path) -> GeneratorFile:
     return validated(GeneratorFile, data, source=source)
 
 
+def project_generator(sheet: Path) -> NamedGenerator:
+    """The generator :data:`GENERATOR_FILE` beside the root ``sheet`` names, its workdir read against the file's
+    folder: the only program the MCP tools run.
+
+    Raises:
+        GeneratorFileMissingError: the root has no generator file beside it.
+        InputError: the file cannot be read (:func:`read_generator_file`), or its ``workdir`` is not a folder.
+    """
+    generator = read_generator_file(sheet)
+    workdir = Path(sheet.parent, generator.workdir).resolve()
+    if not workdir.is_dir():
+        raise InputError(f"{sheet.parent / GENERATOR_FILE}: its workdir {workdir} is not a folder")
+    return NamedGenerator(argv=generator.argv, workdir=workdir)
+
+
 def project_review(
     root: str | Path, args: ReviewSchematicToolInput, *, llm: LlmSettings, cwd: Path | None = None
 ) -> ProjectReview:
@@ -505,15 +535,12 @@ def project_review(
     """
     folder = (cwd if cwd is not None else Path.cwd()).resolve()
     sheet = existing_file(Path(folder, Path(root).expanduser()), suffixes=(".kicad_sch",), role="root sheet")
-    generator = read_generator_file(sheet)
-    workdir = Path(sheet.parent, generator.workdir).resolve()
-    if not workdir.is_dir():
-        raise InputError(f"{sheet.parent / GENERATOR_FILE}: its workdir {workdir} is not a folder")
+    generator = project_generator(sheet)
     netlist = None if args.netlist is None else str(Path(folder, Path(args.netlist).expanduser()))
     request = SchematicReviewRequest(
         generator=generator.argv, netlist_file=netlist, settings=_agent_settings(args, llm)
     )
-    return ProjectReview(root=sheet, request=request, workdir=workdir)
+    return ProjectReview(root=sheet, request=request, workdir=generator.workdir)
 
 
 def review_brief(staged: StagedReview) -> str:

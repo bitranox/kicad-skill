@@ -142,8 +142,9 @@ unless you pass `--force`.
 `board_area_render`, `board_nearest_fit`, `board_pour_check`, `board_apply_moves`,
 `board_draw_routes`, `board_steer_routes`, `schematic_review` and `schematic_apply_review`. Each
 one runs the same operation as its CLI command and returns the same envelope. Writes go through the same guard. The
-read-only tools say so in their annotations. `schematic_review` takes no generator: it runs only the one named by
-`schematic-generator.json` beside the root sheet (`{"argv": [...], "workdir": "."}`), which the project commits.
+read-only tools say so in their annotations. `schematic_review` and `schematic_apply_review` take no generator: they
+run only the one named by `schematic-generator.json` beside the root sheet (`{"argv": [...], "workdir": "."}`), which
+the project commits, and apply-review only when it equals the command the review ran.
 
 ## Python API
 
