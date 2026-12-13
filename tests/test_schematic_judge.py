@@ -212,7 +212,8 @@ def test_a_candidate_is_judged_merged_with_the_approved_entries_it_does_not_repl
 def test_a_candidate_naming_every_approved_entry_is_judged_as_it_is(tmp_path: Path) -> None:
     ws = workspace(tmp_path, approved=(move(12), IN_LEFT))
     data = judged(ws, {**IN_LEFT, "dx": -2.54}, move(2))
-    assert ([entry.dx for entry in data.changes], data.restored) == ([-2.54, 2.54], ())
+    dumped = [entry.model_dump(mode="json", by_alias=True) for entry in data.changes]
+    assert (dumped, data.restored) == ([{**IN_LEFT, "dx": -2.54}, {**move(2), "dy": 0.0}], ())
 
 
 def test_a_candidate_with_two_entries_for_one_thing_is_refused_naming_it(tmp_path: Path) -> None:
