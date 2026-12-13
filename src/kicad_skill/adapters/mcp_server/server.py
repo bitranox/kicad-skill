@@ -359,8 +359,10 @@ def _register_design_tools(server: MCPServer[Any]) -> None:
         is stored and the answer is no with data.step "rejudged" and its key; otherwise data.step is "refused" or
         "not-better" and nothing is stored. A call with accept=true then writes the stored result (refused when
         changes.json changed again; judged again and stored for the next accept when the generator no longer draws
-        it). The command the proposal's report.json stores must equal the generator file's (GeneratorDiffersError
-        otherwise, nothing runs), and without that file the tool refuses."""
+        it). When the generator, run twice with the same list, writes different files, nothing can ever be written:
+        data.step is "not-reproducible" and data.unreproduced names the files (a generator must draw the same files
+        for the same inputs). The command the proposal's report.json stores must equal the generator file's
+        (GeneratorDiffersError otherwise, nothing runs), and without that file the tool refuses."""
         return _envelope(lambda: apply_schematic_review(proposal, project_generator, accept=accept, force=force))
 
 

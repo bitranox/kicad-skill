@@ -198,7 +198,11 @@ holding every approved key merges to itself. A list with two entries of one key 
 twice by stacking. An untouched
 proposal whose merge changes nothing writes the stored judged sheets once the generator, run again with that list,
 writes the same files byte for byte (`reproduced`); when it does not (a module it imports was edited), or when the
-stored key's only refusals are stale entries, the list is judged again. Otherwise the merged list is judged again
+stored key's only refusals are stale entries, the list is judged again. When the judge's run of that same list
+writes other files than the check's run did, the generator draws other bytes for the same inputs and no judged
+drawing of it could ever be written, so the answer is `not-reproducible`, naming the files, and nothing is written
+or stored (failure-modes F1: before, every call judged again and `--accept` never wrote). A generator must draw the
+same files for the same inputs. Otherwise the merged list is judged again
 (generator, netlist, ERC, receipt, no LLM), the entries the generator finds stale (it puts the part elsewhere now)
 dropped and the rest judged once more, and written only by a second call with `--accept`. The list goes through the
 write guard like a design file.

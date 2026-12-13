@@ -83,7 +83,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   stale (`data.stale`) and judges the rest once more: when nothing is refused and the result is better than the
   drawing as approved, it is stored in the folder (`rejudged/`) and the answer is `no` (`step: rejudged`), and
   `--accept` then writes it (refused if `changes.json` changed again); otherwise `step` is `refused` or
-  `not-better` and nothing is stored. Refused when a sheet, the root's project, the list beside the root, the
+  `not-better` and nothing is stored. When the generator, run twice with the same list (the check that it
+  reproduces, then the judge after it), writes different files, nothing is written or stored (`step:
+  not-reproducible`, `data.unreproduced` names the files): a generator must draw the same files for the same inputs,
+  or none of its proposals can ever be written. Refused when a sheet, the root's project, the list beside the root, the
   approved list, the netlist or a file the generator's command names changed since the review, or a sheet, project
   or list was added beside the root (`step: inputs-changed`, `data.changed` names them).
 - `Schematic.write` applies the change list `sheet-changes.json` beside the root to a copy of the design before it

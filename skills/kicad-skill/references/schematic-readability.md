@@ -657,7 +657,10 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    (`step: written`, answer `yes`), once the generator, run again with the list they were judged with, writes the
    same files byte for byte (`data.reproduced: true`). When it no longer does (a module the generator imports was
    edited since the review, say), or when the only refusals the stored key counts are stale entries, the list is
-   judged again as below instead. Otherwise the call runs the generator with the merged list and judges it again;
+   judged again as below instead. A generator must draw the same files for the same inputs: when that judge's run
+   of the same list writes other files again, nothing is written or stored (`step: not-reproducible`,
+   `data.unreproduced` names the files); make the generator deterministic (a set iterated, a time or a random
+   number drawn) and review again. Otherwise the call runs the generator with the merged list and judges it again;
    entries the generator finds stale are dropped (`data.stale`) and the rest judged once more. When nothing is
    refused and it ends better than the drawing as approved, the result is stored in the folder (`rejudged/`, `step:
    rejudged`, answer `no`); then `kicad-skill schematic apply-review FOLDER --accept GENERATOR...` writes it (refused if

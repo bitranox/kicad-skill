@@ -19,9 +19,12 @@ each of its entries replacing the one of its key: a list holding every approved 
   guard, so what was judged is what is written: the sheets, the root's project, ``sheet-changes.json`` (the
   entries the stored receipt lists as applied) and the receipt, last. Before that the generator runs once with the
   list about to be written, as its next real write will, and must write the same files byte for byte
-  (:func:`_reproduces`): the inputs' hashes cover the generator's script, not a module it
+  (:func:`_redrawn`): the inputs' hashes cover the generator's script, not a module it
   imports, so an edited module would otherwise put sheets beside the root that the generator no longer draws. When
-  it does not, the list is judged again as in the next point (``data.reproduced`` false). A stored key whose only
+  it does not, the list is judged again as in the next point (``data.reproduced`` false). When that judge ran the
+  same list and its run wrote other files again, the generator draws other bytes for the same inputs, so no judged
+  drawing of it can ever be written: the answer is ``not-reproducible``, naming those files
+  (``data.unreproduced``), and nothing is written or stored. A stored key whose only
   refusals are stale entries (none refused, the netlist the same) is judged again too: its stale entries are
   dropped and reported, the rest judged once more (user decision on lens finding F9, "Drop stale, re-judge rest").
 * **Anything else** (entries removed, reordered or edited, or a merge that changes the list): two calls (user
@@ -34,7 +37,8 @@ each of its entries replacing the one of its key: a list holding every approved 
   when ``changes.json`` changed again since, when the inputs it was judged from are not the review's, or when
   nothing is stored. ``--accept`` proves the stored files reproduce first, as the first path does; when they do
   not, ``changes.json`` is judged again, the fresh result replaces the stored one (answer ``no``, ``rejudged``,
-  ``data.reproduced`` false), and a further ``--accept`` writes that.
+  ``data.reproduced`` false), and a further ``--accept`` writes that; or, when that judge's run wrote other files
+  than the check's with the same list, ``not-reproducible`` as above.
 
 Every write goes through the write guard, every file cleared before any is written: a KiCad lock on the root sheet
 refuses them all, and a tracked file with uncommitted changes (``sheet-changes.json`` included) is refused unless
@@ -166,7 +170,11 @@ def given_generator(argv: Sequence[str], *, workdir: Path | None = None) -> Gene
 
 
 class SchematicApplyStep(str, Enum):
-    """What one ``schematic apply-review`` call did; only ``written`` wrote the design, only ``rejudged`` stored."""
+    """What one ``schematic apply-review`` call did; only ``written`` wrote the design, only ``rejudged`` stored.
+
+    ``not-reproducible``: the generator, run twice with the same list, wrote different files, so no judged drawing
+    can ever be written: a generator must draw the same files for the same inputs.
+    """
 
     WRITTEN = "written"
     REJUDGED = "rejudged"
@@ -177,6 +185,7 @@ class SchematicApplyStep(str, Enum):
     NOT_BETTER = "not-better"
     NOTHING_TO_ACCEPT = "nothing-to-accept"
     CHANGED_AGAIN = "changed-again"
+    NOT_REPRODUCIBLE = "not-reproducible"
 
 
 class SchematicApplyData(BaseModel, frozen=True):
@@ -203,6 +212,8 @@ class SchematicApplyData(BaseModel, frozen=True):
         reproduced: whether the generator, run now with the list the stored files were judged with, wrote them
             byte for byte: ``True`` on ``written``, ``False`` when it did not and the list was judged again
             instead; ``None`` when no stored files were about to be written.
+        unreproduced: the files the generator wrote differently in two runs with the same list, the check that it
+            reproduces and the judge run after it (``not-reproducible``); else empty.
         writes: each file written, in order (``written``); else empty.
         seconds: wall time.
     """
@@ -221,6 +232,7 @@ class SchematicApplyData(BaseModel, frozen=True):
     after: SchematicKey | None
     rejudged: str | None
     reproduced: bool | None
+    unreproduced: tuple[str, ...]
     writes: tuple[WriteData, ...]
     seconds: float
 
@@ -310,6 +322,7 @@ class _Extras:
     after: SchematicKey | None = None
     rejudged: str | None = None
     reproduced: bool | None = None
+    unreproduced: tuple[str, ...] = ()
     writes: tuple[WriteData, ...] = ()
 
 
@@ -485,13 +498,21 @@ def _stale_only(key: SchematicKey, receipt: DragReceipt) -> bool:
     return bool(receipt.stale) and key.refused == len(receipt.stale)
 
 
-def _reproduces(call: _Call, stored: _Stored, listed: bytes) -> bool:
-    """Whether the generator, run now with the list ``listed``, writes the ``stored`` files byte for byte.
+@dataclass(frozen=True)
+class _Redrawn:
+    """The generator's run with the list a write was about to put beside the root: the list and what it wrote."""
+
+    listed: bytes
+    files: tuple[StoredFile, ...]
+
+
+def _redrawn(call: _Call, listed: bytes) -> _Redrawn:
+    """The files the generator writes, run now with the list ``listed``, each by its SHA-256.
 
     ``listed`` is the list a write puts beside the root (the entries the stored receipt lists as applied; a stored
-    key that counts no refusal has no other), so this is the generator's next real write. The files compared are
-    those a proposal stores of a judged run (the sheets the receipt names, the root's project, the receipt):
-    exactly the files a write puts beside the root, each by its SHA-256, so none is held.
+    key that counts no refusal has no other), so this is the generator's next real write. The files are those a
+    proposal stores of a judged run (the sheets the receipt names, the root's project, the receipt): exactly the
+    files a write puts beside the root, so comparing them with the stored ones by hash holds none of them.
 
     Raises:
         GeneratorError: the generator could not produce a drawing.
@@ -505,7 +526,7 @@ def _reproduces(call: _Call, stored: _Stored, listed: bytes) -> bool:
         path = staged / SHEET_CHANGES
         path.write_bytes(listed)
         run = run_generator(call.setup, changes=path, out=out)
-        return judged_files(run) == stored.files
+        return _Redrawn(listed, judged_files(run))
 
 
 def _write_reproduced(call: _Call, stored: _Stored, *, force: bool, checks: DrawingChecks) -> Outcome:
@@ -523,23 +544,38 @@ def _write_reproduced(call: _Call, stored: _Stored, *, force: bool, checks: Draw
     with path.open("rb") as stream:
         receipt = _receipt(stream.read(MAX_RECEIPT_BYTES + 1), path)
     if _stale_only(stored.key, receipt):
-        return _rejudge_current(call, checks=checks, reproduced=None)
+        return _rejudge_current(call, checks=checks, redrawn=None)
     if stored.key.refused:
         rejudged = str(stored.folder) if stored.rejudged else None
         shown = _Extras(before=call.read.report.before, after=stored.key, refused=receipt.refused, rejudged=rejudged)
         return _answer(call, SchematicApplyStep.REFUSED, shown)
     applied = tuple(entry.entry for entry in receipt.applied)
     listed = encode_entries(applied)
-    if not _reproduces(call, stored, listed):
-        return _rejudge_current(call, checks=checks, reproduced=False)
+    redrawn = _redrawn(call, listed)
+    if redrawn.files != stored.files:
+        return _rejudge_current(call, checks=checks, redrawn=redrawn)
     return _write(call, stored, _Written(applied, listed), force=force)
 
 
-def _rejudge_current(call: _Call, *, checks: DrawingChecks, reproduced: bool | None) -> Outcome:
+def _rejudge_current(call: _Call, *, checks: DrawingChecks, redrawn: _Redrawn | None) -> Outcome:
     """``changes.json`` merged into the list beside the root again, and that judged again (:func:`_rejudge`)."""
     approved = _approved(call.root)
     merged = merge_entries(approved, call.read.changes)
-    return _rejudge(call, approved, merged, checks=checks, reproduced=reproduced)
+    return _rejudge(call, approved, merged, checks=checks, redrawn=redrawn)
+
+
+def _unreproduced(redrawn: _Redrawn | None, judged: SchematicJudged, entries: Sequence[AnyEntry]) -> tuple[str, ...]:
+    """The files ``judged`` wrote other than ``redrawn``'s run, when both ran with the same list; else none.
+
+    A list judged again because the stored files did not reproduce is often the very list that run had, so the
+    judge's run is that list's second run: when the two differ, the generator draws other bytes for the same
+    inputs, and no judged drawing could ever be written (a later check would fail the same way).
+    """
+    if redrawn is None or encode_entries(entries) != redrawn.listed:
+        return ()
+    ours = {file.name: file.sha256 for file in judged_files(judged.run)}
+    theirs = {file.name: file.sha256 for file in redrawn.files}
+    return tuple(sorted(name for name in ours.keys() | theirs.keys() if ours.get(name) != theirs.get(name)))
 
 
 @dataclass(frozen=True)
@@ -598,11 +634,13 @@ def _rejudge(
     merged: tuple[AnyEntry, ...],
     *,
     checks: DrawingChecks,
-    reproduced: bool | None = None,
+    redrawn: _Redrawn | None = None,
 ) -> Outcome:
     """Judge ``merged`` whole (its stale entries dropped and the rest judged once more); store it when better.
 
-    ``reproduced`` goes into the data as it is: ``False`` when stored files that did not reproduce led here.
+    ``redrawn`` is the generator's run that did not reproduce the stored files, when that led here (the data's
+    ``reproduced`` is then ``False``, else ``None``). When the list judged last is that run's list and the judge's
+    run wrote other files, the answer is ``not-reproducible`` and nothing is stored (:func:`_unreproduced`).
 
     Raises:
         GeneratorError: the generator could not produce a drawing.
@@ -610,6 +648,7 @@ def _rejudge(
         OSError: the re-judge could not be stored or removed.
     """
     read = call.read
+    reproduced = None if redrawn is None else False
     drop_schematic_rejudged(read)
     if merged == approved:
         return _answer(call, SchematicApplyStep.UNCHANGED, _Extras(changes=merged, reproduced=reproduced))
@@ -632,6 +671,8 @@ def _rejudge(
             after=judged.key,
             reproduced=reproduced,
         )
+        if unreproduced := _unreproduced(redrawn, judged, rest):
+            return _answer(call, SchematicApplyStep.NOT_REPRODUCIBLE, replace(shown, unreproduced=unreproduced))
         return _stored_when_better(call, judged, shown)
 
 
@@ -677,6 +718,7 @@ def _data(call: _Call, step: SchematicApplyStep, extras: _Extras) -> SchematicAp
         after=extras.after,
         rejudged=extras.rejudged,
         reproduced=extras.reproduced,
+        unreproduced=extras.unreproduced,
         writes=extras.writes,
         seconds=seconds_since(call.started),
     )

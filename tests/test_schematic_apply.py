@@ -869,6 +869,73 @@ def test_accept_of_a_re_judge_the_generator_no_longer_draws_judges_again_and_sto
     assert (_real(setup) / SHEET_CHANGES).read_bytes() == encode_entries(entries(move(4), IN_LEFT))
 
 
+#: A user's generator that draws the stand-in and then, while ``counter.txt`` lies beside it, counts its runs there
+#: and writes the count into the root sheet: a generator that never draws the same bytes twice.
+COUNTING_SCRIPT = """\
+import os
+import runpy
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+root = sys.argv[1]
+sys.argv = [{stand_in!r}, root]
+runpy.run_path({stand_in!r}, run_name="__main__")
+counter = Path(__file__).with_name("counter.txt")
+if counter.is_file():
+    count = int(counter.read_text(encoding="utf-8")) + 1
+    counter.write_text(str(count), encoding="utf-8")
+    with (Path(os.environ["KICAD_SKILL_DESIGN_OUT"]) / Path(root).name).open("a", encoding="utf-8") as sheet:
+        sheet.write(f"# run {{count}}\\n")
+"""
+
+
+def counting_design(tmp_path: Path, runs: Runs) -> tuple[GeneratorSetup, SchematicProposal]:
+    """:func:`real_design` with :data:`COUNTING_SCRIPT` as the generator, not counting yet, and the proposal of its
+    review of KEPT."""
+    real = real_design(tmp_path, runs)
+    script = tmp_path / "generator" / "generate.py"
+    script.parent.mkdir()
+    script.write_text(COUNTING_SCRIPT.format(stand_in=str(STAND_IN)), encoding="utf-8")
+    setup = real.model_copy(update={"argv": (sys.executable, str(script), real.root)})
+    out = tmp_path / "judged-out"
+    out.mkdir()
+    judged = judge_sheet_changes(setup, change_list(tmp_path / "kept.json", *KEPT), out=out, checks=Checks())
+    return setup, proposal(setup, runs, drawn=judged.run, after=judged.key)
+
+
+def start_counting(setup: GeneratorSetup) -> None:
+    """Make the generator of :func:`counting_design` write its run count into the root from its next run on."""
+    Path(setup.argv[1]).with_name("counter.txt").write_text("0", encoding="utf-8")
+
+
+def test_a_generator_that_draws_other_bytes_each_run_is_not_reproducible_and_nothing_is_written_or_stored(
+    tmp_path: Path, runs: Runs
+) -> None:
+    setup, read = counting_design(tmp_path, runs)
+    start_counting(setup)
+    unchanged = hashes(_real(setup))
+    data = applied(read.folder)
+    assert (data.step, data.reproduced, data.unreproduced) == (SchematicApplyStep.NOT_REPRODUCIBLE, False, (TOP,))
+    assert data.changes == entries(*KEPT)
+    assert (data.writes, data.rejudged) == ((), None)
+    assert not (read.folder / REJUDGED_FOLDER).exists(), "a re-judge no later run draws again is never stored"
+    assert hashes(_real(setup)) == unchanged
+
+
+def test_accept_of_a_re_judge_a_generator_that_draws_other_bytes_each_run_cannot_draw_again_is_not_reproducible(
+    tmp_path: Path, runs: Runs
+) -> None:
+    setup, read = counting_design(tmp_path, runs)
+    trim(read.folder, move(4), IN_LEFT)
+    assert applied(read.folder).step is SchematicApplyStep.REJUDGED
+    start_counting(setup)
+    unchanged = hashes(_real(setup))
+    data = applied(read.folder, accept=True)
+    assert (data.step, data.reproduced, data.unreproduced) == (SchematicApplyStep.NOT_REPRODUCIBLE, False, (TOP,))
+    assert hashes(_real(setup)) == unchanged
+
+
 # -- the generator that runs: the one the caller names, equal to the review's --------------------------------------
 
 

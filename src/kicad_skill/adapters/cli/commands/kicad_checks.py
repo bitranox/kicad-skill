@@ -389,8 +389,10 @@ def cli_schematic_apply_review(
     nothing is refused and it ends better than the drawing as approved, the result is stored in PROPOSAL and the
     answer is no with its key (step rejudged); otherwise the key is shown and nothing is stored (step refused or
     not-better). Run it again with --accept to write the stored result (refused if changes.json changed again;
-    judged again and stored for the next --accept when the generator no longer draws it). The answer is yes when
-    the design was written.
+    judged again and stored for the next --accept when the generator no longer draws it). When the generator, run
+    twice with the same list, writes different files, nothing can ever be written (step not-reproducible,
+    data.unreproduced names the files): a generator must draw the same files for the same inputs. The answer is yes
+    when the design was written.
 
     \f
     Example:
