@@ -105,6 +105,7 @@ from kicad_skill.adapters.operations.schematic_judge import (
     SchematicJudged,
     SchematicKey,
     approved_list,
+    generator_path,
     judge_calls,
     judge_listed,
     write_best,
@@ -124,7 +125,7 @@ from kicad_skill.adapters.operations.schematic_proposal import (
 from kicad_skill.domain.schematic.reroute import TURN_LENGTH_FACTOR, TURN_MAX_PINS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
     from kicad_skill.adapters.operations.judge_journal import JudgeCalls
     from kicad_skill.adapters.operations.llm_config import LlmSettings
@@ -556,16 +557,20 @@ def agent_rules() -> tuple[str, ...]:
     )
 
 
-def generator_argv(argv: Sequence[str], workdir: Path) -> tuple[str, ...]:
+def generator_argv(argv: Sequence[str], workdir: Path, *, env: Mapping[str, str] = os.environ) -> tuple[str, ...]:
     """``argv`` with its program made absolute, as the judge will run it from any folder with any ``PATH``.
 
-    A program named with a path (it holds a separator) is read against ``workdir``; a bare name is looked up on
-    this process's ``PATH`` now, because the agent's commands run with this install's folder first on theirs, where
-    a bare ``python`` would find this install's interpreter rather than the generator's. The path is made absolute
-    but its links are kept: a venv's ``python`` is a link, and the interpreter it points to runs without the venv.
+    A program named with a path (it holds a separator) is read against ``workdir``; a bare name is looked up now on
+    ``env``'s ``PATH`` with kicad-skill's own scripts folder taken off
+    (:func:`~kicad_skill.adapters.operations.schematic_judge.generator_path`): ``uv run`` and ``uvx`` put that
+    folder first, where a bare ``python`` names kicad-skill's interpreter rather than the one the user's shell runs,
+    and the agent's commands run with it first too. So the CLI and the MCP tool, each started with its own
+    ``PATH``, find the same program for one name. The path is made absolute but its links are kept: a venv's
+    ``python`` is a link, and the interpreter it points to runs without the venv.
 
     Raises:
-        GeneratorMissingError: no file is at the path, or no such program is on ``PATH``.
+        GeneratorMissingError: no file is at the path, or no such program is on that ``PATH`` (the message says so
+            when the name is found only in kicad-skill's own scripts folder).
     """
     program = argv[0]
     separators = [os.sep, *([os.altsep] if os.altsep else [])]
@@ -574,10 +579,22 @@ def generator_argv(argv: Sequence[str], workdir: Path) -> tuple[str, ...]:
         if not path.is_file():
             raise GeneratorMissingError(program, f"the generator {path} is not a file")
         return (str(path), *argv[1:])
-    found = shutil.which(program)
+    search = generator_path(env)
+    found = shutil.which(program, path=os.defpath if search.value is None else search.value)
     if found is None:
-        raise GeneratorMissingError(program, f"the generator {program} is not on PATH; name it with its path")
+        raise GeneratorMissingError(program, _not_found(program, search.skipped))
     return (os.path.abspath(found), *argv[1:])  # noqa: PTH100 - absolute without resolving links
+
+
+def _not_found(program: str, skipped: Sequence[str]) -> str:
+    """Why the bare ``program`` was not found: not on ``PATH``, or only in the ``skipped`` entries."""
+    own = next((entry for entry in skipped if shutil.which(program, path=entry) is not None), None)
+    if own is None:
+        return f"the generator {program} is not on PATH; name it with its path"
+    return (
+        f"the generator {program} is on PATH only in kicad-skill's own environment {own}, which a generator's name "
+        f"is not looked up in (there {program} is kicad-skill's, not the one your shell runs); name it with its path"
+    )
 
 
 def _check_root_name(root: Path) -> None:

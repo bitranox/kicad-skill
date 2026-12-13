@@ -604,7 +604,10 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    (`GeneratorFileMissingError: no .../schematic-generator.json: the MCP tool runs only the generator that file
    names; commit one beside the root sheet, such as ...`), so an MCP client can run no program the project did not
    name. The root, the netlist, the generator's program, `claude` and `kicad-cli` are checked before anything runs
-   (`GeneratorMissingError: the generator nosuchgen is not on PATH; name it with its path`).
+   (`GeneratorMissingError: the generator nosuchgen is not on PATH; name it with its path`). A bare program name
+   such as `python` is looked up on `PATH` without kicad-skill's own environment (the venv or uvx archive it runs
+   from), and the generator runs with that `PATH`, so the name means what it means in your shell; a name found only
+   there is refused, saying so: name such a program with its path (`.venv/bin/python`).
 2. The generator runs first with the list approved so far (the `sheet-changes.json` beside ROOT, if any) into a
    temporary folder: that drawing's key is the one to beat. Each generator run is stopped at 300 s, its whole process
    tree killed. A generator whose `kicad_skill` ignores `KICAD_SKILL_DESIGN_OUT` writes no receipt there and is refused

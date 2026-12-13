@@ -411,6 +411,20 @@ def test_the_generator_writes_into_the_output_folder_and_the_variables_stay_in_i
     assert SHEET_CHANGES_VARIABLE not in os.environ
 
 
+@pytest.mark.skipif(sys.prefix == sys.base_prefix, reason="the suite runs outside a venv: no environment to skip")
+def test_the_generator_runs_with_kicad_skill_s_own_environment_taken_off_its_path(tmp_path: Path) -> None:
+    own = Path(sys.prefix, "Scripts" if sys.platform == "win32" else "bin")
+    later = tmp_path / "later"
+    shows_path = "import os, sys; print('PATH=' + os.environ['PATH']); sys.exit(3)"
+    setup = workspace(tmp_path).setup.model_copy(update={"argv": (sys.executable, "-c", shows_path)})
+    env = {**os.environ, "PATH": os.pathsep.join((str(own), str(later)))}
+    out = tmp_path / "out"
+    out.mkdir()
+    error = attempt(lambda: run_generator(setup, changes=change_list(tmp_path / "l.json"), out=out, env=env))
+    assert isinstance(error, GeneratorFailedError), error
+    assert f"PATH={later}" in error.log.splitlines()
+
+
 @pytest.mark.parametrize(
     ("mode", "before", "files"),
     [

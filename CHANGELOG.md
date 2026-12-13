@@ -21,6 +21,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   file names; commit one beside the root sheet, such as {"argv": ["python", "attiny/schematic.py", "smd"],
   "workdir": "../.."} ...`). The root, the netlist, the generator's program, `claude` and `kicad-cli` are checked
   before anything runs (`GeneratorMissingError: the generator nosuchgen is not on PATH; name it with its path`).
+  A bare program name (`python`) is looked up on `PATH` with kicad-skill's own environment taken off (the `bin`, on
+  Windows `Scripts`, folder of the venv or uvx archive it runs from), and the generator runs with that `PATH`, so the
+  name means what it means in your shell, whether the CLI or the MCP server runs it; a name found only there is
+  refused (`GeneratorMissingError: the generator python is on PATH only in kicad-skill's own environment .../.venv/bin, which a generator's name is not looked up in (there python is kicad-skill's, not the one your shell runs); name it with its path`).
   The generator runs first with the list approved so far (`sheet-changes.json` beside ROOT) into a temporary folder,
   and that drawing's key is the one to beat. When that drawing joins other pins than the netlist, the review is
   refused before the agent starts (`NetlistDiffersError: the approved drawing of .../top.kicad_sch joins other pins

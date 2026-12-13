@@ -45,11 +45,11 @@ final review's D1, "Same as review, must match"): the CLI takes its command as t
 ``schematic review`` does, the MCP tool reads the ``schematic-generator.json`` beside the root
 (:func:`~kicad_skill.adapters.operations.schematic_review.project_generator`). The command named is normalised as a
 review normalises it (:func:`~kicad_skill.adapters.operations.schematic_review.generator_argv`: the program made
-absolute, a path against the folder it runs in, a bare name on ``PATH``) and must equal the stored ``argv`` word for
-word, and the folder it runs in the stored ``workdir``; else :class:`GeneratorDiffersError` names both and nothing
-runs. The other words are compared as written: a relative path among them is read against that folder, which is why
-the folders must be the same. A proposal folder is written by whoever hands it over, so a command it names alone is
-never run.
+absolute, a path against the folder it runs in, a bare name on ``PATH`` without kicad-skill's own scripts folder)
+and must equal the stored ``argv`` word for word, and the folder it runs in the stored ``workdir``; else
+:class:`GeneratorDiffersError` names both and nothing runs. The other words are compared as written: a relative path
+among them is read against that folder, which is why the folders must be the same. A proposal folder is written by
+whoever hands it over, so a command it names alone is never run.
 """
 
 from __future__ import annotations

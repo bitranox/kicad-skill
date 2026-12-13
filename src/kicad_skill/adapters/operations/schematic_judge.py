@@ -85,7 +85,7 @@ from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_sin
 from kicad_skill.domain.check.report import Severity
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 __all__ = [
     "BEST",
@@ -104,6 +104,7 @@ __all__ = [
     "DrawingChecks",
     "GeneratorError",
     "GeneratorFailedError",
+    "GeneratorPath",
     "GeneratorRun",
     "GeneratorSetup",
     "GeneratorTimeoutError",
@@ -120,10 +121,12 @@ __all__ = [
     "SchematicJudged",
     "SchematicKey",
     "approved_list",
+    "generator_path",
     "judge_calls",
     "judge_changes",
     "judge_listed",
     "judge_sheet_changes",
+    "own_scripts_folder",
     "read_best",
     "read_setup",
     "run_generator",
@@ -460,6 +463,64 @@ def write_best(workspace: Path, best: JudgeBest) -> Path:
     return path
 
 
+@dataclass(frozen=True)
+class GeneratorPath:
+    """The ``PATH`` a generator's name is looked up on and its run inherits: kicad-skill's own scripts folder off.
+
+    Attributes:
+        value: ``PATH`` without those entries, the rest in its order; ``None`` when the environment has no ``PATH``.
+        skipped: the entries taken off, as ``PATH`` spelled them.
+    """
+
+    value: str | None
+    skipped: tuple[str, ...]
+
+
+def own_scripts_folder() -> Path | None:
+    """The scripts folder of the environment kicad-skill runs in (``bin``, on Windows ``Scripts``, below
+    ``sys.prefix``); ``None`` when that is no venv.
+
+    A ``uv run`` project venv and a ``uvx`` archive are venvs. A system interpreter is not: its scripts folder is
+    where every other program lives too (``/usr/bin``), so it is never taken off.
+    """
+    if sys.prefix == sys.base_prefix:
+        return None
+    return Path(sys.prefix, "Scripts" if sys.platform == "win32" else "bin")
+
+
+def _resolved(entry: str) -> Path | None:
+    """A ``PATH`` entry resolved; ``None`` for an empty one or one that cannot be resolved."""
+    if not entry:
+        return None
+    try:
+        return Path(entry).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def generator_path(env: Mapping[str, str] = os.environ) -> GeneratorPath:
+    """``env``'s ``PATH`` with kicad-skill's own scripts folder (:func:`own_scripts_folder`) taken off.
+
+    ``uv run`` and ``uvx`` put that folder first on the ``PATH`` of kicad-skill and of every command the review's
+    agent runs, so a bare ``python`` there names kicad-skill's interpreter, not the one the user's shell runs (user
+    decision on the M3 failure-modes F4, "Skip kicad-skill's own env"). Entries are compared once resolved, so a
+    spelling with a link or a trailing separator is taken off too; every other entry keeps its place.
+
+    Example:
+        >>> generator_path({}).value is None
+        True
+    """
+    path = env.get("PATH")
+    own = own_scripts_folder()
+    if path is None or own is None:
+        return GeneratorPath(value=path, skipped=())
+    target = own.resolve()
+    entries = path.split(os.pathsep)
+    skipped = tuple(entry for entry in entries if _resolved(entry) == target)
+    kept = [entry for entry in entries if entry not in skipped]
+    return GeneratorPath(value=os.pathsep.join(kept), skipped=skipped)
+
+
 def _touched(folder: Path, root: Path) -> dict[str, str]:
     """The SHA-256 of every file in ``folder`` a design write to ``root`` can touch, by name.
 
@@ -532,11 +593,21 @@ def _launch(setup: GeneratorSetup, env: dict[str, str], output: IO[bytes]) -> su
         raise GeneratorFailedError(f"cannot start the generator {setup.argv[0]}: {exc}", log="") from None
 
 
-def _run(setup: GeneratorSetup, *, changes: Path, out: Path) -> tuple[int | None, str]:
+def _child_environment(base: Mapping[str, str], *, changes: Path, out: Path) -> dict[str, str]:
+    """``base`` with the two variables set and kicad-skill's own scripts folder off ``PATH``
+    (:func:`generator_path`)."""
+    child = {**base, SHEET_CHANGES_VARIABLE: str(changes), DESIGN_OUT_VARIABLE: str(out)}
+    path = generator_path(base).value
+    if path is not None:
+        child["PATH"] = path
+    return child
+
+
+def _run(setup: GeneratorSetup, *, changes: Path, out: Path, env: Mapping[str, str]) -> tuple[int | None, str]:
     """Run the generator to its end or its timeout; its exit code (``None`` when killed) and its output's end."""
-    env = {**os.environ, SHEET_CHANGES_VARIABLE: str(changes), DESIGN_OUT_VARIABLE: str(out)}
+    child = _child_environment(env, changes=changes, out=out)
     with tempfile.TemporaryFile() as output:
-        process = _launch(setup, env, output)
+        process = _launch(setup, child, output)
         try:
             code: int | None = process.wait(timeout=setup.timeout)
         except subprocess.TimeoutExpired:
@@ -587,11 +658,15 @@ def _receipt(out: Path, *, log: str) -> DragReceipt:
         raise InputError(f"{error}{skew}: use the same kicad_skill for the generator and the review") from error
 
 
-def run_generator(setup: GeneratorSetup, *, changes: Path, out: Path) -> GeneratorRun:
+def run_generator(
+    setup: GeneratorSetup, *, changes: Path, out: Path, env: Mapping[str, str] = os.environ
+) -> GeneratorRun:
     """Run the generator with the list ``changes`` into the empty folder ``out`` and read its receipt.
 
-    The two variables are set in the generator's environment only. The files beside the real root that a design
-    write touches are hashed before and after the run, whatever way it ended.
+    The generator's environment is ``env`` with the two variables set and kicad-skill's own scripts folder taken
+    off ``PATH`` (:func:`generator_path`), so a program it starts by name is the one the user's shell would start.
+    The files beside the real root that a design write touches are hashed before and after the run, whatever way
+    it ended.
 
     Raises:
         InputError: ``out`` is missing or not empty, or the receipt is not JSON within its caps or not a receipt.
@@ -607,7 +682,7 @@ def run_generator(setup: GeneratorSetup, *, changes: Path, out: Path) -> Generat
     folder_out = _empty_folder(out)
     root = Path(setup.workdir, setup.root).resolve()
     before = _touched(root.parent, root)
-    code, log = _run(setup, changes=changes, out=folder_out)
+    code, log = _run(setup, changes=changes, out=folder_out, env=env)
     if changed := _differing(before, _touched(root.parent, root)):
         raise RealFolderWrittenError(
             f"{', '.join(changed)} beside {root} changed while the generator ran: either its kicad_skill ignores "

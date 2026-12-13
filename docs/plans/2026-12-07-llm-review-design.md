@@ -166,8 +166,13 @@ root, `{"argv": [...], "workdir": "."}` (`argv` at most 64 words of 1 to 4096 ch
 `workdir` read against the file's folder, the file at most 64 KiB), and refuses a root without it
 (`GeneratorFileMissingError`, naming the path and the format); its annotations say it runs a project program
 (destructive, open world). Either way the program is made absolute up front and fixed when the run is staged; the agent
-cannot change it. It runs as a subprocess in its own process group, killed as a tree on timeout, with an explicit
-encoding, its output read from a temp file.
+cannot change it. A bare name is looked up on `PATH` with kicad-skill's own scripts folder taken off (the `bin`, on
+Windows `Scripts`, below `sys.prefix` when kicad-skill runs from a venv, as `uv run` and `uvx` do), and every generator
+run inherits that `PATH` (user decision 2026-12-13 on failure-modes F4, "Skip kicad-skill's own env"): `uv run` and
+`uvx` put that folder first, where `python` names kicad-skill's interpreter, so the CLI and the MCP server, each started
+with its own `PATH`, would otherwise make one name two programs. A name found only there is refused
+(`GeneratorMissingError`, saying it was skipped). It runs as a subprocess in its own process group, killed as a tree on
+timeout, with an explicit encoding, its output read from a temp file.
 
 **Review.** The review judges the approved drawing once (the before key; a generator that ignores the folder is refused
 here, before the agent starts, and so is an approved drawing joining other pins than the netlist, `NetlistDiffersError`:
@@ -182,7 +187,7 @@ its caller names, which must equal it (below). Both reviews read their judge's j
 proposal folder stores (user decision 2026-12-13, "Same as review, must match"): the CLI takes it as trailing words, as
 `schematic review` does, the MCP tool reads `schematic-generator.json` beside the root and refuses without it. The
 command named is normalised as the review normalises it (the program made absolute: a path against the folder it runs
-in, a bare name on `PATH`) and must equal the stored `argv` word for word, run in the stored folder; the other words
+in, a bare name on `PATH` without kicad-skill's own scripts folder) and must equal the stored `argv` word for word, run in the stored folder; the other words
 compare as written, a relative path among them read against that folder. Otherwise `GeneratorDiffersError` names both
 and nothing runs. It merges the proposal's entries into the `sheet-changes.json` beside the root
 by key: a move and a turn of one unit (sheet, reference, unit) are two keys, a label is keyed by sheet, net and `from`

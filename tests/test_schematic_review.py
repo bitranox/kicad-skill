@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tracemalloc
 from dataclasses import dataclass, field, replace
@@ -318,29 +319,61 @@ def test_a_generator_named_by_a_path_is_read_against_the_review_s_folder(tmp_pat
 
 
 @pytest.mark.os_posix  # an executable script found on PATH by name, and a symbolic link
-def test_a_bare_program_is_looked_up_on_path_now_and_a_link_is_kept_as_named(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_bare_program_is_looked_up_on_path_now_and_a_link_is_kept_as_named(tmp_path: Path) -> None:
     folder = tmp_path / "bin"
     folder.mkdir()
     real = folder / "real-gen"
     real.write_text("#!/bin/sh\n", encoding="utf-8")
     real.chmod(0o755)
     (folder / "gen").symlink_to(real)
-    monkeypatch.setenv("PATH", str(folder))
-    assert generator_argv(("gen", "smd"), tmp_path / "work") == (str(folder / "gen"), "smd")
-    assert generator_argv((str(Path("bin") / "gen"),), tmp_path) == (str(folder / "gen"),)
+    env = {"PATH": str(folder)}
+    assert generator_argv(("gen", "smd"), tmp_path / "work", env=env) == (str(folder / "gen"), "smd")
+    assert generator_argv((str(Path("bin") / "gen"),), tmp_path, env=env) == (str(folder / "gen"),)
 
 
-def test_a_missing_generator_is_refused_naming_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
-    by_path = attempt(lambda: generator_argv((str(Path("tools") / "gone.py"),), tmp_path))
+#: kicad-skill's own scripts folder as this test runs: the venv the suite runs in.
+OWN_SCRIPTS = Path(sys.prefix, "Scripts" if sys.platform == "win32" else "bin")
+#: The suite runs from a venv (bmk's), so kicad-skill has an environment of its own to skip.
+IN_VENV = sys.prefix != sys.base_prefix
+
+
+def stand_in_program(folder: Path, name: str = "python") -> Path:
+    """An empty program ``name`` in ``folder`` that ``shutil.which`` finds on every platform."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (f"{name}.exe" if sys.platform == "win32" else name)
+    path.write_text("#!/bin/sh\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.skipif(not IN_VENV, reason="the suite runs outside a venv: kicad-skill has no environment to skip")
+def test_a_bare_name_is_looked_up_past_kicad_skill_s_own_environment(tmp_path: Path) -> None:
+    later = stand_in_program(tmp_path / "later")
+    assert shutil.which("python", path=str(OWN_SCRIPTS)) is not None, "the own folder holds a python to skip"
+    env = {"PATH": os.pathsep.join((str(OWN_SCRIPTS), str(later.parent)))}
+    program, *rest = generator_argv(("python", "gen.py"), tmp_path, env=env)
+    assert (Path(program), rest) == (later, ["gen.py"])
+
+
+@pytest.mark.skipif(not IN_VENV, reason="the suite runs outside a venv: kicad-skill has no environment to skip")
+def test_a_name_found_only_in_kicad_skill_s_own_environment_is_refused_saying_it_was_skipped(tmp_path: Path) -> None:
+    env = {"PATH": os.pathsep.join((str(OWN_SCRIPTS), str(tmp_path / "nothing")))}
+    error = attempt(lambda: generator_argv(("python",), tmp_path, env=env))
+    assert isinstance(error, GeneratorMissingError), error
+    assert error.program == "python"
+    assert f"only in kicad-skill's own environment {OWN_SCRIPTS}" in str(error)
+    assert "name it with its path" in str(error)
+
+
+def test_a_missing_generator_is_refused_naming_it(tmp_path: Path) -> None:
+    env = {"PATH": str(tmp_path / "nothing")}
+    by_path = attempt(lambda: generator_argv((str(Path("tools") / "gone.py"),), tmp_path, env=env))
     assert isinstance(by_path, GeneratorMissingError), by_path
     assert (by_path.program, str(tmp_path / "tools" / "gone.py") in str(by_path)) == (
         str(Path("tools") / "gone.py"),
         True,
     )
-    by_name = attempt(lambda: generator_argv(("no-such-generator",), tmp_path))
+    by_name = attempt(lambda: generator_argv(("no-such-generator",), tmp_path, env=env))
     assert isinstance(by_name, GeneratorMissingError), by_name
     assert by_name.program == "no-such-generator"
     assert "not on PATH" in str(by_name)
