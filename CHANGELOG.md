@@ -166,7 +166,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   or along the line at `at` raises `ValueError` naming the rotation that clears it. A change list's move, turn or
   block entry takes the flag and its wire along with the pin or label the wire leaves, as it took a flag standing on
   the pin; `problems()` names a flag whose wire meets nothing. `Layout.chain(..., flags=True)` puts each flag one
-  `gap` off the line the same way; `Line.flags` still lists where each flag's wire leaves the line.
+  `gap` off the line the same way; `Line.flags` still lists where each flag's wire leaves the line. A chain whose
+  ground bus is one drop (a single part's ground pin) now raises `OverlapError` with `flags=True` and `gap=5.08`
+  (`no room for a PWR_FLAG under the GND bus; place it with Sheet.power_flag`), where it drew the flag on the ground
+  symbol's junction before; a larger `gap` does not help. Draw that chain with `flags=False` and put each flag with
+  `Sheet.power_flag`, the ground one off the drop sideways (`rotation=90` or `270`).
 - `place(..., fields="corner")` puts the reference above and the value below the corners of the part's body (its
   graphics, pins left out), the right corners first, then the left ones where a pin line runs through the text,
   and past the pins' ends only where pins block both: a part with pins on all four sides printed its text up to
