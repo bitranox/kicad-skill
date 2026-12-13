@@ -58,19 +58,17 @@ from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import moves_request
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
-from kicad_skill.adapters.operations.judge_journal import FirstKept, JudgeCalls, read_judge_calls
+from kicad_skill.adapters.operations.judge_journal import FirstKept, JudgeCalls, read_judge_calls, require_judged
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,
     TARGET_CHARS,
     AgentRunData,
-    AgentRunError,
     AgentSettings,
     JournalEnvelope,
     agent_ready,
     agent_workspace,
     fence,
     iter_journal,
-    never_worked,
     review_with_llm,
     stage_side_files,
 )
@@ -482,15 +480,7 @@ def _review(
             every such call it journaled ended in an error.
     """
     run, calls = _run_agent(given, request)
-    if (failed := never_worked(run, journaled=calls.judged, work=f"{JUDGE_COMMAND} call")) is not None:
-        raise failed
-    if calls.none_ran:
-        # User decision on failure-modes finding F3: such a review judged nothing, so a "no" would read as "the
-        # agent found nothing better"; one with a call that ran answers as ever, the errors shown in its data.
-        raise AgentRunError(
-            f"all {calls.judged} of the agent's {JUDGE_COMMAND} calls ended in an error, so nothing was judged; "
-            f"the first: {calls.first_error}"
-        )
+    require_judged(run, calls, command=JUDGE_COMMAND)
     judged = judge_again(given, calls.kept, settings=settings)
     stored = labelled_board(installation, judged, routed=given.routed)
     return _Review(run=run, calls=calls, judged=judged, routed=given.routed, labels=stored.labels, stored=stored.text)

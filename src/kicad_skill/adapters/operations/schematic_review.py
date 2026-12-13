@@ -77,19 +77,18 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     SheetFile,
     entry_key,
 )
+from kicad_skill.adapters.operations.judge_journal import require_judged
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,
     TARGET_CHARS,
     AgentRunData,
-    AgentRunError,
     AgentSettings,
     Workspace,
     agent_ready,
     agent_workspace,
     fence,
     iter_journal,
-    never_worked,
     review_with_llm,
 )
 from kicad_skill.adapters.operations.proposal_files import proposal_folder
@@ -738,15 +737,7 @@ def _review(given: _Given, request: SchematicReviewRequest, *, tools: SchematicT
     if not before.netlist_same:
         raise NetlistDiffersError(netlist=Path(given.setup.netlist), root=Path(given.setup.root))
     run, calls = _run_agent(given, before, request, tools=tools)
-    if (failed := never_worked(run, journaled=calls.judged, work=f"{JUDGE_COMMAND} call")) is not None:
-        raise failed
-    if calls.judged and calls.errored == calls.judged:
-        # M2's user decision on failure-modes finding F3: such a review judged nothing, so a "no" would read as
-        # "the agent found nothing better"; one with a call that ran answers as ever, the errors shown in its data.
-        raise AgentRunError(
-            f"all {calls.judged} of the agent's {JUDGE_COMMAND} calls ended in an error, so nothing was judged; "
-            f"the first: {calls.first_error}"
-        )
+    require_judged(run, calls, command=JUDGE_COMMAND)
     if not calls.kept:
         return _Review(before=before, run=run, calls=calls, after=None)
     listed = encode_entries(calls.kept[-1])

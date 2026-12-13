@@ -10,6 +10,9 @@ data model, which calls are their own (the board copy, the workspace) and what a
   counted with the first one's error;
 * a call is kept when it answered yes and its data says so.
 
+A review whose judge decided nothing (no call, or every call errored) is refused the same way by both
+(:func:`require_judged`).
+
 The journal is read as a stream, once: the reader holds the counts, the first error and only the kept calls its
 :class:`KeptPolicy` keeps (the first few, :class:`FirstKept`, or the latest one a check accepts,
 :class:`LatestKept`), never a list of every call, so a run's length does not decide the memory it takes.
@@ -22,13 +25,28 @@ from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from kicad_skill.adapters.operations.llm_runner import TARGET_CHARS, JournalEnvelope, JournalError
+from kicad_skill.adapters.operations.llm_runner import (
+    TARGET_CHARS,
+    AgentRunData,
+    AgentRunError,
+    JournalEnvelope,
+    JournalError,
+    never_worked,
+)
 from kicad_skill.adapters.operations.results import Answer
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-__all__ = ["FirstKept", "JudgeCalls", "KeptPolicy", "LatestKept", "error_text", "read_judge_calls"]
+__all__ = [
+    "FirstKept",
+    "JudgeCalls",
+    "KeptPolicy",
+    "LatestKept",
+    "error_text",
+    "read_judge_calls",
+    "require_judged",
+]
 
 _K = TypeVar("_K")
 _D = TypeVar("_D", bound=BaseModel)
@@ -145,3 +163,28 @@ def read_judge_calls(
             kept_count += 1
             held = policy.fold(held, item)
     return JudgeCalls(judged=judged, kept=held, kept_count=kept_count, errored=errored, first_error=first_error)
+
+
+def require_judged(run: AgentRunData, calls: JudgeCalls[_K], *, command: str) -> None:
+    """Refuse a review whose judge decided nothing: the agent did no ``command`` call, or every one errored.
+
+    Such a review judged nothing, so an answer of ``no`` would read as "the agent found nothing better" (the user's
+    decision on M2's failure-modes finding F3). A review with one call that ran answers as ever, the errors shown in
+    its data.
+
+    Args:
+        run: how the agent's run went.
+        calls: its judge calls, as the journal holds them.
+        command: the judge command, named in the message (``board judge-moves``).
+
+    Raises:
+        AgentRunError: the run did not end normally and journaled no ``command`` call, or every ``command`` call it
+            journaled ended in an error.
+    """
+    if (failed := never_worked(run, journaled=calls.judged, work=f"{command} call")) is not None:
+        raise failed
+    if calls.none_ran:
+        raise AgentRunError(
+            f"all {calls.judged} of the agent's {command} calls ended in an error, so nothing was judged; "
+            f"the first: {calls.first_error}"
+        )
