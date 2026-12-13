@@ -57,8 +57,9 @@ _FORCE_HELP = (
 #: schematic review's help, its bound formatted from the constant that sets it.
 _REVIEW_HELP = (
     "Let Claude Code (the claude command, logged in) review how readable the schematic ROOT is and propose moves and "
-    "turns of its symbols, labels and blocks beside it. GENERATOR is the command that draws ROOT (a script writing it "
-    "with kicad_skill), run as given from this folder; put -- before it when one of its arguments starts with -.\n\n"
+    "turns of its symbols, labels and blocks, and moves of part texts and power flags, beside it. GENERATOR is the "
+    "command that draws ROOT (a script writing it with kicad_skill), run as given from this folder; put -- before "
+    "it when one of its arguments starts with -.\n\n"
     "The generator runs first with the change list approved so far (sheet-changes.json beside ROOT): that drawing's "
     "key is the one to beat; when its sheets join other pins than the netlist, the review is refused before the "
     "agent starts. The agent works on copies and judges each change list it makes with schematic judge-changes; the "

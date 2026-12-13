@@ -210,8 +210,8 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
 - A design of several sheets is a `Schematic` (`new_sheet`, `add_sheet`, hierarchical labels);
   `Layout(sheet)` places parts by role (`chain`, `decouple`, `pull`, `edge_label`, ...) instead of
   coordinates; `lint()` reports what a reader trips over, by rule id, and never blocks `write()`.
-- A design's `write` applies `sheet-changes.json` beside the root first: moves and turns of symbols,
-  labels and blocks on top of what the generator draws, so they survive every generator run. An entry
+- A design's `write` applies `sheet-changes.json` beside the root first: moves of symbols, labels,
+  blocks, texts and flags, and turns, on top of what the generator draws, so they survive every generator run. An entry
   that would change a connection or damage the drawing raises `ChangeListError` and nothing is
   written; one whose part is no longer where it says is skipped with a warning; `drag-receipt.json`
   says what became of each. `kicad-skill schematic review ROOT GENERATOR...` lets Claude Code

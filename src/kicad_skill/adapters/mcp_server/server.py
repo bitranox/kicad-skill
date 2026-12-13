@@ -126,11 +126,11 @@ routes none and writes the seed with the best placement key, for board_review_pl
 board_review_placement lets Claude Code propose part moves in a folder beside the board, never writing the board;
 board_apply_review writes what such a folder proposes (trimmed: judged again first, then accept=true writes it);
 schematic_check runs ERC and compares a schematic's pins with the netlist and the board;
-schematic_review lets Claude Code propose moves and turns of a generated schematic's symbols, labels and blocks in a
-folder beside its root sheet, never writing the sheets; it runs the generator named in schematic-generator.json beside
-the root; schematic_apply_review merges such a folder's list into the sheet-changes.json beside the root and writes
-the drawing (edited: judged again first, then accept=true writes it), running only that same generator, which must
-be the one the review ran;
+schematic_review lets Claude Code propose moves and turns of a generated schematic's symbols, labels and blocks, and
+moves of part texts and power flags, in a folder beside its root sheet, never writing the sheets; it runs the
+generator named in schematic-generator.json beside the root; schematic_apply_review merges such a folder's list into
+the sheet-changes.json beside the root and writes the drawing (edited: judged again first, then accept=true writes
+it), running only that same generator, which must be the one the review ran;
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part and block moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
@@ -172,7 +172,8 @@ _REVIEW_PLACEMENT_TEXT = (
 #: schematic_review's text, its bound and file name formatted from the constants that set them.
 _SCHEMATIC_REVIEW_TEXT = (
     "Let Claude Code (the claude command, logged in) review how readable a generated schematic is and propose moves "
-    "and turns of its symbols, labels and blocks. root is the root .kicad_sch the generator writes. The tool runs a "
+    "and turns of its symbols, labels and blocks, and moves of part texts and power flags. root is the root .kicad_sch "
+    "the generator writes. The tool runs a "
     f"program with the user's rights: only the project's own generator, which {GENERATOR_FILE} beside root names "
     '({"argv": ["python", "attiny/schematic.py", "smd"], "workdir": "../.."}: the program and its arguments, run '
     'without a shell, in workdir relative to that file\'s folder, default "."); without that file the tool refuses. '
