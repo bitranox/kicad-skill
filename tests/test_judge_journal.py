@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from kicad_skill.adapters.operations.judge_journal import FirstKept, JudgeCalls, LatestKept, read_judge_calls
+from kicad_skill.adapters.operations.judge_journal import FirstKept, JudgeCalls, LowestKept, read_judge_calls
 from kicad_skill.adapters.operations.llm_runner import TARGET_CHARS, JournalEnvelope, iter_journal
 
 if TYPE_CHECKING:
@@ -42,7 +42,7 @@ def _failed(message: str, kind: str = "InputError") -> JournalEnvelope:
     return JournalEnvelope.model_validate({"command": COMMAND, "error": {"type": kind, "message": message}})
 
 
-def _calls(envelopes: Iterable[JournalEnvelope], policy: FirstKept[int] | LatestKept[int]) -> JudgeCalls[int]:
+def _calls(envelopes: Iterable[JournalEnvelope], policy: FirstKept[int] | LowestKept[int]) -> JudgeCalls[int]:
     return read_judge_calls(
         envelopes,
         model=_Judged,
@@ -72,11 +72,16 @@ def test_the_first_kept_policy_holds_the_first_calls_and_counts_every_kept_one()
     assert (calls.judged, calls.kept, calls.kept_count) == (7, (0, 1, 2), 7)
 
 
-def test_the_latest_kept_policy_holds_the_last_accepted_call_only() -> None:
-    envelopes = [_envelope(2), _envelope(4), _envelope(5), _envelope(7, kept=False)]
-    calls = _calls(envelopes, LatestKept(accepts=lambda item: item % 2 == 0))
-    assert (calls.kept, calls.kept_count) == ((4,), 3)
-    assert _calls([_envelope(5)], LatestKept(accepts=lambda item: item % 2 == 0)).kept == ()
+def _even_ranked_by_tens(item: int) -> tuple[int, ...]:
+    return (item // 10,)
+
+
+def test_the_lowest_kept_policy_holds_the_accepted_call_of_lowest_rank_the_later_of_equal_ranks() -> None:
+    lowest = LowestKept[int](accepts=lambda item: item % 2 == 0, rank=_even_ranked_by_tens)
+    envelopes = [_envelope(24), _envelope(12), _envelope(36), _envelope(5), _envelope(14), _envelope(2, kept=False)]
+    calls = _calls(envelopes, lowest)
+    assert (calls.kept, calls.kept_count) == ((14,), 5), "12 beats 24 and 36 though journaled between; 14 ties it"
+    assert _calls([_envelope(5)], lowest).kept == ()
 
 
 def test_errors_are_counted_and_the_first_one_kept_cut_to_a_target_s_length() -> None:
@@ -102,7 +107,7 @@ def _journal(path: Path, calls: int) -> Path:
     return path
 
 
-def _peak(path: Path, policy: FirstKept[int] | LatestKept[int]) -> int:
+def _peak(path: Path, policy: FirstKept[int] | LowestKept[int]) -> int:
     tracemalloc.start()
     try:
         calls = _calls(iter_journal(path, commands=(COMMAND,)), policy)
@@ -115,6 +120,6 @@ def _peak(path: Path, policy: FirstKept[int] | LatestKept[int]) -> int:
 
 def test_reading_the_journal_holds_no_more_for_many_calls_than_for_few(tmp_path: Path) -> None:
     few, many = _journal(tmp_path / "few.jsonl", 5), _journal(tmp_path / "many.jsonl", 40)
-    for policy in (FirstKept[int](limit=3), LatestKept[int](accepts=lambda item: item >= 0)):
+    for policy in (FirstKept[int](limit=3), LowestKept[int](accepts=lambda item: item >= 0, rank=lambda _: (0,))):
         grown = _peak(many, policy) - _peak(few, policy)
         assert grown < 256 << 10, (policy, grown)  # one envelope of 20,000 numbers parses to about 1.3 MB

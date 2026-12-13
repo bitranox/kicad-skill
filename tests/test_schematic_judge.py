@@ -710,7 +710,7 @@ def test_the_memory_a_run_holds_does_not_grow_with_the_generator_s_output(tmp_pa
     assert large - small < 64 << 10
 
 
-def test_the_journal_s_calls_give_the_latest_kept_list_and_count_every_kept_one(tmp_path: Path) -> None:
+def test_the_journal_s_calls_give_the_best_kept_list_and_count_every_kept_one(tmp_path: Path) -> None:
     ws = workspace(tmp_path, approved=(move(12),))
     outcomes = [
         judge_changes(change_list(ws.folder / f"c{i}.json", *entries), workspace=ws.folder, checks=Checks(erc=erc))
@@ -726,14 +726,14 @@ def test_the_journal_s_calls_give_the_latest_kept_list_and_count_every_kept_one(
     ]
     calls = judge_calls(iter(envelopes), ws.folder.resolve())
     assert (calls.judged, calls.errored, calls.first_error) == (5, 1, "GeneratorTimeoutError: killed")
-    assert ([[e.dx for e in kept if isinstance(e, MoveEntry)] for kept in calls.kept], calls.kept_count) == (
+    assert ([[e.dx for e in held.changes if isinstance(e, MoveEntry)] for held in calls.kept], calls.kept_count) == (
         [[5.08]],
         2,
     )
     first = outcomes[0].data
     assert isinstance(first, SchematicJudgeData)
     first_only = judge_calls(iter(envelopes), ws.folder.resolve(), accepts=lambda kept: kept == first.changes)
-    assert [[e.dx for e in kept if isinstance(e, MoveEntry)] for kept in first_only.kept] == [[2.54]]
+    assert [[e.dx for e in held.changes if isinstance(e, MoveEntry)] for held in first_only.kept] == [[2.54]]
 
 
 def _journal_of(path: Path, data: SchematicJudgeData, calls: int) -> Path:

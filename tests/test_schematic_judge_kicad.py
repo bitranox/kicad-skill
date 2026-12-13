@@ -84,4 +84,7 @@ def test_the_command_judges_in_its_working_folder_and_journals_the_list(
     assert (data.before.lint_errors, data.after, data.kept) == (3, CLEAN, True)
     assert (ws.folder / PROPOSALS / BEST_CHANGES).is_file()
     calls = judge_calls(read_journal(journal, commands=(COMMAND,)), ws.folder.resolve())
-    assert (calls.judged, [[e.model_dump(mode="json") for e in kept] for kept in calls.kept]) == (1, [[move(2)]])
+    assert (calls.judged, [[e.model_dump(mode="json") for e in held.changes] for held in calls.kept]) == (
+        1,
+        [[move(2)]],
+    )

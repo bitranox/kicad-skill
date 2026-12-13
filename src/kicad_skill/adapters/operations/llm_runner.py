@@ -405,7 +405,7 @@ def iter_journal(path: Path, *, commands: Collection[str]) -> Iterator[JournalEn
     """The envelopes of ``commands`` in the journal, in order, read as they are asked for; none without the file.
 
     The journal is read a line at a time and each envelope is handed on as it is read, so a caller that holds what
-    it needs of each (a count, the latest kept list) takes no memory for the rest however long the run was. Only
+    it needs of each (a count, the best kept list) takes no memory for the rest however long the run was. Only
     ``\\n`` ends a line: the writer leaves U+2028, U+2029 and U+0085 unescaped inside strings, and a text-mode split
     would cut such an envelope in two; a ``\\r`` left before the ``\\n`` is JSON whitespace. A command stopped at
     the timeout can leave its line cut mid-character: the broken bytes are replaced, so that line is skipped and

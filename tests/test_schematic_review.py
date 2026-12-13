@@ -862,12 +862,12 @@ def _journal_peak(tmp_path: Path, calls: int) -> int:
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert (found.judged, found.kept_count, len(found.kept), len(found.kept[0])) == (calls, calls, 1, 256)
+    assert (found.judged, found.kept_count, len(found.kept), len(found.kept[0].changes)) == (calls, calls, 1, 256)
     return peak
 
 
 def test_reading_the_kept_lists_back_holds_one_list_however_many_judge_calls_ran(tmp_path: Path) -> None:
-    """The journal is read as a stream and only the latest list with one entry per key is held: 4 and 32 calls of
+    """The journal is read as a stream and only the best list with one entry per key is held: 4 and 32 calls of
     256 entries peak alike, where holding every envelope grew by about 0.53 MB a call."""
     small, large = _journal_peak(tmp_path, 4), _journal_peak(tmp_path, 32)
     assert large - small < 256 << 10, (small, large)
@@ -895,7 +895,31 @@ def test_a_later_kept_list_moving_one_thing_twice_does_not_displace_the_one_held
     lines = [json.dumps(envelope) for envelope in envelopes]
     journal.write_text("\n".join(lines) + "\n", encoding="utf-8")
     found = read_review_calls(journal, tmp_path)
-    assert (found.judged, found.kept_count, found.kept) == (2, 2, (good.changes,))
+    assert (found.judged, found.kept_count, [held.changes for held in found.kept]) == (2, 2, [good.changes])
+
+
+def test_of_two_kept_lists_journaled_worse_last_the_one_with_the_lower_key_is_held(tmp_path: Path) -> None:
+    """Overlapping judge calls keep their lists under the lock but journal after it: the journal can hold the better
+    list first and a worse one, kept against the key before the better one, last."""
+    fields: dict[str, Any] = {
+        "workspace": str(tmp_path),
+        "before": CROWDED,
+        "kept": True,
+        "applied": 1,
+        "stale": [],
+        "refused": [],
+        "netlist_same": True,
+        "best": None,
+        "seconds": 0.1,
+    }
+    better = SchematicJudgeData.model_validate({**fields, "changes": [move(2)], "after": CLEAN})
+    worse_key = CLEAN.model_copy(update={"lint_warnings": 1})
+    worse = SchematicJudgeData.model_validate({**fields, "changes": [move(4)], "after": worse_key})
+    journal = tmp_path / "journal.jsonl"
+    envelopes = [{"command": COMMAND, "answer": "yes", "data": d.model_dump(mode="json")} for d in (better, worse)]
+    journal.write_text("".join(json.dumps(envelope) + "\n" for envelope in envelopes), encoding="utf-8")
+    found = read_review_calls(journal, tmp_path)
+    assert (found.kept_count, [held.changes for held in found.kept]) == (2, [better.changes])
 
 
 def test_a_kept_list_moving_two_units_of_one_part_holds_one_entry_per_key_and_is_held(tmp_path: Path) -> None:
@@ -917,7 +941,7 @@ def test_a_kept_list_moving_two_units_of_one_part_holds_one_entry_per_key_and_is
     envelopes = [{"command": COMMAND, "answer": "yes", "data": d.model_dump(mode="json")} for d in (first, units)]
     journal.write_text("".join(json.dumps(envelope) + "\n" for envelope in envelopes), encoding="utf-8")
     found = read_review_calls(journal, tmp_path)
-    assert (found.kept_count, found.kept) == (2, (units.changes,))
+    assert (found.kept_count, [held.changes for held in found.kept]) == (2, [units.changes])
 
 
 def test_staging_the_drawing_copies_its_files_as_streams(tmp_path: Path) -> None:

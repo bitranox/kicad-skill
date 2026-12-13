@@ -23,9 +23,10 @@ and its brief (:func:`review_brief`). Its fence (:func:`agent_rules`): Bash only
 ``schematic check`` and ``schematic --help``, writes only under ``proposals/``.
 
 What the agent says decides nothing. The lists its judge kept are read from the journal the commands write, outside
-the agent's reach (:func:`read_review_calls`); each kept list beat the one kept before it, so the last is the agent's
-best; the last that holds one entry per key (:func:`~kicad_skill.adapters.kicad_files.sheet_changes.entry_key`; a
-list with two for one is one ``schematic apply-review`` refuses) is judged again here, by the same judge on a fresh
+the agent's reach (:func:`read_review_calls`); the agent's best is the kept list with the lowest key, not the one
+journaled last (overlapping judge calls journal in another order than they kept in). The best that holds one entry
+per key (:func:`~kicad_skill.adapters.kicad_files.sheet_changes.entry_key`; a list with two for one is one
+``schematic apply-review`` refuses), the later of equal keys, is judged again here, by the same judge on a fresh
 folder, and only when its key is lower than the approved drawing's and its sheets join the board's pins is a proposal
 folder written beside the root (:func:`~kicad_skill.adapters.operations.schematic_proposal.write_schematic_proposal`),
 answer ``yes``; otherwise nothing is written and the answer is ``no``. The sheets are never written:
@@ -45,7 +46,7 @@ generator, which :data:`GENERATOR_FILE` beside the root names (:func:`project_re
 Memory and time: the review holds the setup, the approved list (capped by its reader) and the inputs' hashes (one
 per input, at most :data:`~kicad_skill.adapters.operations.schematic_proposal.MAX_INPUTS`); the staged sheets are
 copied a file at a time, never held. The journal is read as a stream after the agent's run: the counts, the first
-error and the one latest kept list with one entry per key (at most 256 entries) are held, nothing else of a call, so
+error and the one best kept list with one entry per key (at most 256 entries) are held, nothing else of a call, so
 the number of judge calls does not decide the memory. Time: two generator runs and their KiCad checks (the approved
 list and the re-judge), three PDF plots (the staged drawing, before and after), and the agent's run.
 """
@@ -73,7 +74,6 @@ from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.sheet_changes import (
     SHEET_CHANGES,
     AnyEntry,
-    SheetChangeEntry,
     SheetFile,
     entry_key,
 )
@@ -101,6 +101,7 @@ from kicad_skill.adapters.operations.schematic_judge import (
     DrawingChecks,
     GeneratorSetup,
     JudgeBest,
+    KeptList,
     SchematicJudged,
     SchematicKey,
     approved_list,
@@ -409,7 +410,7 @@ class SchematicReviewData(BaseModel, frozen=True):
         model: the model the agent ran on.
         judged: the agent's ``schematic judge-changes`` calls in its folder.
         kept: those its judge kept.
-        entries: the entries of the list judged again here (the last kept one holding one entry per
+        entries: the entries of the list judged again here (the kept one with the lowest key holding one entry per
             :func:`~kicad_skill.adapters.kicad_files.sheet_changes.entry_key`); 0 when there is none.
         before: the approved drawing's key.
         after: the key of the list judged again here; ``None`` when there is none.
@@ -468,7 +469,7 @@ class _Review:
 
     before: SchematicJudged
     run: AgentRunData
-    calls: JudgeCalls[tuple[SheetChangeEntry, ...]]
+    calls: JudgeCalls[KeptList]
     after: SchematicJudged | None
 
     @property
@@ -728,7 +729,7 @@ def review_schematic(
 
 
 def _review(given: _Given, request: SchematicReviewRequest, *, tools: SchematicTools, work: Path) -> _Review:
-    """Judge the approved drawing, run the agent on it, and judge again the last kept list with one entry per key.
+    """Judge the approved drawing, run the agent on it, and judge again the best kept list with one entry per key.
 
     Raises:
         GeneratorError: the generator could not produce the approved drawing or the re-judged one.
@@ -741,7 +742,7 @@ def _review(given: _Given, request: SchematicReviewRequest, *, tools: SchematicT
     require_judged(run, calls, command=JUDGE_COMMAND)
     if not calls.kept:
         return _Review(before=before, run=run, calls=calls, after=None)
-    listed = encode_entries(calls.kept[-1])
+    listed = encode_entries(calls.kept[-1].changes)
     after = judge_listed(given.setup, listed, work=work, name="rejudged", checks=tools.checks)
     return _Review(before=before, run=run, calls=calls, after=after)
 
@@ -805,7 +806,7 @@ def _writable(folder: Path) -> None:
 
 def _run_agent(
     given: _Given, before: SchematicJudged, request: SchematicReviewRequest, *, tools: SchematicTools
-) -> tuple[AgentRunData, JudgeCalls[tuple[SheetChangeEntry, ...]]]:
+) -> tuple[AgentRunData, JudgeCalls[KeptList]]:
     """Stage the workspace, run the agent in it, and read its judge calls back from the journal."""
     with agent_workspace() as workspace:
         try:
@@ -822,12 +823,13 @@ def _run_agent(
         return run.data, read_review_calls(workspace.journal, workspace.folder.resolve())
 
 
-def read_review_calls(journal: Path, workspace: Path) -> JudgeCalls[tuple[SheetChangeEntry, ...]]:
+def read_review_calls(journal: Path, workspace: Path) -> JudgeCalls[KeptList]:
     """The agent's judge calls in ``workspace`` (resolved), read from ``journal`` as a stream.
 
-    Of the kept lists only the latest that holds one entry per key is held (the one judged again), so a later kept
-    list moving one thing twice never displaces it; every call is counted. The journal is read a line at a time and
-    nothing else of a call is held, so the calls a run makes do not decide the memory the review takes.
+    Of the kept lists only the one with the lowest key that holds one entry per key is held (the one judged again;
+    the later of equal keys), so a kept list moving one thing twice never displaces it; every call is counted. The
+    journal is read a line at a time and nothing else of a call is held, so the calls a run makes do not decide the
+    memory the review takes.
     """
     envelopes = iter_journal(journal, commands=(JUDGE_COMMAND,))
     return judge_calls(envelopes, workspace, accepts=_one_entry_per_key)

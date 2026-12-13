@@ -627,8 +627,9 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    a worse list judged last never replaces a better one kept meanwhile. The judge refuses to run in a folder at or under
    `proposals/` beside a `schematic-setup.json` (`ProposalsWorkspaceError`), so the agent cannot judge with a setup it
    wrote there.
-4. The list its judge kept last is judged again by the review itself, reading the judge's journal as a stream; a kept
-   list with two entries of one key is passed over for the last one without. When it makes the drawing better and joins
+4. The list its judge kept last is judged again by the review itself, reading the judge's journal as a stream and
+   taking the kept list with the lowest key, whatever order overlapping calls journaled in; a kept list with two
+   entries of one key is passed over for the best one without. When it makes the drawing better and joins
    the netlist's pins, a folder `<root>.review-<YYYYmmdd-HHMMSS>/` is written beside ROOT and the answer is `yes`
    (`data.proposal`): `changes.json` (the whole list), `report.json` (the keys before and after, every input's sha256,
    the generator's setup, the agent's run), the judged sheets under `judged/`, and `before.pdf` and `after.pdf`. The

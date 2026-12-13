@@ -77,7 +77,7 @@ from kicad_skill.adapters.kicad_files.sheet_changes import (
     read_sheet_changes,
 )
 from kicad_skill.adapters.operations.checks import check_netlist_same, failing_count
-from kicad_skill.adapters.operations.judge_journal import JudgeCalls, LatestKept, read_judge_calls
+from kicad_skill.adapters.operations.judge_journal import JudgeCalls, LowestKept, read_judge_calls
 from kicad_skill.adapters.operations.llm_runner import PROPOSALS, JournalEnvelope
 from kicad_skill.adapters.operations.proposal_files import file_sha256
 from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
@@ -107,6 +107,7 @@ __all__ = [
     "GeneratorTimeoutError",
     "JudgeBest",
     "JudgeBusyError",
+    "KeptList",
     "KicadChecks",
     "ProposalsWorkspaceError",
     "RealFolderWrittenError",
@@ -814,20 +815,34 @@ def _any_list(entries: tuple[SheetChangeEntry, ...]) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class KeptList:
+    """A kept judge call's list and the key it was kept with, as the journal holds them.
+
+    Attributes:
+        changes: the list as judged.
+        after: its key.
+    """
+
+    changes: tuple[SheetChangeEntry, ...]
+    after: SchematicKey
+
+
 def judge_calls(
     envelopes: Iterable[JournalEnvelope],
     workspace: Path,
     *,
     accepts: Callable[[tuple[SheetChangeEntry, ...]], bool] = _any_list,
-) -> JudgeCalls[tuple[SheetChangeEntry, ...]]:
-    """The ``schematic judge-changes`` calls in ``workspace`` (resolved) among ``envelopes``, and the latest kept.
+) -> JudgeCalls[KeptList]:
+    """The ``schematic judge-changes`` calls in ``workspace`` (resolved) among ``envelopes``, and the best kept.
 
     Read once, as a stream, by the reviews' shared reader
     (:func:`~kicad_skill.adapters.operations.judge_journal.read_judge_calls`). A kept call answered yes with
     :class:`SchematicJudgeData` saying so. A call that could not run and one whose data does not read as
     :class:`SchematicJudgeData` are judged but not kept; a call in another workspace is not counted at all. Of the
-    kept lists only the latest one ``accepts`` takes is held (each beat the one before it); every kept call is
-    counted.
+    kept lists only the one ``accepts`` takes with the lowest key is held, the later of equal keys
+    (:class:`~kicad_skill.adapters.operations.judge_journal.LowestKept`: overlapping calls journal in another order
+    than they kept in); every kept call is counted.
 
     Args:
         envelopes: the judge command's envelopes, in the order they ran.
@@ -838,6 +853,6 @@ def judge_calls(
         envelopes,
         model=SchematicJudgeData,
         ours=lambda data: data.workspace == str(workspace),
-        kept=lambda data: data.changes if data.kept else None,
-        policy=LatestKept[tuple[SheetChangeEntry, ...]](accepts=accepts),
+        kept=lambda data: KeptList(data.changes, data.after) if data.kept else None,
+        policy=LowestKept[KeptList](accepts=lambda kept: accepts(kept.changes), rank=lambda kept: kept.after.key()),
     )

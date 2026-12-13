@@ -171,7 +171,8 @@ encoding, its output read from a temp file.
 **Review.** The review judges the approved drawing once (the before key; a generator that ignores the folder is refused
 here, before the agent starts, and so is an approved drawing joining other pins than the netlist, `NetlistDiffersError`:
 every list would be judged against that netlist, so none could be kept), stages its judged sheets read-only with a PDF
-for the agent, and re-judges the last kept list holding one entry per key itself. The proposal's `report.json` stores
+for the agent, and re-judges the kept list with the lowest key holding one entry per key itself (not the one
+journaled last: overlapping judge calls journal in another order than they kept in). The proposal's `report.json` stores
 the whole generator setup, so apply-review can judge again; apply-review never runs the command it stores, only the one
 its caller names, which must equal it (below). Both reviews read their judge's journal as a stream
 (`judge_journal`), holding only the calls they keep, so a run's length does not decide the memory it takes.

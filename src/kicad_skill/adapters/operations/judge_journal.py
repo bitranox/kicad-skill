@@ -14,8 +14,8 @@ A review whose judge decided nothing (no call, or every call errored) is refused
 (:func:`require_judged`).
 
 The journal is read as a stream, once: the reader holds the counts, the first error and only the kept calls its
-:class:`KeptPolicy` keeps (the first few, :class:`FirstKept`, or the latest one a check accepts,
-:class:`LatestKept`), never a list of every call, so a run's length does not decide the memory it takes.
+:class:`KeptPolicy` keeps (the first few, :class:`FirstKept`, or the lowest-ranked one a check accepts,
+:class:`LowestKept`), never a list of every call, so a run's length does not decide the memory it takes.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ __all__ = [
     "FirstKept",
     "JudgeCalls",
     "KeptPolicy",
-    "LatestKept",
+    "LowestKept",
     "error_text",
     "read_judge_calls",
     "require_judged",
@@ -102,19 +102,27 @@ class FirstKept(Generic[_K]):
 
 
 @dataclass(frozen=True)
-class LatestKept(Generic[_K]):
-    """Hold the latest kept call ``accepts`` takes; an earlier one stays held while later ones are not taken.
+class LowestKept(Generic[_K]):
+    """Hold the kept call ``accepts`` takes whose ``rank`` is lowest; of equal ranks, the later one.
+
+    The journal's order is not the order in which overlapping calls kept their lists: a judge compares and keeps
+    under a lock but journals after releasing it, so a call kept against an older best can be journaled after the
+    call that beat it. The rank, not the position in the journal, says which kept call is the best.
 
     Example:
-        >>> LatestKept[int](accepts=lambda n: n > 0).fold((4,), -1)
-        (4,)
+        >>> policy = LowestKept[int](accepts=lambda n: n > 0, rank=lambda n: (n % 10,))
+        >>> policy.fold((12,), 31), policy.fold((31,), 12), policy.fold((31,), 41), policy.fold((31,), -1)
+        ((31,), (31,), (41,), (31,))
     """
 
     accepts: Callable[[_K], bool]
+    rank: Callable[[_K], tuple[int, ...]]
 
     def fold(self, held: tuple[_K, ...], kept: _K) -> tuple[_K, ...]:
-        """``(kept,)`` when ``accepts`` takes it, else ``held``."""
-        return (kept,) if self.accepts(kept) else held
+        """``(kept,)`` when ``accepts`` takes it and no held call ranks lower, else ``held``."""
+        if not self.accepts(kept) or (held and self.rank(held[0]) < self.rank(kept)):
+            return held
+        return (kept,)
 
 
 def error_text(error: JournalError) -> str:
