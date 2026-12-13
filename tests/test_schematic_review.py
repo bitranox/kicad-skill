@@ -299,6 +299,18 @@ def test_the_brief_tells_that_a_flag_slides_along_its_line_and_keeps_the_lint_s_
     assert f"stands closer than {POWER_CLEARANCE:g} mm to a part's body" in ENTRY_KINDS
 
 
+def test_the_brief_keys_text_and_flag_entries_and_says_a_text_move_leaves_its_symbol_where_it_is() -> None:
+    brief = review_brief(STAGED)
+    assert "the same thing (a move or a turn of one unit, a label, a block, a part's text, a flag)" in brief
+    assert "a text move shifts only the text, its `from` staying the symbol's origin" in brief
+    assert "a part, label or flag it moves sits at its `from` plus that entry's shift" in brief
+
+
+def test_the_brief_tells_every_refusal_of_a_text_move() -> None:
+    assert "over other text, a body (its own part's too), a power symbol, a label or a wire" in ENTRY_KINDS
+    assert "or lies over a pin's line" in ENTRY_KINDS
+
+
 def test_the_brief_tells_that_a_block_turn_is_refused_as_a_symbol_turn_is() -> None:
     assert "routed again for a turn, which is refused as a symbol turn is, and when more than " in ENTRY_KINDS
 

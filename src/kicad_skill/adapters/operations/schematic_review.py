@@ -213,8 +213,9 @@ ENTRY_KINDS = (
     f"{TURN_MAX_PINS} member pins are on such wires) and a text move "
     '`{"kind": "field", "sheet": "top.kicad_sch", "ref": "U3", "unit": 1, "field": "value", "from": [152.4, 83.82], '
     '"dx": -2.54, "dy": 0}` (the part\'s `reference` or `value` text, `from` its symbol\'s origin; refused when the '
-    "text then lies over other text, a body, a power symbol, a label or a wire, or stands more than "
-    f"{FIELD_DISTANCE:g} mm from its own body or nearer another part's body than its own) and a flag move "
+    "text then lies over other text, a body (its own part's too), a power symbol, a label or a wire, stands more "
+    f"than {FIELD_DISTANCE:g} mm from its own body or nearer another part's body than its own, or lies over a pin's "
+    "line) and a flag move "
     '`{"kind": "flag", "sheet": "top.kicad_sch", "from": [113.03, 105.41], "dx": -2.54, "dy": 0}` (the '
     "`PWR_FLAG` standing at `from`: the point where its own wire leaves its line slides by `dx` and `dy` along "
     "that line, the wire is drawn again from there and the flag stands at its end; a flag drawn on its line "
@@ -234,9 +235,11 @@ rules in `{rules}`, in this folder. The drawing as it is now is in `{drawing}/` 
 `{root}`) and drawn in `{pdf}`, one page a sheet. A change list is a JSON file `{{"changes": [...]}}` whose entries \
 apply in order: {kinds}. `sheet` is a sheet's file name; every number lies on the 1.27 mm grid, y pointing down. \
 `from` is where the generator itself puts the symbol's origin or the label, before any entry. `{approved}` holds the \
-list approved so far, already applied in `{drawing}/`: a part or label it moves sits at its `from` plus that entry's \
-shift, so change that entry rather than adding a second one for it. A list you judge is merged with `{approved}`: \
-each of its entries replaces the approved entry for the same thing (a move or a turn of one unit, a label, a block), \
+list approved so far, already applied in `{drawing}/`: a part, label or flag it moves sits at its `from` plus that \
+entry's shift (a flag drawn on its line itself one flag wire further, at that wire's free end), and a text move shifts \
+only the text, its `from` staying the symbol's origin; so change that entry rather than adding a second one for it. A \
+list you judge is merged with `{approved}`: each of its entries replaces the approved entry for the same thing (a move \
+or a turn of one unit, a label, a block, a part's text, a flag), \
 and the approved entries it holds none for stay, ahead of its own (`data.restored` names them, `data.changes` is the \
 list judged); so a list holds one entry per thing, and leaving an approved entry out keeps it. Judge a list with \
 `kicad-skill schematic \

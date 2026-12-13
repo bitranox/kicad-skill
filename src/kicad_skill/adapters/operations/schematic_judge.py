@@ -907,10 +907,10 @@ def judge_changes(
     """Judge the candidate list ``changes`` in ``workspace`` (default: the working folder); keep it when better.
 
     The candidate is judged merged with the approved list (:func:`_merged`): an approved entry stays unless the
-    candidate holds an entry for the same thing (a move or a turn of one unit, a label, a block), which replaces it;
-    ``data.restored`` names the approved entries kept, ``data.changes`` the whole list judged. The answer is
-    ``yes`` when the list was kept (its key lower than the best so far, its sheets joining the board netlist's
-    pins), ``no`` otherwise. The best so far is read again once the candidate is judged, under a lock
+    candidate holds an entry for the same thing (a move or a turn of one unit, a label, a block, a part's text, a flag),
+    which replaces it; ``data.restored`` names the approved entries kept, ``data.changes`` the whole list judged. The
+    answer is ``yes`` when the list was kept (its key lower than the best so far, its sheets joining the board
+    netlist's pins), ``no`` otherwise. The best so far is read again once the candidate is judged, under a lock
     (:func:`_decide`), so of two overlapping calls the one comparing second has to beat what the other kept.
 
     Raises:
