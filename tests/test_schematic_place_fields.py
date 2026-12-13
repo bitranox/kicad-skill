@@ -39,7 +39,7 @@ def test_a_unit_drawing_no_graphics_keeps_the_spot_outside_the_pins() -> None:
     assert place_fields(FieldRoom(box), "corner", reference="U1", value="X") == _on_box(box, "corner")
 
 
-@pytest.mark.parametrize("side", ["auto", "right", "left", "above", "below"])
+@pytest.mark.parametrize("side", ["auto", "right", "left"])
 def test_every_other_side_is_field_spots_on_the_box(side: str) -> None:
     box = (0.0, 0.0, 10.16, 5.08)
     room = FieldRoom(box, (1.27, 1.27, 8.89, 3.81), (PinLine((0.0, 2.54), (1.27, 2.54)),))
@@ -72,3 +72,47 @@ def test_a_pin_of_length_0_has_no_line_and_lies_under_no_text() -> None:
     box = (0.0, 1.27, 5.08, 3.81)
     assert (point.drawn, point.under(box)) == (False, False)
     assert (pin.drawn, pin.under(box)) == (True, True)
+
+
+_BODY = (0.0, 0.0, 10.16, 10.16)
+_TALL = (0.0, -5.08, 10.16, 15.24)  # pins up from the top edge and down from the bottom one
+
+
+@pytest.mark.parametrize(
+    ("side", "reference", "value"),
+    [
+        ("above", ((5.08, -4.445), ""), ((5.08, -1.905), "")),
+        ("below", ((5.08, 12.065), ""), ((5.08, 14.605), "")),
+    ],
+)
+def test_text_above_or_below_stacks_off_the_body_centred_where_no_pin_leaves_that_side(
+    side: str, reference: tuple[tuple[float, float], str], value: tuple[tuple[float, float], str]
+) -> None:
+    """The box reaches 5.08 mm past the body (pins on the left side); the text is measured from the body."""
+    room = FieldRoom(_TALL, _BODY, (PinLine((-5.08, 5.08), (0.0, 5.08)),))
+    assert place_fields(room, side, reference="U1", value="LONGVALUE") == FieldSpots(reference=reference, value=value)
+
+
+@pytest.mark.parametrize(
+    ("side", "reference", "value"),
+    [
+        ("above", ((10.16, -4.445), "left"), ((10.16, -1.905), "left")),
+        ("below", ((10.16, 12.065), "left"), ((10.16, 14.605), "left")),
+    ],
+)
+def test_a_pin_leaving_the_middle_of_that_side_pushes_both_lines_to_the_right_edge(
+    side: str, reference: tuple[tuple[float, float], str], value: tuple[tuple[float, float], str]
+) -> None:
+    """Only the inner line crosses the 2.54 mm pin; both lines move, so they stay one above the other."""
+    pins = (PinLine((5.08, -2.54), (5.08, 0.0)), PinLine((5.08, 12.7), (5.08, 10.16)))
+    room = FieldRoom(_TALL, _BODY, pins)
+    assert place_fields(room, side, reference="U1", value="LONGVALUE") == FieldSpots(reference=reference, value=value)
+
+
+@pytest.mark.parametrize("side", ["above", "below"])
+def test_text_above_or_below_with_pins_at_every_spot_keeps_the_spots_on_the_box(side: str) -> None:
+    pins = tuple(
+        PinLine((x, y_tip), (x, y_base)) for x in (0.0, 5.08, 10.16) for y_tip, y_base in ((-5.08, 0.0), (15.24, 10.16))
+    )
+    room = FieldRoom(_TALL, _BODY, pins)
+    assert place_fields(room, side, reference="U1", value="LONGVALUE") == _on_box(_TALL, side)

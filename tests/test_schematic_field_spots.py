@@ -8,7 +8,7 @@ import pytest
 from kicad_fixtures import make_netlist, needs_library
 
 from kicad_skill.domain.schematic.geometry import Orientation
-from kicad_skill.domain.schematic.lint import box_gap, cuts, field_box
+from kicad_skill.domain.schematic.lint import FIELD_DISTANCE, box_gap, cuts, field_box, lint_sheet
 from kicad_skill.domain.schematic.sheet import field_room
 from kicad_skill.schematic import Layout, OverlapError, Sheet
 
@@ -84,3 +84,29 @@ def test_corner_text_keeps_off_another_part_s_pin_line_in_the_view_and_the_writt
     assert (value.at, value.justify) == ((43.18, 59.055), "right")  # below the body's bottom-left corner
     assert not [p.number for p in (*u3.pins, *r1.pins) if p.line.under(field_box(value))]
     assert f'(property "Value" "74AHCT1G125"\n\t\t\t(at {value.at[0]:g} {value.at[1]:g} 0)' in sheet.text()
+
+
+_STACKED = [
+    ("MCU_Microchip_ATtiny:ATtiny85-20P", "above"),
+    ("MCU_Microchip_ATtiny:ATtiny85-20P", "below"),
+    ("Timer:NE555P", "above"),
+    ("Timer:NE555P", "below"),
+    ("Regulator_Linear:L7805", "below"),
+    ("Device:C_Polarized", "below"),
+    ("Connector:USB_B_Micro", "below"),
+]
+
+
+@pytest.mark.parametrize(("symbol", "side"), _STACKED, ids=[f"{s.split(':')[1]}-{side}" for s, side in _STACKED])
+def test_text_stacked_above_or_below_stands_within_the_field_distance_of_the_body_and_off_every_pin_line(
+    library: SymbolLibrary, symbol: str, side: str
+) -> None:
+    """Each part has a pin leaving the side its text goes to: measured from the pins' ends, the outer line stood
+    more than FIELD_DISTANCE from the body, and the lint's field-distance fired on the drawer's own output."""
+    sheet = Sheet(make_netlist({"X1": (symbol, "LONGVALUE123")}, {}), library, project="fields")
+    sheet.place("X1", (101.6, 101.6), fields=side)
+    (view,) = sheet.geometry().parts
+    assert view.outline is not None
+    assert [round(box_gap(field_box(f), view.outline), 2) <= FIELD_DISTANCE for f in view.fields] == [True, True]
+    assert not [(f.text, p.number) for f in view.fields for p in view.pins if p.line.under(field_box(f))]
+    assert [f.rule for f in lint_sheet(sheet.geometry()) if f.rule in ("field-distance", "text-overlap")] == []

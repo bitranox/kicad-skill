@@ -180,7 +180,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `place(..., fields="corner")` puts the reference above and the value below the corners of the part's body (its
   graphics, pins left out), the right corners first, then the left ones where a pin line of any placed part runs
   through the text, and past the pins' ends only where pins block both: a part with pins on all four sides printed
-  its text up to 8.8 mm off its body.
+  its text up to 8.8 mm off its body. `fields="above"` and `"below"` stack both lines off the body's top or bottom
+  edge the same way, centred, else from its right or left edge where a pin leaves that side, both lines at one
+  spot: measured past the pins' ends, the outer line stood up to 6.28 mm off the body of an ATtiny85, NE555P, L7805,
+  C_Polarized or USB_B_Micro, and the lint's `field-distance` flagged the drawer's own text.
 - `kicad_skill.schematic` offers `FLAG_STUB` (the length of a flag's wire, `power_flag`'s default) and the text
   placement a sheet draws with: `place_fields(field_room(symbol, unit, at, orient), side, reference=...,
   value=...)` gives where a unit's reference and value go (`FieldSpots`), beside the unit's `FieldRoom`: its box,

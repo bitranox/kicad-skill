@@ -40,7 +40,7 @@ from kicad_skill.domain.schematic.sheet_symbol import SHAPES, LabelShape, SheetS
 from kicad_skill.domain.sexpr import Symbol, dumps, number
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
     from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef
     from kicad_skill.domain.schematic.sheet_symbol import SheetPin
@@ -120,11 +120,12 @@ class Placed:
 
 
 class Corner(str, Enum):
-    """Which of its spots a ``"corner"`` text stands at (:func:`place_fields`)."""
+    """Which of its spots a text set beside the body stands at (:func:`place_fields`)."""
 
-    RIGHT = "right"  # beside the body's right edge, running right
-    LEFT = "left"  # beside the body's left edge, running left
-    OUTSIDE = "outside"  # field_spots' corner, outside the pins
+    CENTRE = "centre"  # centred over or under the body ("above", "below")
+    RIGHT = "right"  # from the body's right edge, running right
+    LEFT = "left"  # from the body's left edge, running left
+    OUTSIDE = "outside"  # field_spots' spot on the box with the pins
 
 
 @dataclass(frozen=True)
@@ -1125,14 +1126,18 @@ def field_spots(box: tuple[float, float, float, float], side: str) -> tuple[Spot
 
 
 def place_fields(room: FieldRoom, side: str, *, reference: str, value: str) -> FieldSpots:
-    """Where a unit's reference and value go: :func:`field_spots` on its box, except ``"corner"`` beside its body.
+    """Where a unit's reference and value go: :func:`field_spots` on its box, except ``"corner"``, ``"above"`` and
+    ``"below"``, which stand beside its body.
 
     ``"corner"`` (a part with pins on every side) sets the reference above a top corner of the body and the value
     below a bottom corner, pins left out of the box, so the text stands next to the part rather than past the ends
     of its pins: the right corners first (text running right from the body's right edge), then the left ones
-    (running left from its left edge). A text whose box (KiCad's stroke font, :func:`~.lint.field_box`) would lie
-    over a pin line of the room (:attr:`FieldRoom.pins`) at both corners, and a unit that draws no graphics, keep
-    :func:`field_spots`'s corner outside the pins.
+    (running left from its left edge), each text by itself. ``"above"`` and ``"below"`` stack both lines off the
+    body's top or bottom edge the same way, both at one spot: centred first, then from the right edge, then from the
+    left, so a pin leaving that side pushes the stack aside rather than its outer line past
+    :data:`~.lint.FIELD_DISTANCE`. A text whose box (KiCad's stroke font, :func:`~.lint.field_box`) would lie over
+    a pin line of the room (:attr:`FieldRoom.pins`) at every spot, and a unit that draws no graphics, keep
+    :func:`field_spots`'s spot on the box with the pins.
 
     Args:
         room: the unit's box, body and pin lines (:func:`field_room`).
@@ -1167,36 +1172,82 @@ class _Placed:
         return self.reference if name == FieldName.REFERENCE else self.value
 
 
+#: The sides whose text stands beside the body, with the spots each tries in order; every other side keeps
+#: field_spots' spots on the box.
+_BESIDE_BODY: Mapping[str, tuple[Corner, ...]] = {
+    "corner": (Corner.RIGHT, Corner.LEFT),
+    "above": (Corner.CENTRE, Corner.RIGHT, Corner.LEFT),
+    "below": (Corner.CENTRE, Corner.RIGHT, Corner.LEFT),
+}
+
+
 def _placed_fields(room: FieldRoom, side: str, *, reference: str, value: str, kept: FieldShifts) -> _Placed:
     """:func:`place_fields`'s spots with the corner each takes; a text ``kept`` names a corner for stands there."""
     box_reference, box_value = field_spots(room.box, side)
-    if side != "corner" or room.body is None:
+    order = _BESIDE_BODY.get(side)
+    if order is None or room.body is None:
         return _Placed(_CornerSpot(box_reference, Corner.OUTSIDE), _CornerSpot(box_value, Corner.OUTSIDE))
-    x0, y0, x1, y1 = room.body
-    above = {Corner.RIGHT: ((x1, y0 - _HALF_LINE), "left"), Corner.LEFT: ((x0, y0 - _HALF_LINE), "right")}
-    below = {Corner.RIGHT: ((x1, y1 + _HALF_LINE), "left"), Corner.LEFT: ((x0, y1 + _HALF_LINE), "right")}
-    return _Placed(
-        reference=_corner_spot(above, box_reference, _Text(reference, kept.corner(FieldName.REFERENCE)), room.pins),
-        value=_corner_spot(below, box_value, _Text(value, kept.corner(FieldName.VALUE)), room.pins),
+    rows = _rows(room.body, side)
+    texts = (
+        _Text(reference, kept.corner(FieldName.REFERENCE), _beside(room.body, order, rows.reference), box_reference),
+        _Text(value, kept.corner(FieldName.VALUE), _beside(room.body, order, rows.value), box_value),
     )
+    # a corner text finds its corner alone; a stacked pair shares one spot, so its two lines stay one above the other
+    groups = [texts[:1], texts[1:]] if side == "corner" else [texts]
+    placed = [spot for group in groups for spot in _settle(group, room.pins)]
+    return _Placed(reference=placed[0], value=placed[1])
+
+
+@dataclass(frozen=True)
+class _Rows:
+    """The y of the reference's line and of the value's line beside a body."""
+
+    reference: float
+    value: float
+
+
+def _rows(body: Box, side: str) -> _Rows:
+    """The two text lines beside ``body`` for ``side``: one line off the edge, a stacked second one 2.54 mm on."""
+    _, y0, _, y1 = body
+    if side == "above":
+        return _Rows(reference=y0 - _HALF_LINE - 2 * FONT, value=y0 - _HALF_LINE)
+    if side == "below":
+        return _Rows(reference=y1 + _HALF_LINE, value=y1 + _HALF_LINE + 2 * FONT)
+    return _Rows(reference=y0 - _HALF_LINE, value=y1 + _HALF_LINE)
+
+
+def _beside(body: Box, order: tuple[Corner, ...], y: float) -> dict[Corner, Spot]:
+    """The spots on line ``y`` beside ``body``, in ``order``: centred, or from its right or left edge running out."""
+    x0, _, x1, _ = body
+    spots: dict[Corner, Spot] = {Corner.CENTRE: (((x0 + x1) / 2, y), ""), Corner.RIGHT: ((x1, y), "left")}
+    spots[Corner.LEFT] = ((x0, y), "right")
+    return {corner: spots[corner] for corner in order}
 
 
 @dataclass(frozen=True)
 class _Text:
-    """A text to set at a corner, and the corner a review's move keeps it at (None: never moved)."""
+    """A text to set beside the body: its spots there in the order they are tried, its spot on the box, and the
+    corner a review's move keeps it at (None: never moved)."""
 
     text: str
     kept: Corner | None
+    beside: Mapping[Corner, Spot]
+    outside: Spot
+
+    def at(self, corner: Corner) -> _CornerSpot:
+        """The text at ``corner``."""
+        return _CornerSpot(self.outside if corner is Corner.OUTSIDE else self.beside[corner], corner)
+
+    def clear_at(self, corner: Corner, pins: tuple[PinLine, ...]) -> bool:
+        """Whether the text at ``corner`` lies over none of ``pins``."""
+        at, justify = self.beside[corner]
+        box = field_box(FieldView(self.text, key(at), justify))
+        return not any(line.under(box) for line in pins)
 
 
-def _corner_spot(beside: Mapping[Corner, Spot], outside: Spot, text: _Text, pins: tuple[PinLine, ...]) -> _CornerSpot:
-    """The spot ``text`` keeps, else the first of ``beside`` (in order) where it lies over no pin line, else outside."""
-    if text.kept is Corner.OUTSIDE:
-        return _CornerSpot(outside, Corner.OUTSIDE)
-    if text.kept is not None:
-        return _CornerSpot(beside[text.kept], text.kept)
-    for corner, (at, justify) in beside.items():
-        box = field_box(FieldView(text.text, key(at), justify))
-        if not any(line.under(box) for line in pins):
-            return _CornerSpot((at, justify), corner)
-    return _CornerSpot(outside, Corner.OUTSIDE)
+def _settle(texts: Sequence[_Text], pins: tuple[PinLine, ...]) -> list[_CornerSpot]:
+    """Where each of ``texts`` stands: at the corner it keeps, else at the first spot where every text not kept
+    lies over no pin line, else on the box."""
+    free = [t for t in texts if t.kept is None]
+    corner = next((c for c in texts[0].beside if all(t.clear_at(c, pins) for t in free)), Corner.OUTSIDE)
+    return [t.at(t.kept or corner) for t in texts]
