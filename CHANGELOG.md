@@ -6,12 +6,17 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-13
+
 ### Fixed
 
 - A `--set` value holding a byte that is not valid UTF-8 (on POSIX it reaches Python as a lone
   surrogate) is again kept as the text given. The previous release handed such text to
   pydantic-core, which raised `TypeError`, and the command failed. The text is encoded before
   parsing, so the byte is refused like any other value that is not JSON.
+- Runtime floor raised: `lib_layered_config>=9.1.1`, which keeps an environment value holding such
+  a byte as text too.
+- The plugin's MCP server runs kicad-skill 0.5.2.
 
 ## [0.5.1] - 2026-12-13
 
