@@ -100,12 +100,16 @@ from kicad_skill.domain.schematic.placement import ByPin, Facing, Fit, Hang, Lay
 from kicad_skill.domain.schematic.placement_shapes import Box
 from kicad_skill.domain.schematic.project_settings import LABEL_OFFSET_RATIO
 from kicad_skill.domain.schematic.sheet import (
+    FLAG_STUB,
     PAPER,
+    FieldRoom,
+    FieldSpots,
     Placed,
     SheetError,
-    field_spots,
+    field_room,
     free_area,
     notes_area,
+    place_fields,
     stored_field,
 )
 from kicad_skill.domain.schematic.sheet_symbol import (
@@ -122,6 +126,7 @@ from kicad_skill.domain.schematic.symbols import LibPin, LibSymbol, SymbolSource
 __all__ = [
     "DECOUPLING_DISTANCE",
     "DESIGN_OUT_VARIABLE",
+    "FLAG_STUB",
     "GRID",
     "LABEL_OFFSET_RATIO",
     "PAPER",
@@ -139,6 +144,8 @@ __all__ = [
     "Facing",
     "FieldMove",
     "FieldName",
+    "FieldRoom",
+    "FieldSpots",
     "Finding",
     "Fit",
     "FlagMove",
@@ -181,7 +188,7 @@ __all__ = [
     "connect",
     "default_symbol_dirs",
     "encode_sheet_changes",
-    "field_spots",
+    "field_room",
     "free_area",
     "hang",
     "inside",
@@ -192,6 +199,7 @@ __all__ = [
     "notes_area",
     "on_grid",
     "parse_netlist",
+    "place_fields",
     "read_netlist",
     "read_receipt",
     "read_sheet_changes",

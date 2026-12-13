@@ -10,8 +10,9 @@ import pytest
 from kicad_fixtures import make_netlist, needs_library
 
 from kicad_skill.domain.schematic.geometry import Orientation
+from kicad_skill.domain.schematic.sheet import field_spots
 from kicad_skill.domain.sexpr import Symbol, head, loads
-from kicad_skill.schematic import Netlist, Sheet, SheetError, SymbolLibrary, field_spots, free_area, notes_area
+from kicad_skill.schematic import Netlist, Sheet, SheetError, SymbolLibrary, free_area, notes_area
 
 if TYPE_CHECKING:
     from pathlib import Path

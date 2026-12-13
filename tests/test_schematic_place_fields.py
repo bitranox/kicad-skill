@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+import kicad_skill.schematic as public
+from kicad_skill.domain.schematic import sheet
+from kicad_skill.domain.schematic.geometry import GRID
 from kicad_skill.domain.schematic.lint import FieldView, cuts, field_box
 from kicad_skill.domain.schematic.sheet import FieldRoom, FieldSpots, field_spots, place_fields
 
@@ -49,3 +52,11 @@ def test_the_reference_is_judged_by_its_own_width_and_the_value_by_its_own() -> 
     assert spots == FieldSpots(reference=((10.16, -1.905), "left"), value=((0.0, 12.065), "right"))
     spots = place_fields(room, "corner", reference="LONGREF", value="V")
     assert spots == FieldSpots(reference=((0.0, -1.905), "right"), value=((10.16, 12.065), "left"))
+
+
+def test_the_public_module_offers_the_text_placement_a_sheet_draws_with_and_the_flag_wire_s_length() -> None:
+    offered = set(public.__all__)
+    assert {"FLAG_STUB", "FieldRoom", "FieldSpots", "field_room", "place_fields"} <= offered
+    assert "field_spots" not in offered, "its corner spot stands past the pins, where a sheet no longer puts text"
+    assert (public.place_fields, public.field_room) == (sheet.place_fields, sheet.field_room)
+    assert public.FLAG_STUB == sheet.FLAG_STUB == 2 * GRID

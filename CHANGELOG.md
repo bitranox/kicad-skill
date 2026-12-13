@@ -171,6 +171,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   graphics, pins left out), the right corners first, then the left ones where a pin line runs through the text,
   and past the pins' ends only where pins block both: a part with pins on all four sides printed its text up to
   8.8 mm off its body.
+- `kicad_skill.schematic` offers `FLAG_STUB` (the length of a flag's wire, `power_flag`'s default) and the text
+  placement a sheet draws with: `place_fields(field_room(symbol, unit, at, orient), side, reference=...,
+  value=...)` gives where a unit's reference and value go (`FieldSpots`). It no longer offers `field_spots`, whose
+  `"corner"` spot stands past the pins' ends, where a sheet no longer puts text;
+  `kicad_skill.domain.schematic.sheet.field_spots` is still there for the spots on a box.
 - `text-overlap` counts a part's own body as an obstacle for its reference and value.
 - The write guard protects a file named `sheet-changes.json` as it protects a design file: a tracked one with
   uncommitted changes is refused unless forced, and one git cannot restore gets a `.bak`. It was written as
