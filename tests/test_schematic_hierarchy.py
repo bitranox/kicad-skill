@@ -35,7 +35,7 @@ def draw_regulator(sheet: Sheet) -> None:
     u1 = sheet.place("U1", (50.8, 50.8))
     sheet.wire(u1["IN"], (38.1, 50.8))
     sheet.hierarchical_label("VIN", (38.1, 50.8), shape="input", rotation=180)
-    sheet.power_flag((38.1, 50.8))
+    sheet.power_flag((40.64, 50.8))  # on the line beside VIN, so the label stays at its wire's free end
     sheet.power("+5V", u1["OUT"])
     sheet.power("GND", u1["GND"])
     sheet.power_flag(u1["GND"], stub=0)  # on the pin, beside GND: a wire up would run over the pin into U1

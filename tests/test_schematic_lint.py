@@ -363,7 +363,7 @@ def test_upright_power_symbols_and_any_power_flag_pass(library: SymbolLibrary) -
     sheet = _sheet(library)
     sheet.power("+5V", (25.4, 25.4))
     sheet.power("GND", (25.4, 38.1))
-    sheet.power_flag((25.4, 25.4), rotation=90)
+    sheet.power_flag((50.8, 25.4), rotation=90)  # off any power symbol: power_flag refuses a wire off one's point
     assert _rules(sheet.lint(), "power-orientation") == []
 
 

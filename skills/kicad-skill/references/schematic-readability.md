@@ -217,7 +217,8 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     draws a wire of its own, 2.54 mm from `at` toward the flag's graphic, and puts the flag at its free end, so `at`
     may be a bend, a tee or the middle of a line (the sheet draws the junction dot there) and the flag never sits on
     one. A wire that would run into a part's body, over a pin or along the line itself is refused, the message naming
-    the rotation that clears it; a move or turn of what the wire leaves takes the wire and the flag along. **lint()**
+    the rotation that clears it, and so is one off a label's, hierarchical label's or power symbol's point, which it
+    would leave where two or more wires meet: flag the line beside the label instead; a move or turn of what the wire leaves takes the wire and the flag along. **lint()**
     `label-needs-wire` (warning) for a flag on a pin, a bend or a tee; `power-near-body` (warning): a power symbol's or
     `PWR_FLAG`'s graphic closer than 2.54 mm to a part's body, where it reads as that part's (one on a pin of that
     part is `label-needs-wire`'s finding alone).
@@ -460,7 +461,9 @@ sheet.write(Path("output.kicad_sch"))  # raises SheetError while problems() is n
   default) that leaves `at`, a point of the rail, toward the flag's graphic, and returns where the flag stands;
   `stub=0` puts it on `at` itself, which must then be a wire end, a pin, a label or a power symbol. The flag names no
   net. A wire that would run into a body, over a pin or along the line at `at` raises `ValueError` naming the
-  rotation that clears it. Use it, never `power("PWR_FLAG", at)`: `power()` names a net after its symbol.
+  rotation that clears it; with a `stub`, a label, hierarchical label or power symbol at `at` raises `ValueError`
+  too (`power flag at (38.1, 50.8): the label IN stands there, and the flag's wire would leave it where two or more
+  wires meet; put the flag on the line beside it`). Use it, never `power("PWR_FLAG", at)`: `power()` names a net after its symbol.
 - `notes(title, lines)` writes text in the area left of the title block, below the drawing.
 - `position_on_page()` moves the whole drawing above the title block, centred, on the grid; call it after drawing.
 - `problems()` lists every way the drawing disagrees with the netlist: a wire joining two nets; a net drawn in two

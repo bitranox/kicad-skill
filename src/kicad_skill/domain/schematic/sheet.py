@@ -407,11 +407,14 @@ class Sheet:
         leaves ``at`` toward the flag's graphic (up at rotation 0, left at 90, down at 180, right at
         270), so the flag never sits on a bend, a pin or a junction itself, and where the stub meets
         a line (a bend, the middle of a wire) the sheet draws a junction dot. ``at`` is a point of
-        the rail: on a wire, a pin, a label or a power symbol. ``stub=0`` puts the flag on ``at``
-        itself, for a generator that drew the flag's wire: ``at`` is then that wire's free end.
+        the rail: on a wire or a pin. ``stub=0`` puts the flag on ``at`` itself, for a generator
+        that drew the flag's wire: ``at`` is then that wire's free end.
 
-        The wire may not run through a part's body, over a pin's line or along a wire through ``at``
-        (the line it marks); such a flag is refused, the message naming the rotation that clears it.
+        A label, hierarchical label or power symbol standing at ``at`` refuses the flag: its wire
+        would leave it where two or more wires meet, and a label never joins at a junction; flag the
+        line beside it. The wire may not run through a part's body, over a pin's line or along a wire
+        through ``at`` (the line it marks); such a flag is refused, the message naming the rotation
+        that clears it.
         That check draws each part's outline and pins once per rotation it tries: once for a clear flag, up to four
         times for a refused one, whose message names the first other rotation that clears it.
 
@@ -420,7 +423,8 @@ class Sheet:
 
         Raises:
             ValueError: ``at`` is off the grid, ``stub`` is negative or off the grid, ``rotation`` is
-                not 0, 90, 180 or 270, or the wire would run through a body, over a pin or along the line.
+                not 0, 90, 180 or 270, a label or power symbol stands at ``at`` (with a ``stub``), or the wire
+                would run through a body, over a pin or along the line.
         """
         _require_grid(at)
         if stub < 0 or not on_grid((stub, 0.0)):
@@ -428,6 +432,11 @@ class Sheet:
         self.library.load(_POWER_FLAG)
         end = flag_end(key(at), rotation, stub)
         if stub:
+            tag = next((t for t in self.content.tags if t.at == key(at)), None)
+            if tag is not None:
+                there = f"power flag at {_pos(key(at))}: {_tag_kind(tag)} {tag.name} stands there"
+                meet = "the flag's wire would leave it where two or more wires meet; put the flag on the line beside it"
+                raise ValueError(f"{there}, and {meet}")
             blocked = self._flag_wire_blocked(key(at), rotation, stub)
             if blocked is not None:
                 raise ValueError(self._flag_refusal(key(at), rotation, stub, blocked))
@@ -946,6 +955,13 @@ class SheetWriter:
             tree.append([Symbol("sheet_instances"), [Symbol("path"), "/", [Symbol("page"), "1"]]])
         tree.append([Symbol("embedded_fonts"), Symbol("no")])
         return tree
+
+
+def _tag_kind(tag: _Tag) -> str:
+    """What ``tag`` is, as a message names it: the label, the hierarchical label or the power symbol."""
+    if tag.is_power:
+        return "the power symbol"
+    return "the label" if tag.shape is None else "the hierarchical label"
 
 
 def _placed(u: _Unit, local: Point) -> Point:

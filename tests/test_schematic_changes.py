@@ -25,6 +25,7 @@ from kicad_skill.domain.schematic.changes import (
     lint_key,
 )
 from kicad_skill.domain.schematic.geometry import GRID, Orientation
+from kicad_skill.domain.schematic.sheet import FLAG_STUB, flag_end
 from kicad_skill.schematic import Schematic
 
 if TYPE_CHECKING:
@@ -62,7 +63,10 @@ def _tags(sheet: Sheet) -> None:
     r3 = sheet.place("R3", (114.3, 76.2))
     sheet.no_connect(r3["1"])
     sheet.power("+5V", r3["2"])
-    sheet.power_flag(r3["2"], rotation=180)  # on a wire of its own down from the pin, away from R3's body
+    # on a wire of its own down from the pin, away from R3's body, drawn by hand: power_flag refuses a wire off a
+    # power symbol's point, and a move must still carry a drawing that has one
+    sheet.wire(r3["2"], flag_end(r3["2"], 180, FLAG_STUB))
+    sheet.power_flag(flag_end(r3["2"], 180, FLAG_STUB), rotation=180, stub=0)
 
 
 def _tags_on_pin(sheet: Sheet) -> None:
@@ -197,9 +201,18 @@ def test_a_flag_drawn_on_the_pin_itself_moves_with_the_pin(library: SymbolLibrar
     assert changed.design.root.content.flags == [((116.84, 82.55), 0)]
 
 
+def _flag_off_out(design: Schematic) -> None:
+    """A flag on a wire of its own up from OUT's label, at the end of R2's wire, the wire drawn by hand.
+
+    power_flag refuses a wire off a label's point; a label move must still carry a drawing that has one.
+    """
+    design.root.wire((88.9, 50.8), (88.9, 48.26))
+    design.root.power_flag((88.9, 48.26), stub=0)
+
+
 def test_a_flag_on_a_wire_of_its_own_off_a_moved_label_goes_along(library: SymbolLibrary) -> None:
     design = chain(library)
-    design.root.power_flag((88.9, 50.8))  # its wire up from OUT's label, at the end of R2's wire
+    _flag_off_out(design)
     changed = apply_changes(design, [label("OUT", (88.9, 50.8), 0, 4)], root_file=TOP)
     assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
     content = changed.design.root.content
@@ -210,7 +223,7 @@ def test_a_flag_on_a_wire_of_its_own_off_a_moved_label_goes_along(library: Symbo
 
 def test_a_flag_whose_point_holds_another_wire_stays_where_it_stands(library: SymbolLibrary) -> None:
     design = chain(library)
-    design.root.power_flag((88.9, 50.8))  # its wire up from OUT's label ...
+    _flag_off_out(design)  # its wire up from OUT's label ...
     design.root.wire((88.9, 48.26), (93.98, 48.26))  # ... but its point is a bend of a line going on: not its own
     changed = apply_changes(design, [label("OUT", (88.9, 50.8), 0, 4)], root_file=TOP)
     assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]

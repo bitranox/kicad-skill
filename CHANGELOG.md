@@ -167,7 +167,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   its graphic, and returns where the flag stands; the sheet draws the junction dot where that wire meets the line,
   so a flag never sits on a bend, a pin or a junction. A generator calling it unchanged draws the wire from this
   version on; `stub=0` puts the flag on `at` itself as before. A wire that would run into a part's body, over a pin
-  or along the line at `at` raises `ValueError` naming the rotation that clears it. A change list's move, turn or
+  or along the line at `at` raises `ValueError` naming the rotation that clears it, and so does a wire off a point
+  holding a label, hierarchical label or power symbol, which would then sit where two or more wires meet (flag the
+  line beside it). A change list's move, turn or
   block entry takes the flag and its wire along with the pin or label the wire leaves, as it took a flag standing on
   the pin; `problems()` names a flag whose wire meets nothing. `Layout.chain(..., flags=True)` puts each flag one
   `gap` off the line the same way; `Line.flags` still lists where each flag's wire leaves the line. A chain whose

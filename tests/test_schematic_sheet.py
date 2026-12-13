@@ -15,6 +15,7 @@ from kicad_skill.domain.sexpr import Symbol, head, loads
 from kicad_skill.schematic import Netlist, Sheet, SheetError, SymbolLibrary, free_area, notes_area
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from kicad_skill.schematic import Placed, Point
@@ -549,3 +550,41 @@ def test_annotation_moves_with_the_drawing_and_refuses_a_point_off_the_grid(
     assert name == "VREF" and (x, y) == pytest.approx((76.2 + dx, 72.39 + dy))
     with pytest.raises(ValueError, match=r"off the 1\.27 mm connection grid"):
         sheet.annotate("VREF", (1.0, 0.0))
+
+
+def _label_in(sheet: Sheet) -> None:
+    sheet.label("IN", (38.1, 50.8))
+
+
+def _hierarchical_in(sheet: Sheet) -> None:
+    sheet.hierarchical_label("IN", (38.1, 50.8))
+
+
+def _power_vcc(sheet: Sheet) -> None:
+    sheet.power("VCC", (38.1, 50.8))
+
+
+@pytest.mark.parametrize(
+    ("draw", "named"),
+    [
+        (_label_in, "the label IN"),
+        (_hierarchical_in, "the hierarchical label IN"),
+        (_power_vcc, "the power symbol VCC"),
+    ],
+    ids=["label", "hierarchical-label", "power-symbol"],
+)
+def test_a_power_flag_whose_wire_would_leave_a_label_or_power_symbol_on_a_junction_is_refused(
+    library: SymbolLibrary, draw: Callable[[Sheet], None], named: str
+) -> None:
+    """The label stands at a wire's free end; the flag's wire there would make it sit where two wires meet."""
+    sheet = Sheet(make_netlist({}, {}), library)
+    sheet.wire((25.4, 50.8), (38.1, 50.8))
+    draw(sheet)
+    with pytest.raises(
+        ValueError,
+        match=rf"^power flag at \(38\.1, 50\.8\): {named} stands there, and the flag's wire would leave it where two "
+        r"or more wires meet; put the flag on the line beside it$",
+    ):
+        sheet.power_flag((38.1, 50.8))
+    assert (sheet.wire_points(), sheet.content.flags) == ([((25.4, 50.8), (38.1, 50.8))], [])
+    assert sheet.power_flag((38.1, 50.8), stub=0) == (38.1, 50.8)  # a generator that draws the flag's wire itself

@@ -37,7 +37,7 @@ from kicad_skill.domain.schematic.reroute import (
     turned,
     wire_length,
 )
-from kicad_skill.domain.schematic.sheet import PAPER
+from kicad_skill.domain.schematic.sheet import PAPER, flag_end
 from kicad_skill.schematic import Schematic
 
 if TYPE_CHECKING:
@@ -393,7 +393,12 @@ def _no_wire_design(library: SymbolLibrary, *, stub: float = 0.0) -> Schematic:
     r3 = design.root.place("R3", (101.6, 76.2))
     design.root.no_connect(r3["1"])
     design.root.label("X", r3["2"], rotation=270)  # on the lower pin, its text pointing down, away from the part
-    design.root.power_flag(r3["2"], rotation=90, stub=stub)
+    # the flag's wire drawn by hand: power_flag refuses a wire off a label's point, and a turn must still carry a
+    # drawing that has one
+    end = flag_end(r3["2"], 90, stub)
+    if stub:
+        design.root.wire(r3["2"], end)
+    design.root.power_flag(end, rotation=90, stub=0)
     assert design.problems() == []
     return design
 
