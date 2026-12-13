@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from kicad_fixtures import needs_library
@@ -19,6 +19,7 @@ from kicad_skill.domain.schematic.changes import (
     Refusal,
     apply_changes,
 )
+from kicad_skill.domain.schematic.sheet import FieldShifts
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -167,3 +168,21 @@ def test_a_text_move_onto_a_pin_s_line_is_refused_as_the_drawer_never_puts_one_t
 def test_a_part_view_names_its_texts_by_field_name(library: SymbolLibrary) -> None:
     (r2,) = [p for p in chain(library).root.geometry().parts if p.ref == "R2"]
     assert (r2.field(REFERENCE).text, r2.field(VALUE).text) == ("R2", "1k")
+
+
+def test_a_text_named_by_its_string_moves_that_text_in_the_shifts() -> None:
+    """A raw ``"reference"`` reaching past the boundary still names the reference, never the value: the comparison
+    is by equality, which a ``str`` enum member shares with its value, not by identity."""
+    shifts = FieldShifts().plus(cast("FieldName", "reference"), 2.54, 0.0)
+    assert (shifts.reference, shifts.value) == ((2.54, 0.0), (0.0, 0.0))
+
+
+def test_a_text_named_by_its_string_is_that_text_in_the_part_view(library: SymbolLibrary) -> None:
+    (r2,) = [p for p in chain(library).root.geometry().parts if p.ref == "R2"]
+    assert r2.field(cast("FieldName", "reference")).text == "R2"
+
+
+def test_a_text_move_parses_its_field_name_and_refuses_an_unknown_one_when_built() -> None:
+    assert FieldMove(TOP, "R2", 1, cast("FieldName", "value"), R2_AT, 0, 1.27).field is VALUE
+    with pytest.raises(ValueError, match="'bogus' is not a valid FieldName"):
+        FieldMove(TOP, "R2", 1, cast("FieldName", "bogus"), R2_AT, 0, 1.27)

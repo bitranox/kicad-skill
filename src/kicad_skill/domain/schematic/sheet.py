@@ -125,7 +125,7 @@ class FieldShifts:
 
     def plus(self, name: FieldName, dx: float, dy: float) -> FieldShifts:
         """These shifts with the text ``name`` moved ``dx``, ``dy`` further; the other text as it was."""
-        if name is FieldName.REFERENCE:
+        if name == FieldName.REFERENCE:
             return replace(self, reference=key((self.reference[0] + dx, self.reference[1] + dy)))
         return replace(self, value=key((self.value[0] + dx, self.value[1] + dy)))
 

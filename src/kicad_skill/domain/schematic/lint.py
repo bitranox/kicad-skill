@@ -202,7 +202,7 @@ class PartView:
 
     def field(self, name: FieldName) -> FieldView:
         """The shown text ``name`` names."""
-        return self.fields[0] if name is FieldName.REFERENCE else self.fields[1]
+        return self.fields[0] if name == FieldName.REFERENCE else self.fields[1]
 
 
 @dataclass(frozen=True)

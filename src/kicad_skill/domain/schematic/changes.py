@@ -236,7 +236,8 @@ class FieldMove:
         dy: the shift down, mm, on the grid.
 
     Raises:
-        ValueError: ``unit`` is below 1, or ``at``, ``dx`` or ``dy`` is off the 1.27 mm grid.
+        ValueError: ``field`` names neither text, ``unit`` is below 1, or ``at``, ``dx`` or ``dy`` is off the
+            1.27 mm grid.
     """
 
     sheet: str
@@ -248,6 +249,8 @@ class FieldMove:
     dy: float
 
     def __post_init__(self) -> None:
+        # The public constructor is a boundary: a caller's "value" becomes the member, an unknown name is refused.
+        object.__setattr__(self, "field", FieldName(self.field))
         if self.unit < 1:
             raise ValueError(f"{self.ref}: unit {self.unit} is below 1")
         _require_grid(f"move of {self.ref}'s {self.field.value}", *self.at, self.dx, self.dy)
