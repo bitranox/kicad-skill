@@ -148,7 +148,10 @@ so the agent's Bash rule names only the list. The generator runs with the list i
 best: entries refused or stale (plus one when the netlist kicad-cli exports from the result joins other pins than the
 board's: an oracle independent of kicad_skill's own connection model), ERC errors, lint errors, lint warnings,
 crossings. A strictly better list whose sheets join the netlist's pins is kept under `proposals/`, the best key held in
-`judge-best.json` outside it; without one, the first call judges the approved list itself. A workspace at or under the
+`judge-best.json` outside it; without one, the first call judges the approved list itself. The agent may run calls in
+parallel, so a call reads the best key again once its list is judged and stores a kept list under a lock beside
+`judge-best.json` (held only for that, never while a generator runs): a worse list judged last never replaces a better
+one kept meanwhile, and `judge-best.json` always names the list `best-changes.json` holds. A workspace at or under the
 `proposals/` folder beside a `schematic-setup.json` is refused (`ProposalsWorkspaceError`): there the agent could write
 a setup of its own and have it judged. Before and after are produced the same way, with no library tables beside them:
 the netlist reads the symbols embedded in the sheets, and kicad-cli's ERC without the tables reported warnings only,

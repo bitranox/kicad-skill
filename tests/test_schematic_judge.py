@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
 import os
 import select
 import sys
@@ -487,6 +488,71 @@ def test_a_real_sheet_another_process_writes_during_an_honest_run_is_refused_nam
     message = str(error)
     assert "ignores KICAD_SKILL_DESIGN_OUT" in message, "the generator's kicad_skill is one cause"
     assert "another process" in message, "a write by another process while the generator ran is the other"
+
+
+#: The honest stand-in, held back in a call whose process sets RACE_GATE ("started" and "go" joined by os.pathsep):
+#: it writes ``started`` and waits for ``go`` before it draws. argv ``root mode``.
+RACE_GENERATOR = """\
+import os, runpy, sys, time
+from pathlib import Path
+
+gate = os.environ.get("RACE_GATE")
+if gate:
+    started, go = gate.split(os.pathsep)
+    Path(started).write_text("started", encoding="utf-8")
+    deadline = time.monotonic() + 60
+    while not Path(go).exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+sys.argv = [{stand_in!r}, *sys.argv[1:3]]
+runpy.run_path({stand_in!r}, run_name="__main__")
+"""
+
+#: The exit code of a judge process whose call answered no; yes exits 0, an error 1.
+ANSWERED_NO = 3
+
+
+def _judge_in_a_process(changes: str, workspace: str, gate: str) -> None:
+    """One ``judge_changes`` call in a process of its own, its generator held back when ``gate`` is not empty."""
+    if gate:
+        os.environ["RACE_GATE"] = gate
+    outcome = judge_changes(changes, workspace=Path(workspace), checks=Checks())
+    raise SystemExit(0 if outcome.answer is Answer.YES else ANSWERED_NO)
+
+
+def _wait_for(path: Path, *, seconds: float = 60) -> None:
+    deadline = time.monotonic() + seconds
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert path.exists(), f"{path} did not appear within {seconds:.0f} s"
+
+
+def test_of_two_overlapping_calls_the_worse_list_judged_last_does_not_replace_the_better_one(tmp_path: Path) -> None:
+    script = tmp_path / "race.py"
+    script.write_text(RACE_GENERATOR.format(stand_in=str(STAND_IN)), encoding="utf-8")
+    ws = workspace(tmp_path, script=script)
+    write_best(ws.folder, JudgeBest(key=CROWDED))
+    better, worse = change_list(tmp_path / "better.json", move(2)), change_list(tmp_path / "worse.json", move(8))
+    started, go = tmp_path / "started", tmp_path / "go"
+    spawn = multiprocessing.get_context("spawn")
+    # The worse call reads the best key (CROWDED) and is held back in its generator while the better one runs
+    # through and keeps its list; then it goes on and compares. Two processes, as an agent's parallel calls are.
+    held = spawn.Process(target=_judge_in_a_process, args=(str(worse), str(ws.folder), f"{started}{os.pathsep}{go}"))
+    held.start()
+    try:
+        _wait_for(started)
+        through = spawn.Process(target=_judge_in_a_process, args=(str(better), str(ws.folder), ""))
+        through.start()
+        through.join(120)
+        assert through.exitcode == 0, "the better list is kept"
+    finally:
+        go.write_text("go", encoding="utf-8")
+        held.join(120)
+    assert held.exitcode == ANSWERED_NO, "the worse list must beat the key kept meanwhile, and does not"
+    assert read_best(ws.folder) == JudgeBest(
+        key=CLEAN, changes_sha256=hashlib.sha256((ws.folder / PROPOSALS / BEST_CHANGES).read_bytes()).hexdigest()
+    )
+    kept = json.loads((ws.folder / PROPOSALS / BEST_CHANGES).read_text(encoding="utf-8"))
+    assert kept["changes"] == [{**move(2), "dy": 0.0}]
 
 
 def test_a_missing_receipt_is_refused(tmp_path: Path) -> None:

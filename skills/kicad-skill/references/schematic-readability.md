@@ -623,7 +623,8 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    approved one, changed), judged by `schematic judge-changes`: the generator runs with it, the sheets it writes must
    join the board's netlist's pins (kicad-cli's netlist), and the key is counted, lowest best: entries refused or
    stale (plus one when the pins differ from the netlist), ERC errors, lint errors, lint warnings, crossings. Only a
-   strictly better list whose sheets join the netlist's pins is kept. The judge refuses to run in a folder at or under
+   strictly better list whose sheets join the netlist's pins is kept; calls run in parallel compare under a lock, so
+   a worse list judged last never replaces a better one kept meanwhile. The judge refuses to run in a folder at or under
    `proposals/` beside a `schematic-setup.json` (`ProposalsWorkspaceError`), so the agent cannot judge with a setup it
    wrote there.
 4. The list its judge kept last is judged again by the review itself, reading the judge's journal as a stream; a kept

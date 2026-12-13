@@ -41,7 +41,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   temporary folder (each run stopped at 300 s, its process tree killed), and counts the key, lowest best: entries
   refused or stale (plus one when kicad-cli's netlist of the result joins other pins than the board's), ERC errors,
   lint errors, lint warnings, crossings. A strictly better list whose sheets join the netlist's pins is kept as
-  `proposals/best-changes.json` with its sheets under `proposals/best/` (answer `yes`); a workspace at or under the
+  `proposals/best-changes.json` with its sheets under `proposals/best/` (answer `yes`). Calls may overlap: each reads
+  the best key again once its list is judged, and stores a kept list, under a lock beside `judge-best.json`, so a
+  worse list judged last never replaces a better one kept meanwhile (`JudgeBusyError` when another call holds the
+  lock past 120 s). A workspace at or under the
   `proposals/` folder beside a `schematic-setup.json` is refused (`ProposalsWorkspaceError: .../proposals is at or
   under .../proposals, where a review's agent writes: a judge runs only in the workspace beside it, ...`), so the
   agent cannot judge with a setup of its own. `data.refused` and `data.stale` name each entry that could not be

@@ -20,7 +20,9 @@ key the candidate must beat), both beside ``proposals/``, the only folder the ag
 4. keeps the list (``proposals/best-changes.json``, and the judged sheets with their project and receipt under
    ``proposals/best/``) and its key (``judge-best.json``) only when the key is lower than the best so far and the
    judged sheets join the board netlist's pins: a list that changes what is connected is never kept, however few
-   entries it leaves refused.
+   entries it leaves refused. The best so far is read again for that comparison, and the list stored, under a lock
+   beside ``judge-best.json``: calls may overlap, and one that read the best key before another kept a better list
+   would otherwise keep a worse list over it.
 
 A workspace at or under the ``proposals/`` folder of a folder holding ``schematic-setup.json`` is refused before
 any file in it is read (:class:`ProposalsWorkspaceError`): ``proposals/`` is where the agent writes, and a setup it
@@ -52,6 +54,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Annotated, Protocol, cast
 
+from filelock import FileLock, Timeout
 from pydantic import AfterValidator, BaseModel, Field, ValidationError
 
 from kicad_skill import __init__conf__
@@ -86,6 +89,7 @@ __all__ = [
     "BEST",
     "BEST_CHANGES",
     "BEST_FOLDER",
+    "BEST_LOCK_TIMEOUT",
     "COMMAND",
     "DEFAULT_GENERATOR_TIMEOUT",
     "KICAD_CHECKS",
@@ -101,6 +105,7 @@ __all__ = [
     "GeneratorSetup",
     "GeneratorTimeoutError",
     "JudgeBest",
+    "JudgeBusyError",
     "KicadChecks",
     "ProposalsWorkspaceError",
     "RealFolderWrittenError",
@@ -134,6 +139,11 @@ BEST_CHANGES = "best-changes.json"
 
 #: The sheets judged for the list kept last, under ``proposals/``.
 BEST_FOLDER = "best"
+
+#: How long a call waits for another call in the same workspace to finish comparing and storing its list, in
+#: seconds. The lock is held only while the best key is read again and a kept list is stored, never while a generator
+#: or kicad-cli runs, so a wait this long means the call holding it is stuck.
+BEST_LOCK_TIMEOUT = 120.0
 
 #: A generator's time limit when the setup names none, in seconds: pwm's takes about 4 s.
 DEFAULT_GENERATOR_TIMEOUT = 300.0
@@ -287,6 +297,10 @@ class ProposalsWorkspaceError(InputError):
     def __init__(self, message: str, *, path: Path) -> None:
         self.path = path
         super().__init__(message)
+
+
+class JudgeBusyError(RuntimeError):
+    """Another judge call in the same workspace held the best key's lock past :data:`BEST_LOCK_TIMEOUT`."""
 
 
 class _ReceiptWriter(BaseModel, frozen=True, extra="ignore"):
@@ -692,6 +706,45 @@ def _keep(workspace: Path, listed: bytes, judged: SchematicJudged) -> Path:
     return kept
 
 
+def _best_lock(folder: Path) -> FileLock:
+    """The lock a call holds from reading the best key again to storing its kept list, beside ``judge-best.json``.
+
+    The operating system releases it when its holder dies, so a lock file left behind blocks nobody.
+    """
+    return FileLock(folder / f".{BEST}.lock", timeout=BEST_LOCK_TIMEOUT)
+
+
+def _decide(folder: Path, listed: bytes, judged: SchematicJudged, *, first: JudgeBest) -> tuple[JudgeBest, Path | None]:
+    """The best key ``judged`` had to beat, and the kept list's path when it beat it (``None`` otherwise).
+
+    Calls in one workspace may overlap (an agent may start several judge calls at once). Each judges without the
+    lock, then reads the best key again under it, so a list kept meanwhile by another call is the one to beat: a
+    worse list is never kept over a better one, and ``judge-best.json`` names the list ``best-changes.json`` holds.
+    ``first`` is the key the call read (or judged) before it ran; it stands in when ``judge-best.json`` is gone.
+
+    Raises:
+        JudgeBusyError: another call held the lock past :data:`BEST_LOCK_TIMEOUT`.
+        InputError: the best key is larger than 64 KiB, not JSON or not a best key.
+    """
+    lock = _best_lock(folder)
+    try:
+        with lock:
+            best = read_best(folder)
+            if best is None:
+                best = first
+                write_best(folder, best)
+            if not (judged.netlist_same and judged.key.key() < best.key.key()):
+                return best, None
+            path = _keep(folder, listed, judged)
+            write_best(folder, JudgeBest(key=judged.key, changes_sha256=hashlib.sha256(listed).hexdigest()))
+            return best, path
+    except Timeout as exc:
+        raise JudgeBusyError(
+            f"another judge call in {folder} has held {lock.lock_file} for {BEST_LOCK_TIMEOUT:.0f} s; it is stuck: "
+            "stop it, then judge the list again"
+        ) from exc
+
+
 def _refuse_proposals(folder: Path) -> None:
     """Refuse ``folder`` (resolved) when it, or a folder above it, is the ``proposals/`` of a folder with a setup.
 
@@ -713,13 +766,15 @@ def judge_changes(
     """Judge the candidate list ``changes`` in ``workspace`` (default: the working folder); keep it when better.
 
     The answer is ``yes`` when the list was kept (its key lower than the best so far, its sheets joining the board
-    netlist's pins), ``no`` otherwise.
+    netlist's pins), ``no`` otherwise. The best so far is read again once the candidate is judged, under a lock
+    (:func:`_decide`), so of two overlapping calls the one comparing second has to beat what the other kept.
 
     Raises:
         ProposalsWorkspaceError: ``workspace`` is at or under the ``proposals/`` folder of a folder holding a setup.
         InputError: the setup, the best key, the approved list or the candidate is missing or malformed.
         GeneratorError: the generator could not produce a drawing for the approved list or the candidate.
         KicadCliError, ReportError: kicad-cli could not export the netlist or check the sheets.
+        JudgeBusyError: another call in the workspace held the best key's lock past :data:`BEST_LOCK_TIMEOUT`.
     """
     started = time.monotonic()
     folder = (workspace if workspace is not None else Path.cwd()).resolve()
@@ -728,18 +783,14 @@ def judge_changes(
     listed = encode_sheet_changes(read_sheet_changes(changes))
     with tempfile.TemporaryDirectory(prefix="kicad_skill_judge_") as tmp:
         work = Path(tmp)
-        best = read_best(folder)
-        if best is None:
-            best = JudgeBest(
+        first = read_best(folder)
+        if first is None:
+            first = JudgeBest(
                 key=judge_listed(setup, approved_list(setup), work=work, name="approved", checks=checks).key
             )
-            write_best(folder, best)
         judged = judge_listed(setup, listed, work=work, name="candidate", checks=checks)
-        kept = judged.netlist_same and judged.key.key() < best.key.key()
-        path = None
-        if kept:
-            path = _keep(folder, listed, judged)
-            write_best(folder, JudgeBest(key=judged.key, changes_sha256=hashlib.sha256(listed).hexdigest()))
+        best, path = _decide(folder, listed, judged, first=first)
+    kept = path is not None
     receipt = judged.run.receipt
     data = SchematicJudgeData(
         workspace=str(folder),
