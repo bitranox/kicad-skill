@@ -636,7 +636,7 @@ class _Pass(Generic[S]):
         if rotation is None:
             return _stale(f"no power flag at {_pos(at)} on {change.sheet}")
         wires = sheet.content.wires
-        stub = _own_wire(sheet, at, rotation)
+        stub = _own_wire(_Meeting.of(sheet), at, rotation)
         leaves, length = (stub.leaves, stub.length) if stub is not None else (at, FLAG_STUB)
         own = None if stub is None else _undirected(stub.segment)
         target = _shift(leaves, change)
@@ -975,16 +975,35 @@ def _undirected(wire: Segment) -> Segment:
     return (a, b) if a <= b else (b, a)
 
 
-def _own_wire(sheet: Sheet, at: Point, rotation: int) -> _FlagWire | None:
-    """The flag at ``at``'s own wire; None when it has none.
+@dataclass(frozen=True)
+class _Meeting:
+    """What meets each point of a sheet, counted once however many flags a pass then looks at.
+
+    Attributes:
+        wires: the sheet's wires, their ends on the grid.
+        ends: how many wires end at each point (a wire ending there at both ends counts once).
+        items: how many pins, labels, power symbols, flags, no-connect flags and sheet pins stand at each point.
+    """
+
+    wires: list[Segment]
+    ends: Counter[Point]
+    items: Counter[Point]
+
+    @classmethod
+    def of(cls, sheet: Sheet) -> _Meeting:
+        wires = [(key(a), key(b)) for a, b in sheet.content.wires]
+        return cls(wires, Counter(p for w in wires for p in set(w)), Counter(_items(sheet)))
+
+
+def _own_wire(meeting: _Meeting, at: Point, rotation: int) -> _FlagWire | None:
+    """The flag at ``at``'s own wire, on the sheet ``meeting`` counts; None when it has none.
 
     A wire is the flag's own when it runs from the flag's point away from its graphic and the point holds nothing
     else: no other wire end, no wire through it, no pin, label, no-connect flag or sheet pin. A flag drawn on a bend
     or a wire end of its line (``stub=0``) has none, even where one of the line's wires runs that way.
     """
-    wires = [(key(a), key(b)) for a, b in sheet.content.wires]
-    ends = sum(at in w for w in wires)
-    if ends != 1 or Counter(_items(sheet))[at] != 1 or any(inside(at, a, b) for a, b in wires):
+    wires = meeting.wires
+    if meeting.ends[at] != 1 or meeting.items[at] != 1 or any(inside(at, a, b) for a, b in wires):
         return None
     return _flag_wire(wires, at, rotation)
 
@@ -995,9 +1014,10 @@ def _flag_stubs(sheet: Sheet, joins: Collection[Point]) -> list[_Stub]:
     The wire is the flag's alone (:func:`_own_wire`), so it goes where the flag goes.
     """
     keyed = {key(p) for p in joins}
+    meeting = _Meeting.of(sheet)
     stubs: list[_Stub] = []
     for at, rotation in sheet.content.flags:
-        wire = _own_wire(sheet, at, rotation)
+        wire = _own_wire(meeting, at, rotation)
         if wire is not None and wire.leaves in keyed and wire.flag not in keyed:
             stubs.append(_Stub(wire, rotation))
     return stubs
