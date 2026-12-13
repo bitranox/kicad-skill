@@ -11606,6 +11606,27 @@ Gate as in Global Constraints; subject: `docs: [26] M2 measured on pwm SMD: plac
 
 ## DETAILED: M3
 
+> **Amended after execution (2026-12-13).** The tasks below are left as they were executed; these changes landed
+> after them and win over the text below where the two differ:
+>
+> - d190fa9: `ChangeListError` says "Remove it from the list" (was "Delete ... from"), which bandit's B608 read as SQL.
+> - 867a49b (final review D1): `schematic apply-review PROPOSAL [--accept] [--force] [--] GENERATOR...` and
+>   `apply_schematic_review(proposal, generator, *, accept, force, checks)`: apply-review runs only the generator its
+>   caller names, which must equal the one the review stored (user decision "Same as review, must match"); the MCP
+>   tool reads `schematic-generator.json`. Task 19's signature without the generator is superseded.
+> - aae8339 (final review D2): the merge keeps the judged list's order ("The judged list's order wins"): the entries
+>   beside the root whose key the proposal does not name first, then the proposal's list whole, in its own order.
+>   Task 19's "new keys follow in their order" is superseded.
+> - d76bc85 (final review D3): `schematic judge-changes` compares and keeps under a lock beside `judge-best.json`
+>   (`BEST_LOCK_TIMEOUT` 120 s, `JudgeBusyError`); 44d86ea then has the review re-judge the kept list with the lowest
+>   key, not the one journaled last.
+> - 6f5f36d (final review D5): `RealFolderWrittenError` names both causes, the generator ignoring
+>   `KICAD_SKILL_DESIGN_OUT` or another process writing the real sheets meanwhile.
+> - 4c2b79c (final review D6): the MCP `schematic_apply_review` tool is annotated and described as running the
+>   project's generator.
+> - 53e01c5: one generator word type (1 to 4096 characters, no control character) for the CLI, the generator file and
+>   the judge's setup.
+
 Written after M2's real run (HIGH, "Checkpoint after M1": M3's tasks after M2's real run), from the decomposition the
 controller fixed first (`.bitranox/sdd/m3-decomposition.md`: the drag spike's and the re-route spike's measurements,
 premises F1-F13, decisions D-M3-1 to D-M3-13) and the user's M3 decisions of 2026-12-10, quoted below. Mode: quality
