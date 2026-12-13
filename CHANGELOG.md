@@ -17,6 +17,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   that overflows a float are still refused, so such a value stays the string typed; so do a lone
   surrogate escape and nesting deeper than 200 levels. A large integer keeps its exact value.
 - `stdlib_json_loads` and `select_json_loads` are replaced by `json_loads`.
+- Runtime floors raised: `lib_layered_config>=9.1.0` and `lib_log_rich>=8.3.1` (the releases
+  that dropped orjson too), `filelock>=4.3.3` on Python 3.11 and later.
+- The plugin's MCP server runs `kicad-skill==0.5.1`.
 
 ## [0.5.0] - 2026-12-10
 
