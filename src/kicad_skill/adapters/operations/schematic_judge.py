@@ -300,7 +300,8 @@ class RealFolderWrittenError(GeneratorError):
 
 
 class ReceiptMissingError(GeneratorError):
-    """The generator wrote no ``drag-receipt.json``: its kicad_skill does not apply a change list."""
+    """The generator wrote no ``drag-receipt.json``: its kicad_skill does not apply a change list, or it writes with
+    ``Sheet.write``, which applies none."""
 
 
 class ReceiptProtocolError(GeneratorError):
@@ -640,7 +641,8 @@ def _receipt(out: Path, *, log: str) -> DragReceipt:
     if not path.is_file():
         raise ReceiptMissingError(
             f"the generator wrote no {RECEIPT} into {out}: its kicad_skill does not apply a change list (update the "
-            "kicad_skill the generator imports)",
+            "kicad_skill the generator imports), or the generator writes with Sheet.write, which applies none (a "
+            "review needs a design written with Schematic.write)",
             log=log,
         )
     source, held = capped_json(path, role="drag receipt", max_bytes=MAX_RECEIPT_BYTES)
@@ -686,8 +688,10 @@ def run_generator(
     if changed := _differing(before, _touched(root.parent, root)):
         raise RealFolderWrittenError(
             f"{', '.join(changed)} beside {root} changed while the generator ran: either its kicad_skill ignores "
-            f"{DESIGN_OUT_VARIABLE} and wrote the real sheets (update the kicad_skill the generator imports), or "
-            "another process wrote them meanwhile (run again once nothing else writes the design)",
+            f"{DESIGN_OUT_VARIABLE} and wrote the real sheets (update the kicad_skill the generator imports), or the "
+            "generator writes with Sheet.write, which an older kicad_skill lets write the real sheet (a review needs a "
+            "design written with Schematic.write), or another process wrote them meanwhile (run again once nothing "
+            "else writes the design)",
             log=log,
             files=changed,
         )

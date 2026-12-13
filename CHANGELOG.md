@@ -56,10 +56,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   applied, with its reason (`"reason": "wire-overlap", "detail": "wires (54.61, 50.8)-(97.79, 50.8) and (88.9,
   50.8)-(105.41, 50.8) lie on one stretch"`). A generator that wrote no `drag-receipt.json` into the temporary
   folder is refused (`ReceiptMissingError: the generator wrote no drag-receipt.json into ...: its kicad_skill does
-  not apply a change list (update the kicad_skill the generator imports)`), as is a run during which a file beside the
-  real root changed (`RealFolderWrittenError: top.kicad_sch beside ... changed while the generator ran: either
+  not apply a change list (update the kicad_skill the generator imports), or the generator writes with Sheet.write,
+  which applies none (a review needs a design written with Schematic.write)`), as is a run during which a file beside
+  the real root changed (`RealFolderWrittenError: top.kicad_sch beside ... changed while the generator ran: either
   its kicad_skill ignores KICAD_SKILL_DESIGN_OUT and wrote the real sheets (update the kicad_skill the generator
-  imports), or another process wrote them meanwhile (run again once nothing else writes the design)`), one that timed
+  imports), or the generator writes with Sheet.write, which an older kicad_skill lets write the real sheet (a review
+  needs a design written with Schematic.write), or another process wrote them meanwhile (run again once nothing else
+  writes the design)`), one that timed
   out or failed (the end of its output in the error), and one whose receipt has another protocol or does not read;
   a receipt written by another kicad_skill names both versions (`ReceiptProtocolError: the generator's
   drag-receipt.json speaks protocol 2, this kicad_skill reads 1 (written by kicad_skill 0.0.1-other, this judge runs
@@ -90,7 +93,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   approved list, the netlist or a file the generator's command names changed since the review, or a sheet, project
   or list was added beside the root (`step: inputs-changed`, `data.changed` names them).
 - `Schematic.write` applies the change list `sheet-changes.json` beside the root to a copy of the design before it
-  writes, so moves on top of a generator's drawing survive every generator run (`Sheet.write` reads none). An entry
+  writes, so moves on top of a generator's drawing survive every generator run. `Sheet.write` reads none, and while
+  `KICAD_SKILL_DESIGN_OUT` or `KICAD_SKILL_SHEET_CHANGES` is set it writes nothing and raises
+  (`SheetWriteInReviewError: Sheet.write refuses .../top.kicad_sch: KICAD_SKILL_DESIGN_OUT is set, ...; a schematic review needs a design written with Schematic.write: ...`), so a review's judge never has a generator of one sheet write the real file. An entry
   moves a symbol (`move`), moves a label, hierarchical label or power symbol (`label`, one on a wire's middle only
   along that wire), turns a symbol (`turn`, 90, 180 or 270 degrees, its wires deleted and routed again, refused for
   a part with more than 6 wired pins or when the drawing gets less readable; a turn drawing 1.5 times the wire it

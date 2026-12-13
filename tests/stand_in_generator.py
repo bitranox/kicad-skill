@@ -13,6 +13,7 @@ variables, as they reach a real generator. A mode makes it misbehave the way a r
 * ``ignores-out``: drop both variables before writing, as a kicad_skill older than the change list would, so the
   sheets go beside ROOT and no receipt is written into the judge's folder;
 * ``cleans-real``: delete every sheet beside ROOT, then write as ``honest`` does;
+* ``sheet-write``: write the root sheet alone with ``Sheet.write(ROOT)``, as a generator of one sheet does;
 * ``no-receipt``: write, then delete the receipt;
 * ``protocol-2``: write, then turn the receipt's protocol into 2;
 * ``old-protocol``: as ``protocol-2``, the receipt also naming kicad_skill :data:`OTHER_VERSION` as its writer;
@@ -67,6 +68,7 @@ MODES = (
     "crossing",
     "ignores-out",
     "cleans-real",
+    "sheet-write",
     "no-receipt",
     "protocol-2",
     "old-protocol",
@@ -154,6 +156,9 @@ def main() -> None:
     if args.mode == "ignores-out":
         os.environ.pop("KICAD_SKILL_DESIGN_OUT", None)
         os.environ.pop("KICAD_SKILL_SHEET_CHANGES", None)
+    if args.mode == "sheet-write":
+        design.root.write(args.root)
+        return
     design.write(args.root)
     if args.mode == "no-receipt":
         _receipt().unlink()

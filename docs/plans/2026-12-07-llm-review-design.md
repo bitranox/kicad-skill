@@ -86,7 +86,9 @@ finished sheets. Layout cannot take the changes earlier: it draws a part's wires
 `Sheet.wire`), generators draw wires by hand, and a Layout never learns the design's root path. The list is read
 from `sheet-changes.json` beside the root at every write, so every generator run applies it; the pass works on a
 copy of the design (`domain/schematic/changes.py` `apply_changes`), so the caller's design is never changed and a
-second write applies the list once again, not twice. `Sheet.write` (a single sheet) reads no list.
+second write applies the list once again, not twice. `Sheet.write` (a single sheet) reads no list, and refuses
+(`SheetWriteInReviewError`) while either variable below is set: it would write the real sheet where the judge never
+looks (failure-modes F2), so a generator under review must write a design with `Schematic.write`.
 
 **Entries.** Each names its sheet by the sheet's file name (the root's own file for the root sheet; names and files
 are unique in a design, titles need not be) and the place `from` where the thing it changes sits when its entry

@@ -17,6 +17,7 @@ import json
 import multiprocessing
 import os
 import select
+import subprocess
 import sys
 import threading
 import time
@@ -444,6 +445,7 @@ def test_a_generator_that_writes_the_real_folder_is_refused_naming_the_files(
     error = attempt(lambda: _run(ws, tmp_path, move(2)))
     assert isinstance(error, RealFolderWrittenError), error
     assert "KICAD_SKILL_DESIGN_OUT" in str(error)
+    assert "the generator writes with Sheet.write" in str(error)
     assert error.files == files
 
 
@@ -457,6 +459,33 @@ def test_a_generator_that_ignores_the_folder_but_changes_nothing_is_refused_by_i
     error = attempt(lambda: _run(ws, tmp_path, move(2)))
     assert isinstance(error, ReceiptMissingError), error
     assert "does not apply a change list" in str(error)
+    assert "the generator writes with Sheet.write" in str(error)
+
+
+def test_a_generator_that_writes_with_sheet_write_is_refused_naming_it_and_the_real_sheet_is_unchanged(
+    tmp_path: Path,
+) -> None:
+    ws = workspace(tmp_path, "sheet-write")
+    ws.root.write_text("(kicad_sch the user's drawing)", encoding="utf-8")
+    before = hashes(ws.root.parent)
+    error = attempt(lambda: _run(ws, tmp_path, move(2)))
+    assert isinstance(error, GeneratorFailedError), error
+    assert "a schematic review needs a design written with Schematic.write" in error.log
+    assert f"Sheet.write refuses {ws.root}" in error.log
+    assert hashes(ws.root.parent) == before
+
+
+@pytest.mark.parametrize("variable", [DESIGN_OUT_VARIABLE, SHEET_CHANGES_VARIABLE])
+def test_sheet_write_refuses_while_either_review_variable_is_set(tmp_path: Path, variable: str) -> None:
+    root = tmp_path / TOP
+    env = {**os.environ, variable: str(tmp_path)}
+    ran = subprocess.run(  # noqa: S603 - this Python running the stand-in
+        [sys.executable, str(STAND_IN), str(root), "sheet-write"], env=env, capture_output=True, check=False
+    )
+    stderr = ran.stderr.decode("utf-8", errors="replace")
+    assert ran.returncode != 0
+    assert f"SheetWriteInReviewError: Sheet.write refuses {root}: {variable} is set" in stderr
+    assert not root.exists()
 
 
 #: An honest generator that writes ``started`` and waits for ``go`` before it draws: argv ``root mode started go``.

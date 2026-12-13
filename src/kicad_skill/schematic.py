@@ -69,6 +69,7 @@ from kicad_skill.adapters.kicad_files.schematic_files import (
     ChangeListError,
     Schematic,
     Sheet,
+    SheetWriteInReviewError,
     read_netlist,
 )
 from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, encode_sheet_changes, read_sheet_changes
@@ -157,6 +158,7 @@ __all__ = [
     "SheetLayout",
     "SheetPin",
     "SheetSymbol",
+    "SheetWriteInReviewError",
     "Side",
     "SymbolDirs",
     "SymbolLibrary",

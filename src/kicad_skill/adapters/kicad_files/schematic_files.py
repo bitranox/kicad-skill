@@ -5,11 +5,12 @@ design's root) beside it, creating a minimal one when there is none: KiCad reads
 the project of the schematic it opens, and without it draws a hierarchical label's text against
 its flag (see ``domain.schematic.project_settings``).
 
-A design's write (:meth:`Schematic.write`, never :meth:`Sheet.write`) applies a change list when there is one:
+A design's write (:meth:`Schematic.write`) applies a change list when there is one:
 the file named by ``KICAD_SKILL_SHEET_CHANGES``, else ``sheet-changes.json`` beside the root
 (:mod:`~kicad_skill.adapters.kicad_files.sheet_changes`), and writes ``drag-receipt.json``
 (:mod:`~kicad_skill.adapters.kicad_files.drag_receipt`) beside its output. ``KICAD_SKILL_DESIGN_OUT`` sends the
 whole write into another folder: a review's judge sets it, so its runs never touch the real sheets.
+:meth:`Sheet.write` reads no list and refuses while either variable is set (:class:`SheetWriteInReviewError`).
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ __all__ = [
     "ChangeListError",
     "Schematic",
     "Sheet",
+    "SheetWriteInReviewError",
     "read_netlist",
 ]
 
@@ -89,7 +91,9 @@ class Sheet(sheet.Sheet):
         The ``.kicad_pro`` of the same name beside it gets the label offset ratio (created when
         missing, every other setting kept); both files are cleared with the guard before either
         is written. A single sheet reads no change list: ``sheet-changes.json`` and the
-        ``KICAD_SKILL_*`` variables are a design's (:meth:`Schematic.write`).
+        ``KICAD_SKILL_*`` variables are a design's (:meth:`Schematic.write`), so while either
+        variable is set (a schematic review's judge sets both) the write is refused rather than
+        put the sheet where the judge never looks, beside the real one.
 
         Args:
             path: the ``.kicad_sch`` to write.
@@ -99,9 +103,14 @@ class Sheet(sheet.Sheet):
 
         Raises:
             SheetError: ``problems()`` is not empty; nothing is written then.
+            SheetWriteInReviewError: ``KICAD_SKILL_DESIGN_OUT`` or ``KICAD_SKILL_SHEET_CHANGES`` is
+                set; nothing is written.
             ValueError: the ``.kicad_pro`` beside it is not a KiCad project file; nothing is written.
             WriteRefusedError: the guard refused; nothing was written.
         """
+        for variable in (DESIGN_OUT_VARIABLE, SHEET_CHANGES_VARIABLE):
+            if variable in os.environ:
+                raise SheetWriteInReviewError(path, variable)
         files = {path: self.text(), **_project(path)}
         _clear(path, _changed(files), force=force)
         for target, text in files.items():
@@ -207,6 +216,27 @@ class Schematic(hierarchy.SchematicBase[Sheet]):
                 outcome.detail,
             )
         return changed
+
+
+class SheetWriteInReviewError(ValueError):
+    """:meth:`Sheet.write` called while a ``KICAD_SKILL_*`` variable is set: a design's write was asked for.
+
+    A schematic review's judge sets both variables and reads only what :meth:`Schematic.write` writes into its
+    folder; a single sheet's write would go to the real file instead.
+
+    Attributes:
+        path: the sheet that was not written.
+        variable: the variable found set.
+    """
+
+    def __init__(self, path: Path, variable: str) -> None:
+        self.path = path
+        self.variable = variable
+        super().__init__(
+            f"Sheet.write refuses {path}: {variable} is set, so a change list or a review's folder is asked for, "
+            "which only a design's write takes; a schematic review needs a design written with Schematic.write: "
+            "draw the sheet as a Schematic's root and write the Schematic"
+        )
 
 
 class ChangeListError(ValueError):
