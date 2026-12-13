@@ -52,11 +52,14 @@ up and routed again as for a symbol turn, the pin cap counted over the block's p
 block's units and frame must land on no other body and keep to the frame (or the drawing area) they sat in.
 
 Time: each corner choice tried costs the geometry checks of one sheet (quadratic in its wires) and,
-when those pass, one ``problems()`` of the whole design; an entry that needs no corner tries one choice,
+when those pass, one ``problems()`` of the design (the changed sheet's own, the others' kept, and the
+design-wide connections); an entry that needs no corner tries one choice,
 one that does at most 16. A block entry first groups its sheet's wires (quadratic in them). A turn costs at
 most
 :data:`~kicad_skill.domain.schematic.reroute.TURN_MAX_ATTEMPTS` routings of its pins (one search per pin each)
-and two lint counts of the whole design; the searches of all a list's turns together take at most
+and two lint counts of the design, each linting again only the sheets changed since the last (a
+:class:`~kicad_skill.domain.schematic.hierarchy.SheetMemo` per list), plus the design-wide name rules; the searches of
+all a list's turns together take at most
 ``search_steps`` steps. A stale entry costs a lookup. Memory: one copy of the design, plus the
 entry's candidate drawing of one sheet while it is checked, plus one outcome per entry; the list's length
 is capped by its file reader.
@@ -82,6 +85,7 @@ from kicad_skill.domain.schematic.drag import (
     wire_overlap,
 )
 from kicad_skill.domain.schematic.geometry import Point, inside, key, on_grid, to_sheet
+from kicad_skill.domain.schematic.hierarchy import SheetMemo
 from kicad_skill.domain.schematic.reroute import (
     LIST_SEARCH_STEPS,
     TURN_LENGTH_FACTOR,
@@ -363,9 +367,15 @@ class ChangedDesign(Generic[S]):
         return self._with(ChangeStatus.REFUSED)
 
 
-def lint_key(design: SchematicBase[Any]) -> LintKey:
-    """The design's lint findings counted: errors, warnings and ``crossings`` findings."""
-    found = design.lint()
+def lint_key(design: SchematicBase[Any], *, memo: SheetMemo | None = None) -> LintKey:
+    """The design's lint findings counted: errors, warnings and ``crossings`` findings.
+
+    Args:
+        design: the design.
+        memo: each sheet's own findings kept from an earlier count, for a caller that replaces a sheet's content
+            rather than changing it (:class:`~kicad_skill.domain.schematic.hierarchy.SheetMemo`); none by default.
+    """
+    found = design.lint(memo=memo)
     return LintKey(
         errors=sum(f.severity == "error" for f in found),
         warnings=sum(f.severity == "warning" for f in found),
@@ -446,12 +456,18 @@ def _frames(sheet: Sheet) -> list[tuple[Box, str]]:
 
 
 class _Pass(Generic[S]):
-    """The state one apply_changes call carries from entry to entry."""
+    """The state one apply_changes call carries from entry to entry.
+
+    Every change it makes gives a sheet a new ``content`` (``replace``), never changes one in place, so one
+    :class:`~kicad_skill.domain.schematic.hierarchy.SheetMemo` serves the whole pass: a lint count or a
+    ``problems()`` works out again only the sheets an entry changed, not the whole design.
+    """
 
     def __init__(self, design: SchematicBase[S], root_file: str, budget: SearchBudget) -> None:
         self.design = design
         self.sheets = _by_file(design, root_file)
-        self.known = set(design.problems())
+        self.memo = SheetMemo()
+        self.known = set(design.problems(memo=self.memo))
         self.budget = budget  # one for the whole list: every turn's searches take from it
         self.blocks = block_names(design.netlist)
 
@@ -585,7 +601,7 @@ class _Pass(Generic[S]):
         """
         start = sheet.content
         baseline = start.wires if before is None else before
-        lint_before = lint_key(self.design)
+        lint_before = lint_key(self.design, memo=self.memo)
         views = sheet.geometry().parts
         ripped = rip_up(start.wires, starts=starts, stops=_items(sheet))
         pins_before = _pin_points(sheet)
@@ -614,7 +630,8 @@ class _Pass(Generic[S]):
         verdict = self._checked(sheet, baseline)
         if verdict.status is not ChangeStatus.APPLIED:
             return verdict
-        return _readable(lint_before, lint_key(self.design), (ripped.removed, routed.length), (baseline, wires))
+        lint_after = lint_key(self.design, memo=self.memo)
+        return _readable(lint_before, lint_after, (ripped.removed, routed.length), (baseline, wires))
 
     def _landed(self, sheet: Sheet, views: Sequence[PartView], names: set[str]) -> _Verdict | None:
         """A refusal when a turned unit's body lands on another's or leaves its frame; None when none does."""
@@ -704,7 +721,7 @@ class _Pass(Generic[S]):
         return _APPLIED
 
     def _new_problem(self) -> str | None:
-        found = self.design.problems()
+        found = self.design.problems(memo=self.memo)
         new = [p for p in found if p not in self.known]
         if new:
             return new[0]
@@ -949,9 +966,9 @@ def apply_changes(
     budget = SearchBudget(search_steps)
     copied = copy.deepcopy(design, _shared(design))
     run = _Pass(copied, root_file, budget)
-    before = lint_key(copied)
+    before = lint_key(copied, memo=run.memo)
     outcomes: list[ChangeOutcome] = []
     for index, change in enumerate(changes):
         verdict = run.run(change)
         outcomes.append(ChangeOutcome(index, change, verdict.status, verdict.refusal, verdict.detail))
-    return ChangedDesign(copied, tuple(outcomes), before, lint_key(copied))
+    return ChangedDesign(copied, tuple(outcomes), before, lint_key(copied, memo=run.memo))

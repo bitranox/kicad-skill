@@ -89,9 +89,11 @@ TURN_LENGTH_FACTOR = 1.5
 
 #: The most search steps (states taken off a route search's queue) the turns of one change list take together.
 #: A step costs about the same on any page (measured: 3.0 microseconds a step over a whole empty A4 page, 3.9 over
-#: A1, 5.3 at most in any search of pwm SMD's turns), so the budget bounds a list's searching to about 53 s; with
-#: the rest of a turn (0.14 s at most on pwm) for each of a list's 256 entries, a list stays under 90 s, well under
-#: the judge's 300 s generator timeout. All 40 wired parts of pwm SMD turned once each take 60,272 steps.
+#: A1, 5.3 at most in any search of pwm SMD's turns), so the budget bounds a list's searching to about 53 s. The rest
+#: of a turn is not bounded by it: its checks grow with the sheet it changes and the design's connection check. As
+#: measured on pwm SMD (6 sheets, 44 units), 256 turns took about 10 s of CPU in all and 0.21 s the longest entry,
+#: search included, well under the judge's 300 s generator timeout; a much larger design takes longer. All 40 wired
+#: parts of pwm SMD turned once each take 60,272 steps.
 LIST_SEARCH_STEPS = 10_000_000
 
 #: Attempts that move the route which found no path to the front before the other fixed orders are tried.

@@ -26,11 +26,12 @@ if TYPE_CHECKING:
 
     from kicad_skill.domain.schematic.connectivity import Group
     from kicad_skill.domain.schematic.geometry import Point
+    from kicad_skill.domain.schematic.lint import SheetGeometry
     from kicad_skill.domain.schematic.netlist import PinRef
     from kicad_skill.domain.schematic.sheet_symbol import SheetLayout
     from kicad_skill.domain.schematic.symbols import SymbolLibrary
 
-__all__ = ["Schematic", "SchematicBase"]
+__all__ = ["Schematic", "SchematicBase", "SheetMemo"]
 
 S = TypeVar("S", bound=Sheet)
 
@@ -56,6 +57,65 @@ def _pins(pins: Iterable[PinRef]) -> str:
 def _nets(netlist: Netlist, pins: Iterable[PinRef]) -> str:
     names = sorted({n for ref, pin in pins if (n := netlist.parts[ref].pins.get(pin)) is not None})
     return f"net {names[0]}" if len(names) == 1 else f"nets {' and '.join(names)}"
+
+
+class _SheetWork:
+    """What a :class:`SheetMemo` worked out for one sheet holding one content object."""
+
+    def __init__(self, sheet: Sheet) -> None:
+        self.sheet, self.content = sheet, sheet.content
+        self.layout: SheetGeometry | None = None
+        self.findings: dict[float, tuple[Finding, ...]] = {}
+        self.problems: tuple[str, ...] | None = None
+
+
+class SheetMemo:
+    """Each sheet's layout, lint findings and problems, worked out once per content object the sheet holds.
+
+    A sheet's whole drawing is its ``content``. A caller that gives a sheet a new ``content`` for every change and
+    never changes one in place (``apply_changes`` does exactly that) can hand one memo to every ``lint()`` and
+    ``problems()`` call of a design: a sheet still holding the content object the memo last saw is answered from
+    it, every other sheet is worked out again. A content changed in place keeps its identity, so the memo would
+    answer for the drawing before the change: never share one with code that draws through a sheet's own methods
+    (``place``, ``wire``, ``label``, ...).
+
+    The memo holds each sheet it was asked about and that sheet's work: one entry per sheet, whatever the number
+    of calls, replaced when the sheet's content is.
+    """
+
+    def __init__(self) -> None:
+        self._held: dict[int, _SheetWork] = {}
+
+    def _work(self, sheet: Sheet) -> _SheetWork:
+        """The work held for ``sheet``'s current content, started afresh when the sheet holds another one."""
+        held = self._held.get(id(sheet))
+        if held is None or held.sheet is not sheet or held.content is not sheet.content:
+            held = _SheetWork(sheet)
+            self._held[id(sheet)] = held
+        return held
+
+    def layout(self, sheet: Sheet) -> SheetGeometry:
+        """``sheet.geometry()`` of its current content."""
+        held = self._work(sheet)
+        if held.layout is None:
+            held.layout = sheet.geometry()
+        return held.layout
+
+    def lint(self, sheet: Sheet, *, decoupling_distance: float) -> tuple[Finding, ...]:
+        """``sheet``'s own lint findings (:func:`~kicad_skill.domain.schematic.lint.lint_sheet`) of its content."""
+        held = self._work(sheet)
+        found = held.findings.get(decoupling_distance)
+        if found is None:
+            found = tuple(lint_sheet(self.layout(sheet), decoupling_distance=decoupling_distance))
+            held.findings[decoupling_distance] = found
+        return found
+
+    def problems(self, sheet: Sheet) -> tuple[str, ...]:
+        """``sheet.problems()`` of its current content."""
+        held = self._work(sheet)
+        if held.problems is None:
+            held.problems = tuple(sheet.problems())
+        return held.problems
 
 
 class SchematicBase(Generic[S]):
@@ -146,17 +206,22 @@ class SchematicBase(Generic[S]):
     def _sheets(self) -> list[tuple[str, Sheet]]:
         return [(_ROOT, self.root), *((s.name, child) for s, child in self.children)]
 
-    def problems(self) -> list[str]:
-        """Every way the design disagrees with the netlist, each line naming its sheet; empty when it matches."""
-        found = [f"root sheet: {p}" for p in self.root.problems()]
+    def problems(self, *, memo: SheetMemo | None = None) -> list[str]:
+        """Every way the design disagrees with the netlist, each line naming its sheet; empty when it matches.
+
+        Args:
+            memo: each sheet's own problems kept from an earlier call (:class:`SheetMemo`); none by default.
+        """
+        memo = SheetMemo() if memo is None else memo
+        found = [f"root sheet: {p}" for p in memo.problems(self.root)]
         for symbol, child in self.children:
-            found += [f"sheet {symbol.name}: {p}" for p in child.problems()]
+            found += [f"sheet {symbol.name}: {p}" for p in memo.problems(child)]
         for symbol, child in self.children:
             found += name_problems(symbol.name, symbol.pins, child.hierarchical_labels())
         found += self._placement_problems()
         return found + self._connection_problems()
 
-    def lint(self, *, decoupling_distance: float = DECOUPLING_DISTANCE) -> list[Finding]:
+    def lint(self, *, decoupling_distance: float = DECOUPLING_DISTANCE, memo: SheetMemo | None = None) -> list[Finding]:
         """Every readability finding of the design, each message naming its sheet like ``problems()``.
 
         Each sheet is linted on its own (``root sheet: ...``, ``sheet <name>: ...``); the names
@@ -165,16 +230,18 @@ class SchematicBase(Generic[S]):
         Args:
             decoupling_distance: how far, in mm, a decoupling capacitor not wired to the pin it
                 serves (an IC supply pin or a power output on its net, same sheet) may sit from it.
+            memo: each sheet's layout and own findings kept from an earlier call (:class:`SheetMemo`); none by
+                default.
         """
-        layouts = [(name, sheet.geometry()) for name, sheet in self._sheets()]
+        memo = SheetMemo() if memo is None else memo
         found: list[Finding] = []
-        for name, layout in layouts:
+        for name, sheet in self._sheets():
             where = "root sheet" if name == _ROOT else f"sheet {name}"
             found += [
                 replace(f, message=f"{where}: {f.message}")
-                for f in lint_sheet(layout, decoupling_distance=decoupling_distance)
+                for f in memo.lint(sheet, decoupling_distance=decoupling_distance)
             ]
-        design = lint_design(self.netlist, [layout for _, layout in layouts])
+        design = lint_design(self.netlist, [memo.layout(sheet) for _, sheet in self._sheets()])
         return found + [replace(f, message=f"design: {f.message}") for f in design]
 
     def _placement_problems(self) -> list[str]:

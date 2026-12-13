@@ -200,15 +200,50 @@ def lying_chain(library: SymbolLibrary, *, label_on_pin: bool = False, out_at: f
         {"IN": {("R1", "1")}, "MID": {("R1", "2"), ("R2", "1")}, "OUT": {("R2", "2")}},
     )
     design = Schematic(netlist, library)
-    sheet = design.root
-    r1, r2 = sheet.place("R1", (50.8, 50.8), orient=FLAT), sheet.place("R2", R2_AT, orient=FLAT)
+    _draw_lying_chain(design.root, label_on_pin=label_on_pin, out_at=out_at)
+    assert design.problems() == []
+    return design
+
+
+def _draw_lying_chain(
+    sheet: Sheet,
+    *,
+    refs: tuple[str, str] = ("R1", "R2"),
+    nets: tuple[str, str] = ("IN", "OUT"),
+    label_on_pin: bool = False,
+    out_at: float = 88.9,
+) -> None:
+    """:func:`lying_chain`'s drawing on ``sheet``, of the parts ``refs`` between the labels ``nets``."""
+    (first, second), (net_in, net_out) = refs, nets
+    r1, r2 = sheet.place(first, (50.8, 50.8), orient=FLAT), sheet.place(second, R2_AT, orient=FLAT)
     sheet.wire(r1["1"], (38.1, 50.8))
-    sheet.label("IN", (38.1, 50.8), rotation=180)
+    sheet.label(net_in, (38.1, 50.8), rotation=180)
     sheet.wire(r1["2"], r2["1"])
     sheet.wire(r2["2"], (out_at, 50.8))
-    sheet.label("OUT", (out_at, 50.8))
+    sheet.label(net_out, (out_at, 50.8))
     if label_on_pin:
-        sheet.label("OUT", r2["2"], rotation=90)
+        sheet.label(net_out, r2["2"], rotation=90)
+
+
+CHAIN = "chain.kicad_sch"
+
+
+def _two_lying_chains(library: SymbolLibrary) -> Schematic:
+    """:func:`lying_chain` with its label on R2's pin on the root, and again of R3 and R4 on the child sheet CHAIN."""
+    parts = {ref: ("Device:R", value) for ref, value in (("R1", "10k"), ("R2", "1k"), ("R3", "10k"), ("R4", "1k"))}
+    nets: dict[str, set[PinRef]] = {
+        "IN": {("R1", "1")},
+        "MID": {("R1", "2"), ("R2", "1")},
+        "OUT": {("R2", "2")},
+        "IN2": {("R3", "1")},
+        "MID2": {("R3", "2"), ("R4", "1")},
+        "OUT2": {("R4", "2")},
+    }
+    design = Schematic(make_netlist(parts, nets), library)
+    _draw_lying_chain(design.root, label_on_pin=True)
+    child = design.new_sheet(title="Chain")
+    _draw_lying_chain(child, refs=("R3", "R4"), nets=("IN2", "OUT2"), label_on_pin=True)
+    design.add_sheet(child, name="chain", file=CHAIN, at=(127.0, 101.6))
     assert design.problems() == []
     return design
 
@@ -288,6 +323,33 @@ def test_a_long_turn_that_lowers_only_the_crossings_is_applied_against_the_drawi
     assert (changed.lint_before, changed.lint_after) == (LintKey(0, 1, 1), LintKey(0, 1, 0))
     grown = wire_length(changed.design.root.content.wires) - wire_length(design.root.content.wires)
     assert grown == pytest.approx(54.61 - 26.67)  # 54.61 mm drawn for 26.67 mm deleted
+
+
+def test_turns_on_two_sheets_count_each_sheet_s_lint_as_the_entries_before_left_it(library: SymbolLibrary) -> None:
+    """Each turn changes its own sheet's lint, and the first two are kept only for lowering it (each draws more than
+    1.5 times the wire it deleted), so each verdict needs the count of the sheets as the entries before it left them.
+
+    A pass reuses a sheet's lint while no entry has changed that sheet; after every prefix of the list the count it
+    reports must equal the design's lint counted afresh, and no verdict may depend on where the list ends.
+    """
+    design = _two_lying_chains(library)
+    changes = [
+        turn(),
+        SymbolTurn(CHAIN, "R4", 1, R2_AT, 90),
+        turn(angle=270),
+        SymbolTurn(CHAIN, "R3", 1, (50.8, 50.8), 90),
+    ]
+    whole = apply_changes(design, changes, root_file=TOP)
+    assert [(o.status, o.refusal) for o in whole.outcomes] == [(ChangeStatus.APPLIED, None)] * len(changes)
+    afterwards: list[LintKey] = []
+    for count in range(1, len(changes) + 1):
+        part = apply_changes(design, changes[:count], root_file=TOP)
+        assert (part.outcomes, part.lint_after) == (whole.outcomes[:count], lint_key(part.design)), count
+        afterwards.append(part.lint_after)
+    assert (whole.lint_before, afterwards) == (
+        LintKey(0, 6, 0),
+        [LintKey(0, 4, 0), LintKey(0, 2, 0), LintKey(0, 4, 0), LintKey(0, 4, 0)],
+    )
 
 
 def test_a_turn_whose_route_must_run_beside_a_wire_is_refused(library: SymbolLibrary) -> None:
