@@ -73,8 +73,10 @@ from kicad_skill.adapters.kicad_files.schematic_files import DESIGN_OUT_VARIABLE
 from kicad_skill.adapters.kicad_files.sheet_changes import (
     SHEET_CHANGES,
     SheetChangeEntry,
+    change_of,
     encode_sheet_changes,
     entry_of,
+    merge_by_key,
     read_sheet_changes,
 )
 from kicad_skill.adapters.operations.checks import check_netlist_same, failing_count
@@ -87,6 +89,8 @@ from kicad_skill.domain.write_guard import is_design_sheet
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
+
+    from kicad_skill.domain.schematic.changes import SheetChange
 
 __all__ = [
     "BEST",
@@ -410,7 +414,8 @@ class SchematicJudgeData(BaseModel, frozen=True):
 
     Attributes:
         workspace: the folder the call judged in (its setup and best key are there).
-        changes: the candidate list as judged, entry by entry: what a review takes from the journal.
+        changes: the list as judged, entry by entry: the approved entries the candidate does not replace, then the
+            candidate in its own order (``restored`` are the former); what a review takes from the journal.
         before: the key it had to beat.
         after: its own key.
         kept: whether it was kept (its key lower than ``before``).
@@ -420,6 +425,7 @@ class SchematicJudgeData(BaseModel, frozen=True):
         netlist_same: whether the judged sheets join the board netlist's pins.
         best: ``proposals/best-changes.json`` when the list was kept; ``None`` otherwise.
         seconds: wall time.
+        restored: the approved entries the candidate named no entry for, judged with it.
     """
 
     workspace: str
@@ -433,6 +439,7 @@ class SchematicJudgeData(BaseModel, frozen=True):
     netlist_same: bool
     best: str | None
     seconds: float
+    restored: tuple[SheetChangeEntry, ...] = ()
 
 
 def read_setup(path: Path) -> GeneratorSetup:
@@ -773,9 +780,45 @@ def approved_list(setup: GeneratorSetup) -> bytes:
     Raises:
         InputError: the approved list is missing or malformed.
     """
+    return encode_sheet_changes(_approved_changes(setup))
+
+
+def _approved_changes(setup: GeneratorSetup) -> tuple[SheetChange, ...]:
+    """The approved list's changes; none when the setup names no list.
+
+    Raises:
+        InputError: the approved list is missing or malformed.
+    """
     if setup.changes is None:
-        return encode_sheet_changes(())
-    return encode_sheet_changes(read_sheet_changes(Path(setup.workdir, setup.changes)))
+        return ()
+    return read_sheet_changes(Path(setup.workdir, setup.changes))
+
+
+@dataclass(frozen=True)
+class _Merged:
+    """A candidate merged with the approved list: the bytes judged, and the approved entries it kept."""
+
+    listed: bytes
+    restored: tuple[SheetChangeEntry, ...]
+
+
+def _merged(setup: GeneratorSetup, changes: str | Path) -> _Merged:
+    """The candidate ``changes`` merged into the approved list by key, as ``schematic apply-review`` merges a review's
+    list (:func:`~kicad_skill.adapters.kicad_files.sheet_changes.merge_by_key`).
+
+    An agent that leaves out an approved entry it does not mean to change would otherwise be judged without it, and
+    a proposal of such a list would never apply as judged: apply-review puts the entry back (failure-modes F5).
+
+    Raises:
+        InputError: the approved list or the candidate is missing or malformed, either holds two entries for one
+            thing, or the merge holds more entries than a list may.
+    """
+    approved = tuple(entry_of(change) for change in _approved_changes(setup))
+    candidate = tuple(entry_of(change) for change in read_sheet_changes(changes))
+    merged = merge_by_key(approved, candidate, changes_name=str(changes))
+    # merge_by_key puts the approved entries the candidate lacks first, then the candidate whole.
+    restored = merged[: len(merged) - len(candidate)]
+    return _Merged(encode_sheet_changes(tuple(change_of(entry) for entry in merged)), restored)
 
 
 def _replace(path: Path) -> None:
@@ -863,13 +906,17 @@ def judge_changes(
 ) -> Outcome:
     """Judge the candidate list ``changes`` in ``workspace`` (default: the working folder); keep it when better.
 
-    The answer is ``yes`` when the list was kept (its key lower than the best so far, its sheets joining the board
-    netlist's pins), ``no`` otherwise. The best so far is read again once the candidate is judged, under a lock
+    The candidate is judged merged with the approved list (:func:`_merged`): an approved entry stays unless the
+    candidate holds an entry for the same thing (a move or a turn of one unit, a label, a block), which replaces it;
+    ``data.restored`` names the approved entries kept, ``data.changes`` the whole list judged. The answer is
+    ``yes`` when the list was kept (its key lower than the best so far, its sheets joining the board netlist's
+    pins), ``no`` otherwise. The best so far is read again once the candidate is judged, under a lock
     (:func:`_decide`), so of two overlapping calls the one comparing second has to beat what the other kept.
 
     Raises:
         ProposalsWorkspaceError: ``workspace`` is at or under the ``proposals/`` folder of a folder holding a setup.
-        InputError: the setup, the best key, the approved list or the candidate is missing or malformed.
+        InputError: the setup, the best key, the approved list or the candidate is missing or malformed, the
+            candidate holds two entries for one thing, or the merge holds more entries than a list may.
         GeneratorError: the generator could not produce a drawing for the approved list or the candidate.
         KicadCliError, ReportError: kicad-cli could not export the netlist or check the sheets.
         JudgeBusyError: another call in the workspace held the best key's lock past :data:`BEST_LOCK_TIMEOUT`.
@@ -878,7 +925,8 @@ def judge_changes(
     folder = (workspace if workspace is not None else Path.cwd()).resolve()
     _refuse_proposals(folder)
     setup = read_setup(folder / SETUP)
-    listed = encode_sheet_changes(read_sheet_changes(changes))
+    merged = _merged(setup, changes)
+    listed = merged.listed
     with tempfile.TemporaryDirectory(prefix="kicad_skill_judge_") as tmp:
         work = Path(tmp)
         first = read_best(folder)
@@ -902,6 +950,7 @@ def judge_changes(
         netlist_same=judged.netlist_same,
         best=None if path is None else str(path),
         seconds=seconds_since(started),
+        restored=merged.restored,
     )
     return Outcome(command=COMMAND, answer=Answer.YES if kept else Answer.NO, data=data)
 

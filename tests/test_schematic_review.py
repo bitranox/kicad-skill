@@ -266,7 +266,8 @@ def test_the_brief_names_the_judge_the_check_the_rules_page_the_drawing_and_the_
     assert "kicad-skill schematic check <sheet> --json" in brief
     assert f"`{SCHEMATIC_RULES_PAGE}`" in brief
     assert f"`{DRAWING_FOLDER}/` (read-only copies; the root sheet is `{TOP}`) and drawn in `{DRAWING_PDF}`" in brief
-    assert "start from a copy of `proposals/changes.json`" in brief
+    assert "A list you judge is merged with `proposals/changes.json`" in brief
+    assert "leaving an approved entry out keeps it" in brief
     assert "`proposals/best/`" in brief
     assert brief.endswith("Write the JSON files you send, and nothing else, in `proposals/`.")
 

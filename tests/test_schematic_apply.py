@@ -57,9 +57,12 @@ from kicad_skill.adapters.operations.schematic_apply import (
     merge_entries,
 )
 from kicad_skill.adapters.operations.schematic_judge import (
+    SETUP,
     GeneratorRun,
     GeneratorSetup,
     SchematicJudged,
+    SchematicJudgeData,
+    judge_changes,
     judge_sheet_changes,
 )
 from kicad_skill.adapters.operations.schematic_proposal import (
@@ -876,6 +879,23 @@ def test_accept_of_a_re_judge_the_generator_no_longer_draws_judges_again_and_sto
     accepted = applied(read.folder, accept=True)
     assert (accepted.step, accepted.reproduced) == (SchematicApplyStep.WRITTEN, True)
     assert (_real(setup) / SHEET_CHANGES).read_bytes() == encode_entries(entries(move(4), IN_LEFT))
+
+
+def test_a_review_whose_agent_left_out_an_approved_entry_is_written_as_judged(tmp_path: Path, runs: Runs) -> None:
+    """The agent's list moves R2 only; the judge keeps the approved label with it, so the proposal applies as judged."""
+    setup = real_design(tmp_path, runs)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / SETUP).write_text(setup.model_dump_json(), encoding="utf-8")
+    outcome = judge_changes(change_list(ws / "mine.json", move(2)), workspace=ws, checks=Checks())
+    assert isinstance(outcome.data, SchematicJudgeData)
+    assert outcome.data.kept
+    kept = [entry.model_dump(mode="json", by_alias=True) for entry in outcome.data.changes]
+    out = tmp_path / "kept-out"
+    out.mkdir()
+    judged = judge_sheet_changes(setup, change_list(tmp_path / "kept.json", *kept), out=out, checks=Checks())
+    data = applied(proposal(setup, runs, kept=kept, drawn=judged.run, after=judged.key).folder)
+    assert (data.step, data.changes) == (SchematicApplyStep.WRITTEN, entries(IN_LEFT, move(2)))
 
 
 #: A user's generator that draws the stand-in and then, while ``counter.txt`` lies beside it, counts its runs there

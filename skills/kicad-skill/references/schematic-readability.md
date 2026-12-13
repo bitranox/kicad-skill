@@ -628,8 +628,9 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    netlist .../top.net: update the board's netlist from the schematic, or name the right one with --netlist`).
 3. Claude Code works in a folder of its own on read-only copies of that drawing (and a PDF of it), with this page and
    the approved list as `proposals/changes.json`. It may run `kicad-skill schematic judge-changes`, `kicad-skill
-   schematic check` and `--help`, and write only under `proposals/`. Each list it makes is a whole list (a copy of the
-   approved one, changed), judged by `schematic judge-changes`: the generator runs with it, the sheets it writes must
+   schematic check` and `--help`, and write only under `proposals/`. Each list it makes is judged by `schematic
+   judge-changes` merged with the approved one (an approved entry stays unless the list holds an entry for the same
+   thing, which replaces it; `data.restored` names those kept): the generator runs with it, the sheets it writes must
    join the board's netlist's pins (kicad-cli's netlist), and the key is counted, lowest best: entries refused or
    stale (plus one when the pins differ from the netlist), ERC errors, lint errors, lint warnings, crossings. Only a
    strictly better list whose sheets join the netlist's pins is kept; calls run in parallel compare under a lock, so

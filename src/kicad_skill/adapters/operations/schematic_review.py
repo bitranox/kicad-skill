@@ -15,7 +15,7 @@ staged with (:func:`stage_review`):
 * ``schematic-setup.json``: how the judge runs the generator (its argv, the program resolved here against the
   folder the review started in, that folder, the real root, the board's netlist, the approved list);
 * ``judge-best.json``: the approved drawing's key, so the judge's first call needs no extra generator run;
-* ``proposals/changes.json``: the approved list, which the agent's lists start from (each list is a whole list);
+* ``proposals/changes.json``: the approved list, which the judge merges each of the agent's lists into;
 * ``drawing/``: the approved drawing's sheets, project and receipt, read-only, and ``drawing.pdf``, its pages;
 * ``schematic-readability.md``: the rules page;
 
@@ -224,8 +224,11 @@ rules in `{rules}`, in this folder. The drawing as it is now is in `{drawing}/` 
 apply in order: {kinds}. `sheet` is a sheet's file name; every number lies on the 1.27 mm grid, y pointing down. \
 `from` is where the generator itself puts the symbol's origin or the label, before any entry. `{approved}` holds the \
 list approved so far, already applied in `{drawing}/`: a part or label it moves sits at its `from` plus that entry's \
-shift, so change that entry rather than adding a second one for it. A list you judge is the whole list: start from \
-a copy of `{approved}` and keep the entries you do not change. Judge a list with `kicad-skill schematic \
+shift, so change that entry rather than adding a second one for it. A list you judge is merged with `{approved}`: \
+each of its entries replaces the approved entry for the same thing (a move or a turn of one unit, a label, a block), \
+and the approved entries it holds none for stay, ahead of its own (`data.restored` names them, `data.changes` is the \
+list judged); so a list holds one entry per thing, and leaving an approved entry out keeps it. Judge a list with \
+`kicad-skill schematic \
 judge-changes --changes {proposals}/<file>.json --json`: it runs the generator with the list and keeps the list only \
 when the drawing gets better (`data.kept`; `data.before` and `data.after` count, most important first, the entries \
 refused or stale, ERC errors, lint errors, lint warnings and crossings); `data.refused` and `data.stale` name the \

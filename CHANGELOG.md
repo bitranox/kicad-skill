@@ -42,7 +42,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   an error (exit 2).
 - `schematic judge-changes --changes FILE` (CLI only), the review's judge, run in its workspace: the generator, ROOT,
   the board's netlist and the approved list come from `schematic-setup.json` there, the key to beat from
-  `judge-best.json` (judged from the approved list when missing). It runs the generator with the list into a
+  `judge-best.json` (judged from the approved list when missing). The list is judged merged with the approved list,
+  as `apply-review` merges it: an approved entry stays unless the list holds an entry for the same thing, which
+  replaces it (`data.restored` names the approved entries kept, `data.changes` the list judged, which a review
+  proposes), and a list with two entries for one thing is refused (`InputError`), so a list an agent wrote without an
+  approved entry applies as judged rather than being judged again and answered `not-better`. It runs the generator
+  with the list into a
   temporary folder (each run stopped at 300 s, its process tree killed), and counts the key, lowest best: entries
   refused or stale (plus one when kicad-cli's netlist of the result joins other pins than the board's), ERC errors,
   lint errors, lint warnings, crossings. A strictly better list whose sheets join the netlist's pins is kept as

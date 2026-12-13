@@ -146,8 +146,13 @@ that writes sheets identical to the real ones changes no hash and is refused by 
 not read names both kicad_skill versions when they differ, the writer's from the receipt and the judge's own, so a
 version skew is named rather than guessed.
 
-**Judge.** `schematic judge-changes --changes FILE`, run in the review's workspace, judges a whole candidate list
-against the drawing as approved. The generator setup (its argv, the folder it runs from, the real root, the board's
+**Judge.** `schematic judge-changes --changes FILE`, run in the review's workspace, judges a candidate list merged
+with the approved list against the drawing as approved: the merge apply-review makes (D2, "The judged list's order
+wins": the approved entries the candidate holds no entry for first, then the candidate), so an approved entry the
+agent left out is judged with its list rather than dropped, and the proposal of that list applies as judged
+(failure-modes F5: before, apply-review put the entry back, judged a list nobody had judged, and often answered
+`not-better`). The journal's `changes` is the merged list, `restored` the approved entries it kept; a candidate with
+two entries for one thing is refused. The generator setup (its argv, the folder it runs from, the real root, the board's
 netlist, the approved list, a timeout) is read from `schematic-setup.json`, staged by the review outside `proposals/`,
 so the agent's Bash rule names only the list. The generator runs with the list into a fresh temp folder; the key, lowest
 best: entries refused or stale (plus one when the netlist kicad-cli exports from the result joins other pins than the

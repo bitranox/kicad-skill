@@ -194,6 +194,35 @@ def test_a_better_list_is_kept_with_its_sheets_and_its_key(tmp_path: Path) -> No
     assert read_best(ws.folder) == JudgeBest(key=CLEAN, changes_sha256=sha)
 
 
+#: The IN label one grid step left: an approved entry a candidate that only moves R2 does not name.
+IN_LEFT: dict[str, Any] = {"kind": "label", "sheet": TOP, "net": "IN", "from": [38.1, 50.8], "dx": -1.27, "dy": 0}
+
+
+def test_a_candidate_is_judged_merged_with_the_approved_entries_it_does_not_replace(tmp_path: Path) -> None:
+    ws = workspace(tmp_path, approved=(move(12), IN_LEFT))
+    data = judged(ws, move(2))
+    merged = [{**IN_LEFT, "dy": 0.0}, {**move(2), "dy": 0.0}]
+    assert [entry.model_dump(mode="json", by_alias=True) for entry in data.changes] == merged
+    assert [entry.model_dump(mode="json", by_alias=True) for entry in data.restored] == merged[:1]
+    assert (data.applied, data.kept) == (2, True)
+    kept = json.loads((ws.folder / PROPOSALS / BEST_CHANGES).read_text(encoding="utf-8"))
+    assert kept["changes"] == merged
+
+
+def test_a_candidate_naming_every_approved_entry_is_judged_as_it_is(tmp_path: Path) -> None:
+    ws = workspace(tmp_path, approved=(move(12), IN_LEFT))
+    data = judged(ws, {**IN_LEFT, "dx": -2.54}, move(2))
+    assert ([entry.dx for entry in data.changes], data.restored) == ([-2.54, 2.54], ())
+
+
+def test_a_candidate_with_two_entries_for_one_thing_is_refused_naming_it(tmp_path: Path) -> None:
+    ws = workspace(tmp_path, approved=(move(12),))
+    candidate = change_list(ws.folder / "twice.json", move(2), move(4))
+    error = attempt(lambda: judge_changes(candidate, workspace=ws.folder, checks=Checks()))
+    assert isinstance(error, InputError), error
+    assert f"{candidate} holds two entries for the move of R2 unit 1 on {TOP} (entries 0 and 1)" in str(error)
+
+
 def test_a_list_only_as_good_as_the_best_is_not_kept(tmp_path: Path) -> None:
     ws = workspace(tmp_path, approved=(move(12),))
     assert judged(ws, move(2)).kept
@@ -257,14 +286,15 @@ def test_the_netlist_mismatch_and_the_erc_errors_enter_the_key(tmp_path: Path) -
 
 
 def test_a_list_whose_sheets_join_other_pins_is_never_kept_however_low_its_key(tmp_path: Path) -> None:
-    """The approved list's two stale entries make its key refused=2; dropping them but breaking the netlist is 1."""
-    stale = ({**move(2), "ref": "R8"}, {**move(2), "ref": "R9"})
-    ws = workspace(tmp_path, approved=stale)
-    data = judged(ws, move(2), checks=Checks(answers=[True], same=False))
+    """The best key so far counts two refusals; a list with none that breaks the netlist counts one."""
+    ws = workspace(tmp_path, approved=(move(12),))
+    staged = JudgeBest(key=SchematicKey(refused=2, erc_errors=0, lint_errors=0, lint_warnings=0, crossings=0))
+    write_best(ws.folder, staged)
+    data = judged(ws, move(2), checks=Checks(same=False))
     assert (data.before.refused, data.after.refused, data.netlist_same) == (2, 1, False)
     assert (data.kept, data.best) == (False, None)
     assert not (ws.folder / PROPOSALS).exists()
-    assert read_best(ws.folder) == JudgeBest(key=data.before)
+    assert read_best(ws.folder) == staged
 
 
 def test_a_later_better_list_replaces_the_kept_sheets_whole(tmp_path: Path) -> None:

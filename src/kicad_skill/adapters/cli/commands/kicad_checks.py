@@ -282,7 +282,10 @@ def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare:
     The schematic review's judging command, run in the review's workspace: schematic-setup.json there names the
     generator, the real root sheet, the board's netlist and the approved list; judge-best.json the key to beat
     (judged here from the approved list when missing). A working folder at or under a proposals/ folder beside a
-    schematic-setup.json is refused, so the agent cannot judge with a setup it wrote. The generator writes into a
+    schematic-setup.json is refused, so the agent cannot judge with a setup it wrote. The list is judged merged with
+    the approved list, as apply-review merges it: an approved entry stays unless the list holds an entry for the same
+    thing, which replaces it (data.restored names the approved entries kept, data.changes the list judged); a list
+    with two entries for one thing is refused. The generator writes into a
     temporary folder; a run during which the real sheets changed is refused (a generator whose kicad_skill ignores
     KICAD_SKILL_DESIGN_OUT, or another program writing them meanwhile), and a receipt that does not read names both
     kicad_skill versions. The key, lowest best: entries refused or stale (plus one when the sheets join other
