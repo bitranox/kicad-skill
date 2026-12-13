@@ -413,19 +413,28 @@ class Sheet:
         on a pin's line, and the wire may not enter a part's body.
         """
         steps = [flag_end(at, rotation, GRID * k) for k in range(1, round(stub / GRID) + 1)]
-        end = steps[-1]
+        along = self._along_line(at, steps[0])
+        if along is not None:
+            return along
+        return next((found for u in self.content.units if (found := self._unit_blocks(u, at, steps)) is not None), None)
+
+    def _along_line(self, at: Point, first_step: Point) -> str | None:
+        """The wire through ``at`` that a flag's wire leaving ``at`` by ``first_step`` would run along; None if none."""
         for a, b in self.content.wires:
             ka, kb = key(a), key(b)
-            if on_wire(at, ka, kb) and on_wire(steps[0], ka, kb):
+            if on_wire(at, ka, kb) and on_wire(first_step, ka, kb):
                 return f"along the wire {_pos(ka)}-{_pos(kb)}"
-        for u in self.content.units:
-            view = self._part_view(u)
-            if view.outline is not None and cuts(at, end, view.outline):
-                return f"through the body of {u.part.ref}"
-            for pin in view.pins:
-                tip, base = key(pin.at), key(pin.end)
-                if tip != base and any(on_wire(p, tip, base) for p in steps):
-                    return f"over pin {u.part.ref}.{pin.number}"
+        return None
+
+    def _unit_blocks(self, u: _Unit, at: Point, steps: list[Point]) -> str | None:
+        """What of unit ``u`` a flag's wire from ``at`` over ``steps`` would cross: its body first, then a pin."""
+        view = self._part_view(u)
+        if view.outline is not None and cuts(at, steps[-1], view.outline):
+            return f"through the body of {u.part.ref}"
+        for pin in view.pins:
+            tip, base = key(pin.at), key(pin.end)
+            if tip != base and any(on_wire(p, tip, base) for p in steps):
+                return f"over pin {u.part.ref}.{pin.number}"
         return None
 
     def _flag_refusal(self, at: Point, rotation: int, stub: float, blocked: str) -> str:
