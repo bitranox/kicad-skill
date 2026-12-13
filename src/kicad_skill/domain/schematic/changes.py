@@ -913,7 +913,7 @@ def _readable(
         # removed > 0 here: every lead ripped up is a run of positive length, and nothing is drawn without a lead
         detail = f"it draws {number(drawn)} mm of wire for {number(removed)} mm deleted"
         ratio = f"{number(round(drawn / removed, 2))} times as long"
-        rule = f"past {number(TURN_LENGTH_FACTOR)} times a turn must lower the lint (errors, warnings, crossings)"
+        rule = f"at {number(TURN_LENGTH_FACTOR)} times or more a turn must lower the lint (errors, warnings, crossings)"
         went = f"which went from {_counts(lint_before)} to {_counts(lint_after)}"
         return _refused(Refusal.TURN_TOO_LONG, f"{detail}, {ratio}; {rule}, {went}")
     found = parallel_run(*wires)

@@ -218,8 +218,8 @@ def test_a_long_turn_that_leaves_the_lint_as_it_was_is_refused_as_too_long(libra
     done = outcome(lying_chain(library), turn())
     assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
     assert done.detail == (
-        "it draws 41.91 mm of wire for 26.67 mm deleted, 1.57 times as long; past 1.5 times a turn must lower the "
-        "lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 0, 0)"
+        "it draws 41.91 mm of wire for 26.67 mm deleted, 1.57 times as long; at 1.5 times or more a turn must lower "
+        "the lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 0, 0)"
     )
 
 

@@ -219,7 +219,7 @@ def test_a_refused_block_is_named_as_a_block_and_its_receipt_entry_reads_back_as
     with pytest.raises(ChangeListError) as stopped:
         chain(library).write(tmp_path / TOP)
     detail = (
-        "it draws 16.51 mm of wire for 8.89 mm deleted, 1.86 times as long; past 1.5 times a turn must lower the "
+        "it draws 16.51 mm of wire for 8.89 mm deleted, 1.86 times as long; at 1.5 times or more a turn must lower the "
         "lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 2, 0)"
     )
     assert f": entry 0 (block R2 on {TOP}) turn-too-long: {detail}" in str(stopped.value)

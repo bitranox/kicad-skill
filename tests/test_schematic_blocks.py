@@ -179,7 +179,7 @@ def test_a_block_turn_routes_its_boundary_wire_again_and_refuses_one_too_long(li
     done = outcome(amp(library), block(angle=180))
     assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
     assert done.detail == (
-        "it draws 63.5 mm of wire for 30.48 mm deleted, 2.08 times as long; past 1.5 times a turn must lower the "
+        "it draws 63.5 mm of wire for 30.48 mm deleted, 2.08 times as long; at 1.5 times or more a turn must lower the "
         "lint (errors, warnings, crossings), which went from (0, 1, 0) to (0, 1, 0)"
     )
 
@@ -199,7 +199,7 @@ def test_a_long_block_turn_that_lowers_the_lint_is_applied(library: SymbolLibrar
     plain = outcome(lying_chain(library), turned)
     assert (plain.status, plain.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)
     assert plain.detail == (
-        "it draws 35.56 mm of wire for 17.78 mm deleted, 2 times as long; past 1.5 times a turn must lower the "
+        "it draws 35.56 mm of wire for 17.78 mm deleted, 2 times as long; at 1.5 times or more a turn must lower the "
         "lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 0, 0)"
     )
 
@@ -327,8 +327,8 @@ def test_a_block_turn_with_as_many_boundary_pins_as_the_cap_is_searched(library:
     done = outcome(_connectors(library, TURN_MAX_PINS), BlockChange(TOP, None, ("J1",), (101.6, 77.47), 0, 0, 90))
     assert (done.status, done.refusal) == (ChangeStatus.REFUSED, Refusal.TURN_TOO_LONG)  # routed, then judged
     assert done.detail == (
-        "it draws 180.34 mm of wire for 60.96 mm deleted, 2.96 times as long; past 1.5 times a turn must lower the "
-        "lint (errors, warnings, crossings), which went from (0, 2, 0) to (0, 2, 0)"
+        "it draws 180.34 mm of wire for 60.96 mm deleted, 2.96 times as long; at 1.5 times or more a turn must lower "
+        "the lint (errors, warnings, crossings), which went from (0, 2, 0) to (0, 2, 0)"
     )
 
 
