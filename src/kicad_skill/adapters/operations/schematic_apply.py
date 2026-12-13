@@ -73,16 +73,14 @@ from kicad_skill.adapters.input_files import InputError, parsed_json, validated
 from kicad_skill.adapters.kicad_files.drag_receipt import MAX_RECEIPT_BYTES, RECEIPT, DragReceipt, ReceiptEntry
 from kicad_skill.adapters.kicad_files.guarded_write import check_write, find_locks, guarded_write
 from kicad_skill.adapters.kicad_files.sheet_changes import (
-    MAX_SHEET_CHANGES,
     SHEET_CHANGES,
     AnyEntry,
-    EntryKey,
     SheetChangeEntry,
-    entry_key,
     entry_of,
+    merge_by_key,
     read_sheet_changes,
 )
-from kicad_skill.adapters.operations.proposal_files import file_sha256
+from kicad_skill.adapters.operations.proposal_files import PROPOSAL_CHANGES, file_sha256
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.schematic_judge import (
     KICAD_CHECKS,
@@ -237,56 +235,15 @@ class SchematicApplyData(BaseModel, frozen=True):
     seconds: float
 
 
-def _keyed(entries: Sequence[AnyEntry], *, where: str) -> dict[EntryKey, int]:
-    """Each entry's key with its index in ``entries``.
-
-    Raises:
-        InputError: two entries share a key.
-    """
-    seen: dict[EntryKey, int] = {}
-    for index, entry in enumerate(entries):
-        key = entry_key(entry)
-        if key in seen:
-            raise InputError(
-                f"{where} holds two entries for {key} (entries {seen[key]} and {index}); apply-review replaces "
-                "entries by what they move, so keep one of them"
-            )
-        seen[key] = index
-    return seen
-
-
 def merge_entries(approved: Sequence[AnyEntry], changes: Sequence[AnyEntry]) -> tuple[AnyEntry, ...]:
-    """``changes`` merged into the ``approved`` list by key (D-M3-11), never two entries of one key.
-
-    The approved entries whose key ``changes`` lacks come first, in the approved order; then ``changes`` whole, in
-    its own order, each of its entries replacing the approved one of its key (user decision on the final review's
-    D2, "The judged list's order wins"). The judged order is kept because an entry may depend on one before it: a
-    turn listed after a move of its unit names in ``from`` where that move put the origin, so moving the turn ahead
-    of the move would make it stale. When ``changes`` holds every approved key, the merge is ``changes`` itself.
+    """A proposal's ``changes.json`` merged into the ``approved`` list by key
+    (:func:`~kicad_skill.adapters.kicad_files.sheet_changes.merge_by_key`; a refusal names ``changes.json``).
 
     Raises:
         InputError: either list holds two entries of one key, or the merge holds more than
             :data:`~kicad_skill.adapters.kicad_files.sheet_changes.MAX_SHEET_CHANGES` entries.
-
-    Example:
-        >>> from kicad_skill.adapters.kicad_files.sheet_changes import MoveEntry
-        >>> def move(ref: str, dx: float) -> MoveEntry:
-        ...     fields = {"kind": "move", "sheet": "top.kicad_sch", "ref": ref, "from": [0, 0], "dx": dx, "dy": 0}
-        ...     return MoveEntry.model_validate(fields)
-        >>> merged = merge_entries([move("R1", 1.27), move("R2", 2.54)], [move("R3", 1.27), move("R2", 5.08)])
-        >>> [(entry.ref, entry.dx) for entry in merged]
-        [('R1', 1.27), ('R3', 1.27), ('R2', 5.08)]
     """
-    by_key = _keyed(changes, where="changes.json")
-    approved_keys = _keyed(approved, where=SHEET_CHANGES)
-    untouched = (approved[index] for key, index in approved_keys.items() if key not in by_key)
-    merged = (*untouched, *changes)
-    if len(merged) > MAX_SHEET_CHANGES:
-        raise InputError(
-            f"the merged list would hold {len(merged)} entries, more than {MAX_SHEET_CHANGES}: remove entries from "
-            "changes.json or from the sheet-changes.json beside the root"
-        )
-    return merged
+    return merge_by_key(approved, changes, changes_name=PROPOSAL_CHANGES)
 
 
 @dataclass(frozen=True)
