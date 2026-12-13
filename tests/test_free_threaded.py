@@ -1,11 +1,12 @@
 """On a free-threaded build the CLI runs with the GIL off.
 
 CPython turns the GIL back on, with a ``RuntimeWarning``, when it imports an extension module that
-does not declare free-threading support. orjson and rtoml are such modules, so the package keeps
-both out of a free-threaded process. The check runs the real CLI in a fresh interpreter, because
-the test process has already imported whatever pytest and its plugins load. ``PYTHON_GIL`` is
-removed and ``-X gil=0`` is not passed: either would force the GIL off and hide the import that
-turned it back on. ``-W error::RuntimeWarning`` makes that import fail the run instead.
+does not declare free-threading support. orjson and rtoml are such modules (JSON goes through
+pydantic-core, which declares it), and the check proves neither is loaded. The check runs the
+real CLI in a fresh interpreter, because the test process has already imported whatever pytest
+and its plugins load. ``PYTHON_GIL`` is removed and ``-X gil=0`` is not passed: either would
+force the GIL off and hide the import that turned it back on. ``-W error::RuntimeWarning`` makes
+that import fail the run instead.
 """
 
 from __future__ import annotations
