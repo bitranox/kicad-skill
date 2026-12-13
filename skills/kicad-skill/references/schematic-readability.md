@@ -636,8 +636,9 @@ newer). The board's netlist is the oracle every judged drawing must reproduce.
    reached.
 5. Look at both PDFs. Delete from `changes.json` an entry you do not want, or change it.
 6. `kicad-skill schematic apply-review FOLDER [--force]` (MCP `schematic_apply_review` with `proposal`, `accept`,
-   `force`) merges `changes.json` into the `sheet-changes.json` beside ROOT by key: an approved entry with the key of
-   one in `changes.json` is replaced in place, the others stay, new keys follow in order. The keys: a move and a turn
+   `force`) merges `changes.json` into the `sheet-changes.json` beside ROOT by key: the approved entries whose key
+   `changes.json` lacks come first, in their order, then `changes.json` whole in its own order, each entry replacing
+   the approved one of its key (a turn listed after a move of its unit stays after it). The keys: a move and a turn
    each by sheet, part and unit (so a part has at most one of each), a label by sheet, net and `from`, a block by
    sheet and name, or sheet and its parts in any order. A list with two entries of one key is refused (`InputError:
    changes.json holds two entries for the move of R2 unit 1 on top.kicad_sch (entries 0 and 1); apply-review replaces

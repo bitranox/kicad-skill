@@ -174,8 +174,11 @@ the whole generator setup, so apply-review can judge again. Both reviews read th
 
 **Apply.** `schematic apply-review PROPOSAL` merges the proposal's entries into the `sheet-changes.json` beside the root
 by key: a move and a turn of one unit (sheet, reference, unit) are two keys, a label is keyed by sheet, net and `from`
-on the grid, a block by sheet and its name or its sorted parts. An approved entry is replaced in place, a new key
-follows; a list with two entries of one key is refused, so a part is never moved twice by stacking. An untouched
+on the grid, a block by sheet and its name or its sorted parts. The approved entries whose key the proposal lacks
+come first, in their order, then the proposal's list in its own order, each entry replacing the approved one of its
+key (a turn listed after a move of its unit names where that move put it, so the judged order must hold); a list
+holding every approved key merges to itself. A list with two entries of one key is refused, so a part is never moved
+twice by stacking. An untouched
 proposal whose merge changes nothing writes the stored judged sheets once the generator, run again with that list,
 writes the same files byte for byte (`reproduced`); when it does not (a module it imports was edited), or when the
 stored key's only refusals are stale entries, the list is judged again. Otherwise the merged list is judged again

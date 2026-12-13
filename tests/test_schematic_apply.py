@@ -283,11 +283,11 @@ def module_design(tmp_path: Path, runs: Runs, *, pad: int = 0) -> tuple[Generato
 # -- the merge -------------------------------------------------------------------------------------------------------
 
 
-def test_an_entry_replaces_the_approved_one_of_its_key_in_place_and_new_keys_follow_in_order() -> None:
+def test_the_judged_list_keeps_its_own_order_after_the_approved_entries_whose_key_it_lacks() -> None:
     approved = entries(move(12), IN_LEFT, OUT_RIGHT)
     changes = entries(R1_LEFT, {**OUT_RIGHT, "dx": 2.54}, move(2))
     merged = merge_entries(approved, changes)
-    assert merged == entries(move(2), IN_LEFT, {**OUT_RIGHT, "dx": 2.54}, R1_LEFT)
+    assert merged == entries(IN_LEFT, R1_LEFT, {**OUT_RIGHT, "dx": 2.54}, move(2))
 
 
 def test_a_label_s_key_is_its_net_and_where_the_generator_puts_it_a_move_s_its_part_and_unit() -> None:
@@ -317,6 +317,35 @@ def test_a_turn_is_its_own_key_beside_the_move_of_its_unit_and_replaces_only_a_t
     outcome = attempt(lambda: merge_entries(entries(IN_LEFT), entries(turn(90), move(2), turn(180))))
     assert isinstance(outcome, InputError), outcome
     assert f"changes.json holds two entries for the turn of R2 unit 1 on {TOP} (entries 0 and 2)" in str(outcome)
+
+
+#: R2 moved four grid steps down, and turned by 90 degrees where that move put its origin: the stand-in applies both.
+R2_DOWN = move(0, down=4)
+R2_TURNED_THERE: dict[str, Any] = {**turn(90), "from": [76.2, 55.88]}
+
+
+def test_a_turn_listed_after_the_move_it_depends_on_stays_after_it_when_it_replaces_an_approved_turn() -> None:
+    merged = merge_entries(entries(turn(90)), entries(R2_DOWN, R2_TURNED_THERE))
+    assert merged == entries(R2_DOWN, R2_TURNED_THERE), "the judged order: the turn names where the move put R2"
+
+
+def test_a_judged_move_then_turn_replacing_an_approved_turn_is_written_as_judged_none_of_it_stale(
+    tmp_path: Path, runs: Runs
+) -> None:
+    setup = real_design(tmp_path, runs, approved=(turn(90),))
+    out = tmp_path / "judged-out"
+    out.mkdir()
+    listed = change_list(tmp_path / "kept.json", R2_DOWN, R2_TURNED_THERE)
+    judged = judge_sheet_changes(setup, listed, out=out, checks=Checks())
+    assert ([e.entry.kind for e in judged.run.receipt.applied], judged.run.receipt.stale) == (["move", "turn"], ())
+    read = proposal(setup, runs, kept=(R2_DOWN, R2_TURNED_THERE), drawn=judged.run, after=judged.key)
+    data = applied(read.folder)
+    assert (data.step, data.stale, data.changes) == (
+        SchematicApplyStep.WRITTEN,
+        (),
+        entries(R2_DOWN, R2_TURNED_THERE),
+    )
+    assert (_real(setup) / SHEET_CHANGES).read_bytes() == encode_entries(entries(R2_DOWN, R2_TURNED_THERE))
 
 
 def block(*, dy: float = 2.54, name: str | None = None, parts: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -484,7 +513,7 @@ def test_a_list_the_merge_changes_is_judged_again_though_untrimmed(tmp_path: Pat
     read = proposal(real_design(tmp_path, runs), runs, kept=(move(2),))
     checks = Checks()
     data = applied(read.folder, checks=checks)
-    assert (data.step, data.trimmed, data.changes) == (SchematicApplyStep.REJUDGED, False, entries(*KEPT))
+    assert (data.step, data.trimmed, data.changes) == (SchematicApplyStep.REJUDGED, False, entries(IN_LEFT, move(2)))
     assert len(checks.roots) == 2
 
 
@@ -631,7 +660,7 @@ def test_a_stale_entry_is_dropped_reported_and_the_rest_judged_again(tmp_path: P
     checks = Checks()
     data = applied(read.folder, checks=checks)
     assert (data.step, data.after, data.changes) == (SchematicApplyStep.REJUDGED, CLEAN, entries(*KEPT))
-    assert [(entry.index, entry.entry) for entry in data.stale] == [(2, entries(R9)[0])]
+    assert [(entry.index, entry.entry) for entry in data.stale] == [(1, entries(R9)[0])]
     assert len(checks.roots) == 4, "judged with the stale entry, then once more without it"
     accepted = applied(read.folder, accept=True)
     assert accepted.step is SchematicApplyStep.WRITTEN

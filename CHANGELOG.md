@@ -58,8 +58,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `schematic apply-review PROPOSAL [--accept] [--force]` (MCP `schematic_apply_review` with `proposal`, `accept`
   and `force`): writes what a schematic review proposed, through the write guard. It merges `changes.json` into the
   `sheet-changes.json` beside the root by what each entry changes (a move or a turn of one unit, a label by its net
-  and place, a block by its name or its parts in any order): the approved entry is replaced in place, a new one
-  follows the approved ones, and a list holding two entries for one thing is refused (`changes.json holds two
+  and place, a block by its name or its parts in any order): the approved entries `changes.json` does not name come
+  first, then `changes.json` in its own order, each entry replacing the approved one of its key, so a turn listed
+  after a move of its unit stays after it; a list holding two entries for one thing is refused (`changes.json holds two
   entries for the move of R2 unit 1 on top.kicad_sch (entries 0 and 1); apply-review replaces entries by what they
   move, so keep one of them`). With the entries as the review wrote them and a merge that changes none of them, the
   judged sheets, their project, the merged list and the receipt are written as they are (`step: written`), once

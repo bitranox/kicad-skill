@@ -8,8 +8,9 @@ entries are relative to the generator's output, so on a design that changed sinc
 judged (:func:`~kicad_skill.adapters.operations.schematic_proposal.changed_schematic_inputs`).
 
 The list the review kept (``changes.json``, perhaps trimmed by the user) is merged into the ``sheet-changes.json``
-beside the root by what each entry moves (D-M3-11, :func:`merge_entries`): an entry replaces the one of the same
-key, a new key is added at the end, an entry of the list beside the root that the proposal does not name stays.
+beside the root by what each entry moves (D-M3-11, :func:`merge_entries`): the entries of the list beside the root
+whose key the proposal does not name come first, in their order, then the proposal's list whole, in its own order,
+each of its entries replacing the one of its key: a list holding every approved key merges to itself.
 
 * **As judged** (``changes.json`` holds the entries the review wrote, other spacing or line ends aside, and the
   merge changes none of them): the judged files stored in the proposal are written as they are, through the write
@@ -183,8 +184,11 @@ def _keyed(entries: Sequence[AnyEntry], *, where: str) -> dict[EntryKey, int]:
 def merge_entries(approved: Sequence[AnyEntry], changes: Sequence[AnyEntry]) -> tuple[AnyEntry, ...]:
     """``changes`` merged into the ``approved`` list by key (D-M3-11), never two entries of one key.
 
-    Every approved entry stays where it is, replaced by the entry of ``changes`` with its key when there is one;
-    the entries of ``changes`` with a key the approved list lacks follow, in their order.
+    The approved entries whose key ``changes`` lacks come first, in the approved order; then ``changes`` whole, in
+    its own order, each of its entries replacing the approved one of its key (user decision on the final review's
+    D2, "The judged list's order wins"). The judged order is kept because an entry may depend on one before it: a
+    turn listed after a move of its unit names in ``from`` where that move put the origin, so moving the turn ahead
+    of the move would make it stale. When ``changes`` holds every approved key, the merge is ``changes`` itself.
 
     Raises:
         InputError: either list holds two entries of one key, or the merge holds more than
@@ -195,15 +199,14 @@ def merge_entries(approved: Sequence[AnyEntry], changes: Sequence[AnyEntry]) -> 
         >>> def move(ref: str, dx: float) -> MoveEntry:
         ...     fields = {"kind": "move", "sheet": "top.kicad_sch", "ref": ref, "from": [0, 0], "dx": dx, "dy": 0}
         ...     return MoveEntry.model_validate(fields)
-        >>> merged = merge_entries([move("R1", 1.27), move("R2", 2.54)], [move("R2", 5.08), move("R3", 1.27)])
+        >>> merged = merge_entries([move("R1", 1.27), move("R2", 2.54)], [move("R3", 1.27), move("R2", 5.08)])
         >>> [(entry.ref, entry.dx) for entry in merged]
-        [('R1', 1.27), ('R2', 5.08), ('R3', 1.27)]
+        [('R1', 1.27), ('R3', 1.27), ('R2', 5.08)]
     """
     by_key = _keyed(changes, where="changes.json")
     approved_keys = _keyed(approved, where=SHEET_CHANGES)
-    kept = (changes[by_key[key]] if key in by_key else approved[index] for key, index in approved_keys.items())
-    added = (changes[index] for key, index in by_key.items() if key not in approved_keys)
-    merged = (*kept, *added)
+    untouched = (approved[index] for key, index in approved_keys.items() if key not in by_key)
+    merged = (*untouched, *changes)
     if len(merged) > MAX_SHEET_CHANGES:
         raise InputError(
             f"the merged list would hold {len(merged)} entries, more than {MAX_SHEET_CHANGES}: remove entries from "

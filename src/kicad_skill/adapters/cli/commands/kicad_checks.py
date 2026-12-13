@@ -370,7 +370,8 @@ def cli_schematic_apply_review(*, proposal: str, accept: bool, force: bool, json
     or a file the generator's command names changed since the review, or a sheet, project or list was added beside
     the root (they are named). changes.json is merged into the sheet-changes.json beside the root by what each entry
     changes: an entry replaces the one of its kind for the same thing (a move or a turn of one unit, a label, a
-    block), never adds a second. With the entries as the review wrote them and a merge that changes none of them,
+    block), never adds a second; the approved entries changes.json does not name come first, then changes.json in
+    its own order. With the entries as the review wrote them and a merge that changes none of them,
     the judged sheets stored in PROPOSAL, their project, the merged list and the receipt are written as they are,
     once the generator, run again with the list they were judged with, writes the same files byte for byte
     (data.reproduced); when it does not, or when the only refusals the stored key counts are stale entries, the list
