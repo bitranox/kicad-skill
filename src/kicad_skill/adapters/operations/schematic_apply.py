@@ -1,11 +1,13 @@
 """``schematic apply-review``: write what a schematic review proposed, once the user has looked at it.
 
 A schematic proposal folder (:mod:`~kicad_skill.adapters.operations.schematic_proposal`) lies beside the real root
-sheet its report names. Before anything else every input the review read (the sheets in the root's folder, the
-root's project, ``sheet-changes.json`` beside the root, the approved list, the netlist, the generator's files) must
-still hold the SHA-256 the report recorded, and no sheet, project or list may have been added beside the root: the
-entries are relative to the generator's output, so on a design that changed since they would move parts nobody
-judged (:func:`~kicad_skill.adapters.operations.schematic_proposal.changed_schematic_inputs`).
+sheet its report names. Once the folder reads, the generator the caller names must first be the one the review ran
+(the same command once normalised, run in the same folder, :func:`_named_setup`). Then every input the review read
+(the sheets in the root's folder, the root's project, ``sheet-changes.json`` beside the root, the approved list, the
+netlist, the generator's files) must still hold the SHA-256 the report recorded, and no sheet, project or list may
+have been added beside the root: the entries are relative to the generator's output, so on a design that changed
+since they would move parts nobody judged
+(:func:`~kicad_skill.adapters.operations.schematic_proposal.changed_schematic_inputs`).
 
 The list the review kept (``changes.json``, perhaps trimmed by the user) is merged into the ``sheet-changes.json``
 beside the root by what each entry moves (D-M3-11, :func:`merge_entries`): the entries of the list beside the root
