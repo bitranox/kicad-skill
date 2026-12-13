@@ -683,8 +683,9 @@ def review_schematic(
         ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter or in its scripts folder, is
             missing.
         KicadCliError: kicad-cli is missing, or failed checking or drawing a judged drawing.
-        GeneratorError: the generator could not produce the approved drawing or the re-judged one, or wrote the
-            real sheets (:class:`~kicad_skill.adapters.operations.schematic_judge.RealFolderWrittenError`).
+        GeneratorError: the generator could not produce the approved drawing or the re-judged one, or the real
+            sheets changed while it ran: it wrote them (its kicad_skill ignores ``KICAD_SKILL_DESIGN_OUT``) or
+            another process did (:class:`~kicad_skill.adapters.operations.schematic_judge.RealFolderWrittenError`).
         AgentRunError: the agent did not end normally and journaled no judge call, or every judge call it journaled
             ended in an error.
     """

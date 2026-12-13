@@ -11,9 +11,10 @@ key the candidate must beat), both beside ``proposals/``, the only folder the ag
    ``KICAD_SKILL_DESIGN_OUT`` a fresh, empty output folder, set in the child's environment only. The generator runs
    with an argument list (no shell parses it) in a session of its own (on Windows a process group), its output to
    a file of which only the end is read, and on timeout it is killed with everything it started. Every file of the
-   real root's folder that a design write touches is hashed before and after: a generator whose kicad_skill ignores
-   ``KICAD_SKILL_DESIGN_OUT`` writes the real sheets, and is refused naming them (D-M3-4). Its receipt
-   ``drag-receipt.json`` must be there and speak protocol 1;
+   real root's folder that a design write touches is hashed before and after: a run during which one changed is
+   refused naming them (D-M3-4), whether the generator wrote them (its kicad_skill ignores
+   ``KICAD_SKILL_DESIGN_OUT``) or another process did meanwhile. Its receipt ``drag-receipt.json`` must be there
+   and speak protocol 1;
 3. ranks the result by :class:`SchematicKey`: entries refused or stale plus one when the netlist kicad-cli exports
    from the judged sheets joins other pins than the board's netlist, then ERC errors, then the receipt's lint after
    the list (errors, warnings, crossings), each lower being better (:func:`judge_sheet_changes`);

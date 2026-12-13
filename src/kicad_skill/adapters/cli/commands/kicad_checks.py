@@ -283,8 +283,9 @@ def cli_schematic_judge_changes(*, changes_path: str, json_out: bool, json_bare:
     generator, the real root sheet, the board's netlist and the approved list; judge-best.json the key to beat
     (judged here from the approved list when missing). A working folder at or under a proposals/ folder beside a
     schematic-setup.json is refused, so the agent cannot judge with a setup it wrote. The generator writes into a
-    temporary folder; a generator that writes the real sheets is refused, and a receipt that does not read names
-    both kicad_skill versions. The key, lowest best: entries refused or stale (plus one when the sheets join other
+    temporary folder; a run during which the real sheets changed is refused (a generator whose kicad_skill ignores
+    KICAD_SKILL_DESIGN_OUT, or another program writing them meanwhile), and a receipt that does not read names both
+    kicad_skill versions. The key, lowest best: entries refused or stale (plus one when the sheets join other
     pins than the board's netlist), ERC errors, lint errors, lint warnings, crossings. A better list whose sheets
     join the netlist's pins is kept as proposals/best-changes.json with its sheets under proposals/best/; the answer
     is yes when it was kept.
