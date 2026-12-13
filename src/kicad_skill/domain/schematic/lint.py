@@ -724,9 +724,10 @@ def near_bodies(power: PowerView, parts: Iterable[PartView]) -> list[Finding]:
     if power.outline is None:
         return []
     name = "power flag" if power.flag else f"power symbol {power.name}"
+    at = key(power.at)
     found: list[Finding] = []
     for part in parts:
-        if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:
+        if part.outline is None or any(key(pin.at) == at for pin in part.pins):
             continue
         gap = box_gap(power.outline, part.outline)
         if gap < POWER_CLEARANCE - _EPS:
