@@ -216,6 +216,9 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
   written; one whose part is no longer where it says is skipped with a warning; `drag-receipt.json`
   says what became of each. `kicad-skill schematic review ROOT GENERATOR...` lets Claude Code
   propose such a list beside the root, and `schematic apply-review FOLDER GENERATOR...` merges it in.
+  `Sheet.write` applies no list, and while a review's judge runs the generator (the
+  `KICAD_SKILL_DESIGN_OUT` or `KICAD_SKILL_SHEET_CHANGES` variable set) it writes nothing and raises
+  `SheetWriteInReviewError`: a generator to be reviewed writes a `Schematic`, even of one sheet.
 - The rules for a readable sheet and who checks each, the drawing workflow (helpers, `problems()`,
   `lint()`, write, look at a PDF render), the change list and the review, and restructuring a
   netlist-style sheet: [references/schematic-readability.md](references/schematic-readability.md).
