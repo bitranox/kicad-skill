@@ -39,7 +39,7 @@ from kicad_skill.domain.schematic.sheet_symbol import SHAPES, LabelShape, SheetS
 from kicad_skill.domain.sexpr import Symbol, dumps, number
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from kicad_skill.domain.schematic.netlist import Netlist, Part, PinRef
     from kicad_skill.domain.schematic.sheet_symbol import SheetPin
@@ -548,8 +548,11 @@ class Sheet:
 
     def geometry(self) -> SheetGeometry:
         """The sheet as it will appear on the page: outlines, pins, wires, labels, power symbols, shown text."""
+        units = self.content.units
+        pins = [_pin_views(u) for u in units]
+        lines = _drawn_lines(pins)
         return SheetGeometry(
-            parts=tuple(_part_view(u) for u in self.content.units),
+            parts=tuple(_part_view(u, unit_pins, lines) for u, unit_pins in zip(units, pins, strict=True)),
             wires=tuple(self.content.wires),
             labels=tuple(
                 LabelView(t.name, t.at, t.rotation, t.shape is not None) for t in self.content.tags if not t.is_power
@@ -709,8 +712,9 @@ class SheetWriter:
         node.append(self.instances(inst.ref, inst.unit))
         return node
 
-    def part(self, u: _Unit) -> list[Any]:
-        spots = _unit_spots(u, _unit_outline(u), tuple(pin.line for pin in _pin_views(u)))
+    def part(self, u: _Unit, lines: tuple[PinLine, ...]) -> list[Any]:
+        """``u``'s symbol instance, its text kept off ``lines``, every placed part's pin lines."""
+        spots = _unit_spots(u, _unit_outline(u), lines)
         (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
         props = [
             _prop("Reference", u.part.ref, ref_at, **_level(u.rotation, mirror=u.mirror, justify=ref_justify)),
@@ -896,7 +900,8 @@ class SheetWriter:
         tree += [self.no_connect(p) for p in content.no_connects]
         tree += [self.wire(a, b, i) for i, (a, b) in enumerate(content.wires)]
         tree += [self.label(t, i) for i, t in enumerate(content.tags) if not t.is_power]
-        tree += [self.part(u) for u in content.units]
+        lines = _drawn_lines(_pin_views(u) for u in content.units)
+        tree += [self.part(u, lines) for u in content.units]
         tree += [self.power(t) for t in content.tags if t.is_power]
         tree += [
             self.power_symbol(_POWER_FLAG, f"#FLG{i:02d}", at, rotation)
@@ -927,11 +932,18 @@ def _unit_outline(u: _Unit) -> Box | None:
     return _outline(u.symbol, u.unit, u.at, u.rotation, mirror=u.mirror)
 
 
-def _part_view(u: _Unit) -> PartView:
-    """``u`` as the lint sees it; its outline and pins are drawn once and its text is set beside them."""
-    pins = _pin_views(u)
+def _drawn_lines(pin_sets: Iterable[tuple[PinView, ...]]) -> tuple[PinLine, ...]:
+    """The lines of every pin in ``pin_sets`` that has one (:attr:`~.lint.PinLine.drawn`)."""
+    return tuple(line for pins in pin_sets for pin in pins if (line := pin.line).drawn)
+
+
+def _part_view(u: _Unit, pins: tuple[PinView, ...], lines: tuple[PinLine, ...]) -> PartView:
+    """``u`` with its ``pins`` as the lint sees it, its text set beside its body and off every pin line in ``lines``.
+
+    ``lines`` holds every placed part's pin lines, so a part's text never lies over another part's pin either.
+    """
     outline = _unit_outline(u)
-    spots = _unit_spots(u, outline, tuple(pin.line for pin in pins))
+    spots = _unit_spots(u, outline, lines)
     (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
     fields = (
         FieldView(u.part.ref, key(ref_at), ref_justify),
@@ -960,7 +972,8 @@ class FieldRoom:
     Attributes:
         box: x0, y0, x1, y1 of the unit with its pins (sheet coordinates).
         body: x0, y0, x1, y1 of its graphics alone, pins left out; None when it draws none.
-        pins: each pin's line.
+        pins: the pin lines its text must keep off: the unit's own (:func:`field_room`), and on a sheet every
+            placed part's.
     """
 
     box: Box
@@ -1062,8 +1075,9 @@ def place_fields(room: FieldRoom, side: str, *, reference: str, value: str) -> F
     ``"corner"`` (a part with pins on every side) sets the reference above a top corner of the body and the value
     below a bottom corner, pins left out of the box, so the text stands next to the part rather than past the ends
     of its pins: the right corners first (text running right from the body's right edge), then the left ones
-    (running left from its left edge). A text whose box (KiCad's stroke font, :func:`~.lint.field_box`) would cut a
-    pin line at both corners, and a unit that draws no graphics, keep :func:`field_spots`'s corner outside the pins.
+    (running left from its left edge). A text whose box (KiCad's stroke font, :func:`~.lint.field_box`) would lie
+    over a pin line of the room (:attr:`FieldRoom.pins`) at both corners, and a unit that draws no graphics, keep
+    :func:`field_spots`'s corner outside the pins.
 
     Args:
         room: the unit's box, body and pin lines (:func:`field_room`).

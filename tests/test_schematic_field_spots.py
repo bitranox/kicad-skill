@@ -75,3 +75,18 @@ def test_field_room_holds_each_pin_line_from_its_tip_to_the_body(library: Symbol
     lines = {line.tip: line.base for line in room.pins}
     out = next(tip for tip in lines if tip[0] > room.body[2])  # the output pin runs right, off the tip
     assert lines[out][0] == room.body[2]  # its line starts at the body's right edge
+
+
+def test_corner_text_keeps_off_another_part_s_pin_line_in_the_view_and_the_written_file(
+    library: SymbolLibrary,
+) -> None:
+    """R1, placed by hand below U3, runs its pin 1 up through the spot below U3's bottom-right corner: the drawer
+    sets the value below the bottom-left corner instead, the same in the lint's view and in the written file."""
+    sheet = Sheet(make_netlist({"U3": BUFFER, "R1": ("Device:R", "10k")}, {}), library, project="fields")
+    sheet.place("U3", (50.8, 50.8), fields="corner")
+    sheet.place("R1", (60.96, 63.5))  # pin 1 from (60.96, 59.69) to (60.96, 60.96)
+    u3, r1 = sheet.geometry().parts
+    value = u3.fields[1]
+    assert (value.at, value.justify) == ((43.18, 59.055), "right")  # below the body's bottom-left corner
+    assert not [p.number for p in (*u3.pins, *r1.pins) if p.line.under(field_box(value))]
+    assert f'(property "Value" "74AHCT1G125"\n\t\t\t(at {value.at[0]:g} {value.at[1]:g} 0)' in sheet.text()
