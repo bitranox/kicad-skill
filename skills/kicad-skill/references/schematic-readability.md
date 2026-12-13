@@ -273,7 +273,7 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     (`OverlapError`) text that would cover something it placed before;
     **lint()** `field-distance` (warning): a reference or value whose text stands more than 5.08 mm from its own body,
     or nearer another part's body than its own;
-    **lint()** `text-overlap` (warning): reference or value text over other text, another part's body, a wire, a label
+    **lint()** `text-overlap` (warning): reference or value text over other text, a part's body (its own too), a wire, a label
     or a power symbol, and a wire through a label's text other than the label's own line (a ground drop running down
     through a column of header labels). The netlist's other fields reach the sheet as hidden properties (`LCSC`, MPN and the like; the
     `Datasheet` field when the netlist has one), so a BOM KiCad takes from the sheet keeps them. Part selection: see
@@ -592,7 +592,7 @@ Each entry ends one of three ways, listed in the receipt:
 | `turn-new-crossing`   | add a wire crossing                                                                                                                                                                                                                                                  |
 | `turn-too-long`       | draw 1.5 times the wire it deleted or more and leave the lint no lower (`it draws 33.02 mm of wire for 17.78 mm deleted, 1.86 times as long; at 1.5 times or more a turn must lower the lint (errors, warnings, crossings), which went from (0, 0, 0) to (0, 1, 0)`) |
 | `turn-parallel-run`   | add a stretch of wire running 1.27 mm beside another                                                                                                                                                                                                                 |
-| `field-overlap`       | leave a part's text over other text, another part's body, a power symbol, a label or a wire (`U3 '74AHCT1G125' overlaps the body of R10`)                                                                                                                            |
+| `field-overlap`       | leave a part's text over other text, a part's body (its own too), a power symbol, a label or a wire (`U3 '74AHCT1G125' overlaps the body of R10`)                                                                                                                    |
 | `field-far`           | leave a part's text more than 5.08 mm from its own body, or nearer another part's body than its own                                                                                                                                                                  |
 | `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer never puts one there)                                                                                                                                                                 |
 | `off-line-flag`       | slide a flag's wire off its line: the new point is on no wire through the old one                                                                                                                                                                                    |

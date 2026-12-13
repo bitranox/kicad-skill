@@ -33,8 +33,8 @@ refused: with the failing check's reason when the move needs no corner, else as 
 naming the direction-keeping choice's reason.
 
 A text move (:class:`FieldMove`) shifts a part's reference or value text and nothing else: no wire changes and no
-connection. It is refused when the text then lies over other text, another part's body, a power symbol, a label or
-a wire (``field-overlap``, the obstacles of the lint's ``text-overlap``), or stands more than
+connection. It is refused when the text then lies over other text, a part's body (its own too), a power symbol, a
+label or a wire (``field-overlap``, the obstacles of the lint's ``text-overlap``), or stands more than
 :data:`~kicad_skill.domain.schematic.lint.FIELD_DISTANCE` from its own body or nearer another part's body than its
 own (``field-far``, the lint's ``field-distance``), or lies over a pin's line (``field-over-pin``: the drawer keeps
 every text off the pin lines, so a review may not put one there). The shift stays with the unit, so a later move or

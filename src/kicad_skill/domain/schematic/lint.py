@@ -715,8 +715,8 @@ def _power_near_body(layout: SheetGeometry) -> list[Finding]:
 def text_clash(layout: SheetGeometry, owner: str, field: FieldView) -> str | None:
     """What the shown text ``field`` of part ``owner`` lies over, as ``text-overlap`` says it; None when it is clear.
 
-    The same obstacles the lint looks at: other text, a body other than its own part's, a power symbol, a label and
-    a wire.
+    The same obstacles the lint looks at: other text, a part's body (``owner``'s own too: a body has no owner, so
+    its own reference and value keep clear of it), a power symbol, a label and a wire.
     """
     box = field_box(field)
     what = f"{owner} {field.text!r}"
