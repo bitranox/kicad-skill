@@ -679,10 +679,10 @@ class Stray:
     items: tuple[str, ...]
 
 
-def field_strays(part: PartView, others: Iterable[PartView], limit: float = FIELD_DISTANCE) -> list[Stray]:
+def field_strays(part: PartView, others: Iterable[PartView]) -> list[Stray]:
     """How each of ``part``'s shown fields strays from its body, one per field that does.
 
-    A field strays when its text stands more than ``limit`` mm from the part's own body, or nearer
+    A field strays when its text stands more than :data:`FIELD_DISTANCE` from the part's own body, or nearer
     another part's body than its own: either way a reader matches it to the wrong part, or looks for
     it. A part drawing no graphics (``outline`` ``None``) has no body to measure from and gives none.
     """
@@ -701,8 +701,9 @@ def field_strays(part: PartView, others: Iterable[PartView], limit: float = FIEL
                 f"({_mm(own)} mm); move it next to {part.ref}"
             )
             strays.append(Stray(field, message, (part.ref, near[1])))
-        elif own > limit + _EPS:
-            message = f"{text} stands {_mm(own)} mm from its body; keep it within {number(limit)} mm, beside the body"
+        elif own > FIELD_DISTANCE + _EPS:
+            keep = f"keep it within {number(FIELD_DISTANCE)} mm, beside the body"
+            message = f"{text} stands {_mm(own)} mm from its body; {keep}"
             strays.append(Stray(field, message, (part.ref,)))
     return strays
 
