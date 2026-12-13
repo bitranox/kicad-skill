@@ -11,6 +11,7 @@ import copy
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
 __all__ = [
     "FLAG_STUB",
     "PAPER",
+    "Corner",
     "FieldRoom",
     "FieldShifts",
     "FieldSpots",
@@ -117,18 +119,43 @@ class Placed:
         raise KeyError(f"{self.ref} has no pin {pin!r}; it has: {listing}")
 
 
+class Corner(str, Enum):
+    """Which of its spots a ``"corner"`` text stands at (:func:`place_fields`)."""
+
+    RIGHT = "right"  # beside the body's right edge, running right
+    LEFT = "left"  # beside the body's left edge, running left
+    OUTSIDE = "outside"  # field_spots' corner, outside the pins
+
+
 @dataclass(frozen=True)
 class FieldShifts:
-    """How far a review moved a unit's reference and its value off their spots, mm, each by name."""
+    """How far a review moved a unit's reference and its value off their spots, mm, each by name, and the corner each
+    moved text stood at when it was moved.
+
+    A moved text keeps that corner (None: the text was never moved, and the drawer picks the corner clear of the pin
+    lines): a pin line a later change puts into it is then reported over the text rather than sending the text, shift
+    and all, to the other corner.
+    """
 
     reference: Point = (0.0, 0.0)
     value: Point = (0.0, 0.0)
+    reference_corner: Corner | None = None
+    value_corner: Corner | None = None
 
-    def plus(self, name: FieldName, dx: float, dy: float) -> FieldShifts:
-        """These shifts with the text ``name`` moved ``dx``, ``dy`` further; the other text as it was."""
+    def plus(self, name: FieldName, dx: float, dy: float, *, corner: Corner) -> FieldShifts:
+        """These shifts with the text ``name`` moved ``dx``, ``dy`` further; the other text as it was.
+
+        ``corner`` is where the text stands before this move; a text moved before keeps the corner it had then.
+        """
         if name == FieldName.REFERENCE:
-            return replace(self, reference=key((self.reference[0] + dx, self.reference[1] + dy)))
-        return replace(self, value=key((self.value[0] + dx, self.value[1] + dy)))
+            at = key((self.reference[0] + dx, self.reference[1] + dy))
+            return replace(self, reference=at, reference_corner=self.reference_corner or corner)
+        at = key((self.value[0] + dx, self.value[1] + dy))
+        return replace(self, value=at, value_corner=self.value_corner or corner)
+
+    def corner(self, name: FieldName) -> Corner | None:
+        """The corner the text ``name`` keeps, None when it was never moved."""
+        return self.reference_corner if name == FieldName.REFERENCE else self.value_corner
 
 
 @dataclass(frozen=True)
@@ -546,6 +573,12 @@ class Sheet:
             if net is not None and len(self.netlist.nets.get(net, ())) > 1:
                 problems.append(f"no-connect flag on {ref}.{number_}, which is on net {net}")
         return problems
+
+    def field_corner(self, index: int, name: FieldName) -> Corner:
+        """The corner the text ``name`` of the unit at ``index`` of :attr:`content` stands at as drawn now."""
+        lines = _drawn_lines(_pin_views(u) for u in self.content.units)
+        u = self.content.units[index]
+        return _unit_placed(u, _unit_outline(u), lines).of(name).corner
 
     def geometry(self) -> SheetGeometry:
         """The sheet as it will appear on the page: outlines, pins, wires, labels, power symbols, shown text."""
@@ -1008,12 +1041,17 @@ def _unit_spots(u: _Unit, body: Box | None, pins: tuple[PinLine, ...]) -> FieldS
 
     The caller passes the outline and pin lines it has already drawn, so they are not drawn twice.
     """
-    room = FieldRoom(_unit_box(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror)), body, pins)
-    spots = place_fields(room, u.fields, reference=u.part.ref, value=u.part.value)
+    placed = _unit_placed(u, body, pins)
     return FieldSpots(
-        reference=_shifted_spot(spots.reference, u.shifts.reference),
-        value=_shifted_spot(spots.value, u.shifts.value),
+        reference=_shifted_spot(placed.reference.spot, u.shifts.reference),
+        value=_shifted_spot(placed.value.spot, u.shifts.value),
     )
+
+
+def _unit_placed(u: _Unit, body: Box | None, pins: tuple[PinLine, ...]) -> _Placed:
+    """Where ``u``'s reference and value stand before their shifts, and at which corner; a moved text at its own."""
+    room = FieldRoom(_unit_box(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror)), body, pins)
+    return _placed_fields(room, u.fields, reference=u.part.ref, value=u.part.value, kept=u.shifts)
 
 
 def _shifted_spot(spot: Spot, shift: Point) -> Spot:
@@ -1089,23 +1127,60 @@ def place_fields(room: FieldRoom, side: str, *, reference: str, value: str) -> F
     Raises:
         ValueError: ``side`` is not one of :func:`field_spots`'s sides.
     """
+    placed = _placed_fields(room, side, reference=reference, value=value, kept=FieldShifts())
+    return FieldSpots(reference=placed.reference.spot, value=placed.value.spot)
+
+
+@dataclass(frozen=True)
+class _CornerSpot:
+    """Where a text stands before its shift, and the corner that is."""
+
+    spot: Spot
+    corner: Corner
+
+
+@dataclass(frozen=True)
+class _Placed:
+    """A unit's reference and value as :func:`_placed_fields` sets them, each by name."""
+
+    reference: _CornerSpot
+    value: _CornerSpot
+
+    def of(self, name: FieldName) -> _CornerSpot:
+        """The text ``name``'s spot and corner."""
+        return self.reference if name == FieldName.REFERENCE else self.value
+
+
+def _placed_fields(room: FieldRoom, side: str, *, reference: str, value: str, kept: FieldShifts) -> _Placed:
+    """:func:`place_fields`'s spots with the corner each takes; a text ``kept`` names a corner for stands there."""
     box_reference, box_value = field_spots(room.box, side)
-    on_box = FieldSpots(reference=box_reference, value=box_value)
     if side != "corner" or room.body is None:
-        return on_box
+        return _Placed(_CornerSpot(box_reference, Corner.OUTSIDE), _CornerSpot(box_value, Corner.OUTSIDE))
     x0, y0, x1, y1 = room.body
-    above = (((x1, y0 - _HALF_LINE), "left"), ((x0, y0 - _HALF_LINE), "right"))
-    below = (((x1, y1 + _HALF_LINE), "left"), ((x0, y1 + _HALF_LINE), "right"))
-    return FieldSpots(
-        reference=_clear_spot(above, reference, room.pins) or on_box.reference,
-        value=_clear_spot(below, value, room.pins) or on_box.value,
+    above = {Corner.RIGHT: ((x1, y0 - _HALF_LINE), "left"), Corner.LEFT: ((x0, y0 - _HALF_LINE), "right")}
+    below = {Corner.RIGHT: ((x1, y1 + _HALF_LINE), "left"), Corner.LEFT: ((x0, y1 + _HALF_LINE), "right")}
+    return _Placed(
+        reference=_corner_spot(above, box_reference, _Text(reference, kept.corner(FieldName.REFERENCE)), room.pins),
+        value=_corner_spot(below, box_value, _Text(value, kept.corner(FieldName.VALUE)), room.pins),
     )
 
 
-def _clear_spot(spots: tuple[Spot, ...], text: str, pins: tuple[PinLine, ...]) -> Spot | None:
-    """The first of ``spots`` where ``text`` lies over no pin line; None when it lies over one at every spot."""
-    for at, justify in spots:
-        box = field_box(FieldView(text, key(at), justify))
+@dataclass(frozen=True)
+class _Text:
+    """A text to set at a corner, and the corner a review's move keeps it at (None: never moved)."""
+
+    text: str
+    kept: Corner | None
+
+
+def _corner_spot(beside: Mapping[Corner, Spot], outside: Spot, text: _Text, pins: tuple[PinLine, ...]) -> _CornerSpot:
+    """The spot ``text`` keeps, else the first of ``beside`` (in order) where it lies over no pin line, else outside."""
+    if text.kept is Corner.OUTSIDE:
+        return _CornerSpot(outside, Corner.OUTSIDE)
+    if text.kept is not None:
+        return _CornerSpot(beside[text.kept], text.kept)
+    for corner, (at, justify) in beside.items():
+        box = field_box(FieldView(text.text, key(at), justify))
         if not any(line.under(box) for line in pins):
-            return at, justify
-    return None
+            return _CornerSpot((at, justify), corner)
+    return _CornerSpot(outside, Corner.OUTSIDE)

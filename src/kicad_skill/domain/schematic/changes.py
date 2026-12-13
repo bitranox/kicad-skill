@@ -39,7 +39,9 @@ label or a wire (``field-overlap``, the obstacles of the lint's ``text-overlap``
 own (``field-far``, the lint's ``field-distance``), or lies over a pin's line, its own part's or another's
 (``field-over-pin``: the drawer sets a corner text off every part's pin lines where a corner is clear and any other
 text outside its own part's pins, and Layout keeps every text off other parts, so a review may not put one there).
-The shift stays with the unit, so a later move or turn of the symbol carries the text along.
+The shift stays with the unit, so a later move or turn of the symbol carries the text along, and so does the spot the
+text stood at when it was moved (:class:`~kicad_skill.domain.schematic.sheet.Corner`): a pin line a later entry puts
+there never sends the text, shift and all, to the body's other corner.
 
 A flag move (:class:`FlagMove`) slides the point where a ``PWR_FLAG``'s own wire leaves its line along that line (a
 flag drawn on the point itself, ``stub=0``, slides that point and gets a wire of its own,
@@ -612,7 +614,8 @@ class _Pass(Generic[S]):
             return index
         units = sheet.content.units
         unit = units[index]
-        shifts = unit.shifts.plus(change.field, change.dx, change.dy)
+        corner = sheet.field_corner(index, change.field)
+        shifts = unit.shifts.plus(change.field, change.dx, change.dy, corner=corner)
         sheet.content = replace(
             sheet.content, units=[*units[:index], replace(unit, shifts=shifts), *units[index + 1 :]]
         )

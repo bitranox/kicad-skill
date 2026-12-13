@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from kicad_fixtures import needs_library
+from kicad_fixtures import make_netlist, needs_library
 from test_schematic_changes import R2_AT, TOP, chain, drawing, move
 
 from kicad_skill.adapters.kicad_files.drag_receipt import RECEIPT, read_receipt
@@ -19,7 +19,8 @@ from kicad_skill.domain.schematic.changes import (
     Refusal,
     apply_changes,
 )
-from kicad_skill.domain.schematic.sheet import FieldShifts
+from kicad_skill.domain.schematic.sheet import Corner, FieldShifts
+from kicad_skill.schematic import Schematic
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -173,7 +174,7 @@ def test_a_part_view_names_its_texts_by_field_name(library: SymbolLibrary) -> No
 def test_a_text_named_by_its_string_moves_that_text_in_the_shifts() -> None:
     """A raw ``"reference"`` reaching past the boundary still names the reference, never the value: the comparison
     is by equality, which a ``str`` enum member shares with its value, not by identity."""
-    shifts = FieldShifts().plus(cast("FieldName", "reference"), 2.54, 0.0)
+    shifts = FieldShifts().plus(cast("FieldName", "reference"), 2.54, 0.0, corner=Corner.RIGHT)
     assert (shifts.reference, shifts.value) == ((2.54, 0.0), (0.0, 0.0))
 
 
@@ -186,3 +187,53 @@ def test_a_text_move_parses_its_field_name_and_refuses_an_unknown_one_when_built
     assert FieldMove(TOP, "R2", 1, cast("FieldName", "value"), R2_AT, 0, 1.27).field is VALUE
     with pytest.raises(ValueError, match="'bogus' is not a valid FieldName"):
         FieldMove(TOP, "R2", 1, cast("FieldName", "bogus"), R2_AT, 0, 1.27)
+
+
+_BUFFER = ("74xGxx:74AHCT1G125", "74AHCT1G125")  # pins on all four sides: its texts stand at the body's corners
+_U3_AT, _R1_AT = (50.8, 50.8), (101.6, 101.6)
+
+
+def _buffer_and_resistor(library: SymbolLibrary) -> Schematic:
+    """U3 with its texts at the corners of its body, R1 far off: a later entry can move R1's pins into a corner."""
+    design = Schematic(make_netlist({"U3": _BUFFER, "R1": ("Device:R", "10k")}, {}), library)
+    design.root.place("U3", _U3_AT, fields="corner")
+    design.root.place("R1", _R1_AT)
+    return design
+
+
+def _u3_value(design: SchematicBase[Any]) -> FieldView:
+    return next(p for p in design.root.geometry().parts if p.ref == "U3").field(VALUE)
+
+
+def test_a_moved_corner_text_keeps_the_corner_it_was_moved_at_when_a_pin_line_later_enters_that_corner(
+    library: SymbolLibrary,
+) -> None:
+    """R1's pin line, moved in after the text entry, lies where U3's value stood before it was moved, not where it
+    stands now: the moved text stays where the entry put it rather than jumping, shift and all, to the left corner."""
+    design = _buffer_and_resistor(library)
+    shifted = FieldMove(TOP, "U3", 1, VALUE, _U3_AT, 0, 2.54)
+    approved = _u3_value(apply_changes(design, [shifted], root_file=TOP).design)
+    changed = apply_changes(design, [shifted, move("R1", _R1_AT, -32, -37)], root_file=TOP)
+    assert [o.status for o in changed.outcomes] == [ChangeStatus.APPLIED] * 2
+    assert _u3_value(changed.design) == approved
+
+
+@pytest.mark.parametrize(
+    ("corner", "spot"),
+    [
+        (Corner.RIGHT, ((55.88, 59.055), "left")),
+        (Corner.LEFT, ((43.18, 59.055), "right")),
+        (Corner.OUTSIDE, ((63.5, 62.865), "left")),  # field_spots' corner, below the box with the pins
+    ],
+)
+def test_a_moved_text_stands_at_the_corner_it_keeps_even_where_another_is_clear(
+    library: SymbolLibrary, corner: Corner, spot: tuple[tuple[float, float], str]
+) -> None:
+    """U3 alone: both bottom corners are clear, and the drawer alone takes the right one."""
+    design = _buffer_and_resistor(library)
+    content = design.root.content
+    (u3,) = [u for u in content.units if u.part.ref == "U3"]
+    kept = replace(u3, shifts=FieldShifts(value_corner=corner))
+    design.root.content = replace(content, units=[kept if u is u3 else u for u in content.units])
+    value = _u3_value(design)
+    assert (value.at, value.justify) == spot
