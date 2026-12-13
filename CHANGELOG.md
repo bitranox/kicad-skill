@@ -141,7 +141,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - Two more kinds of `sheet-changes.json` entry, judged, refused, keyed and merged like the others. A text move
   `{"kind": "field", "sheet": "out.kicad_sch", "ref": "U3", "unit": 1, "field": "value", "from": [152.4, 83.82],
   "dx": -2.54, "dy": 0}` shifts a part's `reference` or `value` text (`from` is the symbol's origin; the shift goes
-  along when the symbol moves or turns later); it is refused as `field-overlap` when the text then lies over other
+  along when the symbol moves or turns later, and the text keeps the corner of the body it stood at, so a pin line a
+  later entry moves there never sends it to the other corner; a later entry of any kind that would leave a moved text
+  over something, over a pin's line or away from its part is refused for it, with the reasons below); it is refused as `field-overlap` when the text then lies over other
   text, a body (its own part's included), a power symbol, a label or a wire, and as `field-far` when it stands more
   than 5.08 mm from its own body or nearer another part's body than its own. A flag move `{"kind": "flag", "sheet":
   "mcu.kicad_sch", "from": [113.03, 105.41], "dx": -2.54, "dy": 0}` slides the point where the `PWR_FLAG` standing at

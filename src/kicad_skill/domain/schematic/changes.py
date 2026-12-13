@@ -41,7 +41,8 @@ own (``field-far``, the lint's ``field-distance``), or lies over a pin's line, i
 text outside its own part's pins, and Layout keeps every text off other parts, so a review may not put one there).
 The shift stays with the unit, so a later move or turn of the symbol carries the text along, and so does the spot the
 text stood at when it was moved (:class:`~kicad_skill.domain.schematic.sheet.Corner`): a pin line a later entry puts
-there never sends the text, shift and all, to the body's other corner.
+there never sends the text, shift and all, to the body's other corner. Every later entry of another kind is refused
+when it leaves a moved text where a text entry would be refused, the detail naming that text.
 
 A flag move (:class:`FlagMove`) slides the point where a ``PWR_FLAG``'s own wire leaves its line along that line (a
 flag drawn on the point itself, ``stub=0``, slides that point and gets a wire of its own,
@@ -136,7 +137,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.schematic.blocks import Grouping
     from kicad_skill.domain.schematic.drag import Segment
     from kicad_skill.domain.schematic.hierarchy import SchematicBase
-    from kicad_skill.domain.schematic.lint import FieldView, PartView
+    from kicad_skill.domain.schematic.lint import FieldView, PartView, SheetGeometry
 
 __all__ = [
     "BlockAngle",
@@ -621,17 +622,8 @@ class _Pass(Generic[S]):
         )
         layout = sheet.geometry()
         part = next(v for v in layout.parts if (v.ref, v.unit) == (change.ref, change.unit))
-        field = part.field(change.field)
-        clash = text_clash(layout, part.ref, field)
-        if clash is not None:
-            return _refused(Refusal.FIELD_OVERLAP, clash)
-        over = _over_pin(layout.parts, part.ref, field)
-        if over is not None:
-            return _refused(Refusal.FIELD_OVER_PIN, over)
-        stray = next((s for s in field_strays(part, layout.parts) if s.field == field), None)
-        if stray is not None:
-            return _refused(Refusal.FIELD_FAR, stray.message)
-        return _APPLIED
+        found = _text_refusal(layout, part, part.field(change.field))
+        return _APPLIED if found is None else found
 
     def _flag(self, sheet: Sheet, change: FlagMove) -> _Verdict:
         """Slide the flag's leaving point along its line and draw its wire and the flag again from there."""
@@ -882,13 +874,17 @@ class _Pass(Generic[S]):
             (Refusal.DIAGONAL, lambda: diagonal_wire(wires_before, wires)),
             (Refusal.WIRE_OVERLAP, lambda: wire_overlap(wires_before, wires)),
             (Refusal.WIRE_ON_WIRE, lambda: wire_on_wire(wires_before, wires, tee=tee)),
-            (Refusal.CONNECTIONS_CHANGED, self._new_problem),
         ]
         for refusal, check in checks:
             found = check()
             if found is not None:
                 return _refused(refusal, found)
-        return _APPLIED
+        spoiled = _moved_texts(sheet)
+        if spoiled is not None:
+            return spoiled
+        # last: a clean drawing makes its problems the known ones
+        problem = self._new_problem()
+        return _APPLIED if problem is None else _refused(Refusal.CONNECTIONS_CHANGED, problem)
 
     def _new_problem(self) -> str | None:
         found = self.design.problems(memo=self.memo)
@@ -897,6 +893,37 @@ class _Pass(Generic[S]):
             return new[0]
         self.known = set(found)
         return None
+
+
+def _text_refusal(layout: SheetGeometry, part: PartView, field: FieldView) -> _Verdict | None:
+    """Why ``part``'s text ``field`` may not stand where ``layout`` draws it, the lint's reasons; None when it may."""
+    clash = text_clash(layout, part.ref, field)
+    if clash is not None:
+        return _refused(Refusal.FIELD_OVERLAP, clash)
+    over = _over_pin(layout.parts, part.ref, field)
+    if over is not None:
+        return _refused(Refusal.FIELD_OVER_PIN, over)
+    stray = next((s for s in field_strays(part, layout.parts) if s.field == field), None)
+    return None if stray is None else _refused(Refusal.FIELD_FAR, stray.message)
+
+
+def _moved_texts(sheet: Sheet) -> _Verdict | None:
+    """The first text a review moved that may no longer stand where it is (:func:`_text_refusal`); None if none.
+
+    A text entry is judged where it puts the text; a later entry that lands a body, a pin line, a wire, a label or
+    another text on it, or takes its part away from it, spoils that judgement and is refused for it.
+    """
+    units = sheet.content.units
+    moved = [(u.part.ref, u.unit, name) for u in units for name in FieldName if u.shifts.corner(name) is not None]
+    if not moved:
+        return None
+    layout = sheet.geometry()
+    for ref, unit, name in moved:
+        part = next(v for v in layout.parts if (v.ref, v.unit) == (ref, unit))
+        found = _text_refusal(layout, part, part.field(name))
+        if found is not None:
+            return replace(found, detail=f"it would spoil the moved text of {ref} unit {unit}: {found.detail}")
+    return None
 
 
 def _over_pin(parts: Sequence[PartView], ref: str, field: FieldView) -> str | None:

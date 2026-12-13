@@ -237,3 +237,34 @@ def test_a_moved_text_stands_at_the_corner_it_keeps_even_where_another_is_clear(
     design.root.content = replace(content, units=[kept if u is u3 else u for u in content.units])
     value = _u3_value(design)
     assert (value.at, value.justify) == spot
+
+
+@pytest.mark.parametrize(
+    ("shift", "steps", "refusal", "detail"),
+    [
+        (
+            (2.54, 0),
+            (-32, -30),
+            Refusal.FIELD_OVER_PIN,
+            "U3 text '74AHCT1G125' at (58.42, 59.055) lies over the line of pin R1.1",
+        ),
+        ((0, 2.54), (-32, -30), Refusal.FIELD_OVERLAP, "U3 '74AHCT1G125' overlaps R1 'R1'"),
+    ],
+    ids=["over-a-pin-line", "under-another-text"],
+)
+def test_a_later_entry_that_puts_a_pin_line_or_a_text_on_a_moved_text_is_refused(
+    library: SymbolLibrary,
+    shift: tuple[float, float],
+    steps: tuple[int, int],
+    refusal: Refusal,
+    detail: str,
+) -> None:
+    """The text entry was judged clean where it put the text; R1's move then lands on that text."""
+    design = _buffer_and_resistor(library)
+    shifted = FieldMove(TOP, "U3", 1, VALUE, _U3_AT, *shift)
+    approved = apply_changes(design, [shifted], root_file=TOP).design
+    changed = apply_changes(design, [shifted, move("R1", _R1_AT, *steps)], root_file=TOP)
+    outcome = changed.outcomes[1]
+    assert (outcome.status, outcome.refusal) == (ChangeStatus.REFUSED, refusal)
+    assert outcome.detail == f"it would spoil the moved text of U3 unit 1: {detail}"
+    assert drawing(changed.design) == drawing(approved)

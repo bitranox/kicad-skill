@@ -554,8 +554,11 @@ What each kind does:
   (about 53 s of searching), so a list's routing time is bounded whatever it holds; a turn that needs a step more is
   refused.
 - **field**: only the text moves, no wire and no connection; the shift stays with the unit, so a later move or turn
-  of the symbol carries it along. It is refused when the text then lies over something or away from its part, as the
-  lint's `text-overlap` and `field-distance` see it, or over a pin's line (`field-over-pin`).
+  of the symbol carries it along, and so does the corner of the body the text stood at: a pin line a later entry
+  moves there never sends the text to the other corner. It is refused when the text then lies over something or away
+  from its part, as the lint's `text-overlap` and `field-distance` see it, or over a pin's line (`field-over-pin`).
+  Any later entry, of any kind, that would leave a moved text so is refused for it, with the same reason (`it would
+  spoil the moved text of U3 unit 1: U3 text '74AHCT1G125' at (58.42, 59.055) lies over the line of pin R1.1`).
 - **flag**: the wire is drawn again from the new point toward the flag's graphic, as long as before, and the flag
   stands at its end; a flag drawn on its line itself (`power_flag(at, stub=0)`) gets a wire of its own, 2.54 mm long,
   even with `dx` and `dy` 0. Refused when the new point is on no wire through the old one, or the flag then stands
