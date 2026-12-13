@@ -43257,18 +43257,21 @@ Order: the drawer first (Tasks 25, 26), so the lint of Task 27 can be shown at z
 entries after it (Tasks 28, 29), each reusing the lint's own check as its refusal; the docs (Task 30); the paid run
 again (Task 31, its own go).
 
-**Plan run.** Each task below was built as one commit in a scratch clone of this worktree at 864a00b (chain 25
-164398b, 26 a580ea4, 27 5c1c264, 28 b89c7bd, 29 85e70df, 30 93dff18) and its text generated from that commit, never
-retyped. Item 9 extracted each task's text in order onto its parent in a fresh worktree: the test blocks alone fail on
-the parent, the whole text replays into the commit's tree byte for byte, and ruff, ruff format, pyright (src and the
-task's tests), the task's tests and its battery pass there (results in each task's Step 5 and in the Self-Review). The
-whole suite (gate script: ruff, ruff format, pyright for Linux, Windows, Darwin and the 3.10 floor, lint-imports,
-pytest) ran with GATE rc=0 at every commit but 85e70df, whose tree it ran as part of 93dff18 (Task 30 changes only
-the changelog and the README).
+**Plan run.** Each task below was built as one commit in a scratch clone of this worktree at 864a00b (chain 25 b7c3516,
+26 2c54718, 27 7ae33e8, 28 bd4d6e0, 29 c8343d7, 30 64bad57, the chain amended with the lens review's findings on the
+first one, 164398b to 93dff18) and its text generated from that commit, never retyped. Item 9 extracted each task's text
+in order onto its parent in a fresh worktree: the test blocks alone fail on the parent, the whole text replays into the
+commit's tree byte for byte, and ruff, ruff format, pyright (src and the task's tests), the task's tests and its battery
+pass there (results in each task's Step 5 and in the Self-Review). The whole suite (gate script: ruff, ruff format,
+pyright for Linux, Windows, Darwin and the 3.10 floor, lint-imports, pytest) ran on the first chain at every commit but
+its Task 29, and as `make test` on the amended tip 64bad57 in a pristine clone: `[PASS] make test (rc=0)`, 6 stages, 15
+scripts, the Windows host included (a first run in a clone under /tmp could not reach the Windows host; an earlier one
+failed `test_pcb_moves.py`'s wall-clock ratio under a load average near 10, a test this chain does not touch, which
+passed three runs out of three alone).
 
 **Memory and time.** The two lint rules compare each shown text and each power symbol or flag with every part body on
-its sheet: quadratic in the parts of one sheet, holding nothing but the findings. Measured with this chain: 0.33 ms for
-both rules over all of pwm SMD's sheets (44 parts), 0.39 ms THT (49 parts); `field_strays` over a synthetic sheet of
+its sheet: quadratic in the parts of one sheet, holding nothing but the findings. Measured with the first chain: 0.33 ms
+for both rules over all of pwm SMD's sheets (44 parts), 0.39 ms THT (49 parts); `field_strays` over a synthetic sheet of
 100, 200 and 400 parts took 3.7, 14.0 and 53.2 ms (median of three). The entries add one lint-sized check per entry to
 the change pass, which already runs `problems()` per entry; a flag move walks the sheet's wires twice. No new file is
 read; the byte cap of `sheet-changes.json` (256 entries) holds, and the field entry, now the longest kind, is the one
@@ -43276,26 +43279,35 @@ the cap tests write (6309 bytes each at the longest names, 1.61 MB for 256).
 
 **Internal choices** (each the planner's, each with what would reopen it):
 
-| Choice                                                                | Reopen if                                                                          |
-|-----------------------------------------------------------------------|------------------------------------------------------------------------------------|
-| `FIELD_DISTANCE` 5.08 mm                                              | a drawer spot a reader calls fine stands farther from its body                     |
-| `POWER_CLEARANCE` 2.54 mm (`Layout`'s default gap)                    | a flag or power symbol a reader calls crowded stands farther, or fine stands nearer |
-| Rule ids `field-distance`, `power-near-body`; flags in `label-needs-wire` | the user wants the flag join reported under its own id                         |
-| Corner order: right corners, then left, then past the pins            | a part's left corner reads better on a real drawing                                |
-| `power_flag` draws a 2.54 mm wire by default, `stub=0` the old place  | the user wants existing generators unchanged (see the question below)              |
-| `Line.flags` keeps naming the join points, not the flags              | a caller needs where the flag itself stands                                        |
-| A text entry's `from` is the symbol's origin, not the text's anchor   | approved entries go stale after a drawer spot change the user did not want         |
-| A moved text is checked against `text-overlap`'s obstacles, no pin lines | a review moves a text over a pin line a reader trips over                       |
-| `text-overlap` counts a part's own body for its texts                 | a drawing a reader calls fine reports its own text on its own body                 |
-| A text's shift is kept with the unit and adds up                      | two entries of one text are wanted to mean "the last wins"                         |
-| A flag entry names the flag by its point; refusals `off-line-flag`, `flag-near-body` | a flag must be named by its net                                      |
+| Choice                                                                                                               | Reopen if                                                                           |
+|----------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
+| `FIELD_DISTANCE` 5.08 mm                                                                                             | a drawer spot a reader calls fine stands farther from its body                      |
+| `POWER_CLEARANCE` 2.54 mm (`Layout`'s default gap)                                                                   | a flag or power symbol a reader calls crowded stands farther, or fine stands nearer |
+| Rule ids `field-distance`, `power-near-body`; flags in `label-needs-wire`                                            | the user wants the flag join reported under its own id                              |
+| Corner order: right corners, then left, then past the pins                                                           | a part's left corner reads better on a real drawing                                 |
+| `power_flag` draws a 2.54 mm wire by default, `stub=0` the old place                                                 | the user wants existing generators unchanged (see the question below)               |
+| `Line.flags` keeps naming the join points, not the flags                                                             | a caller needs where the flag itself stands                                         |
+| A text entry's `from` is the symbol's origin, not the text's anchor                                                  | approved entries go stale after a drawer spot change the user did not want          |
+| A moved text is refused over any pin line (`field-over-pin`), as the drawer keeps it                                 | a text over a pin line a reader calls fine is refused                               |
+| A flag's wire is refused into a body, over a pin, along its line; the opposite rotation is named first, then 90, 270 | a generator wants the wire drawn anyway, or another rotation named                  |
+| A flag on a wire of its own goes along with its join point only where nothing else meets the flag's point            | a flag on a bend should move with one of its line's wires                           |
+| `problems()` names the flag only when the loose wire is the flag's own                                               | a reader wants the flag named for any loose wire off it                             |
+| A power symbol on a pin of a part is not `power-near-body` for that part (one finding, not two)                      | the user wants a symbol on a pin counted twice in the key                           |
+| `FieldName` lives with the lint's views; `PartView.field(name)` reads a text, `FieldShifts` holds both shifts        | another field than reference and value is to be moved                               |
+| `text-overlap` counts a part's own body for its texts                                                                | a drawing a reader calls fine reports its own text on its own body                  |
+| A text's shift is kept with the unit and adds up                                                                     | two entries of one text are wanted to mean "the last wins"                          |
+| A flag entry names the flag by its point; refusals `off-line-flag`, `flag-near-body`                                 | a flag must be named by its net                                                     |
 
 **Question for the user, asked with this plan** (it changes consumers' drawings with no change of their code):
 `Sheet.power_flag(at)` now draws the flag on a 2.54 mm wire of its own; a generator calling it unchanged gets the
-wire and a junction dot from this version on (one wire and one dot more per flag), and an approved move whose
-drag reaches a flag's line meets the new wire at the next write, where a refusal stops the write (unverified on a
-real list: pwm has none). Recommendation: keep the new default (the user's rule asks for the wire; `stub=0` keeps the old drawing for a
-generator that wants it), and say so in the changelog, as Task 30 does.
+wire and a junction dot from this version on (one wire and one dot more per flag), and a call whose wire would run
+into a part's body, over a pin or along its own line is refused, naming the rotation that clears it (pwm's three
+flags all clear it). An approved move, turn or block entry that reaches such a flag takes the flag and its wire
+along with the pin or label they leave, as it took a flag on the pin before (Task 26 tests this at the default
+wire). Separately, the new lint warnings change the counts a long turn or reroute is judged by, so an approved one
+can be kept or refused differently at its next write (none on pwm: its list is empty). Recommendation: keep the new
+default (the user's rule asks for the wire; `stub=0` keeps the old drawing for a generator that wants it), and say
+both in the changelog, as Task 30 does.
 
 ### Task 25: corner text beside the body, clear of the pins
 
@@ -43339,7 +43351,7 @@ the room instead of a box.
 
 - [ ] **Step 1: Write the failing tests**
 
-Two new files: the real 74AHCT1G125 placed with `fields="corner"` (its texts beside the body and cutting no pin line, the written sheet putting them where the lint sees them, the `Layout` claiming them so a part placed there is refused at the stated point, `field_room`'s pin lines from tip to body), and a hand-made room that needs no library (pins blocking both corners keep the spot outside the pins, the value judged by its own width; a unit drawing no graphics; every other side unchanged).
+Two new files: the real 74AHCT1G125 placed with `fields="corner"` (its texts beside the body and cutting no pin line, the written sheet putting them where the lint sees them, the `Layout` claiming them so a part placed there is refused at the stated point, `field_room`'s pin lines from tip to body), and a hand-made room that needs no library (pins blocking both corners keep the spot outside the pins, the value judged by its own width; a unit drawing no graphics; every other side unchanged). The record names the two spots: `FieldSpots.reference` and `.value`, each judged by its own text (a test where the two texts differ in width).
 
 `tests/test_schematic_field_spots.py` (new file):
 
@@ -43433,7 +43445,13 @@ from __future__ import annotations
 import pytest
 
 from kicad_skill.domain.schematic.lint import FieldView, cuts, field_box
-from kicad_skill.domain.schematic.sheet import FieldRoom, field_spots, place_fields
+from kicad_skill.domain.schematic.sheet import FieldRoom, FieldSpots, field_spots, place_fields
+
+
+def _on_box(box: tuple[float, float, float, float], side: str) -> FieldSpots:
+    """``field_spots``' two spots on ``box``, by name."""
+    reference, value = field_spots(box, side)
+    return FieldSpots(reference=reference, value=value)
 
 
 def test_a_corner_whose_pins_block_both_sides_keeps_the_spot_outside_the_pins() -> None:
@@ -43442,23 +43460,35 @@ def test_a_corner_whose_pins_block_both_sides_keeps_the_spot_outside_the_pins() 
     # a pin up from each top corner, and one down 3.81 mm right of the body: past a short text, under a long one
     pins = (((10.16, -5.08), (10.16, 0.0)), ((0.0, -5.08), (0.0, 0.0)), ((13.97, 15.24), (13.97, 10.16)))
     room = FieldRoom(box, body, pins)
-    reference, value = place_fields(room, "corner", ("U1", "LONGVALUE"))
-    assert reference == field_spots(box, "corner")[0]  # both top corners have a pin running up from them
-    assert value == ((0.0, 12.065), "right")  # LONGVALUE from the bottom right corner runs under that pin
-    assert place_fields(room, "corner", ("U1", "V"))[1] == ((10.16, 12.065), "left")  # a short one clears it
-    assert not any(cuts(a, b, field_box(FieldView("LONGVALUE", value[0], value[1]))) for a, b in pins)
+    spots = place_fields(room, "corner", reference="U1", value="LONGVALUE")
+    assert spots.reference == field_spots(box, "corner")[0]  # both top corners have a pin running up from them
+    assert spots.value == ((0.0, 12.065), "right")  # LONGVALUE from the bottom right corner runs under that pin
+    assert place_fields(room, "corner", reference="U1", value="V").value == ((10.16, 12.065), "left")  # clears it
+    assert not any(cuts(a, b, field_box(FieldView("LONGVALUE", *spots.value))) for a, b in pins)
 
 
 def test_a_unit_drawing_no_graphics_keeps_the_spot_outside_the_pins() -> None:
     box = (0.0, 0.0, 10.16, 10.16)
-    assert place_fields(FieldRoom(box), "corner", ("U1", "X")) == field_spots(box, "corner")
+    assert place_fields(FieldRoom(box), "corner", reference="U1", value="X") == _on_box(box, "corner")
 
 
 @pytest.mark.parametrize("side", ["auto", "right", "left", "above", "below"])
 def test_every_other_side_is_field_spots_on_the_box(side: str) -> None:
     box = (0.0, 0.0, 10.16, 5.08)
     room = FieldRoom(box, (1.27, 1.27, 8.89, 3.81), (((0.0, 2.54), (1.27, 2.54)),))
-    assert place_fields(room, side, ("R1", "10k")) == field_spots(box, side)
+    assert place_fields(room, side, reference="R1", value="10k") == _on_box(box, side)
+
+
+def test_the_reference_is_judged_by_its_own_width_and_the_value_by_its_own() -> None:
+    body = (0.0, 0.0, 10.16, 10.16)
+    box = (-5.08, -5.08, 15.24, 15.24)
+    # a pin up 3.81 mm right of the body and one down 3.81 mm right of it: each cuts a long text, not a short one
+    pins = (((13.97, -5.08), (13.97, 0.0)), ((13.97, 15.24), (13.97, 10.16)))
+    room = FieldRoom(box, body, pins)
+    spots = place_fields(room, "corner", reference="U1", value="LONGVALUE")
+    assert spots == FieldSpots(reference=((10.16, -1.905), "left"), value=((0.0, 12.065), "right"))
+    spots = place_fields(room, "corner", reference="LONGREF", value="V")
+    assert spots == FieldSpots(reference=((0.0, -1.905), "right"), value=((10.16, 12.065), "left"))
 ```
 
 
@@ -43515,7 +43545,7 @@ with:
 
 ```
         room = field_room(symbol, unit, at, orient)
-        return box, field_boxes(room, chosen, (ref, self._part(ref).value)), chosen
+        return box, field_boxes(room, chosen, reference=ref, value=self._part(ref).value), chosen
 ```
 
 In `src/kicad_skill/domain/schematic/placement_shapes.py`, replace:
@@ -43553,14 +43583,16 @@ In `src/kicad_skill/domain/schematic/placement_shapes.py`, replace:
 def field_boxes(box: Box, fields: str, texts: tuple[str, str]) -> list[Box]:
     """The boxes of a part's reference and value text for the ``fields`` side (see ``field_spots``)."""
     spots = field_spots((box.x0, box.y0, box.x1, box.y1), fields)
+    return [text_box(at, justify, text) for (at, justify), text in zip(spots, texts, strict=True)]
 ```
 
 with:
 
 ```
-def field_boxes(room: FieldRoom, fields: str, texts: tuple[str, str]) -> list[Box]:
+def field_boxes(room: FieldRoom, fields: str, *, reference: str, value: str) -> list[Box]:
     """The boxes of a part's reference and value text for the ``fields`` side (see ``place_fields``)."""
-    spots = place_fields(room, fields, texts)
+    spots = place_fields(room, fields, reference=reference, value=value)
+    return [text_box(*spots.reference, reference), text_box(*spots.value, value)]
 ```
 
 In `src/kicad_skill/domain/schematic/sheet.py`, replace:
@@ -43601,6 +43633,7 @@ with:
 ```
     "PAPER",
     "FieldRoom",
+    "FieldSpots",
 ```
 
 In `src/kicad_skill/domain/schematic/sheet.py`, replace:
@@ -43633,7 +43666,8 @@ with:
 
 ```
         )
-        (ref_at, ref_justify), (value_at, value_justify) = _unit_spots(u)
+        spots = _unit_spots(u)
+        (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
         fields = (
 ```
 
@@ -43649,7 +43683,8 @@ with:
 
 ```
     def part(self, u: _Unit) -> list[Any]:
-        (ref_at, ref_justify), (value_at, value_justify) = _unit_spots(u)
+        spots = _unit_spots(u)
+        (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value
         props = [
 ```
 
@@ -43662,6 +43697,9 @@ def _sheet_box(u: _Unit) -> tuple[float, float, float, float]:
     corners = [to_sheet(u.at, u.rotation, c, mirror=u.mirror) for c in ((x0, y0), (x1, y1))]
     xs, ys = [c[0] for c in corners], [c[1] for c in corners]
     return min(xs), min(ys), max(xs), max(ys)
+
+
+Spot = tuple[Point, str]  # text position, KiCad justify ("" = centred)
 ```
 
 with:
@@ -43698,10 +43736,26 @@ def field_room(symbol: LibSymbol, unit: int, at: Point, orient: Orientation) -> 
     return FieldRoom((min(xs), min(ys), max(xs), max(ys)), body, pins)
 
 
-def _unit_spots(u: _Unit) -> tuple[Spot, Spot]:
+def _unit_spots(u: _Unit) -> FieldSpots:
     """Where ``u``'s reference and value go."""
     room = field_room(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror))
-    return place_fields(room, u.fields, (u.part.ref, u.part.value))
+    return place_fields(room, u.fields, reference=u.part.ref, value=u.part.value)
+
+
+Spot = tuple[Point, str]  # text position, KiCad justify ("" = centred)
+
+
+@dataclass(frozen=True)
+class FieldSpots:
+    """Where a unit's reference and value go, each by name, so neither can take the other's place.
+
+    Attributes:
+        reference: the reference's text position and KiCad justify.
+        value: the value's.
+    """
+
+    reference: Spot
+    value: Spot
 ```
 
 In `src/kicad_skill/domain/schematic/sheet.py`, replace:
@@ -43729,7 +43783,7 @@ with:
     raise ValueError(f"fields side {side!r} is not auto, right, left, above, below or corner")
 
 
-def place_fields(room: FieldRoom, side: str, texts: tuple[str, str]) -> tuple[Spot, Spot]:
+def place_fields(room: FieldRoom, side: str, *, reference: str, value: str) -> FieldSpots:
     """Where a unit's reference and value go: :func:`field_spots` on its box, except ``"corner"`` beside its body.
 
     ``"corner"`` (a part with pins on every side) sets the reference above a top corner of the body and the value
@@ -43741,20 +43795,23 @@ def place_fields(room: FieldRoom, side: str, texts: tuple[str, str]) -> tuple[Sp
     Args:
         room: the unit's box, body and pin lines (:func:`field_room`).
         side: as :func:`field_spots` takes it.
-        texts: the reference and the value, whose widths decide whether a corner is clear.
+        reference: the reference's text, whose width decides whether a top corner is clear.
+        value: the value's text, whose width decides whether a bottom corner is clear.
 
     Raises:
         ValueError: ``side`` is not one of :func:`field_spots`'s sides.
     """
-    spots = field_spots(room.box, side)
+    box_reference, box_value = field_spots(room.box, side)
+    on_box = FieldSpots(reference=box_reference, value=box_value)
     if side != "corner" or room.body is None:
-        return spots
+        return on_box
     x0, y0, x1, y1 = room.body
     above = (((x1, y0 - _HALF_LINE), "left"), ((x0, y0 - _HALF_LINE), "right"))
     below = (((x1, y1 + _HALF_LINE), "left"), ((x0, y1 + _HALF_LINE), "right"))
-    reference = _clear_spot(above, texts[0], room.pins) or spots[0]
-    value = _clear_spot(below, texts[1], room.pins) or spots[1]
-    return reference, value
+    return FieldSpots(
+        reference=_clear_spot(above, reference, room.pins) or on_box.reference,
+        value=_clear_spot(below, value, room.pins) or on_box.value,
+    )
 
 
 def _clear_spot(spots: tuple[Spot, ...], text: str, pins: tuple[tuple[Point, Point], ...]) -> Spot | None:
@@ -43771,7 +43828,7 @@ def _clear_spot(spots: tuple[Spot, ...], text: str, pins: tuple[tuple[Point, Poi
 
 Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_field_spots.py tests/test_schematic_place_fields.py`
 
-Expected: PASS (12 passed).
+Expected: PASS (13 passed).
 
 - [ ] **Step 5: Mutation battery**
 
@@ -43787,8 +43844,8 @@ Write `<scratchpad>/arms-25.json`:
   {
    "label": "corner keeps the spot past the pins",
    "file": "src/kicad_skill/domain/schematic/sheet.py",
-   "old": "    if side != \"corner\" or room.body is None:\n        return spots\n",
-   "new": "    if True:\n        return spots\n"
+   "old": "    if side != \"corner\" or room.body is None:\n        return on_box\n",
+   "new": "    if True:\n        return on_box\n"
   },
   {
    "label": "a unit without graphics not caught",
@@ -43817,14 +43874,14 @@ Write `<scratchpad>/arms-25.json`:
   {
    "label": "a blocked reference takes the value's fallback",
    "file": "src/kicad_skill/domain/schematic/sheet.py",
-   "old": "    reference = _clear_spot(above, texts[0], room.pins) or spots[0]",
-   "new": "    reference = _clear_spot(above, texts[0], room.pins) or spots[1]"
+   "old": "        reference=_clear_spot(above, reference, room.pins) or on_box.reference,",
+   "new": "        reference=_clear_spot(above, reference, room.pins) or on_box.value,"
   },
   {
    "label": "the value judged by the reference's width",
    "file": "src/kicad_skill/domain/schematic/sheet.py",
-   "old": "    value = _clear_spot(below, texts[1], room.pins) or spots[1]",
-   "new": "    value = _clear_spot(below, texts[0], room.pins) or spots[1]"
+   "old": "        value=_clear_spot(below, value, room.pins) or on_box.value,",
+   "new": "        value=_clear_spot(below, reference, room.pins) or on_box.value,"
   },
   {
    "label": "pin lines of length zero",
@@ -43835,14 +43892,20 @@ Write `<scratchpad>/arms-25.json`:
   {
    "label": "the writer keeps the box corner",
    "file": "src/kicad_skill/domain/schematic/sheet.py",
-   "old": "    def part(self, u: _Unit) -> list[Any]:\n        (ref_at, ref_justify), (value_at, value_justify) = _unit_spots(u)",
-   "new": "    def part(self, u: _Unit) -> list[Any]:\n        (ref_at, ref_justify), (value_at, value_justify) = field_spots(field_room(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror)).box, u.fields)"
+   "old": "    def part(self, u: _Unit) -> list[Any]:\n        spots = _unit_spots(u)\n",
+   "new": "    def part(self, u: _Unit) -> list[Any]:\n        box_reference, box_value = field_spots(field_room(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror)).box, u.fields)\n        spots = FieldSpots(reference=box_reference, value=box_value)\n"
   },
   {
    "label": "the Layout claims the box corner",
    "file": "src/kicad_skill/domain/schematic/placement.py",
    "old": "        room = field_room(symbol, unit, at, orient)\n",
    "new": "        room = field_room(symbol, unit, at, orient).__class__((box.x0, box.y0, box.x1, box.y1))\n"
+  },
+  {
+   "label": "the reference and the value trade spots",
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "        (ref_at, ref_justify), (value_at, value_justify) = spots.reference, spots.value\n        props = [",
+   "new": "        (ref_at, ref_justify), (value_at, value_justify) = spots.value, spots.reference\n        props = ["
   }
  ]
 }
@@ -43850,7 +43913,7 @@ Write `<scratchpad>/arms-25.json`:
 
 Run: `python3 <plugin>/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-25.json --python .venv/bin/python --timeout 300 --log-dir <scratchpad>/arms-25-logs`
 
-Expected: baseline GREEN first and last, every arm KILLED. Item 9 at 164398b: 10 of 10 KILLED.
+Expected: baseline GREEN first and last, every arm KILLED. Item 9 at b7c3516: 11 of 11 KILLED (the swap arm added with `FieldSpots`).
 
 - [ ] **Step 6: Gate and commit**
 
@@ -43865,6 +43928,8 @@ corners of its box with the pins included, so the text stood past the pin ends: 
 right corners first, then the left ones, and keeps the spot outside the pins only where a pin line
 runs through the text at both corners. Sheet geometry, the writer and the Layout's claims read the
 same spots (field_room, place_fields).
+place_fields returns a FieldSpots record and takes the two texts by name, so the reference and the
+value cannot trade places by position.
 ```
 
 ### Task 26: a PWR_FLAG stands on a wire of its own
@@ -43881,37 +43946,117 @@ the flag's outline and its text (a flag that would cover something already place
 line takes it on a spot of its own, as before; a part placed later over it is refused), and tag the flag's point so no
 wire may end on it. Power symbols needed no change: the drawer already refuses one on its own wire's end.
 
-Existing tests that pinned a flag on a pin or on a wire end (the ERC oracle, the change pass, turns, sheet) pass
-`stub=0`, because what they test is the pin's or the drag's behaviour, not the flag's place; the placement tests that
-read `Line.flags` expect the flag's point one stub above the join.
+Three things keep the wire from breaking what a flag on its point did right:
+
+- **It never runs into a part or along its line.** A wire that would enter a part's body, run over a pin's line, or
+  lie along a wire through `at` (the line it marks) is refused when drawn (`ValueError`), naming what it runs into
+  and the first other rotation that clears it (the opposite one first, then the two across): "power flag at (x, y)
+  at rotation 0: its wire would run through the body of R1; turn it (rotation=180)". Where no rotation clears it the
+  message says to draw the wire and pass `stub=0`. Without this a flag on a resistor's lower pin at rotation 0 drew its
+  wire up through the body with `problems()` empty (measured on the lens review's chain).
+- **It goes where its join point goes.** A change-list move, a label move, a block move (each a drag), a turn and a
+  block turn (each a rip-up and route) took a flag on a pin along only when it stood on the pin itself. Now a flag at
+  the free end of a wire of its own that leaves a moved point moves with that wire as one piece: a drag shifts both ends
+  by the point's shift, a turn draws the wire again off the turned pin, turned with it, and neither rips it up
+  (`_flag_stubs` finds such a flag the way Task 29's flag move does, by `_own_wire`: the wire leaving the flag's point
+  away from its graphic, where nothing else meets that point: a flag whose point is a bend of a line going on stays
+  where it stands). The real write runs the same pass, so a written move takes it along too. Without this, R3 moved by
+  (2, 2) grid steps left its flag behind at (114.3, 77.47) with the wire dragged into an L over where R3 had stood,
+  applied and with `problems()` empty (measured on the lens review's chain).
+- **A flag whose wire meets nothing keeps its own message.** `problems()` says "power flag at (x, y) connects to
+  nothing: its wire ends loose at (x, y)" for the loose end of a flag's wire, instead of the bare "wire end at (x, y)
+  is connected to nothing", when the wire is the flag's own (its point holds the flag and that one wire end). A
+  loose wire off a flag on a bend keeps the bare message: that flag reaches its line.
+
+The tests that show a flag going along with its pin draw it on its default wire (the change pass's `tags` variant,
+the turn's `_no_wire_design` with `stub`, a block's boundary pin, a written move); a copy at `stub=0` keeps the old
+case. The ERC oracle and the sheet's own tests that pinned a flag on a pin or a wire end pass `stub=0`, because what
+they test is not the flag's place; the placement tests that read `Line.flags` expect the flag's point one stub above
+the join.
 
 **Files:**
-- Modify: `src/kicad_skill/domain/schematic/sheet.py` (`FLAG_STUB`, `power_flag(at, *, rotation=0, stub=FLAG_STUB)
-  -> Point`), `src/kicad_skill/domain/schematic/placement.py` (`Layout._flag`, `Line.flags`' docstring)
+- Modify: `src/kicad_skill/domain/schematic/sheet.py` (`FLAG_STUB`, `power_flag(at, *, rotation=0, stub=FLAG_STUB) ->
+  Point`, `_flag_wire_blocked`, `_flag_refusal`, `_pos`), `src/kicad_skill/domain/schematic/placement.py`
+  (`Layout._flag`, `Line.flags`' docstring), `src/kicad_skill/domain/schematic/connectivity.py` (`report_loose_ends`),
+  `src/kicad_skill/domain/schematic/changes.py` (`_Stub`, `_flag_wire`, `_own_wire`, `_flag_stubs`, `_stub_moves`,
+  `_turn_stubs`; `_drag` and `_rerouted` carry the flags; `_rerouted` takes the turn's `angle`)
 - Modify: `skills/kicad-skill/references/schematic-readability.md` (rules 19, 21, 26 and the API bullet)
 - Modify: `tests/test_schematic_sheet.py`, `tests/test_schematic_placement.py`, `tests/test_schematic_changes.py`,
-  `tests/test_schematic_erc_kicad_oracle.py`, `tests/test_schematic_turns.py`
+  `tests/test_schematic_erc_kicad_oracle.py`, `tests/test_schematic_turns.py`, `tests/test_schematic_blocks.py`,
+  `tests/test_schematic_changes_write.py`
 - Create (scratch, not committed): `<scratchpad>/arms-26.json`
 
 **Interfaces:**
-- Consumes: `Sheet.wire`, `to_sheet`, `key`, `on_grid`, `GRID`; `Layout`'s `_claim`, `_tagged`, `_grow`, `gap`.
+- Consumes: `Sheet.wire`, `to_sheet`, `key`, `inside`, `on_grid`, `GRID`, `cuts`; `Layout`'s `_claim`, `_tagged`,
+  `_grow`, `gap`; the change pass's `_drag`, `_rerouted`, `_items`, `rip_up`.
 - Produces: `kicad_skill.domain.schematic.sheet.FLAG_STUB = 2 * GRID` and `Sheet.power_flag(at, *, rotation=0,
-  stub=FLAG_STUB) -> Point` (the flag's point; Task 29's flag move reads `FLAG_STUB` and the wire's direction).
-  Raises `ValueError` "stub <mm> is not 0 or a positive multiple of the 1.27 mm grid" for a bad stub.
+  stub=FLAG_STUB) -> Point` (the flag's point). Raises `ValueError` "stub <mm> is not 0 or a positive multiple of
+  the 1.27 mm grid" for a bad stub, and "power flag at (x, y) at rotation R: its wire would run <through the body of
+  REF | over pin REF.N | along the wire (x, y)-(x, y)>; turn it (rotation=R2)" for a blocked wire.
+  `changes._own_wire(sheet, at, rotation) -> Segment | None` (the flag's own wire as (join point, flag point), None
+  when the flag's point holds anything else, so a flag drawn on a bend has none),
+  which Task 29's flag move reads with `FLAG_STUB`.
 
 **Out of scope** - do NOT touch, though they look related:
 - Power symbols (`Sheet.power`): already on a wire of their own; the drawer's refusal stays as it is.
 - The lint of a flag (Task 27) and the flag entry (Task 29).
-- pwm's generator: it calls `power_flag` unchanged and gets the wire.
+- pwm's generator: it calls `power_flag` unchanged and gets the wire (its three flags clear every check).
+- A flag's wire crossing another wire's middle, or ending on something: `problems()` and the lint say so already.
 
 **STOP conditions** - stop and report rather than improvise, if:
 - a flag's wire runs away from its graphic for any rotation (Step 1's parametrized test pins all four);
-- an existing test needs another change than `stub=0` or the flag point one stub off the line;
-- `problems()` or kicad-cli ERC on a sheet with a stubbed flag reports anything the stubless flag did not.
+- an existing test needs another change than `stub=0`, a rotation that clears the new refusal, or the flag point
+  one stub off the line;
+- `problems()` or kicad-cli ERC on a sheet with a stubbed flag reports anything the stubless flag did not;
+- pwm SMD or THT fails to build with the new refusal (its flags must all clear it).
 
 - [ ] **Step 1: Write the failing tests**
 
-The sheet's new tests (the wire off the line, a bend becoming a junction with its dot, the four rotations, `stub=0`, a bad stub refused) and the placement test of the claim; the existing tests that pinned a flag on a pin or a wire end pass `stub=0`, and the placement tests reading `Line.flags` expect the flag one stub above the join.
+The sheet's new tests (the wire off the line, a bend becoming a junction with its dot, the four rotations, `stub=0`, a bad stub refused; a wire into a body, over a pin, along its line refused with the rotation that clears it, and the message when none does; a flag whose own wire meets nothing named by the flag, a loose wire off a flag on a bend not) and the placement test of the claim. The change pass's tests draw the flag on its default wire and see it go along: a move of R3 (the `tags` variant; `tags-on-pin` keeps the stub=0 case), a label move, a turn, a block move and turn, a written move; and a flag whose point is a bend of a line going on stays. The ERC oracle and the hierarchy fixture's flag on U1's GND pin pass `stub=0`; the placement tests reading `Line.flags` expect the flag one stub above the join.
+
+In `tests/test_schematic_blocks.py`, replace:
+
+```
+        assert labels == [((88.9, 53.34), 90), ((91.44, 50.8), 0)]
+```
+
+with:
+
+```
+        assert labels == [((88.9, 53.34), 90), ((91.44, 50.8), 0)]
+
+
+@pytest.mark.parametrize(
+    ("change", "flag", "wire"),
+    [
+        (block(dy=2.54), ((73.66, 49.53), 90), ((76.2, 49.53), (73.66, 49.53))),
+        (block(angle=90), ((78.74, 59.69), 180), ((78.74, 57.15), (78.74, 59.69))),
+    ],
+    ids=["move", "turn"],
+)
+def test_a_flag_on_a_wire_of_its_own_off_a_boundary_pin_goes_along_with_the_pin(
+    library: SymbolLibrary, change: BlockChange, flag: tuple[Point, int], wire: tuple[Point, Point]
+) -> None:
+    design = amp(library)
+    design.root.power_flag((76.2, 46.99), rotation=90)  # left off R2's pin 1, whose wire runs to R1
+    changed = apply_changes(design, [change], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    assert changed.design.root.content.flags == [flag]
+    assert wire in changed.design.root.content.wires
+    assert changed.design.problems() == []
+```
+
+In `tests/test_schematic_changes.py`, replace:
+
+```
+Variant = Literal["plain", "out-wire", "x-end-right", "x-end-below", "flat-r3", "tags", "x-crossing"]
+```
+
+with:
+
+```
+Variant = Literal["plain", "out-wire", "x-end-right", "x-end-below", "flat-r3", "tags", "tags-on-pin", "x-crossing"]
+```
 
 In `tests/test_schematic_changes.py`, replace:
 
@@ -43922,7 +44067,92 @@ In `tests/test_schematic_changes.py`, replace:
 with:
 
 ```
-    sheet.power_flag(r3["2"], stub=0)  # on the pin itself, so it moves with the pin
+    sheet.power_flag(r3["2"], rotation=180)  # on a wire of its own down from the pin, away from R3's body
+
+
+def _tags_on_pin(sheet: Sheet) -> None:
+    r3 = sheet.place("R3", (114.3, 76.2))
+    sheet.no_connect(r3["1"])
+    sheet.power("+5V", r3["2"])
+    sheet.power_flag(r3["2"], stub=0)  # on the pin itself, as a generator that drew no wire for it
+```
+
+In `tests/test_schematic_changes.py`, replace:
+
+```
+    "tags": ({"+5V": {("R3", "2")}}, _tags),
+```
+
+with:
+
+```
+    "tags": ({"+5V": {("R3", "2")}}, _tags),
+    "tags-on-pin": ({"+5V": {("R3", "2")}}, _tags_on_pin),
+```
+
+In `tests/test_schematic_changes.py`, replace:
+
+```
+    assert content.flags == [((116.84, 82.55), 0)]
+```
+
+with:
+
+```
+    assert content.flags == [((116.84, 85.09), 180)]  # one stub below the moved pin, as it stood below the old one
+    assert ((116.84, 82.55), (116.84, 85.09)) in content.wires  # its wire went along, straight
+    assert ((114.3, 80.01), (114.3, 82.55)) not in content.wires
+
+
+def test_a_flag_drawn_on_the_pin_itself_moves_with_the_pin(library: SymbolLibrary) -> None:
+    changed = apply_changes(chain(library, "tags-on-pin"), [move("R3", (114.3, 76.2), 2, 2)], root_file=TOP)
+    assert changed.outcomes[0].status is ChangeStatus.APPLIED
+    assert changed.design.root.content.flags == [((116.84, 82.55), 0)]
+
+
+def test_a_flag_on_a_wire_of_its_own_off_a_moved_label_goes_along(library: SymbolLibrary) -> None:
+    design = chain(library)
+    design.root.power_flag((88.9, 50.8))  # its wire up from OUT's label, at the end of R2's wire
+    changed = apply_changes(design, [label("OUT", (88.9, 50.8), 0, 4)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [((88.9, 53.34), 0)]
+    assert ((88.9, 55.88), (88.9, 53.34)) in content.wires
+    assert changed.design.problems() == []
+
+
+def test_a_flag_whose_point_holds_another_wire_stays_where_it_stands(library: SymbolLibrary) -> None:
+    design = chain(library)
+    design.root.power_flag((88.9, 50.8))  # its wire up from OUT's label ...
+    design.root.wire((88.9, 48.26), (93.98, 48.26))  # ... but its point is a bend of a line going on: not its own
+    changed = apply_changes(design, [label("OUT", (88.9, 50.8), 0, 4)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [((88.9, 48.26), 0)]
+    assert ((88.9, 48.26), (93.98, 48.26)) in content.wires
+```
+
+In `tests/test_schematic_changes_write.py`, replace:
+
+```
+    assert drawing(design) == drawing(chain(library)), "the caller's design is never changed"
+```
+
+with:
+
+```
+    assert drawing(design) == drawing(chain(library)), "the caller's design is never changed"
+
+
+def test_a_written_move_takes_a_flag_on_a_wire_of_its_own_along_with_the_pin(
+    library: SymbolLibrary, tmp_path: Path
+) -> None:
+    _list(tmp_path, [move("R3", (114.3, 76.2), 2, 2)])
+    chain(library, "tags").write(tmp_path / TOP)
+    assert [(e.index, e.entry.kind) for e in _receipt(tmp_path).applied] == [(0, "move")]
+    text = _r2(tmp_path)
+    assert '(lib_id "power:PWR_FLAG")\n\t\t(at 116.84 85.09 180)' in text
+    assert "(xy 116.84 82.55)\n\t\t\t(xy 116.84 85.09)" in text  # its wire, straight below the moved pin
 ```
 
 In `tests/test_schematic_erc_kicad_oracle.py`, replace:
@@ -43938,6 +44168,18 @@ with:
         # stub=0: each flag on the point itself, so the drawing ERC judges is the one without flags plus the flags
         sheet.power_flag((20.32, 55.88), stub=0)  # on VIN, at the end of R1's wire, where its label sits
         sheet.power_flag((63.5, 91.44), stub=0)  # on GND, at C1's power symbol
+```
+
+In `tests/test_schematic_hierarchy.py`, replace:
+
+```
+    sheet.power_flag(u1["GND"])
+```
+
+with:
+
+```
+    sheet.power_flag(u1["GND"], stub=0)  # on the pin, beside GND: a wire up would run over the pin into U1
 ```
 
 In `tests/test_schematic_placement.py`, replace:
@@ -44013,6 +44255,23 @@ def test_a_layout_flag_claims_its_graphic_at_the_wire_s_free_end(library: Symbol
 In `tests/test_schematic_sheet.py`, replace:
 
 ```
+from kicad_fixtures import make_netlist, needs_library
+
+from kicad_skill.domain.sexpr import Symbol, head, loads
+```
+
+with:
+
+```
+from kicad_fixtures import make_netlist, needs_library
+
+from kicad_skill.domain.schematic.geometry import Orientation
+from kicad_skill.domain.sexpr import Symbol, head, loads
+```
+
+In `tests/test_schematic_sheet.py`, replace:
+
+```
     from pathlib import Path
 ```
 
@@ -44021,7 +44280,7 @@ with:
 ```
     from pathlib import Path
 
-    from kicad_skill.schematic import Point
+    from kicad_skill.schematic import Placed, Point
 ```
 
 In `tests/test_schematic_sheet.py`, replace:
@@ -44096,6 +44355,76 @@ def test_a_power_flag_s_wire_runs_toward_its_graphic(library: SymbolLibrary, rot
     assert sheet.wire_points() == [((50.8, 50.8), end)]
 
 
+def _one_resistor(library: SymbolLibrary, *, rotation: int = 0) -> tuple[Sheet, Placed]:
+    sheet = Sheet(make_netlist({"R1": ("Device:R", "1k")}, {}), library)
+    return sheet, sheet.place("R1", (50.8, 50.8), orient=Orientation(rotation=rotation))
+
+
+def test_a_power_flag_whose_wire_would_run_into_a_body_is_refused_naming_the_rotation_that_clears_it(
+    library: SymbolLibrary,
+) -> None:
+    sheet, r1 = _one_resistor(library)
+    with pytest.raises(
+        ValueError,
+        match=r"^power flag at \(50\.8, 54\.61\) at rotation 0: its wire would run "
+        r"through the body of R1; turn it \(rotation=180\)$",
+    ):
+        sheet.power_flag(r1["2"])  # R1's lower pin: up runs into the body
+    assert (sheet.wire_points(), sheet.content.flags) == ([], [])  # nothing drawn
+    assert sheet.power_flag(r1["2"], rotation=180) == (50.8, 57.15)
+
+
+def test_a_power_flag_whose_wire_would_run_over_a_pin_is_refused(library: SymbolLibrary) -> None:
+    sheet, _ = _one_resistor(library, rotation=90)  # lying flat: pin 1's line runs from (46.99, 50.8) to the body
+    with pytest.raises(ValueError, match=r"its wire would run over pin R1\.1; turn it \(rotation=180\)$"):
+        sheet.power_flag((46.99, 53.34))  # up onto pin 1's tip
+    assert sheet.content.flags == []
+
+
+@pytest.mark.parametrize(
+    ("legs", "clears"),
+    [
+        ([((50.8, 38.1), (50.8, 63.5))], 90),  # a vertical line: up and down run along it, left is clear
+        ([((50.8, 38.1), (50.8, 63.5)), ((38.1, 50.8), (50.8, 50.8))], 270),  # and a leg in from the left
+    ],
+    ids=["line", "tee"],
+)
+def test_a_power_flag_whose_wire_would_run_along_its_line_is_refused_naming_the_first_clear_turn(
+    library: SymbolLibrary, legs: list[tuple[Point, Point]], clears: int
+) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    for a, b in legs:
+        sheet.wire(a, b)
+    with pytest.raises(
+        ValueError,
+        match=rf"^power flag at \(50\.8, 50\.8\) at rotation 0: its wire would run along the wire \(50\.8, 38\.1\)-"
+        rf"\(50\.8, 63\.5\); turn it \(rotation={clears}\)$",
+    ):
+        sheet.power_flag((50.8, 50.8))
+    assert sheet.power_flag((50.8, 50.8), rotation=clears) != (50.8, 50.8)
+
+
+def test_a_power_flag_with_no_clear_rotation_is_told_to_draw_its_own_wire(library: SymbolLibrary) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    sheet.wire((50.8, 38.1), (50.8, 63.5))
+    sheet.wire((38.1, 50.8), (63.5, 50.8))
+    with pytest.raises(ValueError, match=r"and at every other rotation too; draw its wire yourself and pass stub=0$"):
+        sheet.power_flag((50.8, 50.8))
+
+
+def test_a_flag_whose_wire_meets_nothing_is_named_by_the_flag(library: SymbolLibrary) -> None:
+    sheet = Sheet(make_netlist({}, {}), library)
+    sheet.power_flag((25.4, 25.4))
+    assert sheet.problems() == ["power flag at (25.4, 22.86) connects to nothing: its wire ends loose at (25.4, 25.4)"]
+
+
+def test_a_loose_wire_off_a_flag_on_a_bend_is_the_wire_s_own_problem(library: SymbolLibrary) -> None:
+    sheet, r1 = _one_resistor(library)
+    sheet.wire(r1["1"], (50.8, 43.18), (55.88, 43.18))  # R1's pin up to a bend, then on to a loose end
+    sheet.power_flag((50.8, 43.18), stub=0)  # on the bend: it reaches R1's net through the wire
+    assert sheet.problems() == ["wire end at (55.88, 43.18) is connected to nothing"]
+
+
 def test_a_power_flag_with_stub_0_stands_on_the_point_and_draws_no_wire(library: SymbolLibrary) -> None:
     sheet = Sheet(make_netlist({}, {}), library)
     assert sheet.power_flag((50.8, 50.8), stub=0) == (50.8, 50.8)
@@ -44131,21 +44460,67 @@ with:
 In `tests/test_schematic_turns.py`, replace:
 
 ```
+def _no_wire_design(library: SymbolLibrary) -> Schematic:
+    """R3 with no wire at all: a no-connect flag on pin 1, a label X and a power flag on pin 2."""
+```
+
+with:
+
+```
+def _no_wire_design(library: SymbolLibrary, *, stub: float = 0.0) -> Schematic:
+    """R3 with no wire to another part: a no-connect flag on pin 1, a label X and a power flag on pin 2.
+
+    With ``stub`` the flag stands on a wire of its own that long, running left off pin 2.
+    """
+```
+
+In `tests/test_schematic_turns.py`, replace:
+
+```
     design.root.power_flag(r3["2"])
 ```
 
 with:
 
 ```
-    design.root.power_flag(r3["2"], stub=0)  # on the pin itself, so it turns with the pin
+    design.root.power_flag(r3["2"], rotation=90, stub=stub)
+```
+
+In `tests/test_schematic_turns.py`, replace:
+
+```
+    assert content.flags == [((105.41, 76.2), 90)]
+    half = apply_changes(design, [SymbolTurn(TOP, "R3", 1, (101.6, 76.2), 180)], root_file=TOP)
+    assert [(o.status, o.detail) for o in half.outcomes] == [(ChangeStatus.APPLIED, "")]
+    assert half.lint_before == half.lint_after  # no wire drawn, the lint as it was: no length to judge
+```
+
+with:
+
+```
+    assert content.flags == [((105.41, 76.2), 180)]
+    half = apply_changes(design, [SymbolTurn(TOP, "R3", 1, (101.6, 76.2), 180)], root_file=TOP)
+    assert [(o.status, o.detail) for o in half.outcomes] == [(ChangeStatus.APPLIED, "")]
+    assert half.lint_before == half.lint_after  # no wire drawn, the lint as it was: no length to judge
+
+
+def test_a_flag_on_a_wire_of_its_own_turns_with_its_pin_and_its_wire_with_it(library: SymbolLibrary) -> None:
+    design = _no_wire_design(library, stub=2.54)
+    assert design.root.content.flags == [((99.06, 80.01), 90)]  # left of pin 2, on its wire
+    changed = apply_changes(design, [SymbolTurn(TOP, "R3", 1, (101.6, 76.2), 90)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [((105.41, 78.74), 180)]  # pin 2 went to (105.41, 76.2); the wire turned down with it
+    assert content.wires == [((105.41, 76.2), (105.41, 78.74))]
+    assert changed.design.problems() == []
 ```
 
 
 - [ ] **Step 2: Run the tests to see them fail**
 
-Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_sheet.py tests/test_schematic_placement.py tests/test_schematic_changes.py tests/test_schematic_erc_kicad_oracle.py tests/test_schematic_turns.py`
+Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_sheet.py tests/test_schematic_placement.py tests/test_schematic_changes.py tests/test_schematic_erc_kicad_oracle.py tests/test_schematic_turns.py tests/test_schematic_blocks.py tests/test_schematic_changes_write.py tests/test_schematic_hierarchy.py`
 
-Expected: FAIL. Measured at item 9: 20 failed, 150 passed: the sheet's new tests (no stub wire, the flag on the point), the placement tests (the flag claimed on the line, the flag point one stub off), and every changed test passing `stub=0` (`unexpected keyword argument 'stub'`).
+Expected: FAIL. Measured at item 9: 53 failed, 203 passed: the sheet's new tests (no stub wire, the flag on the point, the refusals and their messages, the loose-wire messages), the placement tests (the flag claimed on the line, the flag point one stub off), the change pass's flag tests (the flag left behind by a move, a label move, a turn, a block, a written move), and every changed test passing `stub=0` (`unexpected keyword argument 'stub'`, which also breaks the hierarchy fixture and every test drawing it).
 
 - [ ] **Step 3: Implement**
 
@@ -44161,7 +44536,8 @@ with:
     **lint()** `label-needs-wire` (warning). A `PWR_FLAG` names no net and stands the same way: `sheet.power_flag(at)`
     draws a wire of its own, 2.54 mm from `at` toward the flag's graphic, and puts the flag at its free end, so `at`
     may be a bend, a tee or the middle of a line (the sheet draws the junction dot there) and the flag never sits on
-    one. **drawer**.
+    one. A wire that would run into a part's body, over a pin or along the line itself is refused, the message naming
+    the rotation that clears it; a move or turn of what the wire leaves takes the wire and the flag along. **drawer**.
 ```
 
 In `skills/kicad-skill/references/schematic-readability.md`, replace:
@@ -44206,7 +44582,266 @@ with:
 - `power_flag(at, rotation=0, stub=FLAG_STUB)` puts KiCad's `power:PWR_FLAG` on a wire `stub` mm long (2.54 by
   default) that leaves `at`, a point of the rail, toward the flag's graphic, and returns where the flag stands;
   `stub=0` puts it on `at` itself, which must then be a wire end, a pin, a label or a power symbol. The flag names no
-  net. Use it, never `power("PWR_FLAG", at)`: `power()` names a net after its symbol.
+  net. A wire that would run into a body, over a pin or along the line at `at` raises `ValueError` naming the
+  rotation that clears it. Use it, never `power("PWR_FLAG", at)`: `power()` names a net after its symbol.
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+symbols, power flags and no-connect flags on its pins move with it. A label (or hierarchical label, or
+```
+
+with:
+
+```
+symbols, power flags and no-connect flags on its pins move with it, and so does a power flag on a wire of
+its own leaving one of them (:meth:`~kicad_skill.domain.schematic.sheet.Sheet.power_flag`): its wire and the
+flag go along as one piece, by the same shift, so the flag stays at the free end of a straight wire; a turn
+turns them with the pin. A label (or hierarchical label, or
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+import copy
+```
+
+with:
+
+```
+import copy
+import math
+from collections import Counter
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        return self._rerouted(sheet, wired, lambda: _turn_units(sheet, [index], None, change.angle))
+```
+
+with:
+
+```
+        return self._rerouted(sheet, wired, lambda: _turn_units(sheet, [index], None, change.angle), angle=change.angle)
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        return self._rerouted(sheet, edge, lambda: _carry_block(sheet, block, carry), before=before)
+```
+
+with:
+
+```
+        return self._rerouted(sheet, edge, lambda: _carry_block(sheet, block, carry), angle=carry.angle, before=before)
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        turn: Callable[[], set[str]],
+        *,
+        before: Sequence[Segment] | None = None,
+```
+
+with:
+
+```
+        turn: Callable[[], set[str]],
+        *,
+        angle: int,
+        before: Sequence[Segment] | None = None,
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        the routes are drawn among the wires as ``turn`` left them. The checks compare the drawing with ``before``:
+        the sheet's wires before the entry, the block's own carried along (by default the sheet's wires as they
+        are), so a tee or a run the block carried along unchanged is not new.
+```
+
+with:
+
+```
+        the routes are drawn among the wires as ``turn`` left them. A power flag on a wire of its own leaving one of
+        ``starts`` is not ripped up: its wire and the flag turn ``angle`` with the pin. The checks compare the
+        drawing with ``before``: the sheet's wires before the entry, the block's own carried along (by default the
+        sheet's wires as they are), so a tee or a run the block carried along unchanged is not new.
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        ripped = rip_up(start.wires, starts=starts, stops=_items(sheet))
+```
+
+with:
+
+```
+        stubs = _flag_stubs(sheet, starts)
+        own = {s.wire for s in stubs}
+        loose = [w for w in start.wires if (key(w[0]), key(w[1])) not in own]
+        ripped = rip_up(loose, starts=starts, stops=_items(sheet))
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        moved = {at: pins_after[pin] for pin, at in pins_before.items()}
+```
+
+with:
+
+```
+        moved = {at: pins_after[pin] for pin, at in pins_before.items()}
+        _turn_stubs(sheet, stubs, moved, angle)
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        flags there. ``carried`` wires are already where they go (a block's own) and are drawn as they are;
+```
+
+with:
+
+```
+        flags there; a power flag on a wire of its own leaving a moved point moves with its wire by the same
+        shift. ``carried`` wires are already where they go (a block's own) and are drawn as they are;
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        wires_before = start.wires if before is None else before
+```
+
+with:
+
+```
+        wires_before = start.wires if before is None else before
+        moves = {**moves, **_stub_moves(sheet, moves)}
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+        return _stale(f"{change.ref} unit {change.unit} sits at {_pos(at)}, not at {_pos(change.at)}")
+    return index
+
+```
+
+with:
+
+```
+        return _stale(f"{change.ref} unit {change.unit} sits at {_pos(at)}, not at {_pos(change.at)}")
+    return index
+
+
+@dataclass(frozen=True)
+class _Stub:
+    """A power flag on a wire of its own: the wire (the point it leaves, the flag's point), rotation and length."""
+
+    wire: Segment
+    rotation: int
+    length: float
+
+
+def _flag_wire(wires: Sequence[Segment], at: Point, rotation: int) -> Segment | None:
+    """The wire ending at ``at`` that runs from there away from the flag's graphic, as (its other end, ``at``).
+
+    Only the direction is checked; :func:`_own_wire` decides whether that wire is the flag's own.
+    """
+    for a, b in wires:
+        for here, there in ((key(a), key(b)), (key(b), key(a))):
+            if here == at and there != at and key(to_sheet(there, rotation, (0.0, math.dist(a, b)))) == at:
+                return there, here
+    return None
+
+
+def _own_wire(sheet: Sheet, at: Point, rotation: int) -> Segment | None:
+    """The flag at ``at``'s own wire, as (the point it leaves its line, the flag's point); None when it has none.
+
+    A wire is the flag's own when it runs from the flag's point away from its graphic and the point holds nothing
+    else: no other wire end, no wire through it, no pin, label, no-connect flag or sheet pin. A flag drawn on a bend
+    or a wire end of its line (``stub=0``) has none, even where one of the line's wires runs that way.
+    """
+    wires = [(key(a), key(b)) for a, b in sheet.content.wires]
+    ends = sum(at in w for w in wires)
+    if ends != 1 or Counter(_items(sheet))[at] != 1 or any(inside(at, a, b) for a, b in wires):
+        return None
+    return _flag_wire(wires, at, rotation)
+
+
+def _flag_stubs(sheet: Sheet, joins: Collection[Point]) -> list[_Stub]:
+    """The power flags standing at the free end of a wire of their own that leaves one of ``joins``.
+
+    The wire is the flag's alone (:func:`_own_wire`), so it goes where the flag goes.
+    """
+    keyed = {key(p) for p in joins}
+    stubs: list[_Stub] = []
+    for at, rotation in sheet.content.flags:
+        wire = _own_wire(sheet, at, rotation)
+        if wire is not None and wire[0] in keyed and wire[1] not in keyed:
+            stubs.append(_Stub(wire, rotation, math.dist(*wire)))
+    return stubs
+
+
+def _stub_moves(sheet: Sheet, moves: Mapping[Point, Point]) -> dict[Point, Point]:
+    """Where each flag on a wire of its own leaving a point of ``moves`` goes: shifted as that point is."""
+    shifted: dict[Point, Point] = {}
+    for stub in _flag_stubs(sheet, moves):
+        join, at = stub.wire
+        new = moves[join]
+        shifted[at] = key((at[0] + new[0] - join[0], at[1] + new[1] - join[1]))
+    return shifted
+
+
+def _turn_stubs(sheet: Sheet, stubs: Sequence[_Stub], moved: Mapping[Point, Point], angle: int) -> None:
+    """Draw each flag's own wire again off its pin where ``moved`` took it, turned ``angle``, the flag at its end."""
+    content = sheet.content
+    wires, flags = list(content.wires), list(content.flags)
+    for stub in stubs:
+        join, at = stub.wire
+        start = moved.get(join, join)
+        rotation = (stub.rotation + angle) % 360
+        end = key(to_sheet(start, rotation, (0.0, stub.length)))  # library y up: toward the flag's graphic
+        wires.append((start, end))
+        flags = [(end, rotation) if (p, r) == (at, stub.rotation) else (p, r) for p, r in flags]
+    sheet.content = replace(content, wires=wires, flags=flags)
+
+```
+
+In `src/kicad_skill/domain/schematic/connectivity.py`, replace:
+
+```
+        for p, members in self.ends.items():
+            if len(members) == 1 and not self.touches[p] and not self.wires_through(p):
+                self.drawing.problems.append(f"wire end at {_pos(p)} is connected to nothing")
+```
+
+with:
+
+```
+        """A wire end touching nothing; named by the power flag at the wire's other end when the wire is the flag's own.
+
+        The flag's own wire is the only thing its point holds besides the flag, so the flag then reaches nothing
+        either; a flag on a bend or a pin reaches its line, and the loose end is the bare wire's.
+        """
+        flags = {f for f in map(key, self.flags) if len(self.ends[f]) == 1 and self.touches[f] == 1}
+        for p, members in self.ends.items():
+            if len(members) == 1 and not self.touches[p] and not self.wires_through(p):
+                wire = self.wires[members[0]]
+                far = key(wire.b) if key(wire.a) == p else key(wire.a)
+                if far in flags:
+                    message = f"power flag at {_pos(far)} connects to nothing: its wire ends loose at {_pos(p)}"
+                else:
+                    message = f"wire end at {_pos(p)} is connected to nothing"
+                self.drawing.problems.append(message)
 ```
 
 In `src/kicad_skill/domain/schematic/placement.py`, replace:
@@ -44264,6 +44899,18 @@ with:
 In `src/kicad_skill/domain/schematic/sheet.py`, replace:
 
 ```
+from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, key, on_grid, to_sheet
+```
+
+with:
+
+```
+from kicad_skill.domain.schematic.geometry import GRID, Orientation, Point, inside, key, on_grid, to_sheet
+```
+
+In `src/kicad_skill/domain/schematic/sheet.py`, replace:
+
+```
 __all__ = [
 ```
 
@@ -44286,6 +44933,28 @@ with:
 _POWER_FLAG = "power:PWR_FLAG"
 #: How far a ``PWR_FLAG`` stands off the line it marks, on a wire of its own: two grid steps.
 FLAG_STUB = 2 * GRID
+```
+
+In `src/kicad_skill/domain/schematic/sheet.py`, replace:
+
+```
+def _require_grid(*points: Point) -> None:
+    for p in points:
+        if not on_grid(p):
+            raise ValueError(f"point ({number(p[0])}, {number(p[1])}) is off the 1.27 mm connection grid")
+```
+
+with:
+
+```
+def _pos(p: Point) -> str:
+    return f"({number(p[0])}, {number(p[1])})"
+
+
+def _require_grid(*points: Point) -> None:
+    for p in points:
+        if not on_grid(p):
+            raise ValueError(f"point {_pos(p)} is off the 1.27 mm connection grid")
 ```
 
 In `src/kicad_skill/domain/schematic/sheet.py`, replace:
@@ -44318,12 +44987,16 @@ with:
         the rail: on a wire, a pin, a label or a power symbol. ``stub=0`` puts the flag on ``at``
         itself, for a generator that drew the flag's wire: ``at`` is then that wire's free end.
 
+        The wire may not run through a part's body, over a pin's line or along a wire through ``at``
+        (the line it marks); such a flag is refused, the message naming the rotation that clears it.
+        That check draws each part's outline and pins once per call.
+
         Returns:
             Where the flag stands: the free end of its wire (``at`` itself with ``stub=0``).
 
         Raises:
-            ValueError: ``at`` is off the grid, ``stub`` is negative or off the grid, or ``rotation`` is
-                not 0, 90, 180 or 270.
+            ValueError: ``at`` is off the grid, ``stub`` is negative or off the grid, ``rotation`` is
+                not 0, 90, 180 or 270, or the wire would run through a body, over a pin or along the line.
         """
         _require_grid(at)
         if stub < 0 or not on_grid((stub, 0.0)):
@@ -44331,17 +45004,51 @@ with:
         self.library.load(_POWER_FLAG)
         end = to_sheet(key(at), rotation, (0.0, stub))  # library y up: the flag's graphic stands that way
         if stub:
+            blocked = self._flag_wire_blocked(key(at), rotation, stub)
+            if blocked is not None:
+                raise ValueError(self._flag_refusal(key(at), rotation, stub, blocked))
             self.content.wires.append((key(at), end))
         self.content.flags.append((end, rotation))
         return end
+
+    def _flag_wire_blocked(self, at: Point, rotation: int, stub: float) -> str | None:
+        """What a flag's wire ``stub`` mm long off ``at`` at ``rotation`` would run through or along; None if clear.
+
+        Its grid points past ``at`` may not lie on a wire through ``at`` (it would run along the line it marks) or
+        on a pin's line, and the wire may not enter a part's body.
+        """
+        steps = [key(to_sheet(at, rotation, (0.0, GRID * k))) for k in range(1, round(stub / GRID) + 1)]
+        end = steps[-1]
+        for a, b in self.content.wires:
+            ka, kb = key(a), key(b)
+            if (inside(at, ka, kb) or at in (ka, kb)) and (inside(steps[0], ka, kb) or steps[0] in (ka, kb)):
+                return f"along the wire {_pos(ka)}-{_pos(kb)}"
+        for u in self.content.units:
+            view = self._part_view(u)
+            if view.outline is not None and cuts(at, end, view.outline):
+                return f"through the body of {u.part.ref}"
+            for pin in view.pins:
+                tip, base = key(pin.at), key(pin.end)
+                if tip != base and any(inside(p, tip, base) or p in (tip, base) for p in steps):
+                    return f"over pin {u.part.ref}.{pin.number}"
+        return None
+
+    def _flag_refusal(self, at: Point, rotation: int, stub: float, blocked: str) -> str:
+        """The refusal of a flag whose wire is ``blocked``, naming the first other rotation that clears it."""
+        refused = f"power flag at {_pos(at)} at rotation {rotation}: its wire would run {blocked}"
+        for turn in (180, 90, 270):
+            other = (rotation + turn) % 360
+            if self._flag_wire_blocked(at, other, stub) is None:
+                return f"{refused}; turn it (rotation={other})"
+        return f"{refused}, and at every other rotation too; draw its wire yourself and pass stub=0"
 ```
 
 
 - [ ] **Step 4: Run the tests to see them pass**
 
-Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_sheet.py tests/test_schematic_placement.py tests/test_schematic_changes.py tests/test_schematic_erc_kicad_oracle.py tests/test_schematic_turns.py`
+Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_sheet.py tests/test_schematic_placement.py tests/test_schematic_changes.py tests/test_schematic_erc_kicad_oracle.py tests/test_schematic_turns.py tests/test_schematic_blocks.py tests/test_schematic_changes_write.py tests/test_schematic_hierarchy.py`
 
-Expected: PASS (170 passed).
+Expected: PASS (256 passed).
 
 - [ ] **Step 5: Mutation battery**
 
@@ -44351,7 +45058,11 @@ Write `<scratchpad>/arms-26.json`:
 {
  "tests": [
   "tests/test_schematic_sheet.py",
-  "tests/test_schematic_placement.py"
+  "tests/test_schematic_placement.py",
+  "tests/test_schematic_changes.py",
+  "tests/test_schematic_turns.py",
+  "tests/test_schematic_blocks.py",
+  "tests/test_schematic_changes_write.py"
  ],
  "arms": [
   {
@@ -44363,7 +45074,7 @@ Write `<scratchpad>/arms-26.json`:
   {
    "label": "no stub wire drawn",
    "file": "src/kicad_skill/domain/schematic/sheet.py",
-   "old": "        if stub:\n            self.content.wires.append((key(at), end))\n",
+   "old": "            self.content.wires.append((key(at), end))\n",
    "new": ""
   },
   {
@@ -44407,6 +45118,84 @@ Write `<scratchpad>/arms-26.json`:
    "file": "src/kicad_skill/domain/schematic/placement.py",
    "old": "        self._tagged[key(end)] = \"power flag\"\n",
    "new": ""
+  },
+  {
+   "label": "a blocked wire drawn anyway",
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "            if blocked is not None:\n                raise ValueError(self._flag_refusal(key(at), rotation, stub, blocked))\n",
+   "new": ""
+  },
+  {
+   "label": "a wire along its line not caught",
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "                return f\"along the wire {_pos(ka)}-{_pos(kb)}\"\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "a wire into a body not caught",
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "            if view.outline is not None and cuts(at, end, view.outline):",
+   "new": "            if False:"
+  },
+  {
+   "label": "a wire over a pin not caught",
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "                if tip != base and any(inside(p, tip, base) or p in (tip, base) for p in steps):",
+   "new": "                if False:"
+  },
+  {
+   "label": "the across turns tried in the other order",
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "        for turn in (180, 90, 270):",
+   "new": "        for turn in (180, 270, 90):"
+  },
+  {
+   "label": "the opposite turn not tried first",
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "        for turn in (180, 90, 270):",
+   "new": "        for turn in (90, 180, 270):"
+  },
+  {
+   "label": "a loose flag wire keeps the bare message",
+   "file": "src/kicad_skill/domain/schematic/connectivity.py",
+   "old": "                if far in flags:",
+   "new": "                if False:"
+  },
+  {
+   "label": "a drag leaves a flag's own wire behind",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "        moves = {**moves, **_stub_moves(sheet, moves)}\n",
+   "new": ""
+  },
+  {
+   "label": "a turn rips up a flag's own wire",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "        own = {s.wire for s in stubs}\n",
+   "new": "        own: set[Segment] = set()\n"
+  },
+  {
+   "label": "a turn leaves the flag where it stood",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "        _turn_stubs(sheet, stubs, moved, angle)\n",
+   "new": ""
+  },
+  {
+   "label": "a turned flag keeps its rotation",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "        rotation = (stub.rotation + angle) % 360\n",
+   "new": "        rotation = stub.rotation\n"
+  },
+  {
+   "label": "a flag point shared with another wire carried",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "    if ends != 1 or Counter(_items(sheet))[at] != 1 or any(inside(at, a, b) for a, b in wires):\n        return None\n",
+   "new": ""
+  },
+  {
+   "label": "a loose wire off a flag on a bend named by the flag",
+   "file": "src/kicad_skill/domain/schematic/connectivity.py",
+   "old": "        flags = {f for f in map(key, self.flags) if len(self.ends[f]) == 1 and self.touches[f] == 1}\n",
+   "new": "        flags = set(map(key, self.flags))\n"
   }
  ]
 }
@@ -44414,7 +45203,7 @@ Write `<scratchpad>/arms-26.json`:
 
 Run: `python3 <plugin>/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-26.json --python .venv/bin/python --timeout 300 --log-dir <scratchpad>/arms-26-logs`
 
-Expected: baseline GREEN first and last, every arm KILLED. Item 9 at a580ea4: 9 of 9 KILLED.
+Expected: baseline GREEN first and last, every arm KILLED. Item 9 at 2c54718: 22 of 22 KILLED, one (a negative stub accepted) by an error rather than an assertion. The arm that survived a first draft (a flag whose point holds another wire carried along) was killed by the shared-point test added for it.
 
 - [ ] **Step 6: Gate and commit**
 
@@ -44429,8 +45218,18 @@ draws a wire FLAG_STUB (2.54 mm) long from that point toward the flag's graphic 
 at its free end, as a power symbol stands at the end of its stub; the sheet draws the junction dot
 where the wire meets the line, and the call returns where the flag stands. stub=0 keeps the old
 placement for a generator that drew the flag's wire itself. Layout's flags claim the wire, the
-flag and its text one gap off the line, and refuse a wire onto the flag's point. Rules 19, 21 and
-26 and the API bullet say so; tests that pinned a flag on a pin or a wire end pass stub=0.
+flag and its text one gap off the line, and refuse a wire onto the flag's point.
+
+A wire that would run into a part's body, over a pin's line or along the line it marks is refused
+when drawn, naming the first rotation that clears it (the hierarchy fixture's flag on U1's GND pin
+drew its wire up over the pin into U1; it now stands on the pin, stub=0). A change-list move, label
+move, turn, block move or block turn takes a flag on a wire of its own along with the point its
+wire leaves, the wire as one piece (a drag shifts both ends, a turn draws it again off the turned
+pin), so the flag no longer stays behind with its wire dragged into an L; the write runs the same
+pass. A loose end of a flag's wire is reported by the flag ("power flag at ... connects to nothing:
+its wire ends loose at ..."). Rules 19, 21 and 26 and the API bullet say so; the tests that show a
+flag going along with its pin draw it on its own wire, the others that pinned a flag on a pin or a
+wire end pass stub=0.
 ```
 
 ### Task 27: the lint counts both defects: `field-distance`, `power-near-body`, flags in `label-needs-wire`
@@ -44445,22 +45244,29 @@ nothing is wrong electrically):
   stands 8.72 mm from its body; keep it within 5.08 mm, beside the body", "U3 text '74AHCT1G125' at (x, y) stands
   nearer the body of D8 (4.5 mm) than its own (8.82 mm); move it next to U3". A part without graphics is skipped.
 - `power-near-body`: a power symbol's or flag's graphic closer than `POWER_CLEARANCE` (2.54 mm) to a part's body
-  (touching at exactly 2.54 mm is fine), naming the part.
+  (touching at exactly 2.54 mm is fine), naming the part. One sitting on a pin of that part is not counted against
+  it: `label-needs-wire` reports that symbol already, so one defect weighs once in the key (another part's body
+  near it still counts).
 - `label-needs-wire` gains the flags: a flag on a pin end, a bend or a tee is reported as a label there is.
 
 Distances are box to box (`box_gap`: 0 when the boxes touch or overlap, else the straight gap), rounded to 0.01 mm in
 the message. On pwm with Tasks 25 and 26 applied, all three read zero on both variants; on the base drawer
-`field-distance` fires twice on SMD (U3) and `label-needs-wire` three times per variant (the flags). Three existing
-expectations gain findings this rule finds on their drawings, each checked against the drawing: the crossing
-variant's GND symbol on R3's pin, the block turn of J1 landing nearer J2's texts than J2's own body, and the ugly
-sheet of the e2e test, which gains R6, R7 and R9 so it still breaks every rule.
+`field-distance` fires twice on SMD (U3) and `label-needs-wire` three times per variant (the flags). Two existing
+expectations gain findings this rule finds on their drawings, each checked against the drawing: the block turn of J1
+landing nearer J2's texts than J2's own body, and the ugly sheet of the e2e test, which gains R6, R7 and R9 so it
+still breaks every rule. The crossing variant's GND symbol and the design-prefix test's child GND symbol sit on a
+pin of the part they crowd, so they gain nothing: `label-needs-wire` counted them already.
+
+The new warnings change the lint counts the change pass decides on: `lint_lower` keeps a turn whose wires grow past
+1.5 times only when the lint falls, and a reroute is judged the same way, so a turn the user approved under the old
+count can be kept or refused differently at its next write (the J1 block turn's refusal detail above now reads
+`(0, 4, 0)`). Task 30's changelog says so.
 
 **Files:**
 - Modify: `src/kicad_skill/domain/schematic/lint.py` (`FIELD_DISTANCE`, `POWER_CLEARANCE`, `box_gap`, `Stray`,
   `field_strays`, `_field_distance`, `_power_near_body`, `RULES`, `_label_needs_wire`)
 - Modify: `skills/kicad-skill/references/schematic-readability.md` (rules 19 and 28 name their lint)
-- Modify: `tests/test_schematic_lint.py`, `tests/test_schematic_lint_e2e.py`, `tests/test_schematic_changes.py`,
-  `tests/test_schematic_blocks.py`
+- Modify: `tests/test_schematic_lint.py`, `tests/test_schematic_lint_e2e.py`, `tests/test_schematic_blocks.py`
 - Create: `tests/test_schematic_lint_strays.py` (hand-made `SheetGeometry`, no library)
 - Create (scratch, not committed): `<scratchpad>/arms-27.json`
 
@@ -44500,18 +45306,6 @@ with:
 ```
         "the lint (errors, warnings, crossings), which went from (0, 2, 0) to (0, 4, 0)"
     )  # the turned J1 lands nearer J2's texts than J2's body: two field-distance warnings
-```
-
-In `tests/test_schematic_changes.py`, replace:
-
-```
-        ("x-crossing", move("R2", R2_AT, 0, 6), LintKey(0, 3, 0), LintKey(0, 4, 2)),
-```
-
-with:
-
-```
-        ("x-crossing", move("R2", R2_AT, 0, 6), LintKey(0, 4, 0), LintKey(0, 5, 2)),  # GND on R3's pin: near-body
 ```
 
 In `tests/test_schematic_lint.py`, replace:
@@ -44560,19 +45354,6 @@ def test_a_power_flag_at_the_end_of_one_wire_is_clean(library: SymbolLibrary) ->
     sheet = _sheet(library)
     sheet.wire((25.4, 25.4), (25.4, 22.86))
     sheet.power_flag((25.4, 22.86), stub=0)  # a generator that drew the flag's wire itself
-```
-
-In `tests/test_schematic_lint.py`, replace:
-
-```
-        "sheet child:label-needs-wire",
-```
-
-with:
-
-```
-        "sheet child:label-needs-wire",
-        "sheet child:power-near-body",  # GND's graphic on R1's pin stands over R1's body
 ```
 
 In `tests/test_schematic_lint_e2e.py`, replace:
@@ -44634,6 +45415,7 @@ from kicad_skill.domain.schematic.lint import (
     POWER_CLEARANCE,
     FieldView,
     PartView,
+    PinView,
     PowerView,
     SheetGeometry,
     box_gap,
@@ -44742,6 +45524,16 @@ def test_a_power_symbol_close_to_a_body_is_named_by_its_net() -> None:
         if f.rule == "power-near-body"
     ]
     assert [f.message.split(" stands ")[0] for f in found] == ["power symbol GND at (12.7, 2.54)"]
+
+
+def test_a_power_symbol_on_a_pin_of_the_part_it_crowds_is_one_finding_and_a_neighbour_still_counts() -> None:
+    value = FieldView("GND", (12.7, 8.89), "")
+    ground = PowerView("GND", (12.7, 2.54), 0, (11.684, 2.54, 13.716, 5.08), value, points_down=True)
+    u1 = PartView("U1", 1, BODY, (PinView("U1", "1", (12.7, 2.54), (10.16, 2.54), "passive", "GND"),), ())
+    u2 = _part("U2", (15.24, 0.0, 20.32, 10.16))  # 1.52 mm right of the symbol's graphic
+    found = lint_sheet(SheetGeometry(parts=(u1, u2), powers=(ground,)))
+    assert [f.items for f in found if f.rule == "power-near-body"] == [("U2",)]  # on U1's pin: not U1's too
+    assert [f.rule for f in found if f.rule == "label-needs-wire"] == ["label-needs-wire"]  # where U1 counts it
 ```
 
 
@@ -44749,21 +45541,23 @@ def test_a_power_symbol_close_to_a_body_is_named_by_its_net() -> None:
 
 Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_lint.py tests/test_schematic_lint_strays.py tests/test_schematic_lint_e2e.py tests/test_schematic_changes.py tests/test_schematic_blocks.py`
 
-Expected: FAIL. Measured at item 9: 5 failed, 118 passed, 1 error: `test_schematic_lint_strays.py` fails to import (`cannot import name 'FIELD_DISTANCE'`), and the flag test, the design-prefix test, the crossing key, the ugly sheet and the block turn detail miss their new findings.
+Expected: FAIL. Measured at item 9: 3 failed, 125 passed, 1 error: `test_schematic_lint_strays.py` fails to import (`cannot import name 'FIELD_DISTANCE'`), and the flag test, the ugly sheet and the block turn detail miss their new findings.
 
 - [ ] **Step 3: Implement**
 
 In `skills/kicad-skill/references/schematic-readability.md`, replace:
 
 ```
-    one. **drawer**.
+    the rotation that clears it; a move or turn of what the wire leaves takes the wire and the flag along. **drawer**.
 ```
 
 with:
 
 ```
-    one. **lint()** `label-needs-wire` (warning) for a flag on a pin, a bend or a tee; `power-near-body` (warning): a
-    power symbol's or `PWR_FLAG`'s graphic closer than 2.54 mm to a part's body, where it reads as that part's.
+    the rotation that clears it; a move or turn of what the wire leaves takes the wire and the flag along. **lint()**
+    `label-needs-wire` (warning) for a flag on a pin, a bend or a tee; `power-near-body` (warning): a power symbol's or
+    `PWR_FLAG`'s graphic closer than 2.54 mm to a part's body, where it reads as that part's (one on a pin of that
+    part is `label-needs-wire`'s finding alone).
 ```
 
 In `skills/kicad-skill/references/schematic-readability.md`, replace:
@@ -44927,14 +45721,18 @@ def _field_distance(layout: SheetGeometry) -> list[Finding]:
 
 
 def _power_near_body(layout: SheetGeometry) -> list[Finding]:
-    """A power symbol or ``PWR_FLAG`` whose graphic stands closer than :data:`POWER_CLEARANCE` to a part's body."""
+    """A power symbol or ``PWR_FLAG`` whose graphic stands closer than :data:`POWER_CLEARANCE` to a part's body.
+
+    One sitting on a pin of the part is not counted against that part's body: ``label-needs-wire`` reports it
+    already (a symbol on a pin, not on a wire of its own), so one defect weighs once in the lint's count.
+    """
     found: list[Finding] = []
     for power in layout.powers:
         if power.outline is None:
             continue
         name = "power flag" if power.flag else f"power symbol {power.name}"
         for part in layout.parts:
-            if part.outline is None:
+            if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:
                 continue
             gap = box_gap(power.outline, part.outline)
             if gap < POWER_CLEARANCE - _EPS:
@@ -44965,7 +45763,7 @@ with:
 
 Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_lint.py tests/test_schematic_lint_strays.py tests/test_schematic_lint_e2e.py tests/test_schematic_changes.py tests/test_schematic_blocks.py`
 
-Expected: PASS (133 passed).
+Expected: PASS (139 passed).
 
 - [ ] **Step 5: Mutation battery**
 
@@ -45049,6 +45847,18 @@ Write `<scratchpad>/arms-27.json`:
    "file": "src/kicad_skill/domain/schematic/lint.py",
    "old": "Finding(\"field-distance\", \"warning\", stray.message, stray.field.at, stray.items)",
    "new": "Finding(\"field-distance\", \"warning\", stray.message, None, stray.items)"
+  },
+  {
+   "label": "a power symbol on its part's pin counted twice",
+   "file": "src/kicad_skill/domain/schematic/lint.py",
+   "old": "            if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:\n",
+   "new": "            if part.outline is None:\n"
+  },
+  {
+   "label": "a power symbol on a pin skipped for every part",
+   "file": "src/kicad_skill/domain/schematic/lint.py",
+   "old": "            if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:\n",
+   "new": "            if part.outline is None or key(power.at) in {key(pin.at) for v in layout.parts for pin in v.pins}:\n"
   }
  ]
 }
@@ -45056,7 +45866,7 @@ Write `<scratchpad>/arms-27.json`:
 
 Run: `python3 <plugin>/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-27.json --python .venv/bin/python --timeout 300 --log-dir <scratchpad>/arms-27-logs`
 
-Expected: baseline GREEN first and last, every arm KILLED. Item 9 at 5c1c264: 12 of 12 KILLED.
+Expected: baseline GREEN first and last, every arm KILLED. Item 9 at 7ae33e8: 14 of 14 KILLED.
 
 - [ ] **Step 6: Gate and commit**
 
@@ -45070,15 +45880,17 @@ field-distance (warning): a part's reference or value whose text stands more tha
 On pwm the drawer's text stands at most 3.49 mm off its body; U3's stood 8.72 and 8.82 mm off before
 the corner fix, its value 4.50 mm from D8. power-near-body (warning): a power symbol's or PWR_FLAG's
 graphic closer than POWER_CLEARANCE (2.54 mm, Layout's gap) to a part's body; pwm's nearest are 5.33
-mm (a flag) and 6.35 mm (power symbols). label-needs-wire now covers PWR_FLAG too: a flag on a pin,
-a bend or a tee. field_strays and box_gap are shared with the review's field move. Rules 19 and 28
-say so; the design-prefix test gains the new finding on its child sheet, whose GND symbol sits on
-R1's pin.
+mm (a flag) and 6.35 mm (power symbols). One standing on a pin of the part it crowds is not counted
+against that part: label-needs-wire reports it already, so one defect weighs once in the key.
+label-needs-wire now covers PWR_FLAG too: a flag on a pin, a bend or a tee. field_strays and box_gap
+are shared with the review's field move. Rules 19 and 28 say so.
 
-Three existing expectations gain the new findings, each checked against the drawing: the crossing
-variant's GND symbol sits on R3's pin 1.27 mm from its body (warnings 3 to 4, 4 to 5); the block
-turn of J1 lands nearer J2's texts than J2's own body (its refusal detail now ends (0, 4, 0)); the
-ugly sheet adds R6/R7 and R9 so that it still breaks every rule.
+Two existing expectations gain the new findings, each checked against the drawing: the block turn
+of J1 lands nearer J2's texts than J2's own body (its refusal detail now ends (0, 4, 0)); the ugly
+sheet adds R6/R7 and R9 so that it still breaks every rule. The crossing variant's GND symbol and
+the design-prefix test's child GND symbol sit on a pin of the part they crowd, so they gain nothing.
+The new warnings change the counts a long turn or reroute is judged by, so an approved one can be
+kept or refused differently at its next write (the J1 refusal above is one).
 ```
 
 ### Task 28: a change-list entry that moves a part's reference or value
@@ -45088,22 +45900,27 @@ fix a text the generator leaves badly placed. `{"kind": "field", "sheet", "ref",
 "value", "from", "dx", "dy"}` shifts that one text and nothing else: no wire, no connection. `from` is the symbol's
 origin (on the grid, as a move's `from`), so an entry whose symbol the generator puts elsewhere is stale, as a move's
 is; the text's own anchor sits on a half grid and changes with every drawer spot change, so it would make every
-approved text entry stale after one. The shift is kept with the unit (`_Unit.shifts`), so a later move or turn of
-the symbol carries it along, and two moves of one text add up.
+approved text entry stale after one. The shift is kept with the unit (`_Unit.shifts`, a `FieldShifts` record with
+the reference's and the value's shift by name), so a later move or turn of the symbol carries it along, and two moves
+of one text add up. `FieldName` moves down to the lint's views (`kicad_skill.domain.schematic.lint`, re-exported by
+`changes` and `kicad_skill.schematic`), so `PartView.field(name)` and `FieldShifts.plus(name, ...)` pick a text by its
+name, never by a tuple position the reader has to know.
 
-Refused where the lint would report the result, through the lint's own checks: `field-overlap` when the text then
-lies over other text, a body (its own part's included), a power symbol, a label or a wire (`text_clash`, the
-obstacles of `text-overlap`, which now counts a part's own body for its texts too), and `field-far` when it then
-stands as `field-distance` reports (`field_strays`). Keyed by sheet, reference, unit and field (`FieldKey`) for
-apply-review's merge; the receipt, the stale warning ("value text of R9 unit 1 on top.kicad_sch"), the review's
-brief, the CLI and MCP texts and the rules page name the kind. The field entry is now the longest kind (6309 bytes at
-the longest names against 6280), so the byte-cap tests write it.
+Refused where the lint would report the result, through the lint's own checks: `field-overlap` when the text then lies
+over other text, a body (its own part's included), a power symbol, a label or a wire (`text_clash`, the obstacles of
+`text-overlap`, which now counts a part's own body for its texts too), and `field-far` when it then stands as
+`field-distance` reports (`field_strays`). It is refused as `field-over-pin` when the text then lies over a pin's line,
+its own part's or another's: the drawer never sets a text there (Task 25's `_clear_spot` keeps the corner text off every
+pin line with the same `cuts` test), so a review may not put one there either. Keyed by sheet, reference, unit and field
+(`FieldKey`) for apply-review's merge; the receipt, the stale warning ("value text of R9 unit 1 on top.kicad_sch"), the
+review's brief, the CLI and MCP texts and the rules page name the kind. The field entry is now the longest kind (6309
+bytes at the longest names against 6280), so the byte-cap tests write it.
 
 **Files:**
-- Modify: `src/kicad_skill/domain/schematic/changes.py` (`FieldName`, `FieldMove`, `SheetChange`, `Refusal`,
-  `_Pass._field`, `_unit_index`), `src/kicad_skill/domain/schematic/lint.py` (`text_clash`, `_boxes`),
-  `src/kicad_skill/domain/schematic/sheet.py` (`_Unit.shifts`, `_unit_spots`), `src/kicad_skill/schematic.py`
-  (exports)
+- Modify: `src/kicad_skill/domain/schematic/changes.py` (`FieldMove`, `SheetChange`, `Refusal`, `_Pass._field`,
+  `_over_pin`, `_unit_index`), `src/kicad_skill/domain/schematic/lint.py` (`FieldName`, `PartView.field`,
+  `text_clash`, `_boxes`), `src/kicad_skill/domain/schematic/sheet.py` (`FieldShifts`, `_Unit.shifts`,
+  `_unit_spots`, `_shifted_spot`), `src/kicad_skill/schematic.py` (exports)
 - Modify: `src/kicad_skill/adapters/kicad_files/sheet_changes.py` (`FieldEntry`, `FieldKey`, `entry_key`,
   `change_of`, `entry_of`), `src/kicad_skill/adapters/kicad_files/schematic_files.py` (`_named`),
   `src/kicad_skill/adapters/operations/schematic_review.py` (`ENTRY_KINDS`),
@@ -45117,9 +45934,12 @@ the longest names against 6280), so the byte-cap tests write it.
 **Interfaces:**
 - Consumes: Task 27's `field_strays`, `FIELD_DISTANCE`; Task 25's `place_fields`; the change pass's `_stale`,
   `_refused`, `_require_grid`, `_unit_index`; `sheet_changes`' `_Mm`, `SheetFile`, `merge_by_key`.
-- Produces: `kicad_skill.domain.schematic.changes.FieldName(str, Enum)` (`REFERENCE = "reference"`, `VALUE =
-  "value"`), `FieldMove(sheet, ref, unit, field: FieldName, at: Point, dx, dy)` (frozen; off-grid raises
-  `ValueError`), `Refusal.FIELD_OVERLAP = "field-overlap"`, `Refusal.FIELD_FAR = "field-far"`;
+- Produces: `kicad_skill.domain.schematic.lint.FieldName(str, Enum)` (`REFERENCE = "reference"`, `VALUE =
+  "value"`; re-exported by `changes`), `PartView.field(name: FieldName) -> FieldView`,
+  `kicad_skill.domain.schematic.sheet.FieldShifts(reference: Point, value: Point)` with `plus(name, dx, dy)`,
+  `changes.FieldMove(sheet, ref, unit, field: FieldName, at: Point, dx, dy)` (frozen; off-grid raises
+  `ValueError`), `Refusal.FIELD_OVERLAP = "field-overlap"`, `Refusal.FIELD_FAR = "field-far"`,
+  `Refusal.FIELD_OVER_PIN = "field-over-pin"`;
   `kicad_skill.domain.schematic.lint.text_clash(layout, owner: str, field: FieldView) -> str | None`;
   `kicad_skill.adapters.kicad_files.sheet_changes.FieldEntry` (kind `"field"`, `from` aliased) and `FieldKey(sheet,
   ref, unit, field)` with `str()` "the value text of U3 unit 1 on top.kicad_sch". Both exported from
@@ -45127,7 +45947,7 @@ the longest names against 6280), so the byte-cap tests write it.
 
 **Out of scope** - do NOT touch, though they look related:
 - Any field but the reference and value; turning a text; moving a text off the 1.27 mm grid.
-- Pin lines as obstacles for a moved text (the lint does not count them either).
+- A lint rule for a text over a pin line: the drawer never draws one, and the entry refuses one.
 - The flag entry (Task 29).
 
 **STOP conditions** - stop and report rather than improvise, if:
@@ -45147,6 +45967,7 @@ The change pass on a small design (`needs_library`): a text shifted alone with n
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -45276,6 +46097,40 @@ def test_a_stale_text_entry_is_named_by_its_text_in_the_warning_and_listed_in_th
     assert stale.entry == FieldEntry.model_validate(
         {"kind": "field", "sheet": TOP, "ref": "R9", "field": "value", "from": [76.2, 50.8], "dx": 0, "dy": 1.27}
     )
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "detail"),
+    [
+        (
+            text(VALUE, -5.08, -2.54, at=(50.8, 50.8), ref="R1"),
+            ChangeStatus.REFUSED,
+            "R1 text '10k' at (45.72, 51.181) lies over the line of pin R1.1",
+        ),
+        (text(VALUE, -6.35, -2.54, at=(50.8, 50.8), ref="R1"), ChangeStatus.APPLIED, ""),  # one step on: past its tip
+        (
+            text(REFERENCE, -5.08, 2.54, at=(50.8, 50.8), ref="R1"),
+            ChangeStatus.REFUSED,
+            "R1 text 'R1' at (45.72, 50.419) lies over the line of pin R1.1",
+        ),
+    ],
+    ids=["value-over-the-pin", "value-past-the-pin", "reference-over-the-pin"],
+)
+def test_a_text_move_onto_a_pin_s_line_is_refused_as_the_drawer_never_puts_one_there(
+    library: SymbolLibrary, change: FieldMove, status: ChangeStatus, detail: str
+) -> None:
+    design = chain(library)
+    content = design.root.content
+    design.root.content = replace(content, wires=[w for w in content.wires if w[0] != (46.99, 50.8)])  # R1.1 free
+    changed = apply_changes(design, [change], root_file=TOP)
+    (outcome,) = changed.outcomes
+    assert (outcome.status, outcome.detail) == (status, detail)
+    assert outcome.refusal is (Refusal.FIELD_OVER_PIN if status is ChangeStatus.REFUSED else None)
+
+
+def test_a_part_view_names_its_texts_by_field_name(library: SymbolLibrary) -> None:
+    (r2,) = [p for p in chain(library).root.geometry().parts if p.ref == "R2"]
+    assert (r2.field(REFERENCE).text, r2.field(VALUE).text) == ("R2", "1k")
 ```
 
 In `tests/test_schematic_review.py`, replace:
@@ -45561,6 +46416,7 @@ with:
 | `turn-parallel-run`   | add a stretch of wire running 1.27 mm beside another                                                                                                                                                                                                                 |
 | `field-overlap`       | leave a part's text over other text, another part's body, a power symbol, a label or a wire (`U3 '74AHCT1G125' overlaps the body of R10`)                                                                                                                            |
 | `field-far`           | leave a part's text more than 5.08 mm from its own body, or nearer another part's body than its own                                                                                                                                                                  |
+| `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer never puts one there)                                                                                                                                                                 |
 ```
 
 In `src/kicad_skill/adapters/cli/commands/kicad_checks.py`, replace:
@@ -45910,8 +46766,9 @@ A text move (:class:`FieldMove`) shifts a part's reference or value text and not
 connection. It is refused when the text then lies over other text, another part's body, a power symbol, a label or
 a wire (``field-overlap``, the obstacles of the lint's ``text-overlap``), or stands more than
 :data:`~kicad_skill.domain.schematic.lint.FIELD_DISTANCE` from its own body or nearer another part's body than its
-own (``field-far``, the lint's ``field-distance``). The shift stays with the unit, so a later move or turn of the
-symbol carries the text along.
+own (``field-far``, the lint's ``field-distance``), or lies over a pin's line (``field-over-pin``: the drawer keeps
+every text off the pin lines, so a review may not put one there). The shift stays with the unit, so a later move or
+turn of the symbol carries the text along.
 ```
 
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
@@ -45924,7 +46781,19 @@ with:
 
 ```
 from kicad_skill.domain.schematic.hierarchy import SheetMemo
-from kicad_skill.domain.schematic.lint import field_strays, text_clash
+from kicad_skill.domain.schematic.lint import FieldName, cuts, field_box, field_strays, text_clash
+```
+
+In `src/kicad_skill/domain/schematic/changes.py`, replace:
+
+```
+    from kicad_skill.domain.schematic.lint import PartView
+```
+
+with:
+
+```
+    from kicad_skill.domain.schematic.lint import FieldView, PartView
 ```
 
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
@@ -45951,13 +46820,6 @@ with:
 
 ```
         _require_grid(f"move of label {self.net}", *self.at, self.dx, self.dy)
-
-
-class FieldName(str, Enum):
-    """Which of a part's shown texts a text move shifts."""
-
-    REFERENCE = "reference"
-    VALUE = "value"
 
 
 @dataclass(frozen=True)
@@ -46015,6 +46877,7 @@ with:
     ROUTE_BUDGET_SPENT = "route-budget-spent"
     FIELD_OVERLAP = "field-overlap"
     FIELD_FAR = "field-far"
+    FIELD_OVER_PIN = "field-over-pin"
 ```
 
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
@@ -46049,19 +46912,19 @@ with:
             return index
         units = sheet.content.units
         unit = units[index]
-        which = 0 if change.field is FieldName.REFERENCE else 1
-        old = unit.shifts[which]
-        shift = key((old[0] + change.dx, old[1] + change.dy))
-        shifts = (shift, unit.shifts[1]) if which == 0 else (unit.shifts[0], shift)
+        shifts = unit.shifts.plus(change.field, change.dx, change.dy)
         sheet.content = replace(
             sheet.content, units=[*units[:index], replace(unit, shifts=shifts), *units[index + 1 :]]
         )
         layout = sheet.geometry()
         part = next(v for v in layout.parts if (v.ref, v.unit) == (change.ref, change.unit))
-        field = part.fields[which]
+        field = part.field(change.field)
         clash = text_clash(layout, part.ref, field)
         if clash is not None:
             return _refused(Refusal.FIELD_OVERLAP, clash)
+        over = _over_pin(layout.parts, part.ref, field)
+        if over is not None:
+            return _refused(Refusal.FIELD_OVER_PIN, over)
         stray = next((s for s in field_strays(part, layout.parts) if s.field == field), None)
         if stray is not None:
             return _refused(Refusal.FIELD_FAR, stray.message)
@@ -46077,7 +46940,43 @@ def _unit_index(sheet: Sheet, change: SymbolMove | SymbolTurn) -> int | _Verdict
 with:
 
 ```
+def _over_pin(parts: Sequence[PartView], ref: str, field: FieldView) -> str | None:
+    """Where ``ref``'s moved text ``field`` lies over a pin's line (the drawer never sets one there); None if clear."""
+    box = field_box(field)
+    for part in parts:
+        for pin in part.pins:
+            if key(pin.end) != key(pin.at) and cuts(pin.at, pin.end, box):
+                return f"{ref} text {field.text!r} at {_pos(field.at)} lies over the line of pin {pin.ref}.{pin.number}"
+    return None
+
+
 def _unit_index(sheet: Sheet, change: SymbolMove | SymbolTurn | FieldMove) -> int | _Verdict:
+```
+
+In `src/kicad_skill/domain/schematic/lint.py`, replace:
+
+```
+from dataclasses import dataclass
+```
+
+with:
+
+```
+from dataclasses import dataclass
+from enum import Enum
+```
+
+In `src/kicad_skill/domain/schematic/lint.py`, replace:
+
+```
+    "Box",
+```
+
+with:
+
+```
+    "Box",
+    "FieldName",
 ```
 
 In `src/kicad_skill/domain/schematic/lint.py`, replace:
@@ -46091,6 +46990,49 @@ with:
 ```
     "lint_sheet",
     "text_clash",
+```
+
+In `src/kicad_skill/domain/schematic/lint.py`, replace:
+
+```
+@dataclass(frozen=True)
+class PartView:
+    """One placed unit: its body outline (pins left out), its pins and its shown fields."""
+```
+
+with:
+
+```
+class FieldName(str, Enum):
+    """Which of a part's shown texts: its reference or its value."""
+
+    REFERENCE = "reference"
+    VALUE = "value"
+
+
+@dataclass(frozen=True)
+class PartView:
+    """One placed unit: its body outline (pins left out), its pins and its shown fields.
+
+    Attributes:
+        fields: the shown texts, the reference first and the value second; :meth:`field` reads one by name.
+    """
+```
+
+In `src/kicad_skill/domain/schematic/lint.py`, replace:
+
+```
+    value: str = ""
+```
+
+with:
+
+```
+    value: str = ""
+
+    def field(self, name: FieldName) -> FieldView:
+        """The shown text ``name`` names."""
+        return self.fields[0] if name is FieldName.REFERENCE else self.fields[1]
 ```
 
 In `src/kicad_skill/domain/schematic/lint.py`, replace:
@@ -46150,6 +47092,62 @@ def text_clash(layout: SheetGeometry, owner: str, field: FieldView) -> str | Non
 In `src/kicad_skill/domain/schematic/sheet.py`, replace:
 
 ```
+    Box,
+```
+
+with:
+
+```
+    Box,
+    FieldName,
+```
+
+In `src/kicad_skill/domain/schematic/sheet.py`, replace:
+
+```
+    "FieldRoom",
+```
+
+with:
+
+```
+    "FieldRoom",
+    "FieldShifts",
+```
+
+In `src/kicad_skill/domain/schematic/sheet.py`, replace:
+
+```
+
+@dataclass(frozen=True)
+class _Unit:
+```
+
+with:
+
+```
+
+@dataclass(frozen=True)
+class FieldShifts:
+    """How far a review moved a unit's reference and its value off their spots, mm, each by name."""
+
+    reference: Point = (0.0, 0.0)
+    value: Point = (0.0, 0.0)
+
+    def plus(self, name: FieldName, dx: float, dy: float) -> FieldShifts:
+        """These shifts with the text ``name`` moved ``dx``, ``dy`` further; the other text as it was."""
+        if name is FieldName.REFERENCE:
+            return replace(self, reference=key((self.reference[0] + dx, self.reference[1] + dy)))
+        return replace(self, value=key((self.value[0] + dx, self.value[1] + dy)))
+
+
+@dataclass(frozen=True)
+class _Unit:
+```
+
+In `src/kicad_skill/domain/schematic/sheet.py`, replace:
+
+```
     fields: str
 ```
 
@@ -46159,7 +47157,7 @@ with:
     fields: str
     # The reference's and the value's shift off the spots ``fields`` gives them, mm: a review's text moves. They
     # go along when the symbol moves or turns, as the spots do.
-    shifts: tuple[Point, Point] = ((0.0, 0.0), (0.0, 0.0))
+    shifts: FieldShifts = FieldShifts()
 ```
 
 In `src/kicad_skill/domain/schematic/sheet.py`, replace:
@@ -46167,7 +47165,7 @@ In `src/kicad_skill/domain/schematic/sheet.py`, replace:
 ```
     """Where ``u``'s reference and value go."""
     room = field_room(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror))
-    return place_fields(room, u.fields, (u.part.ref, u.part.value))
+    return place_fields(room, u.fields, reference=u.part.ref, value=u.part.value)
 ```
 
 with:
@@ -46175,11 +47173,16 @@ with:
 ```
     """Where ``u``'s reference and value go: their spots beside the part, each shifted by its own move."""
     room = field_room(u.symbol, u.unit, u.at, Orientation(u.rotation, u.mirror))
-    (ref_at, ref_justify), (value_at, value_justify) = place_fields(room, u.fields, (u.part.ref, u.part.value))
-    (rdx, rdy), (vdx, vdy) = u.shifts
-    reference: Spot = key((ref_at[0] + rdx, ref_at[1] + rdy)), ref_justify
-    value: Spot = key((value_at[0] + vdx, value_at[1] + vdy)), value_justify
-    return reference, value
+    spots = place_fields(room, u.fields, reference=u.part.ref, value=u.part.value)
+    return FieldSpots(
+        reference=_shifted_spot(spots.reference, u.shifts.reference),
+        value=_shifted_spot(spots.value, u.shifts.value),
+    )
+
+
+def _shifted_spot(spot: Spot, shift: Point) -> Spot:
+    (x, y), justify = spot
+    return key((x + shift[0], y + shift[1])), justify
 ```
 
 In `src/kicad_skill/schematic.py`, replace:
@@ -46213,7 +47216,7 @@ with:
 
 Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_field_moves.py tests/test_sheet_changes_fields.py tests/test_sheet_changes.py tests/test_schematic_review.py tests/test_schematic_lint.py tests/test_schematic_lint_e2e.py`
 
-Expected: PASS (218 passed).
+Expected: PASS (222 passed).
 
 - [ ] **Step 5: Mutation battery**
 
@@ -46231,20 +47234,20 @@ Write `<scratchpad>/arms-28.json`:
   {
    "label": "the shift is not drawn",
    "file": "src/kicad_skill/domain/schematic/sheet.py",
-   "old": "    (rdx, rdy), (vdx, vdy) = u.shifts\n",
-   "new": "    (rdx, rdy), (vdx, vdy) = (0.0, 0.0), (0.0, 0.0)\n"
+   "old": "        reference=_shifted_spot(spots.reference, u.shifts.reference),\n        value=_shifted_spot(spots.value, u.shifts.value),\n",
+   "new": "        reference=spots.reference,\n        value=spots.value,\n"
   },
   {
    "label": "reference and value shifts swapped",
    "file": "src/kicad_skill/domain/schematic/sheet.py",
-   "old": "    (rdx, rdy), (vdx, vdy) = u.shifts\n",
-   "new": "    (vdx, vdy), (rdx, rdy) = u.shifts\n"
+   "old": "        reference=_shifted_spot(spots.reference, u.shifts.reference),\n        value=_shifted_spot(spots.value, u.shifts.value),\n",
+   "new": "        reference=_shifted_spot(spots.reference, u.shifts.value),\n        value=_shifted_spot(spots.value, u.shifts.reference),\n"
   },
   {
    "label": "a second move replaces the first shift",
-   "file": "src/kicad_skill/domain/schematic/changes.py",
-   "old": "        shift = key((old[0] + change.dx, old[1] + change.dy))",
-   "new": "        shift = key((change.dx, change.dy))"
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "            return replace(self, reference=key((self.reference[0] + dx, self.reference[1] + dy)))\n        return replace(self, value=key((self.value[0] + dx, self.value[1] + dy)))\n",
+   "new": "            return replace(self, reference=key((dx, dy)))\n        return replace(self, value=key((dx, dy)))\n"
   },
   {
    "label": "overlap not checked",
@@ -46260,9 +47263,9 @@ Write `<scratchpad>/arms-28.json`:
   },
   {
    "label": "the other text judged",
-   "file": "src/kicad_skill/domain/schematic/changes.py",
-   "old": "        field = part.fields[which]\n",
-   "new": "        field = part.fields[1 - which]\n"
+   "file": "src/kicad_skill/domain/schematic/lint.py",
+   "old": "        return self.fields[0] if name is FieldName.REFERENCE else self.fields[1]\n",
+   "new": "        return self.fields[1] if name is FieldName.REFERENCE else self.fields[0]\n"
   },
   {
    "label": "own body no obstacle",
@@ -46299,6 +47302,24 @@ Write `<scratchpad>/arms-28.json`:
    "file": "src/kicad_skill/adapters/kicad_files/schematic_files.py",
    "old": "        return f\"{change.field.value} text of {change.ref} unit {change.unit} on {change.sheet}\"",
    "new": "        return f\"move of {change.ref} unit {change.unit} on {change.sheet}\""
+  },
+  {
+   "label": "a text over a pin line not refused",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "        if over is not None:\n            return _refused(Refusal.FIELD_OVER_PIN, over)\n",
+   "new": ""
+  },
+  {
+   "label": "a pin line read from its tip to its tip",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "            if key(pin.end) != key(pin.at) and cuts(pin.at, pin.end, box):",
+   "new": "            if key(pin.end) != key(pin.at) and cuts(pin.at, pin.at, box):"
+  },
+  {
+   "label": "a move of one text shifts both",
+   "file": "src/kicad_skill/domain/schematic/sheet.py",
+   "old": "            return replace(self, reference=key((self.reference[0] + dx, self.reference[1] + dy)))\n",
+   "new": "            return replace(self, reference=key((self.reference[0] + dx, self.reference[1] + dy)), value=key((self.value[0] + dx, self.value[1] + dy)))\n"
   }
  ]
 }
@@ -46306,7 +47327,7 @@ Write `<scratchpad>/arms-28.json`:
 
 Run: `python3 <plugin>/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-28.json --python .venv/bin/python --timeout 300 --log-dir <scratchpad>/arms-28-logs`
 
-Expected: baseline GREEN first and last, every arm KILLED. Item 9 at b89c7bd: 12 of 12 KILLED. The three arms that survived the first draft (a second move replacing the first, `text_clash` skipping wires, skipping other texts) were killed by the stacked-moves test and two refusal cases added for them.
+Expected: baseline GREEN first and last, every arm KILLED. Item 9 at bd4d6e0: 15 of 15 KILLED. The three arms that survived the first draft (a second move replacing the first, `text_clash` skipping wires, skipping other texts) were killed by the stacked-moves test and two refusal cases added for them.
 
 - [ ] **Step 6: Gate and commit**
 
@@ -46326,19 +47347,27 @@ for its texts in text-overlap too, so a text moved onto its own part is reported
 Keyed by sheet, reference, unit and field (FieldKey) for apply-review's merge; the receipt, the
 stale warning, the review's brief, the CLI and MCP texts and the rules page name the kind. The
 field entry is now the longest kind, so the byte-cap tests write it.
+
+Refused too as field-over-pin when the text then lies over a pin's line, its own part's or another's:
+the drawer never sets a text there (Task 25's _clear_spot keeps the corner text off every pin line),
+so a review may not put one there either. FieldName moves to the lint's views, PartView.field(name)
+reads a text by name and the unit's shifts are a FieldShifts record with plus(name, dx, dy), so no
+reader has to know which slot of a pair holds the reference.
 ```
 
 ### Task 29: a change-list entry that slides a PWR_FLAG along its line
 
-Design section 3, "Two entry kinds"; user decision PWR_FLAG option 2: the flag is addressed by where it stands (a
-flag names no net) and its wire is drawn again, so Task 26's rule still holds after the move. `{"kind": "flag",
-"sheet", "from", "dx", "dy"}`: what moves is the point where the flag's own wire leaves its line (found as the wire
-ending at the flag that runs from there away from the graphic, `_flag_wire`); it slides by `dx`, `dy` and must stay on
-a wire through the old point, ends included (`off-line-flag` otherwise). The wire is drawn again from the new point
-toward the graphic, as long as before, the flag at its end. A flag drawn on its line itself (`stub=0`) has no wire of
-its own: its point is the leaving point, and it gets a wire `FLAG_STUB` long, even with `dx` and `dy` 0, which is how
-a review repairs a generator that still draws flags the old way. A flag at the end of a line wire takes no part of
-the line as its own wire (the wire must run away from the graphic).
+Design section 3, "Two entry kinds"; user decision PWR_FLAG option 2: the flag is addressed by where it stands (a flag
+names no net) and its wire is drawn again, so Task 26's rule still holds after the move. `{"kind": "flag", "sheet",
+"from", "dx", "dy"}`: what moves is the point where the flag's own wire leaves its line (Task 26's `_own_wire`: the wire
+ending at the flag that runs from there away from the graphic, with nothing else at the flag's point); it slides by
+`dx`, `dy` and must stay on a wire through the old point, ends included (`off-line-flag` otherwise). The wire is drawn
+again from the new point toward the graphic, as long as before, the flag at its end. A flag drawn on its line itself
+(`stub=0`) has no wire of its own: its point is the leaving point, and it gets a wire `FLAG_STUB` long, even with `dx`
+and `dy` 0, which is how a review repairs a generator that still draws flags the old way. A flag at the end of a line
+wire, or on a bend of its line, takes no part of the line as its own wire, even where a wire of the line runs the
+graphic's way (measured: pwm's GNDA flag drawn with `stub=0` on its corner, whose wire up from the GNDA symbol runs that
+way, was refused as `wire-overlap` while the lookup took that wire as the flag's own; Task 31 seeds exactly that flag).
 
 Refused too as `flag-near-body` when the flag's graphic then stands closer than `POWER_CLEARANCE` to a part's body
 (the lint's own check: `near_bodies`, split out of Task 27's `_power_near_body`), and by the move checks run after
@@ -46349,7 +47378,7 @@ and the rules page name the kind.
 
 **Files:**
 - Modify: `src/kicad_skill/domain/schematic/changes.py` (`FlagMove`, `SheetChange`, `Refusal`, `_Pass._flag`,
-  `_flag_wire`, `_checked(..., tee=)`, `_shift`), `src/kicad_skill/domain/schematic/drag.py` (`wire_on_wire(...,
+  `_checked(..., tee=)`, `_shift`), `src/kicad_skill/domain/schematic/drag.py` (`wire_on_wire(...,
   tee=)`), `src/kicad_skill/domain/schematic/lint.py` (`near_bodies`), `src/kicad_skill/schematic.py` (export)
 - Modify: `src/kicad_skill/adapters/kicad_files/sheet_changes.py` (`FlagEntry`, `FlagKey`, `entry_key`,
   `change_of`, `entry_of`), `src/kicad_skill/adapters/kicad_files/schematic_files.py` (`_named`),
@@ -46361,7 +47390,7 @@ and the rules page name the kind.
 - Create (scratch, not committed): `<scratchpad>/arms-29.json`
 
 **Interfaces:**
-- Consumes: Task 26's `FLAG_STUB` and the wire direction `to_sheet(at, rotation, (0, length))`; Task 27's
+- Consumes: Task 26's `FLAG_STUB`, `_own_wire` and the wire direction `to_sheet(at, rotation, (0, length))`; Task 27's
   `POWER_CLEARANCE`; `sheet.content.flags: list[tuple[Point, int]]`, `sheet.geometry().powers`, `inside`, `key`.
 - Produces: `kicad_skill.domain.schematic.changes.FlagMove(sheet, at: Point, dx, dy)` (frozen; off-grid raises
   `ValueError`), `Refusal.OFF_LINE_FLAG = "off-line-flag"`, `Refusal.FLAG_NEAR_BODY = "flag-near-body"`;
@@ -46505,6 +47534,31 @@ def test_a_flag_at_the_end_of_a_line_takes_no_part_of_the_line_as_its_own_wire(l
     assert changed.design.root.content.flags == [((86.36, 48.26), 0)]
     assert ((80.01, 50.8), (88.9, 50.8)) in changed.design.root.content.wires  # the line stays whole
     assert changed.design.problems() == []
+
+
+def test_a_flag_drawn_on_a_bend_gets_a_wire_of_its_own_though_the_line_runs_toward_its_graphic(
+    library: SymbolLibrary,
+) -> None:
+    design = chain(library)
+    bend = (60.96, 45.72)
+    design.root.wire((60.96, 50.8), bend, (66.04, 45.72))  # up off R1's wire, then right: the wire up meets the bend
+    design.root.power_flag(bend, stub=0)  # on the bend, its graphic up, the way the wire from below runs
+    before = design.root.content.wires
+    changed = apply_changes(design, [flag(0, 0, at=bend)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [((60.96, 43.18), 0)]
+    assert content.wires == [*before, (bend, (60.96, 43.18))]  # the line kept whole, the flag's wire added
+
+
+def test_a_wire_under_a_flag_s_graphic_is_not_its_own_wire(library: SymbolLibrary) -> None:
+    design = chain(library)
+    design.root.wire((60.96, 50.8), (60.96, 45.72))
+    design.root.power_flag((60.96, 45.72), rotation=180, stub=0)  # its graphic points down, back over the wire
+    changed = apply_changes(design, [flag(0, 0, at=(60.96, 45.72))], root_file=TOP)
+    (outcome,) = changed.outcomes
+    assert (outcome.status, outcome.refusal) == (ChangeStatus.REFUSED, Refusal.WIRE_OVERLAP)  # a new wire there
+    assert changed.design.root.content.flags == [((60.96, 45.72), 180)]  # put back where it stood
 ```
 
 In `tests/test_schematic_review.py`, replace:
@@ -46628,7 +47682,7 @@ def test_a_flag_entry_without_a_shift_is_refused(tmp_path: Path) -> None:
 
 Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_flag_moves.py tests/test_sheet_changes_fields.py tests/test_schematic_review.py tests/test_schematic_lint_strays.py`
 
-Expected: FAIL. Measured at item 9: 2 failed, 81 passed, 2 errors: the two files importing `FlagMove` or `FlagEntry` fail to import, and the brief's two tests (six kinds, the flag's clearance) fail.
+Expected: FAIL. Measured at item 9: 2 failed, 82 passed, 2 errors: the two files importing `FlagMove` or `FlagEntry` fail to import, and the brief's two tests (six kinds, the flag's clearance) fail.
 
 - [ ] **Step 3: Implement**
 
@@ -46677,13 +47731,13 @@ with:
 In `skills/kicad-skill/references/schematic-readability.md`, replace:
 
 ```
-| `field-far`           | leave a part's text more than 5.08 mm from its own body, or nearer another part's body than its own                                                                                                                                                                  |
+| `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer never puts one there)                                                                                                                                                                 |
 ```
 
 with:
 
 ```
-| `field-far`           | leave a part's text more than 5.08 mm from its own body, or nearer another part's body than its own                                                                                                                                                                  |
+| `field-over-pin`      | leave a part's text over a pin's line, its own part's or another's (the drawer never puts one there)                                                                                                                                                                 |
 | `off-line-flag`       | slide a flag's wire off its line: the new point is on no wire through the old one                                                                                                                                                                                    |
 | `flag-near-body`      | leave a flag's graphic closer than 2.54 mm to a part's body                                                                                                                                                                                                          |
 ```
@@ -46982,13 +48036,13 @@ with:
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
 
 ```
-symbol carries the text along.
+turn of the symbol carries the text along.
 ```
 
 with:
 
 ```
-symbol carries the text along.
+turn of the symbol carries the text along.
 
 A flag move (:class:`FlagMove`) slides the point where a ``PWR_FLAG``'s own wire leaves its line along that line (a
 flag drawn on the point itself, ``stub=0``, slides that point and gets a wire of its own,
@@ -47002,26 +48056,13 @@ flag's graphic then stands closer than :data:`~kicad_skill.domain.schematic.lint
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
 
 ```
-import copy
+from kicad_skill.domain.schematic.lint import FieldName, cuts, field_box, field_strays, text_clash
 ```
 
 with:
 
 ```
-import copy
-import math
-```
-
-In `src/kicad_skill/domain/schematic/changes.py`, replace:
-
-```
-from kicad_skill.domain.schematic.lint import field_strays, text_clash
-```
-
-with:
-
-```
-from kicad_skill.domain.schematic.lint import field_strays, near_bodies, text_clash
+from kicad_skill.domain.schematic.lint import FieldName, cuts, field_box, field_strays, near_bodies, text_clash
 ```
 
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
@@ -47105,13 +48146,13 @@ SheetChange: TypeAlias = SymbolMove | LabelMove | SymbolTurn | BlockChange | Fie
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
 
 ```
-    FIELD_FAR = "field-far"
+    FIELD_OVER_PIN = "field-over-pin"
 ```
 
 with:
 
 ```
-    FIELD_FAR = "field-far"
+    FIELD_OVER_PIN = "field-over-pin"
     OFF_LINE_FLAG = "off-line-flag"
     FLAG_NEAR_BODY = "flag-near-body"
 ```
@@ -47151,7 +48192,7 @@ with:
         if rotation is None:
             return _stale(f"no power flag at {_pos(at)} on {change.sheet}")
         wires = sheet.content.wires
-        stub = _flag_wire(wires, at, rotation)
+        stub = _own_wire(sheet, at, rotation)
         leaves, length = (stub[0], math.dist(*stub)) if stub is not None else (at, FLAG_STUB)
         target = _shift(leaves, change)
         lines = [(a, b) for a, b in wires if (a, b) != stub and (inside(leaves, a, b) or leaves in (key(a), key(b)))]
@@ -47206,32 +48247,6 @@ with:
 In `src/kicad_skill/domain/schematic/changes.py`, replace:
 
 ```
-        return _stale(f"{change.ref} unit {change.unit} sits at {_pos(at)}, not at {_pos(change.at)}")
-    return index
-
-```
-
-with:
-
-```
-        return _stale(f"{change.ref} unit {change.unit} sits at {_pos(at)}, not at {_pos(change.at)}")
-    return index
-
-
-def _flag_wire(wires: Sequence[Segment], at: Point, rotation: int) -> Segment | None:
-    """The flag's own wire, as (the point it leaves the line, the flag's point): the wire ending at ``at`` that runs
-    from there away from the flag's graphic; None for a flag drawn on its point itself."""
-    for a, b in wires:
-        for here, there in ((key(a), key(b)), (key(b), key(a))):
-            if here == at and there != at and key(to_sheet(there, rotation, (0.0, math.dist(a, b)))) == at:
-                return there, here
-    return None
-
-```
-
-In `src/kicad_skill/domain/schematic/changes.py`, replace:
-
-```
 def _shift(p: Point, change: SymbolMove | LabelMove) -> Point:
 ```
 
@@ -47277,14 +48292,18 @@ In `src/kicad_skill/domain/schematic/lint.py`, replace:
 
 ```
 def _power_near_body(layout: SheetGeometry) -> list[Finding]:
-    """A power symbol or ``PWR_FLAG`` whose graphic stands closer than :data:`POWER_CLEARANCE` to a part's body."""
+    """A power symbol or ``PWR_FLAG`` whose graphic stands closer than :data:`POWER_CLEARANCE` to a part's body.
+
+    One sitting on a pin of the part is not counted against that part's body: ``label-needs-wire`` reports it
+    already (a symbol on a pin, not on a wire of its own), so one defect weighs once in the lint's count.
+    """
     found: list[Finding] = []
     for power in layout.powers:
         if power.outline is None:
             continue
         name = "power flag" if power.flag else f"power symbol {power.name}"
         for part in layout.parts:
-            if part.outline is None:
+            if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:
                 continue
             gap = box_gap(power.outline, part.outline)
             if gap < POWER_CLEARANCE - _EPS:
@@ -47300,13 +48319,17 @@ with:
 
 ```
 def near_bodies(power: PowerView, parts: Iterable[PartView]) -> list[Finding]:
-    """Each part body ``power``'s graphic stands closer than :data:`POWER_CLEARANCE` to, as a finding."""
+    """Each part body ``power``'s graphic stands closer than :data:`POWER_CLEARANCE` to, as a finding.
+
+    A symbol sitting on a pin of a part is not counted against that part's body: ``label-needs-wire`` reports it
+    already (a symbol on a pin, not on a wire of its own), so one defect weighs once in the lint's count.
+    """
     if power.outline is None:
         return []
     name = "power flag" if power.flag else f"power symbol {power.name}"
     found: list[Finding] = []
     for part in parts:
-        if part.outline is None:
+        if part.outline is None or key(power.at) in {key(pin.at) for pin in part.pins}:
             continue
         gap = box_gap(power.outline, part.outline)
         if gap < POWER_CLEARANCE - _EPS:
@@ -47361,7 +48384,7 @@ with:
 
 Run: `python -m pytest -q -p no:cacheprovider tests/test_schematic_flag_moves.py tests/test_sheet_changes_fields.py tests/test_schematic_review.py tests/test_schematic_lint_strays.py`
 
-Expected: PASS (101 passed).
+Expected: PASS (104 passed).
 
 - [ ] **Step 5: Mutation battery**
 
@@ -47434,6 +48457,12 @@ Write `<scratchpad>/arms-29.json`:
    "file": "src/kicad_skill/adapters/kicad_files/schematic_files.py",
    "old": "        return f\"power flag at ({number(change.at[0])}",
    "new": "        return f\"flag at ({number(change.at[0])}"
+  },
+  {
+   "label": "a wire of the line taken as the flag's own",
+   "file": "src/kicad_skill/domain/schematic/changes.py",
+   "old": "        stub = _own_wire(sheet, at, rotation)\n",
+   "new": "        stub = _flag_wire(wires, at, rotation)\n"
   }
  ]
 }
@@ -47441,7 +48470,7 @@ Write `<scratchpad>/arms-29.json`:
 
 Run: `python3 <plugin>/skills/compuse-toolbox/scripts/mutation_arm.py --battery <scratchpad>/arms-29.json --python .venv/bin/python --timeout 300 --log-dir <scratchpad>/arms-29-logs`
 
-Expected: baseline GREEN first and last, every arm KILLED. Item 9 at 85e70df: 10 of 10 KILLED. The arm that survived the first draft (the flag's wire found without checking its direction) was killed by the line-end test added for it.
+Expected: baseline GREEN first and last, every arm KILLED. Item 9 at c8343d7: 11 of 11 KILLED. The arm that survived the first draft (the flag's wire found without checking its direction) was killed by the line-end test added for it; once `_own_wire` checks the flag's point, that arm is killed by the test of a wire under the flag's graphic.
 
 - [ ] **Step 6: Gate and commit**
 
@@ -47460,16 +48489,25 @@ flag's graphic then stands closer than POWER_CLEARANCE to a part's body (flag-ne
 the lint's near_bodies), or by the move checks; wire_on_wire takes the one tee the entry means to
 start. Keyed by sheet and point (FlagKey); the stale warning, the review's brief, the CLI and MCP
 texts and the rules page name the kind.
+
+The flag's own wire is the one leaving its point away from the graphic with nothing else at that
+point (Task 26's _own_wire): a flag drawn on a bend of its line, where the line's wire from below
+runs the graphic's way, has none and gets one, so the entry no longer redraws the line's wire twice
+(on pwm's GNDA corner drawn with stub=0 it was refused as wire-overlap).
 ```
 
 ### Task 30: the changelog and the README for the gap round
 
 The changelog's Unreleased section names the two entry kinds with their refusals, the two lint rules, the flag on a
 wire of its own (a generator calling `power_flag` unchanged draws the wire from this version on; `stub=0` keeps the
-old placement), the corner text beside the body, and `text-overlap` counting a part's own body. The README names text
-and flag moves among what a review proposes. `SKILL.md` stays as it is: it sits 10 characters under what a
-compaction keeps (`tests/test_skill_md.py` pins 20,000 characters; a one-clause addition failed it at 20,010), and
-the rules page it points to names every kind. Then pwm is measured again with the whole chain.
+old placement; a wire into a body, over a pin or along its line is refused when drawn; the flag and its wire go along
+with the pin or label they leave in every move, turn and block entry), the corner text beside the body, and
+`text-overlap` counting a part's own body. It also says what the new warnings do to an approved list: they change the
+lint counts the change pass judges a long turn or reroute by, so such an entry can be kept or refused differently at
+its next write. The README names text and flag moves among what a review proposes. `SKILL.md` stays as it is: it sits
+10 characters under what a compaction keeps (`tests/test_skill_md.py` pins 20,000 characters; a one-clause addition
+failed it at 20,010), and the rules page it points to names every kind. Then pwm is measured again with the whole
+chain, and every page of both variants is rendered for the user to look at before the release.
 
 **Files:**
 - Modify: `CHANGELOG.md`, `README.md`
@@ -47509,17 +48547,24 @@ with:
   `from` leaves its line along that line and draws its wire again from there; a flag drawn on its line itself gets
   a wire of its own even with `dx` and `dy` 0. It is refused as `off-line-flag` when the new point is on no wire
   through the old one, and as `flag-near-body` when the flag's graphic then stands closer than 2.54 mm to a part's
-  body. `schematic review` may propose both.
+  body. `schematic review` may propose both. A text move is also refused as `field-over-pin` when the text then lies
+  over a pin's line.
 - Lint rules `field-distance` (warning: a reference or value more than 5.08 mm from its own body, or nearer another
   part's body than its own) and `power-near-body` (warning: a power symbol's or `PWR_FLAG`'s graphic closer than
-  2.54 mm to a part's body); `label-needs-wire` now covers a `PWR_FLAG` on a pin, a bend or a tee.
+  2.54 mm to a part's body; one on a pin of that part is `label-needs-wire`'s finding alone); `label-needs-wire` now
+  covers a `PWR_FLAG` on a pin, a bend or a tee. The new warnings change the lint counts a change list's long turn or
+  reroute is judged by (it is kept only when the lint falls), so an entry approved before can be kept or refused
+  differently at its next write.
 
 ### Changed
 
 - `Sheet.power_flag(at, rotation=0, stub=FLAG_STUB)` draws the flag on a wire of its own, 2.54 mm from `at` toward
   its graphic, and returns where the flag stands; the sheet draws the junction dot where that wire meets the line,
   so a flag never sits on a bend, a pin or a junction. A generator calling it unchanged draws the wire from this
-  version on; `stub=0` puts the flag on `at` itself as before. `Layout.chain(..., flags=True)` puts each flag one
+  version on; `stub=0` puts the flag on `at` itself as before. A wire that would run into a part's body, over a pin
+  or along the line at `at` raises `ValueError` naming the rotation that clears it. A change list's move, turn or
+  block entry takes the flag and its wire along with the pin or label the wire leaves, as it took a flag standing on
+  the pin; `problems()` names a flag whose wire meets nothing. `Layout.chain(..., flags=True)` puts each flag one
   `gap` off the line the same way; `Line.flags` still lists where each flag's wire leaves the line.
 - `place(..., fields="corner")` puts the reference above and the value below the corners of the part's body (its
   graphics, pins left out), the right corners first, then the left ones where a pin line runs through the text,
@@ -47552,9 +48597,13 @@ Expected: PASS (18 passed).
 
 - [ ] **Step 3: Measure pwm**
 
-Run pwm's generator from a copy with this chain's `kicad_skill` first on `PYTHONPATH` (Task 24's Step 1), both variants, and count with `design.lint()`: `field-distance`, `power-near-body` and `label-needs-wire` must read 0 and 0; every reference and value must stand within 5.08 mm of its body (measured: at most 3.49 mm both variants), every flag at the free end of a wire of its own, its graphic 5.91 mm or more from a body. Measured at 93dff18: SMD 0 findings of the three rules (5 at 864a00b: 2 field-distance, 3 label-needs-wire), THT 0 (3 at 864a00b, all label-needs-wire).
+Run pwm's generator from a copy with this chain's `kicad_skill` first on `PYTHONPATH` (Task 24's Step 1), both variants, and count with `design.lint()`: `field-distance`, `power-near-body` and `label-needs-wire` must read 0 and 0; every reference and value must stand within 5.08 mm of its body (measured: at most 3.49 mm both variants), every flag at the free end of a wire of its own, its graphic 5.91 mm or more from a body. Measured at 64bad57: SMD and THT 0 findings of any rule (5 and 3 of these three at 864a00b: 2 field-distance and 3 label-needs-wire, and 3 label-needs-wire); all three flags clear the new refusal of a wire into a body, over a pin or along its line, so both variants build unchanged.
 
-- [ ] **Step 4: Gate and commit**
+- [ ] **Step 4: Render every page for the user**
+
+Render every page of both variants for the user, from the copy drawn in Step 3, into one fresh folder: `R=$(mktemp -d <scratchpad>/m3b-render.XXXX)`, then for each variant `v` in `smd tht`: `cd <copy> && PYTHONPATH=<checkout>/src <python> attiny/schematic.py $v` (it writes `attiny/$v/*.kicad_sch`), `kicad-cli sch export pdf attiny/$v/pwm_attiny_$v.kicad_sch -o $R/$v.pdf` and `pdftoppm -png -r 100 $R/$v.pdf $R/$v` (one PNG per page). Count the pages against the sheets the generator wrote (`ls attiny/$v/*.kicad_sch | wc -l`; 6 and 6 for each variant at 64bad57). The controller names that one folder to the user, never an earlier round's, with the two places this round changed that are worth a look: the GNDD flag, whose wire runs DOWN from the ground bus's corner (the flag at (72.39, 107.95) on the power sheet, rotation 180, its wire from (72.39, 102.87); measured at 64bad57), though the user's words were "a short wire up"; and the VIN join, where the flag's wire makes four wires meet at one dot (four wire ends meet at (106.68, 71.12) under the flag at (106.68, 66.04), with the dot; measured at 64bad57), which rule 13 allows and common practice draws as two staggered tees. Either one the user calls wrong reopens Task 26 before the release (a question with options); neither blocks this task's commit.
+
+- [ ] **Step 5: Gate and commit**
 
 Gate as in Global Constraints; commit with this message (`git commit -F`):
 
@@ -47564,7 +48613,10 @@ docs: changelog and README for the M3b gap round ([26] M3b Task 30)
 The changelog names the two new entry kinds with their refusals, the two new lint rules, PWR_FLAG on
 a wire of its own (a generator calling power_flag unchanged draws the wire from this version on;
 stub=0 keeps the old placement), the corner text beside the body, and text-overlap counting a part's
-own body. The README names text and flag moves among what a review proposes. SKILL.md is left as it
+own body. It says that a flag's wire is refused into a body, over a pin or along its line, that a
+change list's move, turn or block entry takes a flag and its wire along with what the wire leaves,
+and that the new warnings change the counts a long turn or reroute is judged by, so an approved one
+can be kept or refused differently at its next write. The README names text and flag moves among what a review proposes. SKILL.md is left as it
 is: it sits 10 characters under what a compaction keeps (tests/test_skill_md.py), and the rules page
 it points to names every kind.
 
@@ -47574,72 +48626,159 @@ three flags); every reference and value within 3.49 mm of its body; every PWR_FL
 its own wire, the nearest 5.91 mm from a body.
 ```
 
-### Task 31: the real run on pwm's SMD schematic again (controller; it spends money, so it runs only on the user's go)
+### Task 31: the real run on a pwm copy with one flag drawn the old way (controller; it spends money, so it runs only on the user's go)
 
-Task 24's steps, unchanged, on the chain through Task 30: the same copy procedure and both checks that the generator
-and the `kicad-skill` on `PATH` run this checkout, the same review, apply and accept, the same record. What it answers:
-whether a review now has a key with room (the measured state after Tasks 25 and 26 is zero on pwm, so the key may
-again be at its floor: then the run measures that the drawer fixes closed the gap, not what a review changes), and
-which entries of the two new kinds the agent proposes and the judge keeps.
+User decision (2026-12-13, `EXECUTION-USER-REVIEW.md`), verbatim: "A copy with one flag drawn the old way
+(Recommended)": "In the pwm copy only, the generator draws the GNDA flag the old way (no short wire), which should
+leave one defect on the MCU sheet (one flag only: unverified) for the review to fix with the new flag entry; then
+apply-review writes it." Why a seeded copy: drawn with Tasks 25 and 26, pwm SMD and THT lint at zero findings of
+every rule (Task 30's Step 3), so a review of the real drawing would read its key at the floor and stop, as Task 24's
+did, and neither new entry kind would be proposed, judged or written. One flag drawn on its join point gives the key
+room that only a flag entry can take away.
+
+The U3 text defect cannot be seeded the same way: the drawer has no knob back to the old corner spot (Task 25 replaced
+it, and `place(..., fields=...)` offers no side that puts the text past the pin ends), and a text entry cannot carry it
+there either, because the change pass refuses a text more than 5.08 mm from its body (`field-far`). A text entry is
+exercised only if the agent proposes one on its own; this run does not count on it.
+
+Task 24's steps, on the chain through Task 30, with one edit to the copy. The edit, in the copy only (never in pwm's
+own repository): in `attiny/schematic_blocks.py`, `_draw_net_tie`, the line
+
+```python
+    sheet.power_flag(corner)
+```
+
+becomes
+
+```python
+    sheet.power_flag(corner, stub=0)
+```
+
+(the GNDA flag sits on the corner where NT1's wire turns down to the GNDA symbol, as before Task 26).
+
+**Pre-registered outcomes** (written before the run; the record says which one happened):
+
+| Outcome | What it means | What happens next |
+|---|---|---|
+| Step 2 measures no `label-needs-wire` finding for the GNDA flag (the seed did not take) | the copy's edit or the chain does not draw what this task assumes; no paid run can measure it | stop before Step 3, spend nothing, report the lint findings measured |
+| A flag entry for the GNDA flag is kept, applied, and the finding is gone from the written drawing | a review sees the defect through the key, proposes the new entry, and apply-review writes it | record it; the release decision goes to the user with this result |
+| The agent reads the key, proposes no flag entry and stops | the key had room the agent did not take: the brief or the key does not lead it to the flag entry | record it; no second paid run; the user decides between release as is and a brief change (a question) |
+| A flag entry is proposed but refused (the receipt or a judge call names the refusal) | the entry reaches the change pass and its checks reject the agent's spot | record the refusal and the entry; no second paid run; the refusal goes to the user with the entry |
+
+Other entries the agent proposes (moves, labels, turns, blocks, texts) are recorded by kind as in Task 24; they do not
+change which outcome the run had.
 
 **Files:**
 - Modify: `docs/plans/2026-12-07-llm-review-design.md` (the "Measured: the schematic review on pwm's SMD schematic"
-  section gains a second run, kept apart from the first)
+  section gains a second run, kept apart from the first, naming the seeded copy)
 
 **STOP conditions** - stop and report rather than improvise, if:
 - the user has not said go for this run in the session that runs it;
 - any of Tasks 25-30 is not committed with the gate green;
-- either of Task 24's Step 1 checks fails.
+- either of Task 24's Step 1 checks fails;
+- the line above is not in the copy's `attiny/schematic_blocks.py` exactly once (pwm changed since this plan).
 
-- [ ] **Step 1: Run Task 24's Steps 1 to 3** on the current chain, recording into a second run of the measured section
-  (its date, build, key before and after, entries kept by kind including `field` and `flag`, refusals by reason,
-  cost, turns, minutes, judge calls).
+- [ ] **Step 1: Copy pwm, edit the one line, point the generator at this checkout**
 
-- [ ] **Step 2: Gate and commit**
+Task 24's Step 1 (copy with `git -C <pwm> archive HEAD | tar -x -C <copy>`, both checks that the generator's Python
+and the `kicad-skill` on `PATH` run this checkout, recorded), plus the edit above, made with a check that the old line
+occurs exactly once: `grep -c '    sheet.power_flag(corner)$' <copy>/attiny/schematic_blocks.py` prints `1` before the
+edit and `0` after. Record `git -C <pwm> rev-parse HEAD`.
 
-Gate as in Global Constraints; subject: `docs: [26] M3b measured on pwm SMD: schematic review again`.
+- [ ] **Step 2: Measure the seeded drawing before any review**
+
+Count the lint of the design the copy's generator draws, with this checkout (pwm's `attiny/schematic.py` builds it
+with `build(variant)`; the change list is applied only when the design is written, and the copy has none yet):
+
+```bash
+cd <copy> && PYTHONPATH=<checkout>/src:<copy>/attiny <python> -c "import collections, schematic; found = schematic.build('smd').lint(); print(collections.Counter(f.rule for f in found)); [print(f.rule, f.severity, f.message) for f in found]"
+```
+
+Record every finding. Expected: exactly one, `label-needs-wire` (warning), "power flag at (x, y) sits where 2 wires
+meet" on the MCU sheet's GNDA corner: measured at 64bad57 on a copy of pwm 08df59e with the one line edited, SMD and THT
+alike, `power flag at (113.03, 107.95) sits where 2 wires meet; put it at the free end of its own wire` and nothing
+else. A flag entry the review could propose, `{"kind": "flag", "sheet": "mcu.kicad_sch", "from": [113.03, 107.95], "dx":
+0, "dy": 0}`, applied to that design in the change pass leaves the lint at 0 with no `problems()` line (measured at the
+same tip; before the flag move read Task 26's `_own_wire` it was refused as `wire-overlap`). None: stop, the first
+outcome above. More than one: record them and go on; the outcome table still decides.
+
+- [ ] **Step 3: Review, apply, accept**
+
+Task 24's Step 2 on the copy, unchanged: review with the generator as trailing arguments, apply-review, `--accept`
+when the answer says the list was judged again, the generator once more by hand, and the written drawing checked
+against the proposal's after key field by field (the receipt's applied, refused and stale entries, its `lint_after`
+against the key, `schematic check`'s `data.erc.failing` against the key's ERC errors and `data.netlist.same` true).
+The written drawing's lint is the receipt's `lint_after`; a kept flag entry shows there as one warning fewer than
+Step 2 counted, and as the GNDA flag at the free end of a wire of its own in the written MCU sheet.
+
+- [ ] **Step 4: Record**
+
+Task 24's Step 3 into the design doc's second run: the copy's edit and pwm's commit, the lint findings before (Step 2)
+and after (Step 3), the key before and after, entries kept by kind including `field` and `flag`, refusals by reason,
+stale entries, cost, turns, minutes, judge calls, the build lines, and which pre-registered outcome happened, in the
+table's own words.
+
+- [ ] **Step 5: Gate and commit**
+
+Gate as in Global Constraints; subject: `docs: [26] M3b measured on a seeded pwm SMD copy: schematic review again`.
 
 ### Self-Review (M3b)
 
-**Spec coverage** (the brief's five items, the user's three decisions):
+**Spec coverage** (the brief's five items, the user's three decisions, the lens review's nine findings):
 
-| Item                                                                          | Task(s)        |
-|-------------------------------------------------------------------------------|----------------|
-| 1. Corner text beside the body, clear of the pins and of what was placed      | 25             |
-| 2. A flag on its own wire with a junction dot; rule 19 rewritten              | 26             |
-| 3a. Lint: text far from its body or nearer another's                          | 27             |
-| 3b. Lint: a flag or power symbol joined directly, or too near a body          | 27             |
-| 3. Thresholds measured on pwm SMD and THT, before the fixes firing, after zero | 27, 30 (Step 3) |
-| 4a. Entry: move a part's reference or value                                   | 28             |
-| 4b. Entry: move a flag by where it stands, its wire drawn again               | 29             |
-| 4. Receipt, refusals, stale, merge key, MCP, CLI, brief, rules page           | 28, 29         |
-| 5. The paid run again                                                         | 31 (controller) |
+| Item                                                                           | Task(s)              |
+|--------------------------------------------------------------------------------|----------------------|
+| 1. Corner text beside the body, clear of the pins and of what was placed       | 25                   |
+| 2. A flag on its own wire with a junction dot; rule 19 rewritten               | 26                   |
+| 3a. Lint: text far from its body or nearer another's                           | 27                   |
+| 3b. Lint: a flag or power symbol joined directly, or too near a body           | 27                   |
+| 3. Thresholds measured on pwm SMD and THT, before the fixes firing, after zero | 27, 30 (Step 3)      |
+| 4a. Entry: move a part's reference or value                                    | 28                   |
+| 4b. Entry: move a flag by where it stands, its wire drawn again                | 29                   |
+| 4. Receipt, refusals, stale, merge key, MCP, CLI, brief, rules page            | 28, 29               |
+| 5. The paid run again, on a pwm copy with the GNDA flag drawn the old way      | 31 (controller)      |
+| F1. A flag on a wire of its own goes along with its join point                 | 26                   |
+| F2. Task 31 on the user's seeded copy, outcomes pre-registered                 | 31                   |
+| F3. Every page of both variants rendered for the user                          | 30 (Step 4)          |
+| F4. A flag's wire refused into a body, over a pin or along its line            | 26                   |
+| F5. A flag whose own wire meets nothing named by the flag                      | 26                   |
+| F6. New warnings change the counts a long turn or reroute is judged by         | 27, 30, the question |
+| F7. A power symbol on its part's pin counted once                              | 27                   |
+| F8. Reference and value told apart by name, not position                       | 25, 28               |
+| F9. A moved text over a pin line refused                                       | 28                   |
 
 **Placeholder scan.** Every code step holds the whole change as blocks generated from its commit; no "add the
 rest", no "similar to Task N". `<scratchpad>` and `<plugin>` are the only placeholders, as in M3.
 
-**Type and name consistency.** `FieldRoom`, `field_room`, `place_fields` (25) are what 27's geometry and 28's shifts
-read; `FLAG_STUB` and the wire direction (26) are what 29's `_flag_wire` and `_flag` read; `FIELD_DISTANCE`,
+**Type and name consistency.** `FieldRoom`, `field_room`, `place_fields`, `FieldSpots` (25) are what 27's geometry and
+28's shifts read; `FLAG_STUB`, the wire direction and `_own_wire` (26) are what 29's `_flag` reads; `FIELD_DISTANCE`,
 `POWER_CLEARANCE`, `field_strays`, `box_gap` (27) are what 28 and 29 refuse with; `text_clash` (28) and `near_bodies`
 (29) are each one function shared by the lint and the entry, so a refusal and a finding cannot disagree. Refusal
-values (`field-overlap`, `field-far`, `off-line-flag`, `flag-near-body`), entry kinds (`field`, `flag`) and keys
-(`FieldKey`, `FlagKey`) are spelled the same in the code, the brief, the CLI and MCP texts and the rules page (the
-brief's kind-count test pins six kinds named only in `ENTRY_KINDS`).
+values (`field-overlap`, `field-far`, `field-over-pin`, `off-line-flag`, `flag-near-body`), entry kinds (`field`,
+`flag`) and keys (`FieldKey`, `FlagKey`) are spelled the same in the code, the brief, the CLI and MCP texts and the
+rules page (the brief's kind-count test pins six kinds named only in `ENTRY_KINDS`).
 
-**Item 9: extracted and run.** Each task's text, in order, onto its parent in a fresh worktree of the scratch clone:
+**Item 9: extracted and run.** Each task's text, in order, onto its parent in a fresh worktree of the scratch clone
+(the amended chain, tip 64bad57):
 
-| Task | Test blocks alone (RED)        | Whole text vs commit tree | ruff, format, pyright | Tests (GREEN) | Battery         |
-|------|--------------------------------|---------------------------|-----------------------|---------------|-----------------|
-| 25   | 2 import errors                | identical                 | 0, 0, 0 errors        | 12 passed     | 10 of 10 killed |
-| 26   | 20 failed, 150 passed          | identical                 | 0, 0, 0 errors        | 170 passed    | 9 of 9 killed   |
-| 27   | 5 failed, 1 import error       | identical                 | 0, 0, 0 errors        | 133 passed    | 12 of 12 killed |
-| 28   | 2 failed, 3 import errors      | identical                 | 0, 0, 0 errors        | 218 passed    | 12 of 12 killed |
-| 29   | 2 failed, 2 import errors      | identical                 | 0, 0, 0 errors        | 101 passed    | 10 of 10 killed |
-| 30   | (no test change)               | identical                 | 0, 0, 0 errors        | 18 passed     | (no behaviour)  |
+| Task | Test blocks alone (RED)   | Whole text vs commit tree | ruff, format, pyright | Tests (GREEN) | Battery         |
+|------|---------------------------|---------------------------|-----------------------|---------------|-----------------|
+| 25   | 2 import errors           | identical                 | 0, 0, 0 errors        | 13 passed     | 11 of 11 killed |
+| 26   | 53 failed, 203 passed     | identical                 | 0, 0, 0 errors        | 256 passed    | 22 of 22 killed |
+| 27   | 3 failed, 1 import error  | identical                 | 0, 0, 0 errors        | 139 passed    | 14 of 14 killed |
+| 28   | 2 failed, 3 import errors | identical                 | 0, 0, 0 errors        | 222 passed    | 15 of 15 killed |
+| 29   | 2 failed, 2 import errors | identical                 | 0, 0, 0 errors        | 104 passed    | 11 of 11 killed |
+| 30   | (no test change)          | identical                 | 0, 0, 0 errors        | 18 passed     | (no behaviour)  |
 
-53 of 53 arms killed on an assertion, baseline green first and last in every battery. The whole-suite gate (ruff,
-ruff format, pyright for Linux, Windows, Darwin and the 3.10 floor, lint-imports, pytest) ran at 5c1c264, b89c7bd and
-93dff18 with GATE rc=0, and at 164398b and a580ea4 before them. What the runs found and folded in: four arms that
-survived a first draft (a second text move replacing the first, `text_clash` skipping wires, skipping other texts, a
-flag's wire found without its direction), each killed by a test added for it (the last one pins a flag at a line's end, which
-without the direction check takes the line as its own wire); `SKILL.md` at its compaction size limit, so Task 30 leaves it.
+73 of 73 arms killed, 72 on an assertion (26's "a negative stub accepted", an arm of the first draft, on an error),
+baseline green first and last in every battery. The whole-suite gate (`make test`: ruff, ruff format, pyright for
+Linux, Windows, Darwin and the 3.10 floor, lint-imports, pytest) ran on the tip in a pristine clone. What the runs found
+and folded in: four arms that survived the first draft (a second text move replacing the first, `text_clash` skipping
+wires, skipping other texts, a flag's wire found without its direction) and one that survived the amendment (a flag
+whose point holds another wire carried along), each killed by a test added for it; `SKILL.md` at its compaction size
+limit, so Task 30 leaves it.
+
+Found while measuring Task 31's seed, outside the nine findings: the flag entry took a wire of the line as the flag's
+own when the flag stood on a bend whose wire from below runs the graphic's way, and refused exactly the seeded GNDA
+flag as `wire-overlap`. `_own_wire` (26, read by 29) now also requires that nothing else meets the flag's point; the
+entry applied to the seeded design leaves its lint at 0 (tests: a flag drawn on a bend, a wire under a flag's graphic).

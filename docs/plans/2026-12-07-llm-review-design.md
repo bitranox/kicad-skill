@@ -239,24 +239,32 @@ junction dot marks where the wire meets the line, so a flag never sits on a bend
 the drawer already enforced for power symbols, which it refuses on their own wire's end). `stub=0` keeps the old
 placement on `at` itself. `Layout` puts a line's flags one `gap` off the line the same way and claims the wire, the
 flag's outline and its text; `Line.flags` still names where each flag's wire leaves the line. The rules page's rule
-19 says a flag leads out on its own wire with a dot, never "may mark a junction".
+19 says a flag leads out on its own wire with a dot, never "may mark a junction". A wire that would run into a
+part's body, over a pin's line or along the line at `at` is refused when drawn, the message naming the first
+rotation that clears it (the opposite one first); a flag whose wire meets nothing is named in `problems()` by the
+flag. The change list takes a flag on a wire of its own along with the point its wire leaves: a move, label move or
+block move drags the wire as one piece, a turn or block turn draws it again off the turned pin, turned with it,
+where nothing else meets the flag's point. The real write runs the same pass.
 
 **Two lint warnings.** `field-distance`: a reference or value more than `FIELD_DISTANCE` (5.08 mm) from its own body,
 or nearer another part's body than its own (another unit of the same part does not count). `power-near-body`: a power
-symbol's or flag's graphic closer than `POWER_CLEARANCE` (2.54 mm, `Layout`'s default gap) to a part's body.
-`label-needs-wire` now covers a flag on a pin end, a bend or a tee, as it covered labels. Measured on pwm (SMD 44
+symbol's or flag's graphic closer than `POWER_CLEARANCE` (2.54 mm, `Layout`'s default gap) to a part's body; one on
+a pin of that part is not counted against it, since `label-needs-wire` reports it already (one defect, one finding).
+`label-needs-wire` now covers a flag on a pin end, a bend or a tee, as it covered labels. The new warnings change
+the lint counts the change pass judges a long turn or reroute by, so an approved one can be kept or refused
+differently at its next write; the changelog says so. Measured on pwm (SMD 44
 parts, 88 shown texts; THT 49 parts, 98 texts; three flags each; 30 and 36 power symbols):
 
-| Measure (pwm SMD / THT)            | Before this round                                           | After                     |
-|------------------------------------|-------------------------------------------------------------|---------------------------|
-| Text from its own body, largest    | 8.82 mm (U3 value), 8.72 (U3 ref), then 3.49 / 3.49         | 3.49 / 3.49               |
-| Text nearer another part's body    | 1 / 0 (U3 value: D8 at 4.5 mm, own body 8.82)               | 0 / 0                     |
-| Flag graphic to nearest body       | 5.33 mm (NT1), 7.24 (D1), 29.03 (J1), both variants         | 5.91, 8.18, 33.95         |
-| Flag joined at                     | a 3-arm tee (VIN), two 2-arm bends (GNDD, GNDA)             | its own wire's free end   |
-| Power symbol to nearest body       | 6.35 mm least, every one on its own wire                    | unchanged                 |
-| `field-distance` findings          | 2 / 0                                                       | 0 / 0                     |
-| `label-needs-wire` (flags)         | 3 / 3                                                       | 0 / 0                     |
-| `power-near-body` findings         | 0 / 0                                                       | 0 / 0                     |
+| Measure (pwm SMD / THT)         | Before this round                                   | After                   |
+|---------------------------------|-----------------------------------------------------|-------------------------|
+| Text from its own body, largest | 8.82 mm (U3 value), 8.72 (U3 ref), then 3.49 / 3.49 | 3.49 / 3.49             |
+| Text nearer another part's body | 1 / 0 (U3 value: D8 at 4.5 mm, own body 8.82)       | 0 / 0                   |
+| Flag graphic to nearest body    | 5.33 mm (NT1), 7.24 (D1), 29.03 (J1), both variants | 5.91, 8.18, 33.95       |
+| Flag joined at                  | a 3-arm tee (VIN), two 2-arm bends (GNDD, GNDA)     | its own wire's free end |
+| Power symbol to nearest body    | 6.35 mm least, every one on its own wire            | unchanged               |
+| `field-distance` findings       | 2 / 0                                               | 0 / 0                   |
+| `label-needs-wire` (flags)      | 3 / 3                                               | 0 / 0                   |
+| `power-near-body` findings      | 0 / 0                                               | 0 / 0                   |
 
 `FIELD_DISTANCE` sits between the farthest text a reader calls fine (3.49 mm) and the nearest one the user called wrong
 (8.72 mm); `POWER_CLEARANCE` is the gap `Layout` already keeps around every part, below the nearest flag (5.33 mm) and
@@ -271,20 +279,22 @@ puts elsewhere is stale, as a move's is; the shift stays with the unit, so a lat
 it along, and two moves of one text add up. It is refused as `field-overlap` when the text then lies over other text,
 a body (its own part's included), a power symbol, a label or a wire (the obstacles `text-overlap` checks, through the
 shared `text_clash`, which now counts a part's own body for its texts), and as `field-far` when it then stands as
-`field-distance` reports. A flag move `{"kind": "flag", "sheet", "from", "dx", "dy"}` names the flag by where it
-stands (a flag names no net): the point where its own wire leaves its line slides by `dx`, `dy` and must stay on a
-wire through the old point (`off-line-flag` otherwise); the wire is drawn again from there toward the graphic, as long
-as before, the flag at its end; a flag drawn on its line itself (`stub=0`) gets a wire of its own, `FLAG_STUB` long,
-even with `dx` and `dy` 0. It is refused as `flag-near-body` when the graphic then stands closer than
+`field-distance` reports, and as `field-over-pin` when it then lies over a pin's line, which the drawer never does
+either. The entry and the lint's views name a text by `FieldName`, never by its place in a pair. A flag move
+`{"kind": "flag", "sheet", "from", "dx", "dy"}` names the flag by where it stands (a flag names no net): the point
+where its own wire leaves its line slides by `dx`, `dy` and must stay on a wire through the old point
+(`off-line-flag` otherwise); the wire is drawn again from there toward the graphic, as long as before, the flag at its
+end. A wire is the flag's own only when nothing else meets the flag's point, so a flag drawn on its line itself
+(`stub=0`), on a wire end or a bend, gets a wire of its own, `FLAG_STUB` long, even with `dx` and `dy` 0. It is refused as `flag-near-body` when the graphic then stands closer than
 `POWER_CLEARANCE` to a body, and by the move checks (`wire-on-wire` allows the one tee the entry means to start).
 Keys for apply-review's merge: a text by sheet, reference, unit and field; a flag by sheet and point. The receipt,
 the stale warning, the review's brief, the CLI and MCP texts and the rules page name both kinds.
 
 **What stays out.** Moving a text off the 1.27 mm grid, or any field but the reference and value; turning a text; a
 flag move that changes its rotation or its wire's length; a power symbol entry (power symbols already stand on their
-own wire, and a move of the part they hang on takes them along); pin lines as obstacles for a moved text (the lint
-does not count them either); a lint finding for a flag's wire crossing another wire (`crossing` counts it already).
-A generator calling `power_flag` unchanged draws the wire from this version on; the changelog says so.
+own wire, and a move of the part they hang on takes them along); a lint rule for a text over a pin line (the
+drawer never draws one and the entry refuses one); a lint finding for a flag's wire crossing another wire (`crossing`
+counts it already). A generator calling `power_flag` unchanged draws the wire from this version on; the changelog says so.
 
 ## 4. Memory, errors, testing
 
