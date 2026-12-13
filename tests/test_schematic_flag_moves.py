@@ -1,4 +1,8 @@
-"""A change list's flag moves: a PWR_FLAG slid along its line, its own wire drawn again, refused off the line."""
+"""A change list's flag moves: a PWR_FLAG slid along its line, its own wire drawn again, refused off the line.
+
+Also the flag a symbol move or turn carries: R1 standing alone (``_lone``) with a flag on its pin 1, the flag's own
+wire drawn by ``power_flag`` or by hand in either point order.
+"""
 
 from __future__ import annotations
 
@@ -6,17 +10,24 @@ import logging
 from typing import TYPE_CHECKING
 
 import pytest
-from kicad_fixtures import needs_library
+from kicad_fixtures import make_netlist, needs_library
 from test_schematic_changes import TOP, chain, drawing
 
 from kicad_skill.adapters.kicad_files.drag_receipt import RECEIPT, read_receipt
 from kicad_skill.adapters.kicad_files.sheet_changes import SHEET_CHANGES, FlagEntry, encode_sheet_changes
-from kicad_skill.domain.schematic.changes import ChangeStatus, FlagMove, Refusal, apply_changes
+from kicad_skill.domain.schematic.changes import (
+    ChangeStatus,
+    FlagMove,
+    Refusal,
+    SymbolMove,
+    apply_changes,
+)
+from kicad_skill.schematic import Schematic
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from kicad_skill.schematic import Schematic, SymbolLibrary
+    from kicad_skill.schematic import SymbolLibrary
 
 pytestmark = needs_library
 
@@ -142,3 +153,43 @@ def test_a_wire_under_a_flag_s_graphic_is_not_its_own_wire(library: SymbolLibrar
     (outcome,) = changed.outcomes
     assert (outcome.status, outcome.refusal) == (ChangeStatus.REFUSED, Refusal.WIRE_OVERLAP)  # a new wire there
     assert changed.design.root.content.flags == [((60.96, 45.72), 180)]  # put back where it stood
+
+
+R1_AT, PIN_1 = (50.8, 50.8), (50.8, 46.99)  # R1 upright: pin 1 above its origin
+ABOVE = (50.8, 44.45)  # one flag wire's length above pin 1
+
+
+def _lone(library: SymbolLibrary, *, own_wire: str = "power_flag") -> Schematic:
+    """R1 at ``R1_AT``, its pin 2 wired to R2, its pin 1 on net VIN with nothing but a PWR_FLAG.
+
+    ``own_wire`` says how the flag's wire is drawn: ``"power_flag"`` by ``power_flag`` itself (from the pin to the
+    flag), ``"pin-first"`` and ``"flag-first"`` by hand in that point order, the flag then drawn with ``stub=0``.
+    """
+    netlist = make_netlist(
+        {"R1": ("Device:R", "1k"), "R2": ("Device:R", "1k")},
+        {"VIN": {("R1", "1")}, "A": {("R1", "2"), ("R2", "1")}, "B": {("R2", "2")}},
+    )
+    design = Schematic(netlist, library)
+    sheet = design.root
+    r1, r2 = sheet.place("R1", R1_AT), sheet.place("R2", (76.2, 50.8))
+    sheet.wire(r1["2"], (50.8, 60.96), (63.5, 60.96), (63.5, 44.45), (76.2, 44.45), r2["1"])
+    sheet.no_connect(r2["2"])
+    if own_wire == "power_flag":
+        assert sheet.power_flag(r1["1"]) == ABOVE
+    else:
+        sheet.wire(*((r1["1"], ABOVE) if own_wire == "pin-first" else (ABOVE, r1["1"])))
+        sheet.power_flag(ABOVE, stub=0)
+    assert design.problems() == []
+    return design
+
+
+def test_a_part_moved_by_its_flag_s_wire_toward_the_flag_takes_the_flag_and_its_wire_along(
+    library: SymbolLibrary,
+) -> None:
+    """The pin lands where the flag stood: the flag and its wire still go along, never left on the pin."""
+    changed = apply_changes(_lone(library), [SymbolMove(TOP, "R1", 1, R1_AT, 0, -2.54)], root_file=TOP)
+    assert [(o.status, o.detail) for o in changed.outcomes] == [(ChangeStatus.APPLIED, "")]
+    content = changed.design.root.content
+    assert content.flags == [((50.8, 41.91), 0)]
+    assert (ABOVE, (50.8, 41.91)) in content.wires
+    assert [f.message for f in changed.design.lint() if f.rule == "label-needs-wire"] == []

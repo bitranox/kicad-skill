@@ -157,9 +157,10 @@ def test_a_label_and_a_tee_on_the_block_s_own_wire_go_along_and_the_tee_is_not_n
     ("change", "flag", "wire"),
     [
         (block(dy=2.54), ((73.66, 49.53), 90), ((76.2, 49.53), (73.66, 49.53))),
+        (block(dx=-2.54), ((71.12, 46.99), 90), ((73.66, 46.99), (71.12, 46.99))),  # the pin lands on the flag's point
         (block(angle=90), ((78.74, 59.69), 180), ((78.74, 57.15), (78.74, 59.69))),
     ],
-    ids=["move", "turn"],
+    ids=["move", "move-toward-the-flag", "turn"],
 )
 def test_a_flag_on_a_wire_of_its_own_off_a_boundary_pin_goes_along_with_the_pin(
     library: SymbolLibrary, change: BlockChange, flag: tuple[Point, int], wire: tuple[Point, Point]

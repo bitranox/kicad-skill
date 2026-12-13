@@ -587,6 +587,7 @@ class _Pass(Generic[S]):
         moves = {at: _shift(at, change) for at in unit.placed.pins.values()}
         placed = Placed(unit.placed.ref, {n: moves[at] for n, at in unit.placed.pins.items()}, unit.placed.names)
         moved = replace(unit, at=_shift(unit.at, change), placed=placed)
+        stubs = _stub_moves(sheet, moves)  # before the unit moves: a pin moved onto a flag's point hides its wire
         views = sheet.geometry().parts
         sheet.content = replace(sheet.content, units=[*units[:index], moved, *units[index + 1 :]])
         moved_views = sheet.geometry().parts
@@ -598,7 +599,7 @@ class _Pass(Generic[S]):
             found = left_frame(box_before, box_after, _frames(sheet))
             if found is not None:
                 return _refused(Refusal.LEFT_FRAME, found)
-        return self._drag(sheet, moves)
+        return self._drag(sheet, moves, stubs=stubs)
 
     def _field(self, sheet: Sheet, change: FieldMove) -> _Verdict:
         """Shift the text, then refuse it where the lint would report it: over something, or away from its part."""
@@ -683,6 +684,7 @@ class _Pass(Generic[S]):
         """Carry the block, then drag the wires that cross its boundary as a symbol move drags them."""
         start = sheet.content
         moves = {p: carry(p) for p in block.group.boundary_pins}
+        stubs = _stub_moves(sheet, moves)  # before the carry, as for a symbol move
         _carry_block(sheet, block, carry)
         found = self._block_landed(sheet, views, block)
         if found is not None:
@@ -691,7 +693,8 @@ class _Pass(Generic[S]):
         wires = sheet.content.wires
         sheet.content = replace(sheet.content, wires=[w for w, m in zip(wires, mine, strict=True) if not m])
         carried = [w for w, m in zip(wires, mine, strict=True) if m]
-        return self._drag(sheet, moves, carried=carried, before=wires)  # a tee the block carried along is not new
+        # a tee the block carried along is not new
+        return self._drag(sheet, moves, stubs=stubs, carried=carried, before=wires)
 
     def _block_turn(self, sheet: Sheet, block: _Block, carry: _Carry, views: Sequence[PartView]) -> _Verdict:
         """Turn the block about its centre; rip up and route again the wires that cross its boundary."""
@@ -807,7 +810,8 @@ class _Pass(Generic[S]):
         wires = sheet.content.wires
         middle = next(((a, b) for a, b in wires if inside(at, a, b)), None)
         if middle is None:
-            return self._drag(sheet, {at: target})
+            moves = {at: target}
+            return self._drag(sheet, moves, stubs=_stub_moves(sheet, moves))
         if not inside(target, *middle) and target not in (key(middle[0]), key(middle[1])):
             detail = f"{change.net} sits on the middle of the wire {_pos(middle[0])}-{_pos(middle[1])}"
             return _refused(Refusal.OFF_WIRE_LABEL, f"{detail} and may only slide along it")
@@ -820,6 +824,7 @@ class _Pass(Generic[S]):
         sheet: Sheet,
         moves: Mapping[Point, Point],
         *,
+        stubs: Mapping[Point, Point],
         carried: Sequence[Segment] = (),
         before: Sequence[Segment] | None = None,
     ) -> _Verdict:
@@ -827,12 +832,15 @@ class _Pass(Generic[S]):
 
         The wire ends on a moved point move, and so do the labels, power symbols, power flags and no-connect
         flags there; a power flag on a wire of its own leaving a moved point moves with its wire by the same
-        shift. ``carried`` wires are already where they go (a block's own) and are drawn as they are;
-        ``before`` is the sheet's wires before the entry when the sheet's drawing is not (the sheet's own by default).
+        shift, to where ``stubs`` (:func:`_stub_moves`) puts it. The caller finds ``stubs`` in the drawing before
+        any part of the entry moved: a pin moved onto a flag's point makes that point no longer the flag's alone, so
+        found afterwards the flag would stay on the pin. ``carried`` wires are already where they go (a block's own)
+        and are drawn as they are; ``before`` is the sheet's wires before the entry when the sheet's drawing is not
+        (the sheet's own by default).
         """
         start = sheet.content
         wires_before = start.wires if before is None else before
-        moves = {**moves, **_stub_moves(sheet, moves)}
+        moves = {**moves, **stubs}
 
         def drawn(choice: int) -> _Verdict:
             sheet.content = replace(
