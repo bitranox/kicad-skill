@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from role_fixtures import board, filled, pad, part, via
 
-from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.place_auto import (
     TURNS,
     PlaceRequest,
@@ -346,3 +346,25 @@ def test_a_place_only_seed_with_a_lint_error_still_ranks_below_one_with_parts_ou
         }
     )
     assert seed_rank(_keyed(warnings=30, outside=("C5",))) < seed_rank(erring)
+
+
+def _score(*, errors: int = 0, outside: tuple[str, ...] = (), necked: int = 0, cost: float = 10.0) -> MoveScore:
+    return MoveScore(
+        unconnected=0, drc_errors=errors, outside_pour=list(outside), ground_necked=["G"] * necked, cost=cost
+    )
+
+
+def test_a_moved_board_ranks_parts_off_their_pour_after_errors_and_before_narrowed_grounds_and_cost() -> None:
+    """board apply-moves keeps a move only when its key is lower; a move that pushes a part off its pour is worse."""
+    off_pour, necked, long_, erring = (
+        _score(outside=("C5",), cost=1.0),
+        _score(necked=1),
+        _score(cost=50.0),
+        _score(errors=1),
+    )
+    assert sorted([erring, off_pour, necked, long_], key=MoveScore.key) == [long_, necked, off_pour, erring]
+
+
+def test_a_score_reported_before_the_count_existed_reads_as_no_part_off_its_pour() -> None:
+    old = {"unconnected": 0, "drc_errors": 0, "ground_necked": [], "cost": 1.0}
+    assert MoveScore.model_validate(old).outside_pour == []

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 from board_fixtures import needs_cli_and_footprints
 from krt_fixtures import fake_build
-from role_fixtures import board, pad, part
+from role_fixtures import board, pad, part, walled_grounds_board
 
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.place_auto import with_ground_outlines
@@ -19,7 +19,7 @@ from kicad_skill.adapters.operations.routing_inputs import Keep
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import PartMove
 from kicad_skill.domain.pcb.roles import derive_roles
-from kicad_skill.domain.routing.judge import traced_grounds
+from kicad_skill.domain.routing.judge import parts_outside_pour, traced_grounds
 from kicad_skill.domain.routing.order import OrderRequest
 
 if TYPE_CHECKING:
@@ -64,3 +64,17 @@ def test_a_move_on_a_board_with_a_traced_ground_is_routed_with_the_outline_drawn
     moved = next(fp for fp in after.footprints if fp.reference == mover)
     ground_pad = next(p for p in moved.pads if p.net == traced)
     assert all(any(piece.contains(ground_pad.centre) for piece in zone.polygons) for zone in outline)
+
+
+def test_both_scores_of_a_move_name_the_parts_their_ground_leaves_off_its_pour(tmp_path: Path) -> None:
+    """A move is kept only on a lower key, so a part pushed off its pour must count on both sides of it."""
+    text = walled_grounds_board()
+    expected = list(parts_outside_pour(text, derive_roles(read_board(text))))
+    assert expected  # the fixture's premise: the wall leaves a part off its pour
+    pcb = tmp_path / "w.kicad_pcb"
+    pcb.write_text(text, encoding="utf-8")
+    request = MovesRequest(moves=(PartMove("D1", shift=(0, 1)),), order=OrderRequest(), keep=Keep.ALWAYS)
+    data = apply_board_moves(pcb, request, settings=fake_build(tmp_path / "cache")).data
+    assert isinstance(data, MovesData), data
+    assert data.after is not None
+    assert (data.before.outside_pour, data.after.outside_pour) == (expected, expected)

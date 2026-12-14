@@ -205,7 +205,7 @@ def apply_board_moves(
     roles = request.order.roles(geo)
     grounds = frozenset(roles.grounds)
     applied = applied_moves(text, request.moves, roles)
-    before = board_score(pcb, text.encode("utf-8"), grounds, necked=[])
+    before = board_score(pcb, text.encode("utf-8"), grounds, necked=[], roles=roles)
     data = MovesData(
         board=str(pcb),
         moved=list(applied.moved),
@@ -296,7 +296,8 @@ def route_moved(
         outcome = reroute_part(staged, again, settings=settings)
         routed = staged.read_bytes()
     report = outcome.data.order if isinstance(outcome.data, RouteData) else None
-    after = board_score(pcb, routed, grounds, necked=list(report.ground_necked) if report is not None else [])
+    necked = list(report.ground_necked) if report is not None else []
+    after = board_score(pcb, routed, grounds, necked=necked, roles=roles)
     return RoutedMoves(after, routed)
 
 

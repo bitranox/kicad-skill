@@ -106,6 +106,23 @@ WALLS = (
 )
 
 
+def walled_grounds_board() -> str:
+    """GNDB parts stacked edge to edge at x 25 wall GNDA's two parts apart, so GNDB's outline leaves one out.
+
+    GNDA has the most ground pads (12 against 9), so with no power entry named it pours over the rest and GNDB is
+    traced.
+    """
+    walled = [
+        part(f"R{k + 1}", 25, y, pad("1", -1, 0, f"R{k + 1}_A"), pad("2", 1, 0, "GNDB"))
+        for k, y in enumerate((1, 6, 11, 16, 21, 26, 31, 34, 39))
+    ]
+    digital = [
+        part(f"D{k}", x, 20, pad("1", -1, 0, f"D{k}_A"), *(pad(str(n + 2), 1, n - 2.5, "GNDA") for n in range(6)))
+        for k, x in ((1, 8), (2, 42))
+    ]
+    return board(*walled, *digital)
+
+
 def netlist_file(path: Path, blocks: dict[str, str]) -> Path:
     """A SKiDL netlist at ``path`` putting each reference on the sheet path ``/<block>1/`` (block ``<block>``)."""
     comps = "".join(

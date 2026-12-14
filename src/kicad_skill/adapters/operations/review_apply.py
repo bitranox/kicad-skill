@@ -335,7 +335,7 @@ def apply_all(given: ReviewInputs, calls: Sequence[ChangeCall], *, routed: bool,
 
 def _routed_once(given: ReviewInputs, left: AppliedMoves, roles: Roles, *, settings: KrtSettings) -> AppliedCalls:
     """The routed board as ``given`` and as the list ``left`` it, every moved part routed again once, both scored."""
-    before = board_score(given.pcb, given.text.encode("utf-8"), frozenset(roles.grounds), necked=[])
+    before = board_score(given.pcb, given.text.encode("utf-8"), frozenset(roles.grounds), necked=[], roles=roles)
     after, routed = route_moved(given.pcb, left, roles, order=given.order, settings=settings)
     labelled = place_moved_labels(settings, routed.decode("utf-8"), left.moved)
     trail = KeyTrail(before, (after,))

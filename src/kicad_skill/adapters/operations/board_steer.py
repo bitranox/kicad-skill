@@ -5,7 +5,8 @@ on the back, give this one more width, stay out of this area, keep these nets ap
 (:mod:`kicad_skill.domain.routing.steer`). The passes run in order on a staged copy, each by default after undoing
 its nets' copper; the keep-outs are drawn on a free User layer for the router and taken off again. KiCad then refills
 the zones and checks the result beside the board's project, and it is compared with the board as it was on the key
-``board apply-moves`` uses: unconnected items, then DRC errors, then copper cost. A result whose steered copper
+``board apply-moves`` uses: unconnected items, then DRC errors, then copper cost (no part moves, so the parts off
+their pour stay as they were). A result whose steered copper
 reaches into a keep-out is never better. Only a strictly better result is written, the refilled board through the
 write guard; ``keep: always`` writes any result the router finished, to look at.
 """
@@ -140,7 +141,8 @@ def steer_board_routes(board: str | Path, args: SteerInput, *, settings: KrtSett
     except SteerError as error:
         raise InputError(str(error)) from error
     staged = insert_items(text, keepout_items(keepouts, layer, margin or 0.0)) if layer is not None else text
-    before = board_score(pcb, text.encode("utf-8"), grounds, necked=[])
+    # Steering moves no part, so the parts off their pour stay as they are: neither side counts them.
+    before = board_score(pcb, text.encode("utf-8"), grounds, necked=[], roles=None)
     done, refilled, summary = _route(pcb, staged, runs, settings=settings, layer=layer)
     after = _score(refilled, summary, grounds)
     steered = {net for one in passes for net in one.nets}

@@ -6,6 +6,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- `board apply-moves` (and the placement review's judge, which compares through it) counts the parts left off their
+  ground's pour in both scores, ranked after DRC errors and before narrowed grounds and copper cost
+  (`data.before.outside_pour`, `data.after.outside_pour`): a move that pushed a part off its pour and saved some track
+  was kept as better. `board problems` and the scores share one count (`parts_outside_pour`). `draw-routes` and
+  `steer-routes` move no part, so they leave it out on both sides.
+
 ## [0.7.0] - 2026-12-14
 
 ### Added

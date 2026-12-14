@@ -4,8 +4,9 @@ An LLM (or a person) that sees a better way than the router draws the tracks its
 polylines, written with round bends and a via at each layer change (:mod:`kicad_skill.domain.pcb.drawn`). A route
 may first take its net's tracks off (``replace``). KiCad then refills the zones and checks the result beside the
 board's project, and it is compared with the board as it was on the key ``board apply-moves`` uses: unconnected
-items, then DRC errors, then copper cost. Only a strictly better result is written, the refilled board through the
-write guard; ``keep: always`` writes any result, to look at.
+items, then DRC errors, then copper cost (no part moves, so the parts off their pour stay as they were). Only a
+strictly better result is written, the refilled board through the write guard; ``keep: always`` writes any result,
+to look at.
 """
 
 from __future__ import annotations
@@ -102,7 +103,8 @@ def draw_board_routes(board: str | Path, args: DrawInput, *, force: bool = False
     items = _items(args.routes)
     replaced = list(dict.fromkeys(route.net for route in args.routes if route.replace))
     drawn = insert_items(without_copper(text, nets=replaced).text if replaced else text, items)
-    before = board_score(pcb, text.encode("utf-8"), grounds, necked=[])
+    # Drawn tracks move no part, so the parts off their pour stay as they are: neither side counts them.
+    before = board_score(pcb, text.encode("utf-8"), grounds, necked=[], roles=None)
     with tempfile.TemporaryDirectory(prefix="kicad_skill_draw_") as tmp:
         staged = stage_board(pcb, Path(tmp), drawn)
         summary = drc_summary(refill_and_check(staged))

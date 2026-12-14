@@ -284,7 +284,10 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
         errors = _errors(staged, request)
         if not errors:
             return LlmRepairData(ran=False, errors_before=0, model=request.settings.model), None
-        before = board_score(staged, given.text.encode("utf-8"), given.grounds, necked=given.necked)
+        # The agent moves parts only through apply-moves, which counts the parts off their pour on every call and
+        # writes only a better board; so the whole run cannot trade that count for a lower cost, and neither side
+        # here counts it.
+        before = board_score(staged, given.text.encode("utf-8"), given.grounds, necked=given.necked, roles=None)
         prompt = repair_brief(staged.name, roles=sides.roles, netlist=sides.netlist, rules=sides.rules)
         run = review_with_llm(
             workspace, prompt=prompt, allowed=agent_rules(), settings=request.settings, commands=WRITING_COMMANDS
@@ -303,7 +306,7 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
     )
     if final == given.text:
         return data.model_copy(update={"seconds": seconds_since(started)}), None
-    after = board_score(pcb, final.encode("utf-8"), given.grounds, necked=_necked(writes, given.necked))
+    after = board_score(pcb, final.encode("utf-8"), given.grounds, necked=_necked(writes, given.necked), roles=None)
     rewired = _rewired(given.text, final)
     better = after.key() < before.key()
     update: dict[str, object] = {

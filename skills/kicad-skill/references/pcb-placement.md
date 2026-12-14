@@ -276,9 +276,9 @@ where parts go.
     cap of its group included, refuses the whole proposal as bad input, and nothing is applied. A proposal leaving any
     moved part off the board or on another part is refused before routing (`data.misfits`). Otherwise every moved part
     is routed again on a copy, the ground pours drawn anew, and the result is compared with the board as it was on
-    unconnected items, then DRC errors, then narrowed grounds, then copper cost (`data.before`, `data.after`). Only a
-    strictly better result is written, back to BOARD through the write guard: the answer is `yes` and `data.kept` true
-    exactly when it was written; a tie is not written (`--keep always`, MCP `keep: "always"`, writes any result). Better
+    unconnected items, then DRC errors, then parts left off their ground's pour (`outside_pour`), then narrowed grounds,
+    then copper cost (`data.before`, `data.after`). Only a strictly better result is written, back to BOARD through
+    the write guard: the answer is `yes` and `data.kept` true exactly when it was written; a tie is not written (`--keep always`, MCP `keep: "always"`, writes any result). Better
     is not clean: read `data.after` for what is still open. Check each proposal against the rules above before sending
     it, the parts the enclosure fixes included: the tool judges connectivity and the score, not the drawer rules.
     `kicad-skill board place-auto BOARD ... --repair-llm` (MCP `place.repair_llm`) does this step without you, once,

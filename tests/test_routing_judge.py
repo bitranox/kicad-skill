@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from role_fixtures import pad, part
+from role_fixtures import pad, part, walled_grounds_board
 
+from kicad_skill.adapters.operations.place_auto import with_ground_outlines
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
-from kicad_skill.domain.routing.judge import VIA_MM, copper_cost, seed_key, traced_grounds
+from kicad_skill.domain.routing.judge import VIA_MM, copper_cost, parts_outside_pour, seed_key, traced_grounds
 
 OUTLINE = '\t(gr_rect (start 0 0) (end 80 40) (layer "Edge.Cuts"))'
 
@@ -87,3 +88,17 @@ def test_one_ground_or_a_ground_with_its_own_zone_gets_no_traced_outline() -> No
     assert traced_grounds(single, derive_roles(single, given=GivenRoles())) == ()
     drawn = read_board(_two_grounds().replace("\n)\n", f"\n{_zone('GNDA')}\n)\n"))
     assert traced_grounds(drawn, derive_roles(drawn, given=GivenRoles())) == ()
+
+
+def test_the_parts_a_walled_ground_leaves_off_its_pour_are_counted_from_the_parts_not_the_drawn_zones() -> None:
+    text = walled_grounds_board()
+    roles = derive_roles(read_board(text))
+    outside = parts_outside_pour(text, roles)
+    assert outside
+    placed, _ = with_ground_outlines(text, ("GNDB",), frozenset(roles.grounds))
+    assert parts_outside_pour(placed, roles) == outside
+
+
+def test_a_board_with_one_ground_leaves_no_part_off_a_pour() -> None:
+    text = walled_grounds_board().replace('"GNDB"', '"GNDA"')
+    assert parts_outside_pour(text, derive_roles(read_board(text))) == ()

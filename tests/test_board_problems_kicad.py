@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from board_fixtures import needs_cli_and_footprints, ring_board
-from role_fixtures import board, netlist_file, pad, part
+from role_fixtures import netlist_file, walled_grounds_board
 
 from kicad_skill.adapters.kicad_cli.checks import drc
 from kicad_skill.adapters.operations.board_problems import ProblemsData, list_board_problems
@@ -77,23 +77,6 @@ def test_the_netlist_puts_parts_in_its_blocks_for_the_lint(tmp_path: Path) -> No
     assert given.warnings == plain.warnings + 1
 
 
-def _wall_board() -> str:
-    """GNDB parts stacked edge to edge at x 25 wall GNDA's two parts apart, so GNDB's outline leaves one out.
-
-    GNDA has the most ground pads (12 against 9), so with no power entry named it pours over the rest and GNDB is
-    traced.
-    """
-    wall = [
-        part(f"R{k + 1}", 25, y, pad("1", -1, 0, f"R{k + 1}_A"), pad("2", 1, 0, "GNDB"))
-        for k, y in enumerate((1, 6, 11, 16, 21, 26, 31, 34, 39))
-    ]
-    digital = [
-        part(f"D{k}", x, 20, pad("1", -1, 0, f"D{k}_A"), *(pad(str(n + 2), 1, n - 2.5, "GNDA") for n in range(6)))
-        for k, x in ((1, 8), (2, 42))
-    ]
-    return board(*wall, *digital)
-
-
 def _outside(tmp_path: Path, text: str) -> list[tuple[str, ...]]:
     tmp_path.mkdir()
     path = tmp_path / "w.kicad_pcb"
@@ -105,7 +88,7 @@ def _outside(tmp_path: Path, text: str) -> list[tuple[str, ...]]:
 
 def test_a_part_outside_its_pour_is_named_also_when_the_board_carries_its_traced_outline(tmp_path: Path) -> None:
     """place-auto draws the traced ground as `place` zones; the check traces it again rather than taking them."""
-    text = _wall_board()
+    text = walled_grounds_board()
     geo = read_board(text)
     roles = derive_roles(geo)
     assert traced_grounds(geo, roles) == ("GNDB",)  # the fixture's premise

@@ -24,13 +24,17 @@ from itertools import pairwise
 from math import hypot
 from typing import TYPE_CHECKING
 
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.ground_split import Joining, ground_outline
+from kicad_skill.domain.pcb.zones import remove_named
+
 if TYPE_CHECKING:
     from collections.abc import Collection
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["VIA_MM", "CopperCost", "copper_cost", "seed_key", "traced_grounds"]
+__all__ = ["VIA_MM", "CopperCost", "copper_cost", "parts_outside_pour", "seed_key", "traced_grounds"]
 
 #: What one signal via costs, in mm of track.
 VIA_MM = 10.0
@@ -104,3 +108,25 @@ def traced_grounds(board: BoardGeometry, roles: Roles) -> tuple[str, ...]:
         counts.update(pad.net for pad in fp.pads if pad.net in roles.grounds)
     rest = counts.most_common(1)[0][0] if counts else min(roles.grounds)
     return tuple(sorted(net for net in roles.grounds if net != rest and net not in zoned))
+
+
+def parts_outside_pour(text: str, roles: Roles) -> tuple[str, ...]:
+    """The parts of a traced ground that its pour leaves out, their ground pads reached by tracks only.
+
+    Each traced ground's outline is traced again from where its parts stand now (:func:`ground_outline`), so the
+    count follows a part that moved; the board's own zones are not read for it.
+
+    Args:
+        text: the board's text.
+        roles: its roles, which name its ground nets.
+
+    Returns:
+        The references, each once, in the order the outlines name them; empty on a board with one ground.
+    """
+    grounds = frozenset(roles.grounds)
+    # A `place` outline is place-auto's own trace of a ground, not a zone the user drew: read with it, that ground
+    # counts as zoned and is never traced, so no part would ever be found outside its pour on a placed board.
+    bare = read_board(remove_named(text, ["place"]))
+    geo = read_board(text)
+    outlines = [ground_outline(geo, net, others=grounds - {net}, join=Joining()) for net in traced_grounds(bare, roles)]
+    return tuple(dict.fromkeys(ref for outline in outlines for ref in (*outline.left_out, *outline.apart)))
