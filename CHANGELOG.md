@@ -6,6 +6,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- Schematic readability rule 34: a block's frame keeps a clear margin (about 7 mm on A4) to the page border and the
+  title block; close a block's inner gaps before letting `position_on_page()` squeeze it. A drawer rule for now.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added
