@@ -311,18 +311,24 @@ def _turn_peak(text: str, parts: list[str]) -> int:
         tracemalloc.stop()
 
 
-def _turn_times(text: str, blocks: tuple[list[str], list[str]], rounds: int = 5) -> tuple[float, float]:
-    """The fastest turn of each block, seconds, the two measured in turns one after the other.
+def _turn_times(
+    text: str, blocks: tuple[list[str], list[str]], *, rounds: int = 5, repeats: int = 8
+) -> tuple[float, float]:
+    """The fastest sample of each block, CPU seconds of this thread for ``repeats`` turns, the two in alternation.
 
-    Alternating them lets a busy machine (a test matrix running every interpreter at once) slow both alike, so their
-    ratio stays what the code makes it; measuring one block's rounds before the other's let the load land on one.
+    The thread's own CPU time, not the wall clock: on a busy machine (a test matrix running every interpreter at once,
+    each with its parallel workers) the wall clock also counts the time the thread waits for a core, which lands on
+    one sample more than the other; measured 2026-12-14 under a full load, a wall-clock ratio of about 1.4 read 2.1 in
+    one run of six. The ``repeats`` turns per sample keep each sample near 0.2 s, far above the coarse thread clock of
+    Windows (about 15.6 ms a tick). Alternating the blocks and keeping the fastest sample still damp what is left.
     """
     best = [float("inf"), float("inf")]
     for _ in range(rounds):
         for slot, parts in enumerate(blocks):
-            started = time.perf_counter()
-            turn_block(text, parts, 90)
-            best[slot] = min(best[slot], time.perf_counter() - started)
+            started = time.thread_time()
+            for _ in range(repeats):
+                turn_block(text, parts, 90)
+            best[slot] = min(best[slot], time.thread_time() - started)
     return best[0], best[1]
 
 
