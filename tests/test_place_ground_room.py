@@ -368,3 +368,25 @@ def test_a_moved_board_ranks_parts_off_their_pour_after_errors_and_before_narrow
 def test_a_score_reported_before_the_count_existed_reads_as_no_part_off_its_pour() -> None:
     old = {"unconnected": 0, "drc_errors": 0, "ground_necked": [], "cost": 1.0}
     assert MoveScore.model_validate(old).outside_pour == []
+
+
+def test_a_clean_turn_that_leaves_more_parts_off_their_pour_than_the_first_routing_does_not_stop_the_search() -> None:
+    """Measured on pwm's 29 mm board: a clean routing kept the ADC front end off the analog pour."""
+    router = _Router(
+        first=(_seed(1, outside=("RV1",)), ROUTED),
+        turns={
+            ("J1", 180): (_seed(0, outside=("RV1", "C5", "U4")), b"unpoured"),
+            ("J1", 90): (_seed(0, cost=300.0, outside=("RV1",)), b"poured"),
+        },
+    )
+    result, routed = ground_room(router, _Places(), 1, PLACED)
+    assert routed == b"poured"
+    assert _tried(result) == [("turn", "J1 180", True, 0, False), ("turn", "J1 90", True, 0, True)]
+
+
+def test_a_clean_turn_with_the_first_routings_parts_off_their_pour_still_stands_at_once() -> None:
+    router = _Router(
+        first=(_seed(1, outside=("RV1",)), ROUTED), turns={("J1", 180): (_seed(0, outside=("RV1",)), b"t")}
+    )
+    result, _ = ground_room(router, _Places(), 1, PLACED)
+    assert _tried(result) == [("turn", "J1 180", True, 0, True)]

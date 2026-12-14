@@ -13,6 +13,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   (`data.before.outside_pour`, `data.after.outside_pour`): a move that pushed a part off its pour and saved some track
   was kept as better. `board problems` and the scores share one count (`parts_outside_pour`). `draw-routes` and
   `steer-routes` move no part, so they leave it out on both sides.
+- `board place-auto --repair-search first-clean` (the default) stops at a clean turn only when it leaves no more parts
+  off their pour than the first routing did; a clean turn that pushed parts off it no longer ends the search, and the
+  ranking weighs it against the other repairs.
 
 ## [0.7.0] - 2026-12-14
 

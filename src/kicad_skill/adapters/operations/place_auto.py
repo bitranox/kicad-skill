@@ -709,8 +709,15 @@ def turned_board(routed: str, turn: Turn) -> str | None:
     return moved if all(part_fits(geo, reference) for reference in turn.parts) else None
 
 
-def _clean(seed: PlaceSeedData) -> bool:
-    return seed.unconnected == 0 and seed.drc_errors == 0 and not seed.ground_necked
+def _stands(seed: PlaceSeedData, first: PlaceSeedData) -> bool:
+    """Whether a repair ends the first-clean search: clean, and no more parts off their pour than ``first`` left.
+
+    A clean routing that pushed parts off their pour is no fix of a ground: the search goes on, and the ranking
+    (:func:`_repair_key`) weighs it against the rest. Measured against ``first``, not zero, because a part a ground
+    can never reach (a pot on the board edge) stays off it in every repair, and requiring zero would try every turn.
+    """
+    clean = seed.unconnected == 0 and seed.drc_errors == 0 and not seed.ground_necked
+    return clean and len(seed.outside_pour or ()) <= len(first.outside_pour or ())
 
 
 def _repair_key(seed: PlaceSeedData) -> tuple[int, int, int, int, float]:
@@ -783,11 +790,12 @@ def ground_room(router: SeedRoutes, again: SeedPlaces, seed: int, placed: CoolRe
 
     Each part owning a cut-off pad and not held by the second placement (:func:`locked_around`) is turned by each
     of :data:`TURNS` that fits, on the routed board, with its connections and the pours made again. With
-    :attr:`RepairSearch.FIRST_CLEAN` the first clean turn stands at once; with :attr:`RepairSearch.ALL` every
-    repair is tried and the best kept. Then the seed is placed again with room beside the pads and routed with the
-    ground pass allowed to narrow; when that placement fails, the seed as it was is routed again with it. The
-    result lists every repair tried in ``ground_repairs``. With :attr:`RepairSearch.NONE` nothing is tried: the
-    first routing stands as the router left it.
+    :attr:`RepairSearch.FIRST_CLEAN` the first clean turn that leaves no more parts off their pour than the first
+    routing did stands at once; with :attr:`RepairSearch.ALL` every repair is tried and the best kept. Then the
+    seed is placed again with room beside the pads and routed with the ground pass allowed to narrow; when that
+    placement fails, the seed as it was is routed again with it. The result lists every repair tried in
+    ``ground_repairs``. With :attr:`RepairSearch.NONE` nothing is tried: the first routing stands as the router left
+    it.
     """
     first = router.route(seed, placed)
     logger.info(
@@ -813,7 +821,7 @@ def ground_room(router: SeedRoutes, again: SeedPlaces, seed: int, placed: CoolRe
         # A cap the placement holds cannot follow its part, and a part never turns away from its caps.
         tried = None if held.intersection(turn.along) else router.turned(seed, text, placed, turn)
         repairs.add(RepairMethod.TURN, turn.target, tried)
-        if not every and tried is not None and tried[1] is not None and _clean(tried[0]):
+        if not every and tried is not None and tried[1] is not None and _stands(tried[0], first[0]):
             return repairs.kept()
     areas = reach_areas(read_board(text), pads)
     roomy = again.reserving(seed, placed, areas) if areas else None

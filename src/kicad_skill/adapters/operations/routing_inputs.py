@@ -59,8 +59,9 @@ _NAME = 256
 class RepairSearch(str, Enum):
     """How place-auto repairs a seed that routes with a ground pad cut off.
 
-    ``first-clean`` stops at the first repair that leaves nothing open, unchecked and unnarrowed; ``all`` tries every
-    repair (each turn of each part, then the placement with room) and keeps the best, to compare the methods;
+    ``first-clean`` stops at the first repair that leaves nothing open, unchecked and unnarrowed, and no more parts off
+    their pour than the first routing did; ``all`` tries every repair (each turn of each part, then the placement
+    with room) and keeps the best, to compare the methods;
     ``none`` tries no repair, so the seed stays as the router left it (the board an LLM repairs from).
     """
 
