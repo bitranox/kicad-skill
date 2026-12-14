@@ -7,7 +7,12 @@ derives those groups from what the board and its roles already say, so no caller
 1. **One group per schematic block** (rule 2, the same blocks the schematic draws), its parts in natural
    order. Parts in no block (mounting holes, fiducials) belong to no group.
 2. **near**: the block's neighbours in the block order (the signal path, as :func:`plan_blocks` derives it),
-   so the clusters line up along the path the signal takes.
+   so the clusters line up along the path the signal takes, except a neighbour the block is kept ``apart``
+   from (4): KRT prices ``near`` per mm of gap and ``apart`` only within 3 mm, so a pair named in both is pulled
+   together as hard as it is pushed apart. Measured on pwm-pump-controller's SMD board at 71.5 x 29 mm
+   (2026-12-14, 12 seeds each, place-only): dropping the contradiction changed nothing measurable there (the analog
+   front end touched the MCU on 9 of 12 seeds before and 8 after), since on a board that dense every block
+   touches its neighbours; it is kept so the hints never contradict each other.
 3. **anchor**: the part the cluster forms around: the block's IC with the most pads, else its edge
    connector with the most pads, else its part with the most pads.
 4. **apart** (rule 6, analog and digital kept apart): on a board with two or more ground nets each block
@@ -121,7 +126,6 @@ def placement_groups(board: BoardGeometry, roles: Roles, *, order: Sequence[str]
     sides = _sides(board, roles, present)
     groups: list[PlacementGroup] = []
     for i, block in enumerate(present):
-        near = tuple(present[j] for j in (i - 1, i + 1) if 0 <= j < len(present))
         side = sides.get(block)
         apart = tuple(
             sorted(
@@ -129,6 +133,7 @@ def placement_groups(board: BoardGeometry, roles: Roles, *, order: Sequence[str]
                 key=natural,
             )
         )
+        near = tuple(present[j] for j in (i - 1, i + 1) if 0 <= j < len(present) and present[j] not in apart)
         refs = tuple(sorted((fp.reference for fp in parts[block]), key=natural))
         groups.append(PlacementGroup(block, refs, _anchor(parts[block], roles), near, apart))
     return tuple(groups)

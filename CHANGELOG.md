@@ -9,7 +9,22 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 ### Added
 
 - Schematic readability rule 34: a block's frame keeps a clear margin (about 7 mm on A4) to the page border and the
-  title block; close a block's inner gaps before letting `position_on_page()` squeeze it. A drawer rule for now.
+  title block; close a block's inner gaps before letting `position_on_page()` squeeze it. `lint()` checks it as
+  `frame-margin` (warning) when the frames stand less than 6.35 mm (`FRAME_MARGIN`) below the border or above the
+  title block, on a sheet whose paper is known; `SheetGeometry` carries the frames and the drawing space for it.
+
+### Fixed
+
+- `board place-auto` no longer asks KRT's placer to keep two blocks both `near` and `apart`: a neighbour in the
+  signal order that sits on the other ground (an analog front end next to the MCU) is now only `apart`. On a densely
+  packed board this changes nothing measurable, since every block touches its neighbours there anyway.
+- `board place-auto` ranks seeds and ground repairs by the parts left outside their traced ground's pour too, after
+  unconnected items and DRC errors and before track length (`seed_key` takes `outside_pour=`). A repair that placed
+  a seed again connected every pad but left an ADC front end of five parts off the analog pour, reached by tracks
+  only, and was still kept as the clean result.
+- `board place-auto` logs its progress to stderr: a line per seed routed (unconnected items, DRC errors, seconds)
+  and a line per ground repair tried (the turn or the room, and its outcome). A run whose ground repair searched
+  for 20 minutes per seed printed nothing until it finished.
 
 ## [0.6.0] - 2026-12-14
 

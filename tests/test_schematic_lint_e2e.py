@@ -86,6 +86,7 @@ def _ugly(library: SymbolLibrary) -> Sheet:
     sheet.place("R9", (153.67, 228.6))
     sheet.wire((139.7, 228.6), (149.86, 228.6))
     sheet.power("+5V", (149.86, 228.6))  # its graphic 2.03 mm from R9's body
+    sheet.frame((20.32, 12.7), (30.48, 20.32), "Top")  # 0.7 mm below A4's border, far above the title block
     return sheet
 
 
@@ -113,6 +114,7 @@ def test_an_ugly_sheet_yields_exactly_the_findings_it_was_built_for(library: Sym
             ("field-distance", "warning", (103.886, 227.33)),
             ("field-distance", "warning", (103.886, 229.87)),
             ("power-near-body", "warning", (149.86, 228.6)),
+            ("frame-margin", "warning", (148.5, 12.7)),
         ]
     )
 

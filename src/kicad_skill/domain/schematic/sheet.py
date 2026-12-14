@@ -607,6 +607,8 @@ class Sheet:
                 SheetBoxView(s.name, (s.at[0], s.at[1], s.at[0] + s.size[0], s.at[1] + s.size[1]))
                 for s in self.content.sheets
             ),
+            frames=tuple((a[0], a[1], b[0], b[1]) for a, b, _ in self.content.frames),
+            page=free_area(self.paper) if self.paper in PAPER else None,
         )
 
     def _power_views(self) -> list[PowerView]:

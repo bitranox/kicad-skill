@@ -444,9 +444,10 @@ def _register_routing_tools(server: MCPServer[Any], krt_section: object, llm_sec
         ground through its pour), and write the one that routes best through the write guard. Each schematic block
         (from place.netlist's sheet paths, or place.roles' [blocks]) becomes one group kept near its signal-path
         neighbours and, on a board with two grounds, apart from the other ground's blocks; parts in no block and
-        place.fixed stay where they are. Seeds rank by unconnected items, then DRC errors, then track mm + 10 per
-        signal via; data.seeds lists every seed, data.chosen the one written. The answer is no when even the best
-        leaves something open (it is written all the same). Twelve seeds take minutes each; place.seeds narrows.
+        place.fixed stay where they are. Seeds rank by unconnected items, then DRC errors, then parts outside their
+        ground's pour, then track mm + 10 per signal via; data.seeds lists every seed, data.chosen the one written.
+        The answer is no when even the best leaves something open (it is written all the same). Twelve seeds take
+        minutes each; place.seeds narrows.
         place.repair_llm lets Claude Code (the claude command, logged in) repair the chosen board when board_problems
         lists an error there, at most place.llm_max_usd (default: [llm] max_usd in the configuration); data.llm
         reports it, and its board is kept only when better. place.place_only routes no seed: each is judged by its

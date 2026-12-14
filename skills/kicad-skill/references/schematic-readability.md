@@ -332,10 +332,11 @@ is skipped, not forced. The helpers do not apply them, and `lint()` does not rep
 34. A block's frame keeps a clear margin to the page border above it and to the title block below it, about 7 mm
     or more on A4 (a frame 2 mm from both reads as squeezed onto the page). `position_on_page()` shares out whatever
     height the frames leave and refuses only frames that do not fit at all, so a tall block comes out with a few mm
-    on each side and no warning. When a margin is that small while the block has empty space inside (a row standing a
+    on each side and no refusal. When a margin is that small while the block has empty space inside (a row standing a
     full pitch below a group that hangs nothing), close the inner gaps first, the space under each group then even
-    (rule 33), and redraw; only a block that is still tight goes to a second sheet (rule 2). Look at each page's
-    margins on the render before showing it. **drawer**.
+    (rule 33), and redraw; only a block that is still tight goes to a second sheet (rule 2). **lint()**
+    `frame-margin` (warning): the frames stand less than 6.35 mm below the page border or above the title block, on a
+    sheet whose paper is known; **drawer** for the margins of a sheet drawn without frames.
 
 ## Drawing a design from code
 

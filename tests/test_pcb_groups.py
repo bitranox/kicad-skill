@@ -74,8 +74,19 @@ def test_near_names_the_neighbours_in_the_block_order() -> None:
     text, blocks = _mixed()
     groups = _groups(text, blocks, ORDER, power_entry=("J1", "U1"))
     assert groups["power"].near == ("inputs",)
-    assert groups["frontend"].near == ("inputs", "mcu")
+    assert groups["inputs"].near == ("power", "frontend")
     assert groups["output"].near == ("mcu",)
+
+
+def test_a_neighbour_on_the_other_ground_is_kept_apart_not_near() -> None:
+    # the analog front end and the MCU are neighbours in the signal order but sit on different grounds: a near
+    # hint between them would pull the pair together as hard as the apart hint pushes it away
+    text, blocks = _mixed()
+    groups = _groups(text, blocks, ORDER, power_entry=("J1", "U1"))
+    assert groups["frontend"].near == ("inputs",)
+    assert groups["mcu"].near == ("output",)
+    assert "mcu" in groups["frontend"].apart
+    assert all(not set(g.near) & set(g.apart) for g in groups.values())
 
 
 def test_the_anchor_is_the_largest_ic_else_the_edge_connector() -> None:

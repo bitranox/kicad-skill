@@ -9,6 +9,7 @@ finding the cut-off pad (:func:`cut_off_pads`), the room beside it and the parts
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,8 @@ from kicad_skill.domain.pcb.thermal_window import CoolResult
 from kicad_skill.domain.routing.order import OrderRequest
 
 if TYPE_CHECKING:
+    import pytest
+
     from kicad_skill.domain.pcb.ground_reach import ReachArea
 
 #: J1's GND pad at a corner of its courtyard, on a front pour piece nothing joins to the rest.
@@ -50,7 +53,14 @@ ROOMY = CoolResult(board(J1) + " ", (), ())
 Result = tuple[PlaceSeedData, bytes | None]
 
 
-def _seed(unconnected: int, errors: int = 0, *, cost: float = 100.0, necked: tuple[str, ...] = ()) -> PlaceSeedData:
+def _seed(
+    unconnected: int,
+    errors: int = 0,
+    *,
+    cost: float = 100.0,
+    necked: tuple[str, ...] = (),
+    outside: tuple[str, ...] = (),
+) -> PlaceSeedData:
     return PlaceSeedData(
         seed=1,
         unconnected=unconnected,
@@ -59,7 +69,7 @@ def _seed(unconnected: int, errors: int = 0, *, cost: float = 100.0, necked: tup
         signal_vias=0,
         cost=cost,
         seconds=0.0,
-        outside_pour=[],
+        outside_pour=list(outside),
         pour_strips=0,
         pour_split=False,
         illegal=[],
@@ -274,3 +284,32 @@ def test_no_repair_search_returns_the_first_routing_untouched_with_nothing_tried
     result, routed = ground_room(router, places, 1, PLACED)
     assert (routed, result.ground_repairs, result.unconnected) == (ROUTED, [], 1)
     assert (router.turned_asked, places.asked) == ([], [])
+
+
+def test_each_repair_tried_leaves_a_progress_line_naming_the_seed_the_repair_and_its_outcome(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A search of many turns runs for minutes per seed; without a line per try a long run looks hung."""
+    router = _Router(
+        first=(_seed(1), ROUTED),
+        turns={("J1", 180): (_seed(2), b"half")},
+        necked=(_seed(0, necked=("GND",)), b"room"),
+    )
+    with caplog.at_level(logging.INFO, logger="kicad_skill.adapters.operations.place_auto"):
+        ground_room(router, _Places(), 7, PLACED)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any("seed 7" in m and "routed" in m and "1 unconnected" in m for m in lines), lines
+    assert any("seed 7" in m and "turn J1 180" in m and "2 unconnected" in m for m in lines), lines
+    assert any("seed 7" in m and "turn J1 90" in m and "does not fit" in m for m in lines), lines
+    assert any("seed 7" in m and "room J1.1" in m and "0 unconnected" in m for m in lines), lines
+
+
+def test_a_repair_that_leaves_parts_outside_their_ground_pour_loses_to_one_that_keeps_them_in_though_longer() -> None:
+    """A clean routing whose analog parts lost their pour is not as good as a longer one that kept them poured."""
+    router = _Router(
+        first=(_seed(1), ROUTED),
+        turns={("J1", 180): (_seed(0, cost=300.0), b"poured")},
+        necked=(_seed(0, cost=100.0, outside=("C5", "U4")), b"unpoured"),
+    )
+    _, routed = ground_room(router, _all(), 1, PLACED)
+    assert routed == b"poured"

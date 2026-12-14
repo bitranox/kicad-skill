@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DECOUPLING_DISTANCE",
     "FIELD_DISTANCE",
+    "FRAME_MARGIN",
     "LABEL_LINE_SPACING",
     "POWER_CLEARANCE",
     "RULES",
@@ -86,6 +87,7 @@ RULES = (
     "decoupling-order",
     "crossings",
     "flow-direction",
+    "frame-margin",
     "net-name-case",
     "hierarchical-label-once",
 )
@@ -103,6 +105,10 @@ FIELD_DISTANCE = 5.08
 # mm a power symbol's or PWR_FLAG's graphic keeps from another part's body: two grid steps, equal to Layout's
 # DEFAULT gap. A fixed reading rule: a Layout given a wider gap leaves more room, and the lint still asks this much.
 POWER_CLEARANCE = 2.54
+# mm the block frames keep from the page border above them and from the title block below them (readability rule
+# 34): five grid steps. Measured on pwm-pump-controller's A4 pages (2026-12-14): the user rejected a page whose frame
+# stood 0.7 mm below the border and 2.17 mm above the title block, and approved every page at 7.05 mm or more.
+FRAME_MARGIN = 6.35
 
 _FONT = 1.27
 _UNIT = _FONT / 21  # KiCad's stroke font: every advance is a whole number of these
@@ -291,6 +297,8 @@ class SheetGeometry:
     powers: tuple[PowerView, ...] = ()
     ports: tuple[PortView, ...] = ()
     sheets: tuple[SheetBoxView, ...] = ()
+    frames: tuple[Box, ...] = ()
+    page: Box | None = None
 
 
 def _pos(p: Point) -> str:
@@ -1010,6 +1018,31 @@ def _flow(layout: SheetGeometry) -> list[Finding]:
     return found
 
 
+def _frame_margin(layout: SheetGeometry) -> list[Finding]:
+    """The block frames' margin above (to the page border) and below (to the title block), when under the rule's."""
+    if not layout.frames or layout.page is None:
+        return []
+    left, top, right, bottom = layout.page
+    x = (left + right) / 2
+    y0 = min(f[1] for f in layout.frames)
+    y1 = max(f[3] for f in layout.frames)
+    sides = (
+        (y0 - top, "above the frames, to the page border", (x, y0)),
+        (bottom - y1, "below the frames, to the title block", (x, y1)),
+    )
+    return [
+        Finding(
+            "frame-margin",
+            "warning",
+            f"{number(round(gap, 2))} mm {where}, under {number(FRAME_MARGIN)} mm: the block reads as squeezed onto"
+            " the page; close the gaps inside the block, or move part of it to a sheet of its own",
+            at,
+        )
+        for gap, where, at in sides
+        if gap < FRAME_MARGIN - _EPS
+    ]
+
+
 def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING_DISTANCE) -> list[Finding]:
     """Every readability finding of one sheet, by rule in the order of :data:`RULES`.
 
@@ -1038,6 +1071,7 @@ def lint_sheet(layout: SheetGeometry, *, decoupling_distance: float = DECOUPLING
         *_decoupling_order(layout),
         *_crossings(layout),
         *_flow(layout),
+        *_frame_margin(layout),
     ]
 
 

@@ -588,3 +588,37 @@ def test_a_power_flag_whose_wire_would_leave_a_label_or_power_symbol_on_a_juncti
         sheet.power_flag((38.1, 50.8))
     assert (sheet.wire_points(), sheet.content.flags) == ([((25.4, 50.8), (38.1, 50.8))], [])
     assert sheet.power_flag((38.1, 50.8), stub=0) == (38.1, 50.8)  # a generator that draws the flag's wire itself
+
+
+def _margin_findings(sheet: Sheet) -> list[str]:
+    return [f.message for f in sheet.lint() if f.rule == "frame-margin"]
+
+
+def test_a_frame_squeezed_against_the_border_and_the_title_block_is_reported_with_both_margins(
+    divider: Netlist, library: SymbolLibrary
+) -> None:
+    # A4's drawing space is 154 mm high; a 149.86 mm frame leaves about 2 mm above and below it
+    sheet = Sheet(divider, library)
+    sheet.frame((0.0, 0.0), (101.6, 149.86), "Tall")
+    sheet.position_on_page()
+    found = _margin_findings(sheet)
+    assert len(found) == 2, found
+    assert any("above" in m and "border" in m for m in found), found
+    assert any("below" in m and "title block" in m for m in found), found
+
+
+def test_a_frame_with_room_above_and_below_is_not_reported(divider: Netlist, library: SymbolLibrary) -> None:
+    sheet = Sheet(divider, library)
+    sheet.frame((25.4, 38.1), (101.6, 96.52), "Power supply")
+    sheet.position_on_page()
+    assert _margin_findings(sheet) == []
+
+
+def test_the_frame_margin_is_judged_against_the_page_the_sheet_is_drawn_on(
+    divider: Netlist, library: SymbolLibrary
+) -> None:
+    # the same 149.86 mm frame fits A3's 233 mm drawing space with room to spare
+    sheet = Sheet(divider, library, paper="A3")
+    sheet.frame((0.0, 0.0), (101.6, 149.86), "Tall")
+    sheet.position_on_page()
+    assert _margin_findings(sheet) == []

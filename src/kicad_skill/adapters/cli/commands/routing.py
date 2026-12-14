@@ -691,10 +691,11 @@ def cli_board_place_auto(
     """Place BOARD with KiCadRoutingTools' placer, route every seed (none with --place-only), write the best.
 
     Each schematic block becomes one group, kept near its neighbours on the signal path and, on a
-    board with an analog and a digital ground, apart from the blocks on the other ground. Parts in
-    no block stay where they are. Every seed is routed in order (supply, signals, ground through its
-    pour) and judged by what is left unconnected, then DRC errors, then track length plus 10 mm per
-    signal via; the best one is written. The answer is no when even the best leaves something open.
+    board with an analog and a digital ground, apart from the blocks on the other ground (a neighbour
+    there only apart, never near). Parts in no block stay where they are. Every seed is routed in
+    order (supply, signals, ground through its pour) and judged by what is left unconnected, then DRC
+    errors, then parts left outside their ground's pour, then track length plus 10 mm per signal via;
+    the best one is written. The answer is no when even the best leaves something open.
     With --repair-llm, Claude Code run headless repairs the chosen board first when it has an error.
     With --place-only nothing is routed: the seed with the best placement key is written, for a review
     (board review-placement) before routing; the answer is then no when its key still has a refused part

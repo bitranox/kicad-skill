@@ -20,8 +20,9 @@
    held and room kept free beside the pad (:func:`reach_areas`), routed with the ground pass allowed to narrow
    where the supply width still cannot pass (:attr:`OrderRequest.ground_neck`). The best result stands, one
    with full-width ground tracks before one with the same score that narrowed.
-4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then track
-   length plus 10 mm per signal via. Only the best routed board is kept in memory.
+4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then the parts
+   of a traced ground left outside its pour, then track length plus 10 mm per signal via. Only the best routed
+   board is kept in memory.
 5. The best board's reference labels are placed by KRT's ``beautify_labels`` (:func:`place_labels`), which
    moves Reference text only, so the seed's judgement still holds. The board is then written through the
    guard, refused like any write (a file open in KiCad, uncommitted changes without ``force``); when the
@@ -38,6 +39,7 @@
 
 from __future__ import annotations
 
+import logging
 import tempfile
 import time
 from dataclasses import dataclass, replace
@@ -101,6 +103,9 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.roles import Roles
     from kicad_skill.domain.routing.order import OrderRequest
     from kicad_skill.domain.write_guard import Decision
+
+#: Progress of a run, a line per seed routed and per repair tried: a run takes minutes per seed.
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "TURNS",
@@ -707,10 +712,11 @@ def _clean(seed: PlaceSeedData) -> bool:
     return seed.unconnected == 0 and seed.drc_errors == 0 and not seed.ground_necked
 
 
-def _repair_key(seed: PlaceSeedData) -> tuple[int, int, int, float]:
-    """Unconnected items, DRC errors, ground nets narrowed, cost: a full-width ground beats a narrowed one."""
-    unconnected, errors, cost = _rank(seed)
-    return (unconnected, errors, len(seed.ground_necked), cost)
+def _repair_key(seed: PlaceSeedData) -> tuple[int, int, int, int, float]:
+    """Unconnected items, DRC errors, parts outside their pour, ground nets narrowed, cost: a part kept on its pour
+    beats one reached by tracks, and a full-width ground beats a narrowed one."""
+    unconnected, errors, outside, cost = _rank(seed)
+    return (unconnected, errors, outside, len(seed.ground_necked), cost)
 
 
 def _better(
@@ -744,15 +750,24 @@ def _record(method: RepairMethod, target: str, result: Routing | None) -> Repair
     )
 
 
+def _outcome(record: RepairTry) -> str:
+    if not record.fits:
+        return "does not fit"
+    return f"{record.unconnected} unconnected, {record.drc_errors} DRC errors, {record.seconds:.0f} s"
+
+
 @dataclass
 class _Repairs:
     """The repairs of one seed so far: the best routing, and each try with its routing (``None``: did not fit)."""
 
+    seed: int
     best: Routing
     tries: list[tuple[RepairTry, Routing | None]]
 
     def add(self, method: RepairMethod, target: str, result: Routing | None) -> None:
-        self.tries.append((_record(method, target, result), result))
+        record = _record(method, target, result)
+        self.tries.append((record, result))
+        logger.info("seed %d: ground repair %s %s: %s", self.seed, method.value, target, _outcome(record))
         if result is not None:
             self.best = _better(self.best, result)
 
@@ -774,6 +789,13 @@ def ground_room(router: SeedRoutes, again: SeedPlaces, seed: int, placed: CoolRe
     first routing stands as the router left it.
     """
     first = router.route(seed, placed)
+    logger.info(
+        "seed %d: routed: %d unconnected, %d DRC errors, %.0f s",
+        seed,
+        first[0].unconnected,
+        first[0].drc_errors,
+        first[0].seconds,
+    )
     if first[1] is None or not first[0].unconnected or again.request.repair_search is RepairSearch.NONE:
         return first
     text = first[1].decode("utf-8")
@@ -784,7 +806,7 @@ def ground_room(router: SeedRoutes, again: SeedPlaces, seed: int, placed: CoolRe
     held = set(locked_around(board, roles, fixed=again.fixed))
     owners = [reference for reference in dict.fromkeys(reference for reference, _ in pads) if reference not in held]
     caps = decoupling_of(roles)
-    repairs = _Repairs(first, [])
+    repairs = _Repairs(seed, first, [])
     every = again.request.repair_search is RepairSearch.ALL
     for turn in (Turn(reference, angle, caps.get(reference, ())) for reference in owners for angle in TURNS):
         # A cap the placement holds cannot follow its part, and a part never turns away from its caps.
@@ -833,10 +855,11 @@ def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
     )
 
 
-def _rank(seed: PlaceSeedData) -> tuple[int, int, float]:
+def _rank(seed: PlaceSeedData) -> tuple[int, int, int, float]:
+    outside = len(seed.outside_pour or ())
     if seed.unconnected is None or seed.drc_errors is None or seed.cost is None:
-        return (2**31, 2**31, seed.cost or 0.0)
-    return seed_key(seed.unconnected, seed.drc_errors, seed.cost)
+        return (2**31, 2**31, outside, seed.cost or 0.0)
+    return seed_key(seed.unconnected, seed.drc_errors, seed.cost, outside_pour=outside)
 
 
 def _seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
