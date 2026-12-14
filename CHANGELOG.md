@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-14
+
 ### Added
 
 - Schematic readability rule 34: a block's frame keeps a clear margin (about 7 mm on A4) to the page border and the
