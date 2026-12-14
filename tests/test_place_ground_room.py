@@ -62,6 +62,7 @@ def _seed(
     cost: float = 100.0,
     necked: tuple[str, ...] = (),
     outside: tuple[str, ...] = (),
+    split: bool = False,
 ) -> PlaceSeedData:
     return PlaceSeedData(
         seed=1,
@@ -73,7 +74,7 @@ def _seed(
         seconds=0.0,
         outside_pour=list(outside),
         pour_strips=0,
-        pour_split=False,
+        pour_split=split,
         illegal=[],
         moved_to_window=[],
         outside_window=[],
@@ -317,7 +318,7 @@ def test_a_repair_that_leaves_parts_outside_their_ground_pour_loses_to_one_that_
     assert routed == b"poured"
 
 
-def _keyed(*, warnings: int, outside: tuple[str, ...]) -> PlaceSeedData:
+def _keyed(*, warnings: int, outside: tuple[str, ...], split: bool = False) -> PlaceSeedData:
     """A place-only seed: no routing, judged by its placement key."""
     key = PlacementKeyData(
         refused=0,
@@ -327,7 +328,7 @@ def _keyed(*, warnings: int, outside: tuple[str, ...]) -> PlaceSeedData:
         airwire_mm=300.0,
         key=[0, 0, warnings, 10, 300.0],
     )
-    return _seed(0, outside=outside).model_copy(update={"key": key})
+    return _seed(0, outside=outside, split=split).model_copy(update={"key": key})
 
 
 def test_a_place_only_seed_with_parts_outside_their_ground_pour_ranks_below_one_without() -> None:
@@ -346,6 +347,30 @@ def test_a_place_only_seed_with_a_lint_error_still_ranks_below_one_with_parts_ou
         }
     )
     assert seed_rank(_keyed(warnings=30, outside=("C5",))) < seed_rank(erring)
+
+
+def test_a_place_only_seed_whose_pour_cuts_the_other_ground_in_two_ranks_below_parts_off_the_pour() -> None:
+    """The user's order (2026-12-10): pour split (none first), then parts outside the pour. Measured on pwm's 29 mm
+    board: the placement key chose a seed whose analog pour cut the digital pour in two over seeds that did not."""
+    split = _keyed(warnings=14, outside=(), split=True)
+    unpoured = _keyed(warnings=20, outside=("C5", "C6"))
+    assert seed_rank(unpoured) < seed_rank(split)
+
+
+def test_a_routed_seed_whose_pour_cuts_the_other_ground_in_two_ranks_below_parts_off_the_pour() -> None:
+    assert seed_rank(_seed(0, outside=("C5",), cost=500.0)) < seed_rank(_seed(0, split=True, cost=10.0))
+
+
+def test_a_split_pour_still_ranks_above_a_drc_error() -> None:
+    assert seed_rank(_seed(0, split=True)) < seed_rank(_seed(0, 1))
+    erring = _keyed(warnings=0, outside=()).model_copy(
+        update={
+            "key": PlacementKeyData(
+                refused=0, lint_errors=1, lint_warnings=0, crossings=0, airwire_mm=1.0, key=[0, 1, 0, 0, 1.0]
+            )
+        }
+    )
+    assert seed_rank(_keyed(warnings=30, outside=(), split=True)) < seed_rank(erring)
 
 
 def _score(*, errors: int = 0, outside: tuple[str, ...] = (), necked: int = 0, cost: float = 10.0) -> MoveScore:

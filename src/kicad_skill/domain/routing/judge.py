@@ -73,26 +73,32 @@ def copper_cost(board: BoardGeometry, grounds: Collection[str]) -> CopperCost:
     return CopperCost(track_mm=length, signal_vias=vias)
 
 
-def seed_key(unconnected: int, drc_errors: int, cost: float, *, outside_pour: int) -> tuple[int, int, int, float]:
-    """The sort key a routed seed ranks by: fewest unconnected, then fewest DRC errors, then fewest parts outside
-    their ground's pour, then lowest cost.
+def seed_key(
+    unconnected: int, drc_errors: int, cost: float, *, outside_pour: int, pour_split: bool
+) -> tuple[int, int, int, int, float]:
+    """The sort key a routed seed ranks by: fewest unconnected, then fewest DRC errors, then a seed whose traced
+    pour cuts no other ground's pour in two, then fewest parts outside their ground's pour, then lowest cost.
 
     A part outside its traced ground's pour has its ground pads reached by tracks only; a routing that connects
     everything that way is still worse than one that keeps the part on its pour. Measured on pwm-pump-controller's
     SMD board (2026-12-14): a ground repair that placed a seed again connected every pad but left the ADC front end
-    of five parts off the analog pour, and with no count of it the repair was kept as clean.
+    of five parts off the analog pour, and with no count of it the repair was kept as clean. A split pour comes
+    first because it leaves a whole ground in two pieces that only tracks join, where a part off its pour is one
+    part's ground reached by a track.
 
     Args:
         unconnected: KiCad's unconnected items.
         drc_errors: KiCad's DRC errors.
         cost: track length plus the via cost.
         outside_pour: how many parts of a traced ground sit outside its pour.
+        pour_split: a traced pour still cuts another ground's pour in two.
 
     Example:
-        >>> sorted([seed_key(0, 1, 5.0, outside_pour=0), seed_key(0, 0, 9.0, outside_pour=0)])[0]
-        (0, 0, 0, 9.0)
+        >>> split = seed_key(0, 0, 5.0, outside_pour=0, pour_split=True)
+        >>> min(split, seed_key(0, 0, 9.0, outside_pour=2, pour_split=False))
+        (0, 0, 0, 2, 9.0)
     """
-    return (unconnected, drc_errors, outside_pour, round(cost, 3))
+    return (unconnected, drc_errors, int(pour_split), outside_pour, round(cost, 3))
 
 
 def traced_grounds(board: BoardGeometry, roles: Roles) -> tuple[str, ...]:

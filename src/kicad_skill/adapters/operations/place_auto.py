@@ -723,7 +723,7 @@ def _stands(seed: PlaceSeedData, first: PlaceSeedData) -> bool:
 def _repair_key(seed: PlaceSeedData) -> tuple[int, int, int, int, float]:
     """Unconnected items, DRC errors, parts outside their pour, ground nets narrowed, cost: a part kept on its pour
     beats one reached by tracks, and a full-width ground beats a narrowed one."""
-    unconnected, errors, outside, cost = _rank(seed)
+    unconnected, errors, _split, outside, cost = _rank(seed)
     return (unconnected, errors, outside, len(seed.ground_necked), cost)
 
 
@@ -864,20 +864,22 @@ def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
     )
 
 
-def _rank(seed: PlaceSeedData) -> tuple[int, int, int, float]:
-    outside = len(seed.outside_pour or ())
+def _rank(seed: PlaceSeedData) -> tuple[int, int, int, int, float]:
+    outside, split = len(seed.outside_pour or ()), bool(seed.pour_split)
     if seed.unconnected is None or seed.drc_errors is None or seed.cost is None:
-        return (2**31, 2**31, outside, seed.cost or 0.0)
-    return seed_key(seed.unconnected, seed.drc_errors, seed.cost, outside_pour=outside)
+        return (2**31, 2**31, int(split), outside, seed.cost or 0.0)
+    return seed_key(seed.unconnected, seed.drc_errors, seed.cost, outside_pour=outside, pour_split=split)
 
 
 def seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     """What the seeds rank by: a keyed (``place_only``) seed by its placement key, a routed one by :func:`_rank`.
 
     Both start with what makes a board unusable (refused misfits and lint errors; unconnected items and DRC errors),
-    so the written seed is clean when the first two are zero. Both then count the parts of a traced ground left
-    outside its pour, before the rest of the key: on pwm-pump-controller's 29 mm board (2026-12-14) the placement
-    key alone chose a seed with nine analog parts off the analog pour over seeds that kept them on it.
+    so the written seed is clean when the first two are zero. Both then put a seed whose traced pour cuts another
+    ground's pour in two after every seed that does not, then count the parts of a traced ground left outside its
+    pour, before the rest of the key: on pwm-pump-controller's 29 mm board (2026-12-14) the placement key alone chose
+    a seed with nine analog parts off the analog pour over seeds that kept them on it, and with that counted, a seed
+    whose analog pour cut the digital pour in two over seeds whose pours stayed whole.
 
     Args:
         seed: a seed's record, keyed or routed.
@@ -888,7 +890,7 @@ def seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     if seed.key is None:
         return _rank(seed)
     refused, errors, *rest = seed.key.rank()
-    return (refused, errors, len(seed.outside_pour or ()), *rest)
+    return (refused, errors, int(bool(seed.pour_split)), len(seed.outside_pour or ()), *rest)
 
 
 class KeyedSeed(NamedTuple):

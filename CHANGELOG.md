@@ -6,6 +6,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- `board place-auto` ranks a seed whose traced ground pour cuts another ground's pour in two (`pour_split`) after every
+  seed that does not, before the parts left off their pour and the cost or placement key, routed and `--place-only`
+  alike: on a 29 mm two-ground board the placement key wrote a seed whose analog pour cut the digital pour in two
+  while seeds with both pours whole and no part off them stood beside it.
+
 ## [0.7.1] - 2026-12-14
 
 ### Fixed
