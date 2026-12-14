@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
 ### Added
 
 - `schematic review ROOT [--netlist FILE] [--llm-model M] [--llm-max-usd USD] GENERATOR...` (MCP `schematic_review`
@@ -199,6 +201,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board review-placement` reads its judge's journal as a stream and holds only the calls it keeps, so its memory
   no longer grows with the number of judge calls: 40 calls of 20,000 numbers each peaked at 32 MB read as a list,
   and peak at 2.1 MB.
+- The plugin's MCP server runs `kicad-skill==0.6.0`.
 
 ### Removed
 
