@@ -98,7 +98,10 @@ where parts go.
     fuse, TVS, reverse protection, bulk capacitor, regulator; where the TVS goes against the fuse and the reverse
     diode is a design choice and the sources differ, so never reorder the netlist by placement. Within that order the
     TVS sits as near the connector as it can, with the shortest path to ground and no stub, and the parts after it in
-    that order sit further from it than it sits from the connector. **drawer** Power paths are short, direct and wide:
+    that order sit further from it than it sits from the connector. **drawer** `board place-auto` holds each power
+    entry part named in the roles file (`power_entry`) within 6 mm of the part before it, pad to pad on the net they
+    share, so the chain runs in order from the connector; a bulk capacitor in the chain keeps rule 13's claim to its
+    pin instead, and the part after it holds to the part before it. **place-auto** Power paths are short, direct and wide:
     `route all` routes the supply nets first, 0.6 mm wide unless `--supply-width` says otherwise. **route all**
 
 ### Thermal

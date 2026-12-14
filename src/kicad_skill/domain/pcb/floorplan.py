@@ -67,13 +67,29 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["NET_TIE_GAP", "NET_TIE_HOLD", "BlockPlan", "FloorplanError", "net_tie_anchor", "plan_blocks"]
+__all__ = [
+    "NET_TIE_GAP",
+    "NET_TIE_HOLD",
+    "POWER_CHAIN_HOLD",
+    "BlockPlan",
+    "FloorplanError",
+    "net_tie_anchor",
+    "plan_blocks",
+]
 
 #: A net tie's pad to the IC pin it serves, edge to edge, mm: as close as the courtyards allow.
 NET_TIE_GAP = 0.5
 #: The farthest a placer that anneals may let a net tie's pad drift from that pin, edge to edge, mm: rule 8 says
 #: "right at" the pin, read as the distance rule 11 aims a decoupling capacitor at.
 NET_TIE_HOLD = 2.0
+#: The farthest a placer that anneals may let a power entry part's pad drift from the pad of the chain part before it,
+#: on the net the two share, edge to edge, mm. Rule 16 gives no number, only "short, direct and wide", and a group
+#: alone keeps no order: on pwm-pump-controller's SMD board at 71.5 x 31 mm the TVS stood 28 mm from the connector.
+#: Measured there (2026-12-15, 12 seeds each, seeds ranked by KRT's floorplan errors): at 3 mm no seed met every
+#: claim (1 to 6 errors each); at 10 mm the chain came in order but the blocks scattered (20 group intrusions, five
+#: parts off their pour); at 6 mm the written seed met every claim with the chain beside its connector and two
+#: intrusions.
+POWER_CHAIN_HOLD = 6.0
 
 _SETTLE_ROUNDS = 50
 _SPREAD = 2  # connectors that show a direction

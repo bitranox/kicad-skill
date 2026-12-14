@@ -44,6 +44,7 @@ import tempfile
 import time
 from dataclasses import dataclass, replace
 from enum import Enum
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
@@ -76,7 +77,7 @@ from kicad_skill.adapters.operations.route_order import PartReroute, order_reque
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch
 from kicad_skill.adapters.operations.routing_results import RouteData
-from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, net_tie_anchor, plan_blocks
+from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, POWER_CHAIN_HOLD, net_tie_anchor, plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.ground_reach import ReachArea, reach_areas
 from kicad_skill.domain.pcb.ground_split import GroundOutline, Joining, ground_outline
@@ -133,6 +134,7 @@ __all__ = [
     "place_request",
     "placed_only_seed",
     "placer_options",
+    "power_chain_ties",
     "repair_failure",
     "seed_rank",
     "turned_board",
@@ -413,11 +415,13 @@ def _fixed(geo: BoardGeometry, roles: Roles, asked: tuple[str, ...]) -> tuple[st
 def placer_options(
     request: PlaceRequest, fixed: tuple[str, ...], *, board: BoardGeometry, roles: Roles
 ) -> PlacerOptions:
-    """How the placer runs: the fixed parts, the request's seeds and jobs, the bulk caps and the net ties.
+    """How the placer runs: the fixed parts, the request's seeds and jobs, the bulk caps, the net ties and the power
+    entry chain.
 
     The bulk caps are exempt from the decap limit, so each supply pin needs a non-bulk cap within it (rule
     11), and each is held within rule 13's distance of the pin it serves. Each movable net tie is held at the
-    IC pin rule 8 names (:func:`net_tie_ties`).
+    IC pin rule 8 names (:func:`net_tie_ties`), and each power entry part at the one before it
+    (:func:`power_chain_ties`).
     """
     bulk = sorted((d for d in roles.decoupling if d.bulk), key=lambda d: d.capacitor)
     near = tuple(
@@ -428,7 +432,7 @@ def placer_options(
         jobs=request.jobs,
         seeds=request.seeds,
         decap_exempt=tuple(d.capacitor for d in bulk),
-        near=near + net_tie_ties(board, roles, fixed=fixed),
+        near=near + net_tie_ties(board, roles, fixed=fixed) + power_chain_ties(board, roles, fixed=fixed),
     )
 
 
@@ -455,6 +459,40 @@ def net_tie_ties(board: BoardGeometry, roles: Roles, *, fixed: tuple[str, ...] =
         net = next(pad.net for pad in board.footprint(ic).pads if pad.number == number)
         pad = next(pad.number for pad in fp.pads if pad.net == net)
         ties.append(NearPin(fp.reference, pad, ic, number, NET_TIE_HOLD))
+    return tuple(sorted(ties, key=lambda tie: tie.ref))
+
+
+def power_chain_ties(board: BoardGeometry, roles: Roles, *, fixed: tuple[str, ...] = ()) -> tuple[NearPin, ...]:
+    """Each movable power entry part held within :data:`POWER_CHAIN_HOLD` of the chain part before it (rule 16).
+
+    The pads measured are the two parts' pads on the first net they share other than a ground, so the chain runs in
+    netlist order from the input connector. A bulk capacitor in the chain is left out on both sides: rule 13 already
+    holds it at the pin it serves, and a chain claim would pull the hot regulator after it up against the
+    electrolytic (rule 18); the part after it is held to the chain part before it. A fixed part gets no claim but
+    still holds the next one, and neighbours that share no net but a ground get none.
+
+    Args:
+        board: the board.
+        roles: its roles, for the chain, the grounds and the bulk caps.
+        fixed: parts that stay where they are.
+
+    Returns:
+        One claim per held chain part, by reference.
+    """
+    bulk = {d.capacitor for d in roles.decoupling if d.bulk}
+    chain = [ref for ref in roles.power_entry if ref not in bulk]
+    ties: list[NearPin] = []
+    for before, ref in pairwise(chain):
+        if ref in fixed:
+            continue
+        held, at = board.footprint(ref), board.footprint(before)
+        shared = sorted({pad.net for pad in held.pads} & {pad.net for pad in at.pads} - roles.grounds - {""})
+        if not shared:
+            continue
+        net = shared[0]
+        pad = min((p.number for p in held.pads if p.net == net), key=natural)
+        near_pad = min((p.number for p in at.pads if p.net == net), key=natural)
+        ties.append(NearPin(ref, pad, before, near_pad, POWER_CHAIN_HOLD))
     return tuple(sorted(ties, key=lambda tie: tie.ref))
 
 

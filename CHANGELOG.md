@@ -16,6 +16,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `krt_floorplan_rules` in every seed's record), right after unconnected items and DRC errors (lint errors with
   `--place-only`); a seed KRT could not grade ranks after every graded one. The ranking never read that grade, so a
   seed that broke six of KRT's proximity claims was written over one that broke one.
+- `board place-auto` holds each power entry part (roles `power_entry`) within 6 mm of the part before it, pad to
+  pad on the net they share; a bulk capacitor in the chain keeps its own claim to its pin. KRT got the chain only as a
+  group, which keeps no order, so a TVS could stand 28 mm from the input connector.
 
 ## [0.7.1] - 2026-12-14
 

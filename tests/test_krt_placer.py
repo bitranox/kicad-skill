@@ -27,10 +27,11 @@ from kicad_skill.adapters.operations.place_auto import (
     net_tie_ties,
     placed_only_seed,
     placer_options,
+    power_chain_ties,
     unrouted_seed,
     with_ground_outlines,
 )
-from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD
+from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, POWER_CHAIN_HOLD
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, DECOUPLING_WARNING
 from kicad_skill.domain.pcb.placement_key import placement_key
@@ -191,6 +192,75 @@ def test_the_placer_holds_net_ties_after_the_bulk_caps() -> None:
     assert [(claim.ref, claim.max_mm) for claim in options.near] == [
         ("C2", BULK_DECOUPLING_WARNING),
         ("NT1", NET_TIE_HOLD),
+    ]
+
+
+def _entry(*, bulk: bool = False) -> tuple[str, GivenRoles]:
+    """J1 -> F1 -> D1 -> (C1 bulk) -> U1: a series chain, each part on the net the one before it hands on.
+
+    Every part's chain pad is its SECOND pad, so a claim naming the first pad picked it by position, not by net.
+    """
+    items = [
+        part("J1", 5, 35, pad("2", 1, 0, "GND"), pad("1", -1, 0, "VIN_RAW"), fp_id="TerminalBlock:TB_1x02"),
+        part("F1", 10, 30, pad("2", 1, 0, "VIN_F"), pad("1", -1, 0, "VIN_RAW")),
+        part("D1", 15, 30, pad("2", 1, 0, "VIN"), pad("1", -1, 0, "VIN_F")),
+        part(
+            "U1", 30, 20, pad("3", 1, 0, "+5V"), pad("1", -1, 0, "VIN", "power_in"), pad("2", 0, 1, "GND", "power_in")
+        ),
+    ]
+    chain = ("J1", "F1", "D1", "U1")
+    if bulk:
+        items.append(cap("C1", 22, 25, "47u", supply="VIN"))
+        chain = ("J1", "F1", "D1", "C1", "U1")
+    return board(*items), GivenRoles(power_entry=chain)
+
+
+def test_each_power_entry_part_is_held_at_the_part_before_it_on_the_net_they_share() -> None:
+    """Rule 16: the chain runs in netlist order from the input connector, each part next to the one before it."""
+    text, given = _entry()
+    geo = read_board(text)
+    assert power_chain_ties(geo, derive_roles(geo, given=given)) == (
+        NearPin("D1", "1", "F1", "2", POWER_CHAIN_HOLD),
+        NearPin("F1", "1", "J1", "1", POWER_CHAIN_HOLD),
+        NearPin("U1", "1", "D1", "2", POWER_CHAIN_HOLD),
+    )
+
+
+def test_a_bulk_cap_in_the_chain_keeps_its_own_claim_and_the_part_after_it_holds_to_the_part_before_it() -> None:
+    """A chain claim between a bulk electrolytic and the hot regulator would pull them together (rule 18); the cap is
+    held by rule 13's claim to its pin instead, and the regulator to the last chain part before the cap."""
+    text, given = _entry(bulk=True)
+    geo = read_board(text)
+    ties = power_chain_ties(geo, derive_roles(geo, given=given))
+    assert [(tie.ref, tie.near) for tie in ties] == [("D1", "F1"), ("F1", "J1"), ("U1", "D1")]
+
+
+def test_a_fixed_chain_part_gets_no_claim_but_still_holds_the_next_one() -> None:
+    text, given = _entry()
+    geo = read_board(text)
+    ties = power_chain_ties(geo, derive_roles(geo, given=given), fixed=("J1", "F1"))
+    assert [(tie.ref, tie.near) for tie in ties] == [("D1", "F1"), ("U1", "D1")]
+
+
+def test_chain_neighbours_that_share_no_net_but_ground_get_no_claim() -> None:
+    geo = read_board(
+        board(
+            part("J1", 5, 35, pad("1", -1, 0, "A"), pad("2", 1, 0, "GND"), fp_id="TerminalBlock:TB_1x02"),
+            part("F1", 10, 30, pad("1", -1, 0, "B"), pad("2", 1, 0, "GND")),
+        )
+    )
+    assert power_chain_ties(geo, derive_roles(geo, given=GivenRoles(power_entry=("J1", "F1")))) == ()
+
+
+def test_the_placer_holds_the_power_entry_chain_after_the_net_ties() -> None:
+    text, given = _entry(bulk=True)
+    geo = read_board(text)
+    options = placer_options(PlaceRequest(order=OrderRequest()), (), board=geo, roles=derive_roles(geo, given=given))
+    assert [(claim.ref, claim.max_mm) for claim in options.near] == [
+        ("C1", BULK_DECOUPLING_WARNING),
+        ("D1", POWER_CHAIN_HOLD),
+        ("F1", POWER_CHAIN_HOLD),
+        ("U1", POWER_CHAIN_HOLD),
     ]
 
 
