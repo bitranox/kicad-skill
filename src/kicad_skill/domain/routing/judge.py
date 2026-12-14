@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["VIA_MM", "CopperCost", "copper_cost", "parts_outside_pour", "seed_key", "traced_grounds"]
+__all__ = ["VIA_MM", "CopperCost", "PlacementGrade", "copper_cost", "parts_outside_pour", "seed_key", "traced_grounds"]
 
 #: What one signal via costs, in mm of track.
 VIA_MM = 10.0
@@ -73,8 +73,24 @@ def copper_cost(board: BoardGeometry, grounds: Collection[str]) -> CopperCost:
     return CopperCost(track_mm=length, signal_vias=vias)
 
 
+@dataclass(frozen=True)
+class PlacementGrade:
+    """What a seed's placement left, as the seed ranking reads it after the routing's own counts.
+
+    Attributes:
+        floorplan_errors: the errors the placer's own floorplan grade found (unmet proximity claims, a cap beyond
+            its decap limit).
+        pour_split: a traced pour still cuts another ground's pour in two.
+        outside_pour: how many parts of a traced ground sit outside its pour.
+    """
+
+    floorplan_errors: int
+    pour_split: bool
+    outside_pour: int
+
+
 def seed_key(
-    unconnected: int, drc_errors: int, cost: float, *, outside_pour: int, pour_split: bool, floorplan_errors: int
+    unconnected: int, drc_errors: int, cost: float, *, grade: PlacementGrade
 ) -> tuple[int, int, int, int, int, float]:
     """The sort key a routed seed ranks by: fewest unconnected, then fewest DRC errors, then fewest errors in the
     placer's floorplan grade, then a seed whose traced pour cuts no other ground's pour in two, then fewest parts
@@ -91,17 +107,14 @@ def seed_key(
         unconnected: KiCad's unconnected items.
         drc_errors: KiCad's DRC errors.
         cost: track length plus the via cost.
-        outside_pour: how many parts of a traced ground sit outside its pour.
-        pour_split: a traced pour still cuts another ground's pour in two.
-        floorplan_errors: the errors the placer's own floorplan grade found in the placement (unmet proximity
-            claims, a cap beyond its decap limit).
+        grade: what the placement left (:class:`PlacementGrade`).
 
     Example:
-        >>> split = seed_key(0, 0, 5.0, outside_pour=0, pour_split=True, floorplan_errors=0)
-        >>> min(split, seed_key(0, 0, 9.0, outside_pour=2, pour_split=False, floorplan_errors=0))
+        >>> split = seed_key(0, 0, 5.0, grade=PlacementGrade(0, pour_split=True, outside_pour=0))
+        >>> min(split, seed_key(0, 0, 9.0, grade=PlacementGrade(0, pour_split=False, outside_pour=2)))
         (0, 0, 0, 0, 2, 9.0)
     """
-    return (unconnected, drc_errors, floorplan_errors, int(pour_split), outside_pour, round(cost, 3))
+    return (unconnected, drc_errors, grade.floorplan_errors, int(grade.pour_split), grade.outside_pour, round(cost, 3))
 
 
 def traced_grounds(board: BoardGeometry, roles: Roles) -> tuple[str, ...]:

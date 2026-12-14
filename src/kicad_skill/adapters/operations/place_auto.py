@@ -90,7 +90,7 @@ from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, remove_named, zone_item
 from kicad_skill.domain.placement import PlacementError, turn_group
-from kicad_skill.domain.routing.judge import copper_cost, seed_key, traced_grounds
+from kicad_skill.domain.routing.judge import PlacementGrade, copper_cost, seed_key, traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
@@ -119,11 +119,13 @@ __all__ = [
     "RepairMethod",
     "RepairSearch",
     "RepairTry",
+    "SeedJudging",
     "SeedPlaces",
     "SeedRoutes",
     "Turn",
     "cool_seed",
     "ground_room",
+    "judged_seeds",
     "label_run",
     "locked_around",
     "net_tie_ties",
@@ -131,8 +133,6 @@ __all__ = [
     "place_request",
     "placed_only_seed",
     "placer_options",
-    "judged_seeds",
-    "SeedJudging",
     "repair_failure",
     "seed_rank",
     "turned_board",
@@ -883,9 +883,8 @@ def _rank(seed: PlaceSeedData) -> tuple[int, int, int, int, int, float]:
     outside, split, floorplan = len(seed.outside_pour or ()), bool(seed.pour_split), _floorplan_rank(seed)
     if seed.unconnected is None or seed.drc_errors is None or seed.cost is None:
         return (2**31, 2**31, floorplan, int(split), outside, seed.cost or 0.0)
-    return seed_key(
-        seed.unconnected, seed.drc_errors, seed.cost, outside_pour=outside, pour_split=split, floorplan_errors=floorplan
-    )
+    grade = PlacementGrade(floorplan_errors=floorplan, pour_split=split, outside_pour=outside)
+    return seed_key(seed.unconnected, seed.drc_errors, seed.cost, grade=grade)
 
 
 def seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:

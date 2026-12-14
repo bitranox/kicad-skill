@@ -8,7 +8,14 @@ from role_fixtures import pad, part, walled_grounds_board
 from kicad_skill.adapters.operations.place_auto import with_ground_outlines
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
-from kicad_skill.domain.routing.judge import VIA_MM, copper_cost, parts_outside_pour, seed_key, traced_grounds
+from kicad_skill.domain.routing.judge import (
+    VIA_MM,
+    PlacementGrade,
+    copper_cost,
+    parts_outside_pour,
+    seed_key,
+    traced_grounds,
+)
 
 OUTLINE = '\t(gr_rect (start 0 0) (end 80 40) (layer "Edge.Cuts"))'
 
@@ -48,7 +55,7 @@ def test_seeds_rank_by_open_then_errors_then_floorplan_errors_then_a_split_pour_
     def key(
         open_: int, errors: int, cost: float, outside: int = 0, *, split: bool = False, floorplan: int = 0
     ) -> tuple[float, ...]:
-        return seed_key(open_, errors, cost, outside_pour=outside, pour_split=split, floorplan_errors=floorplan)
+        return seed_key(open_, errors, cost, grade=PlacementGrade(floorplan, pour_split=split, outside_pour=outside))
 
     keys = [
         key(0, 1, 10.0),

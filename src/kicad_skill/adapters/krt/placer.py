@@ -200,7 +200,8 @@ class PlacedSeed:
         pin's cap beyond the decap limit); ``None`` when KRT could not grade it or wrote no grade.
 
         Example:
-            >>> PlacedSeed(3, Path("s3.kicad_pcb"), {"floorplan": {"errors": 2, "rules": ["proximity"]}}).floorplan_errors
+            >>> seed = PlacedSeed(3, Path("s3.kicad_pcb"), {"floorplan": {"errors": 2, "rules": ["proximity"]}})
+            >>> seed.floorplan_errors
             2
         """
         errors = self._floorplan().get("errors")

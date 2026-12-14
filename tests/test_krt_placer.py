@@ -209,7 +209,7 @@ def test_only_the_placers_exit_4_lets_the_chain_go_on(tool: str, returncode: int
 
 
 def test_a_seed_reads_krts_floorplan_grade_and_none_when_krt_could_not_grade_it(tmp_path: Path) -> None:
-    """KRT's report shape (place_simple.py ``_fp_summary``): a count and the rules, or ``errors: null`` with a reason."""
+    """KRT's report shape (place_simple.py): a count and the rules, or ``errors: null`` with a reason."""
     board = tmp_path / "s3.kicad_pcb"
     graded = PlacedSeed(3, board, {"floorplan": {"errors": 4, "rules": ["decap_pin_distance", "proximity"]}})
     assert (graded.floorplan_errors, graded.floorplan_rules) == (4, ("decap_pin_distance", "proximity"))

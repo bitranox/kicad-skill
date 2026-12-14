@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from role_fixtures import board, filled, pad, part, via
 
+from kicad_skill.adapters.krt.placer import PlacedSeed
 from kicad_skill.adapters.operations.board_score import MoveScore, PlacementKeyData
 from kicad_skill.adapters.operations.place_auto import (
     TURNS,
@@ -28,7 +29,6 @@ from kicad_skill.adapters.operations.place_auto import (
     seed_rank,
     turned_board,
 )
-from kicad_skill.adapters.krt.placer import PlacedSeed
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import decoupling_of
 from kicad_skill.domain.pcb.roles import derive_roles
@@ -379,7 +379,9 @@ def test_a_split_pour_still_ranks_above_a_drc_error() -> None:
     assert seed_rank(_keyed(warnings=30, outside=(), split=True)) < seed_rank(erring)
 
 
-def test_a_place_only_seed_krt_graded_with_floorplan_errors_ranks_below_one_with_a_split_pour_and_parts_off_it() -> None:
+def test_a_place_only_seed_krt_graded_with_floorplan_errors_ranks_below_one_with_a_split_pour_and_parts_off_it() -> (
+    None
+):
     """KRT's floorplan errors (unmet proximity claims, decap distance) rank right after the lint errors: on pwm's
     31 mm board a seed that broke six of KRT's claims (U1 40 mm from the chain it was held to) was written over one
     that broke one."""
@@ -403,7 +405,9 @@ def test_a_routed_seed_krt_graded_with_floorplan_errors_ranks_below_a_split_pour
 
 def test_a_seed_krt_could_not_grade_ranks_after_every_graded_seed() -> None:
     assert seed_rank(_seed(0, floorplan=50)) < seed_rank(_seed(0, floorplan=None))
-    assert seed_rank(_keyed(warnings=0, outside=(), floorplan=50)) < seed_rank(_keyed(warnings=0, outside=(), floorplan=None))
+    assert seed_rank(_keyed(warnings=0, outside=(), floorplan=50)) < seed_rank(
+        _keyed(warnings=0, outside=(), floorplan=None)
+    )
 
 
 @dataclass
@@ -414,7 +418,9 @@ class _Grader:
         return _seed(0).model_copy(update={"seed": seed.seed, "krt_floorplan_errors": None}), b"board"
 
 
-def test_each_judged_seed_carries_krts_floorplan_grade_and_the_best_is_the_one_krt_graded_cleanest(tmp_path: Path) -> None:
+def test_each_judged_seed_carries_krts_floorplan_grade_and_the_best_is_the_one_krt_graded_cleanest(
+    tmp_path: Path,
+) -> None:
     seeds = [
         PlacedSeed(1, tmp_path / "s1.kicad_pcb", {"floorplan": {"errors": 3, "rules": ["proximity"]}}),
         PlacedSeed(2, tmp_path / "s2.kicad_pcb", {"floorplan": {"errors": 0, "rules": []}}),
