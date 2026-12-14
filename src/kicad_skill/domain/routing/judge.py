@@ -74,10 +74,11 @@ def copper_cost(board: BoardGeometry, grounds: Collection[str]) -> CopperCost:
 
 
 def seed_key(
-    unconnected: int, drc_errors: int, cost: float, *, outside_pour: int, pour_split: bool
-) -> tuple[int, int, int, int, float]:
-    """The sort key a routed seed ranks by: fewest unconnected, then fewest DRC errors, then a seed whose traced
-    pour cuts no other ground's pour in two, then fewest parts outside their ground's pour, then lowest cost.
+    unconnected: int, drc_errors: int, cost: float, *, outside_pour: int, pour_split: bool, floorplan_errors: int
+) -> tuple[int, int, int, int, int, float]:
+    """The sort key a routed seed ranks by: fewest unconnected, then fewest DRC errors, then fewest errors in the
+    placer's floorplan grade, then a seed whose traced pour cuts no other ground's pour in two, then fewest parts
+    outside their ground's pour, then lowest cost.
 
     A part outside its traced ground's pour has its ground pads reached by tracks only; a routing that connects
     everything that way is still worse than one that keeps the part on its pour. Measured on pwm-pump-controller's
@@ -92,13 +93,15 @@ def seed_key(
         cost: track length plus the via cost.
         outside_pour: how many parts of a traced ground sit outside its pour.
         pour_split: a traced pour still cuts another ground's pour in two.
+        floorplan_errors: the errors the placer's own floorplan grade found in the placement (unmet proximity
+            claims, a cap beyond its decap limit).
 
     Example:
-        >>> split = seed_key(0, 0, 5.0, outside_pour=0, pour_split=True)
-        >>> min(split, seed_key(0, 0, 9.0, outside_pour=2, pour_split=False))
-        (0, 0, 0, 2, 9.0)
+        >>> split = seed_key(0, 0, 5.0, outside_pour=0, pour_split=True, floorplan_errors=0)
+        >>> min(split, seed_key(0, 0, 9.0, outside_pour=2, pour_split=False, floorplan_errors=0))
+        (0, 0, 0, 0, 2, 9.0)
     """
-    return (unconnected, drc_errors, int(pour_split), outside_pour, round(cost, 3))
+    return (unconnected, drc_errors, floorplan_errors, int(pour_split), outside_pour, round(cost, 3))
 
 
 def traced_grounds(board: BoardGeometry, roles: Roles) -> tuple[str, ...]:

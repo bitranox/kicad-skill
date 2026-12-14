@@ -194,6 +194,28 @@ class PlacedSeed:
         named = self.report.get("illegal")
         return tuple(str(ref) for ref in cast("list[object]", named)) if isinstance(named, list) else ()
 
+    @property
+    def floorplan_errors(self) -> int | None:
+        """The errors KRT's floorplan grade found in this seed as KRT placed it (unmet ``proximity`` claims, a supply
+        pin's cap beyond the decap limit); ``None`` when KRT could not grade it or wrote no grade.
+
+        Example:
+            >>> PlacedSeed(3, Path("s3.kicad_pcb"), {"floorplan": {"errors": 2, "rules": ["proximity"]}}).floorplan_errors
+            2
+        """
+        errors = self._floorplan().get("errors")
+        return errors if isinstance(errors, int) and not isinstance(errors, bool) else None
+
+    @property
+    def floorplan_rules(self) -> tuple[str, ...]:
+        """The rules behind :attr:`floorplan_errors`, as KRT names them; empty when none or not graded."""
+        rules = self._floorplan().get("rules")
+        return tuple(str(rule) for rule in cast("list[object]", rules)) if isinstance(rules, list) else ()
+
+    def _floorplan(self) -> dict[str, object]:
+        grade = self.report.get("floorplan")
+        return cast("dict[str, object]", grade) if isinstance(grade, dict) else {}
+
 
 @dataclass(frozen=True)
 class PlacerRun:

@@ -131,6 +131,8 @@ __all__ = [
     "place_request",
     "placed_only_seed",
     "placer_options",
+    "judged_seeds",
+    "SeedJudging",
     "repair_failure",
     "seed_rank",
     "turned_board",
@@ -139,6 +141,8 @@ __all__ = [
 ]
 
 _COMMAND = "board place-auto"
+#: The floorplan rank of a seed KRT could not grade: after any count KRT gives.
+_UNGRADED = 2**31
 
 
 @dataclass(frozen=True)
@@ -325,6 +329,10 @@ class PlaceSeedData(BaseModel, frozen=True):
         ground_repairs: every repair tried on a cut-off ground pad, in order, the one that stands marked ``kept``.
         key: its placement key (``place_only``), what the seeds rank by then; ``None`` for a routed seed and for an
             illegal one.
+        krt_floorplan_errors: the errors KRT's floorplan grade found in the seed as KRT placed it, before its
+            electrolytics were moved into their window or a ground repair moved a part (unmet ``proximity`` claims,
+            a supply pin's cap beyond the decap limit); ``None`` when KRT could not grade it.
+        krt_floorplan_rules: the rules behind ``krt_floorplan_errors``, as KRT names them.
     """
 
     seed: int
@@ -345,6 +353,8 @@ class PlaceSeedData(BaseModel, frozen=True):
     ground_necked: list[str]
     ground_repairs: list[RepairTry]
     key: PlacementKeyData | None = None
+    krt_floorplan_errors: int | None = None
+    krt_floorplan_rules: list[str] = []
 
 
 class PlaceData(BaseModel, frozen=True):
@@ -723,7 +733,7 @@ def _stands(seed: PlaceSeedData, first: PlaceSeedData) -> bool:
 def _repair_key(seed: PlaceSeedData) -> tuple[int, int, int, int, float]:
     """Unconnected items, DRC errors, parts outside their pour, ground nets narrowed, cost: a part kept on its pour
     beats one reached by tracks, and a full-width ground beats a narrowed one."""
-    unconnected, errors, _split, outside, cost = _rank(seed)
+    unconnected, errors, _floorplan, _split, outside, cost = _rank(seed)
     return (unconnected, errors, outside, len(seed.ground_necked), cost)
 
 
@@ -864,18 +874,28 @@ def unrouted_seed(seed: PlacedSeed) -> PlaceSeedData | None:
     )
 
 
-def _rank(seed: PlaceSeedData) -> tuple[int, int, int, int, float]:
-    outside, split = len(seed.outside_pour or ()), bool(seed.pour_split)
+def _floorplan_rank(seed: PlaceSeedData) -> int:
+    """KRT's floorplan errors, a seed KRT could not grade after every graded one."""
+    return _UNGRADED if seed.krt_floorplan_errors is None else seed.krt_floorplan_errors
+
+
+def _rank(seed: PlaceSeedData) -> tuple[int, int, int, int, int, float]:
+    outside, split, floorplan = len(seed.outside_pour or ()), bool(seed.pour_split), _floorplan_rank(seed)
     if seed.unconnected is None or seed.drc_errors is None or seed.cost is None:
-        return (2**31, 2**31, int(split), outside, seed.cost or 0.0)
-    return seed_key(seed.unconnected, seed.drc_errors, seed.cost, outside_pour=outside, pour_split=split)
+        return (2**31, 2**31, floorplan, int(split), outside, seed.cost or 0.0)
+    return seed_key(
+        seed.unconnected, seed.drc_errors, seed.cost, outside_pour=outside, pour_split=split, floorplan_errors=floorplan
+    )
 
 
 def seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     """What the seeds rank by: a keyed (``place_only``) seed by its placement key, a routed one by :func:`_rank`.
 
     Both start with what makes a board unusable (refused misfits and lint errors; unconnected items and DRC errors),
-    so the written seed is clean when the first two are zero. Both then put a seed whose traced pour cuts another
+    so the written seed is clean when the first two are zero. Both then count the errors KRT's floorplan grade found
+    in the seed (a seed KRT could not grade after every graded one): on pwm-pump-controller's 31 mm board
+    (2026-12-15) a seed that broke six of KRT's proximity claims was written over one that broke one. Both then put
+    a seed whose traced pour cuts another
     ground's pour in two after every seed that does not, then count the parts of a traced ground left outside its
     pour, before the rest of the key: on pwm-pump-controller's 29 mm board (2026-12-14) the placement key alone chose
     a seed with nine analog parts off the analog pour over seeds that kept them on it, and with that counted, a seed
@@ -890,7 +910,7 @@ def seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     if seed.key is None:
         return _rank(seed)
     refused, errors, *rest = seed.key.rank()
-    return (refused, errors, int(bool(seed.pour_split)), len(seed.outside_pour or ()), *rest)
+    return (refused, errors, _floorplan_rank(seed), int(bool(seed.pour_split)), len(seed.outside_pour or ()), *rest)
 
 
 class KeyedSeed(NamedTuple):
@@ -975,9 +995,28 @@ class _BestSeed(NamedTuple):
     board: bytes
 
 
-def _judged_seeds(seeds: Sequence[PlacedSeed], judge: _SeedJudge) -> tuple[list[PlaceSeedData], _BestSeed | None]:
+class SeedJudging(Protocol):
+    """What judges one legal seed: its record and the board it leaves (``None`` when it leaves none)."""
+
+    def judged(self, seed: PlacedSeed) -> Routing:
+        """The seed judged (:meth:`_SeedJudge.judged`)."""
+        ...
+
+
+def judged_seeds(seeds: Sequence[PlacedSeed], judge: SeedJudging) -> tuple[list[PlaceSeedData], _BestSeed | None]:
     """Every placed seed judged in order (one the placer left illegal recorded unrouted), and the best that left a
-    board; ``None`` when none did."""
+    board; ``None`` when none did.
+
+    Each judged record carries KRT's floorplan grade of the seed (:attr:`PlacedSeed.floorplan_errors`), which
+    :func:`seed_rank` counts.
+
+    Args:
+        seeds: the seeds KRT placed.
+        judge: what judges each legal one.
+
+    Returns:
+        The records in seed order, and the best seed that left a board.
+    """
     judged: list[PlaceSeedData] = []
     best: _BestSeed | None = None
     for seed in seeds:
@@ -985,6 +1024,9 @@ def _judged_seeds(seeds: Sequence[PlacedSeed], judge: _SeedJudge) -> tuple[list[
             judged.append(skipped)
             continue
         result, routed = judge.judged(seed)
+        result = result.model_copy(
+            update={"krt_floorplan_errors": seed.floorplan_errors, "krt_floorplan_rules": list(seed.floorplan_rules)}
+        )
         judged.append(result)
         if routed is not None and (best is None or seed_rank(result) < best.rank):
             best = _BestSeed(seed_rank(result), seed.seed, routed)
@@ -1029,7 +1071,7 @@ def place_board_auto(
     judge = _SeedJudge(router, _Replacer(installation, pcb, document, request, fixed))
     with placed_seeds(installation, pcb, document, options, text=typed) as run:
         steps = [PlacerStepData(tool=s.tool, returncode=s.returncode, log=s.log) for s in run.steps]
-        judged, best = _judged_seeds(run.seeds, judge)
+        judged, best = judged_seeds(run.seeds, judge)
     data = PlaceData(
         board=str(pcb),
         groups={g.name: list(g.refs) for g in groups},

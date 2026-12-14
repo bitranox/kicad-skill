@@ -208,6 +208,18 @@ def test_only_the_placers_exit_4_lets_the_chain_go_on(tool: str, returncode: int
     assert step_finished(tool, returncode) is finished
 
 
+def test_a_seed_reads_krts_floorplan_grade_and_none_when_krt_could_not_grade_it(tmp_path: Path) -> None:
+    """KRT's report shape (place_simple.py ``_fp_summary``): a count and the rules, or ``errors: null`` with a reason."""
+    board = tmp_path / "s3.kicad_pcb"
+    graded = PlacedSeed(3, board, {"floorplan": {"errors": 4, "rules": ["decap_pin_distance", "proximity"]}})
+    assert (graded.floorplan_errors, graded.floorplan_rules) == (4, ("decap_pin_distance", "proximity"))
+    clean = PlacedSeed(3, board, {"floorplan": {"errors": 0, "rules": []}})
+    assert (clean.floorplan_errors, clean.floorplan_rules) == (0, ())
+    ungraded = PlacedSeed(3, board, {"floorplan": {"errors": None, "reason": "no intent"}})
+    assert (ungraded.floorplan_errors, ungraded.floorplan_rules) == (None, ())
+    assert PlacedSeed(3, board, {}).floorplan_errors is None
+
+
 def test_a_seed_names_the_parts_its_report_lists_as_illegal_and_none_without_a_list(tmp_path: Path) -> None:
     board = tmp_path / "s10.kicad_pcb"
     assert PlacedSeed(10, board, {"illegal": ["U1", "RV1"]}).illegal == ("U1", "RV1")

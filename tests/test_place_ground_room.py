@@ -24,9 +24,11 @@ from kicad_skill.adapters.operations.place_auto import (
     RepairSearch,
     Turn,
     ground_room,
+    judged_seeds,
     seed_rank,
     turned_board,
 )
+from kicad_skill.adapters.krt.placer import PlacedSeed
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import decoupling_of
 from kicad_skill.domain.pcb.roles import derive_roles
@@ -34,6 +36,8 @@ from kicad_skill.domain.pcb.thermal_window import CoolResult
 from kicad_skill.domain.routing.order import OrderRequest
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import pytest
 
     from kicad_skill.domain.pcb.ground_reach import ReachArea
@@ -63,6 +67,7 @@ def _seed(
     necked: tuple[str, ...] = (),
     outside: tuple[str, ...] = (),
     split: bool = False,
+    floorplan: int | None = 0,
 ) -> PlaceSeedData:
     return PlaceSeedData(
         seed=1,
@@ -82,6 +87,7 @@ def _seed(
         ground_reserved=[],
         ground_necked=list(necked),
         ground_repairs=[],
+        krt_floorplan_errors=floorplan,
     )
 
 
@@ -318,7 +324,7 @@ def test_a_repair_that_leaves_parts_outside_their_ground_pour_loses_to_one_that_
     assert routed == b"poured"
 
 
-def _keyed(*, warnings: int, outside: tuple[str, ...], split: bool = False) -> PlaceSeedData:
+def _keyed(*, warnings: int, outside: tuple[str, ...], split: bool = False, floorplan: int | None = 0) -> PlaceSeedData:
     """A place-only seed: no routing, judged by its placement key."""
     key = PlacementKeyData(
         refused=0,
@@ -328,7 +334,7 @@ def _keyed(*, warnings: int, outside: tuple[str, ...], split: bool = False) -> P
         airwire_mm=300.0,
         key=[0, 0, warnings, 10, 300.0],
     )
-    return _seed(0, outside=outside, split=split).model_copy(update={"key": key})
+    return _seed(0, outside=outside, split=split, floorplan=floorplan).model_copy(update={"key": key})
 
 
 def test_a_place_only_seed_with_parts_outside_their_ground_pour_ranks_below_one_without() -> None:
@@ -371,6 +377,57 @@ def test_a_split_pour_still_ranks_above_a_drc_error() -> None:
         }
     )
     assert seed_rank(_keyed(warnings=30, outside=(), split=True)) < seed_rank(erring)
+
+
+def test_a_place_only_seed_krt_graded_with_floorplan_errors_ranks_below_one_with_a_split_pour_and_parts_off_it() -> None:
+    """KRT's floorplan errors (unmet proximity claims, decap distance) rank right after the lint errors: on pwm's
+    31 mm board a seed that broke six of KRT's claims (U1 40 mm from the chain it was held to) was written over one
+    that broke one."""
+    broken = _keyed(warnings=10, outside=(), floorplan=6)
+    worse_elsewhere = _keyed(warnings=40, outside=("C5", "C6"), split=True, floorplan=1)
+    assert seed_rank(worse_elsewhere) < seed_rank(broken)
+    erring = _keyed(warnings=0, outside=(), floorplan=0).model_copy(
+        update={
+            "key": PlacementKeyData(
+                refused=0, lint_errors=1, lint_warnings=0, crossings=0, airwire_mm=1.0, key=[0, 1, 0, 0, 1.0]
+            )
+        }
+    )
+    assert seed_rank(broken) < seed_rank(erring)
+
+
+def test_a_routed_seed_krt_graded_with_floorplan_errors_ranks_below_a_split_pour_and_above_a_drc_error() -> None:
+    assert seed_rank(_seed(0, split=True, outside=("C5",), cost=900.0)) < seed_rank(_seed(0, floorplan=2, cost=10.0))
+    assert seed_rank(_seed(0, floorplan=9)) < seed_rank(_seed(0, 1))
+
+
+def test_a_seed_krt_could_not_grade_ranks_after_every_graded_seed() -> None:
+    assert seed_rank(_seed(0, floorplan=50)) < seed_rank(_seed(0, floorplan=None))
+    assert seed_rank(_keyed(warnings=0, outside=(), floorplan=50)) < seed_rank(_keyed(warnings=0, outside=(), floorplan=None))
+
+
+@dataclass
+class _Grader:
+    """Judges every seed alike, so only KRT's grade can tell the records apart."""
+
+    def judged(self, seed: PlacedSeed) -> tuple[PlaceSeedData, bytes | None]:
+        return _seed(0).model_copy(update={"seed": seed.seed, "krt_floorplan_errors": None}), b"board"
+
+
+def test_each_judged_seed_carries_krts_floorplan_grade_and_the_best_is_the_one_krt_graded_cleanest(tmp_path: Path) -> None:
+    seeds = [
+        PlacedSeed(1, tmp_path / "s1.kicad_pcb", {"floorplan": {"errors": 3, "rules": ["proximity"]}}),
+        PlacedSeed(2, tmp_path / "s2.kicad_pcb", {"floorplan": {"errors": 0, "rules": []}}),
+        PlacedSeed(3, tmp_path / "s3.kicad_pcb", {}),
+    ]
+    judged, best = judged_seeds(seeds, _Grader())
+    assert [(r.seed, r.krt_floorplan_errors, r.krt_floorplan_rules) for r in judged] == [
+        (1, 3, ["proximity"]),
+        (2, 0, []),
+        (3, None, []),
+    ]
+    assert best is not None
+    assert best.seed == 2
 
 
 def _score(*, errors: int = 0, outside: tuple[str, ...] = (), necked: int = 0, cost: float = 10.0) -> MoveScore:

@@ -12,6 +12,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   seed that does not, before the parts left off their pour and the cost or placement key, routed and `--place-only`
   alike: on a 29 mm two-ground board the placement key wrote a seed whose analog pour cut the digital pour in two
   while seeds with both pours whole and no part off them stood beside it.
+- `board place-auto` ranks seeds by the errors KRT's own floorplan grade found in each (`krt_floorplan_errors`,
+  `krt_floorplan_rules` in every seed's record), right after unconnected items and DRC errors (lint errors with
+  `--place-only`); a seed KRT could not grade ranks after every graded one. The ranking never read that grade, so a
+  seed that broke six of KRT's proximity claims was written over one that broke one.
 
 ## [0.7.1] - 2026-12-14
 
