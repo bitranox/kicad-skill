@@ -1,6 +1,6 @@
 [project]
 name = "kicad-skill"
-version = "0.5.0"
+version = "0.5.2"
 description = "KiCad 10 boards as code on kicad-cli, without the SWIG bindings: checks, fab and JLCPCB output, routing and guarded writes, as a CLI, an MCP server and a Claude Code skill"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,11 +16,10 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "lib_layered_config>=9.1.1",
     "pydantic>=2.14.4",
-    # orjson ships no free-threaded build, and no marker tells 3.14t from 3.14, so it is
-    # required only below 3.14 (as in lib_log_rich and lib_layered_config); from 3.14 it is the
-    # `orjson` extra and the code falls back to stdlib json. Drop the marker once orjson
-    # publishes cp314t wheels.
-    "orjson>=3.13.0; python_version < \"3.14\"",
+    # The JSON parser (pydantic_core.from_json: Rust, with free-threaded wheels), imported
+    # directly. No version here: pydantic pins its pydantic-core exactly, and a floor raised by the
+    # dependency update to a newer pydantic-core than that pin would make the project unresolvable.
+    "pydantic-core",
     "mcp>=2.3.0",
     # The router's build cache lives in the user's cache folder (adapters/krt/settings.py).
     "platformdirs>=4.12.4",
@@ -75,8 +74,6 @@ Repository = "https://github.com/bitranox/kicad-skill.git"
 Issues = "https://github.com/bitranox/kicad-skill/issues"
 
 [project.optional-dependencies]
-# orjson's fast path on 3.14+ GIL builds; a free-threaded build never imports it.
-orjson = ["orjson>=3.13.0"]
 dev = [
   "pytest>=9.2.0",
   "pytest-cov>=7.1.0",

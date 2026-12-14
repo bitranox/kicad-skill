@@ -211,6 +211,33 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board apply-review` reads the review folder's `report.json` and `changes.json` with memory in proportion to the
   file, not to its read cap: a 62-byte file read under `report.json`'s cap peaked at 7.4 MB, and peaks at 0.13 MB.
 
+## [0.5.2] - 2026-12-13
+
+### Fixed
+
+- A `--set` value holding a byte that is not valid UTF-8 (on POSIX it reaches Python as a lone
+  surrogate) is again kept as the text given. The previous release handed such text to
+  pydantic-core, which raised `TypeError`, and the command failed. The text is encoded before
+  parsing, so the byte is refused like any other value that is not JSON.
+- Runtime floor raised: `lib_layered_config>=9.1.1`, which keeps an environment value holding such
+  a byte as text too.
+- The plugin's MCP server runs kicad-skill 0.5.2.
+
+## [0.5.1] - 2026-12-13
+
+### Changed
+
+- `--set` values are parsed with pydantic-core (`pydantic_core.from_json`, through the existing
+  `pydantic` dependency) on every interpreter, free-threaded 3.14t and 3.15t included. orjson is
+  no longer a dependency and the `orjson` extra is gone: orjson ships no free-threaded build and
+  carries four unpatched advisories (PYSEC-2026-4403 to 4406). `NaN`, `Infinity` and a number
+  that overflows a float are still refused, so such a value stays the string typed; so do a lone
+  surrogate escape and nesting deeper than 200 levels. A large integer keeps its exact value.
+- `stdlib_json_loads` and `select_json_loads` are replaced by `json_loads`.
+- Runtime floors raised: `lib_layered_config>=9.1.0` and `lib_log_rich>=8.3.1` (the releases
+  that dropped orjson too), `filelock>=4.3.3` on Python 3.11 and later.
+- The plugin's MCP server runs `kicad-skill==0.5.1`.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added
