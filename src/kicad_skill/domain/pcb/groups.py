@@ -13,8 +13,11 @@ derives those groups from what the board and its roles already say, so no caller
    (2026-12-14, 12 seeds each, place-only): dropping the contradiction changed nothing measurable there (the analog
    front end touched the MCU on 9 of 12 seeds before and 8 after), since on a board that dense every block
    touches its neighbours; it is kept so the hints never contradict each other.
-3. **anchor**: the part the cluster forms around: the block's IC with the most pads, else its edge
-   connector with the most pads, else its part with the most pads.
+3. **anchor**: the block's IC with the most pads, else its edge connector with the most pads, else its part
+   with the most pads. KRT forms a cluster around its anchor only in its opt-in anchored seeds (``--anchored``),
+   which ``board place-auto`` does not ask for; its default seeds start scattered or clustered round a random
+   point, so there the anchor decides nothing (measured on pwm-pump-controller's SMD board at 71.5 x 31 mm,
+   2026-12-14: naming the input connector the power block's anchor left all 12 seeds as they were).
 4. **apart** (rule 6, analog and digital kept apart): on a board with two or more ground nets each block
    takes the side of the ground most of its ground pads use, and blocks on different sides are kept apart.
    Two blocks take no side: the one holding the power entry chain, since it feeds both sides and has to
@@ -54,7 +57,7 @@ class PlacementGroup:
     Attributes:
         name: the schematic block's name.
         refs: the block's parts, in natural order.
-        anchor: the part the cluster forms around.
+        anchor: the part KRT forms the cluster around in its anchored seeds (module text, point 3).
         near: the blocks it should sit next to, in block order.
         apart: the blocks on the other ground it should stay away from, in natural order.
     """
