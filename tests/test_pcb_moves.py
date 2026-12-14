@@ -8,7 +8,7 @@ box around all their courtyards.
 
 from __future__ import annotations
 
-import time
+import cProfile
 import tracemalloc
 from typing import TYPE_CHECKING
 
@@ -311,35 +311,37 @@ def _turn_peak(text: str, parts: list[str]) -> int:
         tracemalloc.stop()
 
 
-def _turn_times(
-    text: str, blocks: tuple[list[str], list[str]], *, rounds: int = 5, repeats: int = 8
-) -> tuple[float, float]:
-    """The fastest sample of each block, CPU seconds of this thread for ``repeats`` turns, the two in alternation.
+def _turn_calls(text: str, parts: list[str]) -> int:
+    """The function calls one turn of ``parts`` makes, Python and C, as cProfile counts them."""
+    profile = cProfile.Profile()
+    profile.enable()
+    try:
+        turn_block(text, parts, 90)
+    finally:
+        profile.disable()
+    return sum(entry.callcount for entry in profile.getstats())
 
-    The thread's own CPU time, not the wall clock: on a busy machine (a test matrix running every interpreter at once,
-    each with its parallel workers) the wall clock also counts the time the thread waits for a core, which lands on
-    one sample more than the other; measured 2026-12-14 under a full load, a wall-clock ratio of about 1.4 read 2.1 in
-    one run of six. The ``repeats`` turns per sample keep each sample near 0.2 s, far above the coarse thread clock of
-    Windows (about 15.6 ms a tick). Alternating the blocks and keeping the fastest sample still damp what is left.
-    """
-    best = [float("inf"), float("inf")]
-    for _ in range(rounds):
-        for slot, parts in enumerate(blocks):
-            started = time.thread_time()
-            for _ in range(repeats):
-                turn_block(text, parts, 90)
-            best[slot] = min(best[slot], time.thread_time() - started)
-    return best[0], best[1]
+
+def _extra_calls(board_parts: int, few: list[str], every: list[str]) -> int:
+    """How many more calls turning ``every`` makes than turning ``few``, on a board of ``board_parts`` parts."""
+    text = _grid(board_parts)
+    return _turn_calls(text, every) - _turn_calls(text, few)
 
 
 def test_a_block_turn_reads_the_board_once_whatever_the_number_of_its_parts() -> None:
-    """On one board of 256 parts, turning 8 times as many parts costs about the same: the board is read and its
-    footprints indexed once and its text held once, so neither time nor memory follows the part count. When the limit
-    was set, the larger turn took about 1.4 times the smaller one, and with a scan of the board per part about 2.3
-    times, which the limit of 2 refuses."""
-    text = _grid(MAX_MOVED)
+    """Turning 8 times as many parts adds work that does not grow with the board: the board is read and its footprints
+    indexed once, whatever the number of parts, and its text held once, so memory does not follow the part count.
+
+    The work is counted in function calls, not timed. A timing ratio could not separate the two designs on a loaded
+    machine: alone, turning 256 parts took about 1.4 times as long as turning 32 (a scan of the board per part: 2.1 to
+    3.9 times), and while ``make test-all`` ran every interpreter's suite at once the same code read 2.1 by wall clock
+    and 2.4 by thread CPU time (measured 2026-12-14). Call counts do not move with load: the extra calls were 68,768 on
+    boards of 256, 512 and 1,024 parts alike, and with a scan per part they grew with the board (356,384, 643,104,
+    1,216,544).
+    """
     few, every = [f"R{i}" for i in range(MAX_MOVED // 8)], [f"R{i}" for i in range(MAX_MOVED)]
+    text = _grid(MAX_MOVED)
     few_peak, all_peak = _turn_peak(text, few), _turn_peak(text, every)
-    few_time, all_time = _turn_times(text, (few, every))
     assert all_peak < few_peak * 1.25, (few_peak, all_peak)
-    assert all_time < few_time * 2, (few_time, all_time)
+    small, large = _extra_calls(MAX_MOVED, few, every), _extra_calls(2 * MAX_MOVED, few, every)
+    assert large < small * 1.05, (small, large)
