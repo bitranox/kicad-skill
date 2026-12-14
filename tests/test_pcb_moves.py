@@ -301,28 +301,39 @@ def _grid(count: int) -> str:
     )
 
 
-def _turn_cost(text: str, parts: list[str]) -> tuple[float, int]:
-    """The fastest of three turns of ``parts``, seconds, and the peak memory of one, bytes."""
-    best = float("inf")
-    for _ in range(3):
-        started = time.perf_counter()
-        turn_block(text, parts, 90)
-        best = min(best, time.perf_counter() - started)
+def _turn_peak(text: str, parts: list[str]) -> int:
+    """The peak memory of one turn of ``parts``, bytes."""
     tracemalloc.start()
     try:
         turn_block(text, parts, 90)
-        peak = tracemalloc.get_traced_memory()[1]
+        return tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    return best, peak
+
+
+def _turn_times(text: str, blocks: tuple[list[str], list[str]], rounds: int = 5) -> tuple[float, float]:
+    """The fastest turn of each block, seconds, the two measured in turns one after the other.
+
+    Alternating them lets a busy machine (a test matrix running every interpreter at once) slow both alike, so their
+    ratio stays what the code makes it; measuring one block's rounds before the other's let the load land on one.
+    """
+    best = [float("inf"), float("inf")]
+    for _ in range(rounds):
+        for slot, parts in enumerate(blocks):
+            started = time.perf_counter()
+            turn_block(text, parts, 90)
+            best[slot] = min(best[slot], time.perf_counter() - started)
+    return best[0], best[1]
 
 
 def test_a_block_turn_reads_the_board_once_whatever_the_number_of_its_parts() -> None:
-    """On one board of 256 parts, turning 8 times as many parts costs about the same: the board is read once and its
-    text held once, so neither time nor memory follows the part count (a read per part would take about 8 times as
-    long for the larger block)."""
+    """On one board of 256 parts, turning 8 times as many parts costs about the same: the board is read and its
+    footprints indexed once and its text held once, so neither time nor memory follows the part count. When the limit
+    was set, the larger turn took about 1.4 times the smaller one, and with a scan of the board per part about 2.3
+    times, which the limit of 2 refuses."""
     text = _grid(MAX_MOVED)
-    few_time, few_peak = _turn_cost(text, [f"R{i}" for i in range(MAX_MOVED // 8)])
-    all_time, all_peak = _turn_cost(text, [f"R{i}" for i in range(MAX_MOVED)])
+    few, every = [f"R{i}" for i in range(MAX_MOVED // 8)], [f"R{i}" for i in range(MAX_MOVED)]
+    few_peak, all_peak = _turn_peak(text, few), _turn_peak(text, every)
+    few_time, all_time = _turn_times(text, (few, every))
     assert all_peak < few_peak * 1.25, (few_peak, all_peak)
-    assert all_time < few_time * 4, (few_time, all_time)
+    assert all_time < few_time * 2, (few_time, all_time)

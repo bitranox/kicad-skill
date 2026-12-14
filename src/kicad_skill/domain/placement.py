@@ -117,7 +117,24 @@ _FULL_TURN = 360.0
 
 
 def _find(root: Span, reference: str) -> Span:
-    found = [item for item in root.items if item.head == "footprint" and frame.reference(item) == reference]
+    return _pick(_footprints(root), reference)
+
+
+def _footprints(root: Span) -> dict[str, list[Span]]:
+    """Every footprint on the board under its reference, in one pass over the board.
+
+    A block turn looks up each of its parts here, so a block of n parts reads the footprints once rather than n
+    times; a scan per part made the turn's cost grow with the part count on top of the one parse.
+    """
+    index: dict[str, list[Span]] = {}
+    for item in root.items:
+        if item.head == "footprint":
+            index.setdefault(frame.reference(item), []).append(item)
+    return index
+
+
+def _pick(index: Mapping[str, Sequence[Span]], reference: str) -> Span:
+    found = index.get(reference, ())
     if not found:
         raise PlacementError(f"the board has no footprint {reference}")
     if len(found) > 1:
@@ -336,7 +353,8 @@ def turn_block(text: str, references: Sequence[str], rotate: float) -> str:
     root = _root(text)
     try:
         # Keyed by reference, so a part named twice is found, and turned, once.
-        found = {reference: _find(root, reference) for reference in references}
+        index = _footprints(root)
+        found = {reference: _pick(index, reference) for reference in references}
         centre = _joint_centre(found)
         edits = [edit for reference, footprint in found.items() for edit in _turn(footprint, reference, rotate, centre)]
     except frame.FrameError as error:
