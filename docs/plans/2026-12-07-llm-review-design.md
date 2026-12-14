@@ -375,3 +375,31 @@ Two checks without the agent, same build: the THT variant draws with the same al
 overlapping label, a power symbol on its own wire end, frames past the sheet border). So no pwm drawing this build can
 draw leaves the key any room. Why (inferred, not measured): the drawer refuses at draw time much of what the lint
 counts, and the user's review rounds removed the rest.
+
+### Second run: a pwm copy with the GNDA flag drawn the old way (M3b Task 31)
+
+One run, 2026-12-14 11:01:32, kicad-skill at b30b62b (`kicad-skill version 0.5.0`), Claude Code 2.1.346, model opus,
+on a copy of pwm at 08df59e with one line changed in the copy only: in `attiny/schematic_blocks.py`, `_draw_net_tie`,
+`sheet.power_flag(corner)` became `sheet.power_flag(corner, stub=0)`, so the GNDA flag sits on its corner with no wire
+of its own, as before M3b. Same generator and `PYTHONPATH` as the first run. One review: a single observation.
+
+| Step                                    | Result                                                                                |
+|-----------------------------------------|---------------------------------------------------------------------------------------|
+| Lint of the seeded drawing, SMD and THT | exactly 1 each: `label-needs-wire` (warning), power flag at (113.03, 107.95) on MCU    |
+| Key before                              | 0 refused, 0 ERC errors, 0 lint errors, 1 warning, 0 crossings                         |
+| `schematic review` (cap 10 USD, 1 h)    | 365.1 s, 35 turns, 2.002 USD, ended normally (`success`)                               |
+| Judge calls                             | 5, 0 errored, 1 kept                                                                  |
+| Kept list                               | 1 entry, kind `flag`: `mcu.kicad_sch` from (113.03, 107.95), dx 0, dy 0               |
+| Key after                               | 0 refused, 0 ERC errors, 0 lint errors, 0 warnings, 0 crossings                        |
+| `apply-review`                          | written, reproduced; no `--accept` needed; 0 stale, 0 refused                          |
+| Generator by hand                       | receipt: 1 applied, 0 stale, 0 refused, lint 0/1/0 before, 0/0/0 after                 |
+| `schematic check`                       | ERC failing 0, netlist the same                                                       |
+
+Pre-registered outcome: "A flag entry for the GNDA flag is kept, applied, and the finding is gone from the written
+drawing". The agent judged the empty list first, then lists named in its scratch folder as a probe of moves, three
+moves of U4's reference text (`u4_ref_down`, `u4_ref_right`, `u4_ref_left`) and `d8_left`; none was kept. Only file
+names and commands are recorded for those, not their contents or verdicts. Of its 12 Bash calls, 8 are marked failed
+in the run record; `judge-changes` exits 1 for a list it does not keep, so most of them are expected, but the record
+does not say which (not measured). Its probe list used moves with a `from` of (0, 0), which reads as a way to learn
+part origins from the stale messages; the brief gives the agent no other way to read them (inferred from the
+commands, not measured).
