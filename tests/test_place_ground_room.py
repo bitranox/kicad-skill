@@ -366,7 +366,7 @@ def test_a_moved_board_ranks_parts_off_their_pour_after_errors_and_before_narrow
 
 
 def test_a_score_reported_before_the_count_existed_reads_as_no_part_off_its_pour() -> None:
-    old = {"unconnected": 0, "drc_errors": 0, "ground_necked": [], "cost": 1.0}
+    old: dict[str, object] = {"unconnected": 0, "drc_errors": 0, "ground_necked": [], "cost": 1.0}
     assert MoveScore.model_validate(old).outside_pour == []
 
 
