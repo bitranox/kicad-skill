@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-14
+
 ### Fixed
 
 - `board apply-moves` (and the placement review's judge, which compares through it) counts the parts left off their
