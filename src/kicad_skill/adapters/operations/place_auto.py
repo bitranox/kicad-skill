@@ -132,6 +132,7 @@ __all__ = [
     "placed_only_seed",
     "placer_options",
     "repair_failure",
+    "seed_rank",
     "turned_board",
     "unrouted_seed",
     "with_ground_outlines",
@@ -862,13 +863,24 @@ def _rank(seed: PlaceSeedData) -> tuple[int, int, int, float]:
     return seed_key(seed.unconnected, seed.drc_errors, seed.cost, outside_pour=outside)
 
 
-def _seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
+def seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     """What the seeds rank by: a keyed (``place_only``) seed by its placement key, a routed one by :func:`_rank`.
 
     Both start with what makes a board unusable (refused misfits and lint errors; unconnected items and DRC errors),
-    so the written seed is clean when the first two are zero.
+    so the written seed is clean when the first two are zero. Both then count the parts of a traced ground left
+    outside its pour, before the rest of the key: on pwm-pump-controller's 29 mm board (2026-12-14) the placement
+    key alone chose a seed with nine analog parts off the analog pour over seeds that kept them on it.
+
+    Args:
+        seed: a seed's record, keyed or routed.
+
+    Returns:
+        The tuple to compare, lower better.
     """
-    return seed.key.rank() if seed.key is not None else _rank(seed)
+    if seed.key is None:
+        return _rank(seed)
+    refused, errors, *rest = seed.key.rank()
+    return (refused, errors, len(seed.outside_pour or ()), *rest)
 
 
 class KeyedSeed(NamedTuple):
@@ -946,7 +958,7 @@ def _refused(decision: Decision) -> Outcome:
 
 
 class _BestSeed(NamedTuple):
-    """The best seed so far: its rank (:func:`_seed_rank`), its number and the board it leaves."""
+    """The best seed so far: its rank (:func:`seed_rank`), its number and the board it leaves."""
 
     rank: tuple[float, ...]
     seed: int
@@ -964,8 +976,8 @@ def _judged_seeds(seeds: Sequence[PlacedSeed], judge: _SeedJudge) -> tuple[list[
             continue
         result, routed = judge.judged(seed)
         judged.append(result)
-        if routed is not None and (best is None or _seed_rank(result) < best.rank):
-            best = _BestSeed(_seed_rank(result), seed.seed, routed)
+        if routed is not None and (best is None or seed_rank(result) < best.rank):
+            best = _BestSeed(seed_rank(result), seed.seed, routed)
     return judged, best
 
 
@@ -1014,7 +1026,7 @@ def place_board_auto(
         fixed=list(fixed),
         traced_grounds=list(grounds),
         steps=steps,
-        seeds=sorted(judged, key=_seed_rank),
+        seeds=sorted(judged, key=seed_rank),
         chosen=None,
         labels=None,
         write=None,

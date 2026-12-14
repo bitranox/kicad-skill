@@ -22,6 +22,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   unconnected items and DRC errors and before track length (`seed_key` takes `outside_pour=`). A repair that placed
   a seed again connected every pad but left an ADC front end of five parts off the analog pour, reached by tracks
   only, and was still kept as the clean result.
+- `board place-auto --place-only` ranks seeds the same way: the parts left outside their ground's pour count right
+  after refused misfits and lint errors, before lint warnings, crossings and airwire length (`seed_rank`). The
+  placement key alone chose a seed with nine analog parts off the analog pour over seeds that kept them on it.
 - `board place-auto` logs its progress to stderr: a line per seed routed (unconnected items, DRC errors, seconds)
   and a line per ground repair tried (the turn or the room, and its outcome). A run whose ground repair searched
   for 20 minutes per seed printed nothing until it finished.

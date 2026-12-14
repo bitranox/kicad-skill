@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from role_fixtures import board, filled, pad, part, via
 
+from kicad_skill.adapters.operations.board_score import PlacementKeyData
 from kicad_skill.adapters.operations.place_auto import (
     TURNS,
     PlaceRequest,
@@ -23,6 +24,7 @@ from kicad_skill.adapters.operations.place_auto import (
     RepairSearch,
     Turn,
     ground_room,
+    seed_rank,
     turned_board,
 )
 from kicad_skill.domain.pcb.geometry import read_board
@@ -313,3 +315,34 @@ def test_a_repair_that_leaves_parts_outside_their_ground_pour_loses_to_one_that_
     )
     _, routed = ground_room(router, _all(), 1, PLACED)
     assert routed == b"poured"
+
+
+def _keyed(*, warnings: int, outside: tuple[str, ...]) -> PlaceSeedData:
+    """A place-only seed: no routing, judged by its placement key."""
+    key = PlacementKeyData(
+        refused=0,
+        lint_errors=0,
+        lint_warnings=warnings,
+        crossings=10,
+        airwire_mm=300.0,
+        key=[0, 0, warnings, 10, 300.0],
+    )
+    return _seed(0, outside=outside).model_copy(update={"key": key})
+
+
+def test_a_place_only_seed_with_parts_outside_their_ground_pour_ranks_below_one_without() -> None:
+    """Measured on pwm's 29 mm board: the placement key alone chose a seed with nine analog parts off their pour."""
+    unpoured = _keyed(warnings=14, outside=("C5", "C6", "D5", "U4"))
+    poured = _keyed(warnings=20, outside=())
+    assert seed_rank(poured) < seed_rank(unpoured)
+
+
+def test_a_place_only_seed_with_a_lint_error_still_ranks_below_one_with_parts_outside_their_pour() -> None:
+    erring = _keyed(warnings=0, outside=()).model_copy(
+        update={
+            "key": PlacementKeyData(
+                refused=0, lint_errors=1, lint_warnings=0, crossings=0, airwire_mm=1.0, key=[0, 1, 0, 0, 1.0]
+            )
+        }
+    )
+    assert seed_rank(_keyed(warnings=30, outside=("C5",))) < seed_rank(erring)
