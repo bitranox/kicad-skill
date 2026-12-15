@@ -12,7 +12,6 @@ import itertools
 import json
 import math
 import os
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,7 +31,7 @@ from board_fixtures import (
 from review_agent import judge_line, stand_in
 from role_fixtures import netlist_file
 
-from kicad_skill.adapters.kicad_cli.runner import ToolMissingError
+from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, run_tool
 from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_document, placed_seeds
 from kicad_skill.adapters.krt.provision import find_build_tools, provision
@@ -641,7 +640,6 @@ def test_the_decap_limit_exemptions_and_claims_reach_the_intent_krt_places_by(kr
         ]
 
 
-
 @pytest.mark.parametrize(("declared", "held"), [(None, PAD_EDGE_DISTANCE), (0.2, PAD_EDGE_DISTANCE), (3.0, 3.0)])
 def test_krt_places_with_pads_at_least_rule_22s_distance_off_the_edge(
     krt: KrtSettings, tmp_path: Path, declared: float | None, held: float
@@ -649,7 +647,9 @@ def test_krt_places_with_pads_at_least_rule_22s_distance_off_the_edge(
     board = ring_board(tmp_path / "edge" / "ring.kicad_pcb")
     project = board.with_suffix(".kicad_pro")
     if declared is not None:
-        project.write_text(json.dumps({"board": {"design_settings": {"rules": {"min_copper_edge_clearance": declared}}}}))
+        project.write_text(
+            json.dumps({"board": {"design_settings": {"rules": {"min_copper_edge_clearance": declared}}}})
+        )
     before = project.read_bytes() if declared is not None else None
     installation = provision(krt).installation
     groups = groups_document(_PAIRS, board.name)
@@ -661,15 +661,11 @@ def test_krt_places_with_pads_at_least_rule_22s_distance_off_the_edge(
             "import json, sys; sys.path.insert(0, 'py_router'); from list_nets import board_floor_knobs; "
             "print(json.dumps(board_floor_knobs(sys.argv[1])[2]['board_edge_clearance']))"
         )
-        done = subprocess.run(
-            [str(installation.python), "-c", code, str(unplaced)],
-            cwd=installation.root / "src",
-            capture_output=True,
-            encoding="utf-8",
-            check=True,
-        )
+        done = run_tool([str(installation.python), "-c", code, str(unplaced)], cwd=installation.root / "src", env=None)
+        assert done.returncode == 0, done.stderr
         assert json.loads(done.stdout) == {"value": held, "source": "board constraint"}
     assert (project.read_bytes() if project.exists() else None) == before, "the board's own project is left alone"
+
 
 def test_a_groups_file_naming_a_part_the_board_lacks_is_refused_before_placing(
     krt: KrtSettings, tmp_path: Path

@@ -411,7 +411,8 @@ def edge_floor_project(text: str | None, floor: float) -> str:
         ValueError: the text is not JSON, or it or a level on the rule's path is not an object.
 
     Examples:
-        >>> held = edge_floor_project('{"board": {"design_settings": {"rules": {"min_copper_edge_clearance": 0.3}}}}', 1.5)
+        >>> declared = '{"board": {"design_settings": {"rules": {"min_copper_edge_clearance": 0.3}}}}'
+        >>> held = edge_floor_project(declared, 1.5)
         >>> json.loads(held)["board"]["design_settings"]["rules"]["min_copper_edge_clearance"]
         1.5
     """
