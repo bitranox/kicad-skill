@@ -91,3 +91,16 @@ def test_the_routers_python_does_not_see_this_processs_virtualenv(
     assert route_copy(fake_installation(tmp_path), board, [("--nets", "A")]).ok
     (call,) = _calls(log)
     assert call["foreign"] == {}
+
+
+def test_the_router_never_grants_itself_rip_authority_over_nets_the_request_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # KRT's reconciliation rips a boxed-in net's blockers unless this is 0; the caller's own setting does not count
+    board = _project(tmp_path)
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("FAKE_KRT_LOG", str(log))
+    monkeypatch.setenv("KICAD_RECONCILE_RIP_ESCALATION", "1")
+    assert route_copy(fake_installation(tmp_path), board, [("--nets", "A")]).ok
+    (call,) = _calls(log)
+    assert call["rip_escalation"] == "0"

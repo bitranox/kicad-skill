@@ -22,6 +22,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board place-auto` seats every pad of a part it moves at least 1.5 mm from the board edge (rule 22), a larger copper-to-edge minimum
   in the board's `.kicad_pro` staying; tracks keep the fab minimum. KRT seated parts at the board's copper-to-edge
   minimum, the fab floor, so a regulator's tab pad could stand 0.55 mm from the edge.
+- The router no longer grants itself rip authority: KRT's reconciliation ripped the nets boxing in a net it could not
+  route, and its cleanup passes then reshaped their copper, so `route component R8 --reroute` changed a third net
+  (PWM_MISO) that the request never named. Only `--rip-existing` lets it rip now (`KICAD_RECONCILE_RIP_ESCALATION=0`
+  in every KRT run).
 
 ## [0.7.1] - 2026-12-14
 

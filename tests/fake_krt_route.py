@@ -4,8 +4,8 @@ It understands just enough of route.py's command line to be told apart from it i
 ``<board> --overwrite [--nets N ...] [--track-width W] [--undo]``. A route adds one segment per
 named net at the given width; an undo removes every segment of those nets. Each call is appended
 as one JSON line to the file ``FAKE_KRT_LOG`` names (argv, working folder, the files beside the
-board, any foreign-Python variables it was given). ``FAKE_KRT_FAIL`` makes the call whose flags
-include it exit 3 without writing.
+board, any foreign-Python variables it was given, and its KICAD_RECONCILE_RIP_ESCALATION).
+``FAKE_KRT_FAIL`` makes the call whose flags include it exit 3 without writing.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ def _record(board: Path) -> None:
         "cwd": str(Path.cwd()),
         "siblings": sorted(p.name for p in board.parent.iterdir()),
         "foreign": {k: v for k, v in os.environ.items() if k in _FOREIGN},
+        "rip_escalation": os.environ.get("KICAD_RECONCILE_RIP_ESCALATION"),
     }
     with Path(log).open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(call) + "\n")

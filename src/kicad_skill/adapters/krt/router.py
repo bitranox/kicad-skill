@@ -47,6 +47,11 @@ LOG_LINES = 60
 #: Variables that would make the router's Python load another environment's packages.
 _FOREIGN_PYTHON = ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")
 
+#: KRT's switch for its reconciliation's self-granted rip authority (its #103 escalation, also used by the
+#: finer-grid rung): on, a net left boxed in by pre-existing copper gets the blocking nets ripped, and the
+#: cleanup passes that follow reshape their copper. A request rips only what ``--rip-existing`` names, so it is off.
+_NO_SELF_GRANTED_RIP = {"KICAD_RECONCILE_RIP_ESCALATION": "0"}
+
 
 @dataclass(frozen=True)
 class KrtRun:
@@ -72,13 +77,15 @@ class RoutedBoard:
 
 
 def krt_environment() -> EnvChange:
-    """The variables that would point the router's Python at another environment, dropped.
+    """The variables that would point the router's Python at another environment, dropped; self-granted rips off.
 
     Example:
         >>> [krt_environment().keeps(name) for name in ("PATH", "VIRTUAL_ENV", "PYTHONPATH")]
         [True, False, False]
+        >>> krt_environment().values["KICAD_RECONCILE_RIP_ESCALATION"]
+        '0'
     """
-    return EnvChange(drop=frozenset(_FOREIGN_PYTHON))
+    return EnvChange(values=_NO_SELF_GRANTED_RIP, drop=frozenset(_FOREIGN_PYTHON))
 
 
 def stage_copy(board: Path, folder: Path) -> Path:
