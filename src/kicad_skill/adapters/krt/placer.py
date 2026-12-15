@@ -22,6 +22,12 @@ The chain is the one KRT's own placement skill runs, in the same pinned build th
    inside it (the limit is only a soft term of the anneal).
 
 Every step must exit 0; any other code stops the chain and the run comes back with no seeds.
+
+KRT seats parts at the board's copper-to-edge minimum, read from the ``.kicad_pro`` beside the board (the lock
+and unplace steps carry it along), which is the fab's floor: a placed pad may stand 0.3 mm from the edge, where
+rule 22 asks 1.5 mm. The copy's project therefore holds that minimum at least at :data:`PAD_EDGE_DISTANCE`
+(:func:`edge_floor_project`); routing stages its own copy from the board's own files, so tracks keep the fab
+floor.
 Everything runs in a temporary folder and the user's board is never touched. The seed boards are not read
 into memory together: :func:`placed_seeds` is a context manager whose :attr:`PlacerRun.seeds` lists the seed
 files on disk, so a caller routes and scores one at a time and keeps only what it needs (a dozen boards of a
@@ -41,7 +47,7 @@ from typing import TYPE_CHECKING, cast
 
 from kicad_skill.adapters.kicad_cli.runner import run_tool
 from kicad_skill.adapters.krt.router import LOG_LINES, krt_environment, stage_copy
-from kicad_skill.domain.pcb.lint_support import DECOUPLING_WARNING
+from kicad_skill.domain.pcb.lint_support import DECOUPLING_WARNING, PAD_EDGE_DISTANCE
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -57,6 +63,7 @@ __all__ = [
     "PlacerRun",
     "PlacerStep",
     "ReservedArea",
+    "edge_floor_project",
     "groups_document",
     "hold_near",
     "limit_decaps",
@@ -381,6 +388,48 @@ def _seeds(folder: Path) -> tuple[PlacedSeed, ...]:
     return tuple(sorted(found, key=lambda s: s.seed))
 
 
+#: The levels of a ``.kicad_pro`` that hold its board design rules, and the copper-to-edge minimum among them.
+_RULES_PATH = ("board", "design_settings", "rules")
+_EDGE_RULE = "min_copper_edge_clearance"
+
+
+def edge_floor_project(text: str | None, floor: float) -> str:
+    """The ``.kicad_pro`` ``text`` with its copper-to-edge minimum raised to at least ``floor`` mm.
+
+    Nothing else changes. A larger value stays; a missing, zero or non-numeric one (KiCad writes 0 for "not set")
+    becomes ``floor``. ``None``, a board with no project file, gives a project holding only that rule: KRT reads
+    whether a board declares any rule only in its DRC and assembly checks, never in the placer.
+
+    Args:
+        text: the project file's text, or ``None`` when the board has none.
+        floor: the least copper-to-edge distance, mm.
+
+    Returns:
+        The project text to stage beside the placer's copy.
+
+    Raises:
+        ValueError: the text is not JSON, or it or a level on the rule's path is not an object.
+
+    Examples:
+        >>> held = edge_floor_project('{"board": {"design_settings": {"rules": {"min_copper_edge_clearance": 0.3}}}}', 1.5)
+        >>> json.loads(held)["board"]["design_settings"]["rules"]["min_copper_edge_clearance"]
+        1.5
+    """
+    data: object = {} if text is None else json.loads(text)
+    level = data
+    for key in _RULES_PATH:
+        if not isinstance(level, dict):
+            raise ValueError(f".kicad_pro: the level holding {key!r} is not an object")
+        level = cast("dict[str, object]", level).setdefault(key, {})
+    if not isinstance(level, dict):
+        raise ValueError(".kicad_pro: the board design rules are not an object")
+    rules = cast("dict[str, object]", level)
+    declared = rules.get(_EDGE_RULE)
+    larger = isinstance(declared, (int, float)) and not isinstance(declared, bool) and declared > floor
+    rules[_EDGE_RULE] = declared if larger else floor
+    return json.dumps(data, indent=2) + "\n"
+
+
 @contextlib.contextmanager
 def placed_seeds(
     installation: KrtInstallation,
@@ -405,6 +454,7 @@ def placed_seeds(
 
     Raises:
         ToolError: the placer's Python cannot start or a step passes ``timeout``.
+        ValueError: the board's ``.kicad_pro`` is not shaped like a KiCad project (:func:`edge_floor_project`).
     """
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="kicad_skill_place_") as tmp:
@@ -412,6 +462,9 @@ def placed_seeds(
         copy = stage_copy(board, folder)
         if text is not None:
             copy.write_text(text, encoding="utf-8")
+        project = copy.with_suffix(".kicad_pro")
+        held = edge_floor_project(project.read_text(encoding="utf-8") if project.is_file() else None, PAD_EDGE_DISTANCE)
+        project.write_text(held, encoding="utf-8")
         # place_pose's lock verb refuses an empty list of references, so with nothing fixed the copy goes
         # straight to make_unplaced (its --keep-locked then keeps only what the board itself locks)
         locked = folder / "locked.kicad_pcb" if options.fixed else copy

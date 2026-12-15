@@ -14,6 +14,7 @@ from kicad_skill.adapters.krt.placer import (
     PlacedSeed,
     PlacerOptions,
     ReservedArea,
+    edge_floor_project,
     hold_near,
     limit_decaps,
     reserve_areas,
@@ -33,7 +34,7 @@ from kicad_skill.adapters.operations.place_auto import (
 )
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, POWER_CHAIN_HOLD
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, DECOUPLING_WARNING
+from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, DECOUPLING_WARNING, PAD_EDGE_DISTANCE
 from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
@@ -431,3 +432,40 @@ def test_a_part_no_strip_may_join_is_left_outside_the_pour_and_reported() -> Non
     zones = [zone for zone in read_board(poured).zones if zone.net == "GNDA"]
     assert len(zones) == 2
     assert not any(polygon.contains(Point(26, 38)) for zone in zones for polygon in zone.polygons)
+
+
+def _edge_rule(text: str) -> object:
+    return json.loads(text)["board"]["design_settings"]["rules"]["min_copper_edge_clearance"]
+
+
+@pytest.mark.parametrize(("declared", "held"), [(0.3, PAD_EDGE_DISTANCE), (0, PAD_EDGE_DISTANCE), (3.0, 3.0)])
+def test_the_placers_project_holds_pads_at_least_rule_22s_distance_off_the_edge(declared: float, held: float) -> None:
+    project = {
+        "board": {"design_settings": {"rules": {"min_copper_edge_clearance": declared, "min_clearance": 0.2}}},
+        "net_settings": {"classes": [{"name": "Default", "clearance": 0.2}]},
+    }
+    raised = json.loads(edge_floor_project(json.dumps(project), PAD_EDGE_DISTANCE))
+    assert _edge_rule(json.dumps(raised)) == held
+    raised["board"]["design_settings"]["rules"]["min_copper_edge_clearance"] = declared
+    assert raised == project, "nothing but the edge rule changes"
+
+
+def test_a_project_without_the_rule_gains_it_and_keeps_the_rest() -> None:
+    project = {"board": {"layers": 2}, "meta": {"version": 3}}
+    raised = json.loads(edge_floor_project(json.dumps(project), PAD_EDGE_DISTANCE))
+    assert raised == {
+        "board": {"layers": 2, "design_settings": {"rules": {"min_copper_edge_clearance": PAD_EDGE_DISTANCE}}},
+        "meta": {"version": 3},
+    }
+
+
+def test_a_board_without_a_project_gets_one_holding_only_the_edge_rule() -> None:
+    assert json.loads(edge_floor_project(None, PAD_EDGE_DISTANCE)) == {
+        "board": {"design_settings": {"rules": {"min_copper_edge_clearance": PAD_EDGE_DISTANCE}}}
+    }
+
+
+@pytest.mark.parametrize("text", ["[]", '{"board": []}', '{"board": {"design_settings": {"rules": 3}}}'])
+def test_a_project_of_another_shape_is_refused(text: str) -> None:
+    with pytest.raises(ValueError, match="kicad_pro"):
+        edge_floor_project(text, PAD_EDGE_DISTANCE)

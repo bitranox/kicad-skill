@@ -137,8 +137,10 @@ where parts go.
     input. **drawer**
 22. Keep IC and passive pads at least 1.5 mm from the outline; ceramic capacitors and ferrites further in (no source
     gives a number), parallel to the edge, since they crack where the board flexes. A machine-assembled board needs 3
-    to 5 mm or edge rails, per the assembler. **drawer** (KiCad's copper-to-edge clearance in DRC checks only the fab
-    minimum.)
+    to 5 mm or edge rails, per the assembler. **place-auto** for the 1.5 mm: its placer seats every pad of a part it
+    moves at least that far in (a larger copper-to-edge minimum in the board's `.kicad_pro` stays), while routing keeps the fab minimum.
+    **drawer** for ceramics further in and for an assembler's rails. (KiCad's copper-to-edge clearance in DRC checks
+    only the fab minimum.)
 23. A mounting hole's keep-out covers the screw head or washer plus room for the tool (an M3 washer is 7 mm across:
     keep every courtyard's nearest edge about 4.5 mm from the hole centre); no power package, large capacitor or
     brittle ceramic in it. Corner holes and edge connectors compete for the corners: settle it before placing (move

@@ -19,6 +19,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board place-auto` holds each power entry part (roles `power_entry`) within 6 mm of the part before it, pad to
   pad on the net they share; a bulk capacitor in the chain keeps its own claim to its pin. KRT got the chain only as a
   group, which keeps no order, so a TVS could stand 28 mm from the input connector.
+- `board place-auto` seats every pad of a part it moves at least 1.5 mm from the board edge (rule 22), a larger copper-to-edge minimum
+  in the board's `.kicad_pro` staying; tracks keep the fab minimum. KRT seated parts at the board's copper-to-edge
+  minimum, the fab floor, so a regulator's tab pad could stand 0.55 mm from the edge.
 
 ## [0.7.1] - 2026-12-14
 
