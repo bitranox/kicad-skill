@@ -19,6 +19,16 @@ KiCad 10.0.8. One entry each: the trap, the symptom, what to do.
 - Do: after changing a `.kicad_dru`, append a planted rule that must fire (for example `hole_size (min 20mm)`), run
   DRC, confirm the violation appears in the JSON, then remove the planted rule.
 
+### DRC checks schematic parity only when the schematic sits beside the board
+
+- Trap: `kicad-cli pcb drc` compares the board with `<board>.kicad_sch` from the same folder. A board copied out
+  alone (an older revision taken with `git show`, a staged copy) gets no parity check and reports no parity warnings.
+- Symptom: the warning count of an old board copied alone looks far lower than the current board's, measured with
+  its schematic beside it, though nothing got worse (measured on one board: 60 against 207 warnings, all 158 of the
+  difference `schematic_parity`; with its schematic beside it the old board had 218).
+- Do: when comparing DRC results across revisions, copy each revision's whole project folder, schematic sheets
+  included, and compare the counts per section (`violations`, `unconnected_items`, `schematic_parity`).
+
 ### An unknown --theme name gives the built-in colours, whatever the message says
 
 - Trap: `kicad-cli pcb export svg --theme <name>` with a name it does not know prints that it falls back to the PCB
