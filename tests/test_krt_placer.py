@@ -10,12 +10,14 @@ import pytest
 from role_fixtures import WALLS, board, cap, ic, netlist_file, pad, part
 
 from kicad_skill.adapters.krt.placer import (
+    HoleKeepout,
     NearPin,
     PlacedSeed,
     PlacerOptions,
     ReservedArea,
     edge_floor_project,
     hold_near,
+    keep_off_holes,
     limit_decaps,
     reserve_areas,
     step_finished,
@@ -34,7 +36,12 @@ from kicad_skill.adapters.operations.place_auto import (
 )
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, POWER_CHAIN_HOLD
 from kicad_skill.domain.pcb.geometry import read_board
-from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, DECOUPLING_WARNING, PAD_EDGE_DISTANCE
+from kicad_skill.domain.pcb.lint_support import (
+    BULK_DECOUPLING_WARNING,
+    DECOUPLING_WARNING,
+    HOLE_KEEPOUT,
+    PAD_EDGE_DISTANCE,
+)
 from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
@@ -469,3 +476,37 @@ def test_a_board_without_a_project_gets_one_holding_only_the_edge_rule() -> None
 def test_a_project_of_another_shape_is_refused(text: str) -> None:
     with pytest.raises(ValueError, match="kicad_pro"):
         edge_floor_project(text, PAD_EDGE_DISTANCE)
+
+
+_DRILLED = '(pad "1" thru_hole circle (at 1 0) (size 6 6) (drill 3.2) (layers "*.Cu") (net "GND"))'
+
+
+def test_the_placer_keeps_every_part_off_each_mounting_holes_keep_out() -> None:
+    geo = read_board(board(part("H1", 5, 5), part("H2", 40, 30, _DRILLED), cap("C1", 20, 20, "100n")))
+    options = placer_options(PlaceRequest(order=OrderRequest()), ("H1", "H2"), board=geo, roles=derive_roles(geo))
+    # a hole with no drilled pad is its footprint's origin; a drilled one is its drill
+    assert options.holes == (HoleKeepout("H1", (5.0, 5.0), HOLE_KEEPOUT), HoleKeepout("H2", (41.0, 30.0), HOLE_KEEPOUT))
+
+
+def test_a_board_without_mounting_holes_keeps_no_part_off_anything() -> None:
+    geo = read_board(board(cap("C1", 20, 20, "100n")))
+    assert placer_options(PlaceRequest(order=OrderRequest()), (), board=geo, roles=derive_roles(geo)).holes == ()
+
+
+def test_each_hole_keep_out_becomes_a_circle_only_its_own_hole_may_stand_in(tmp_path: Path) -> None:
+    intent = tmp_path / "intent.json"
+    own = {"name": "fence", "rect": [0, 0, 1, 1]}
+    intent.write_text(json.dumps({"version": 8, "keepouts": [own]}), encoding="utf-8")
+    keep_off_holes(intent, [HoleKeepout("H1", (5.0, 6.0), 4.5)])
+    assert json.loads(intent.read_text(encoding="utf-8")) == {
+        "version": 8,
+        "keepouts": [own, {"name": "H1 screw and tool (rule 23)", "circle": [5.0, 6.0, 4.5], "allow": ["H1"]}],
+    }
+
+
+@pytest.mark.parametrize("text", ["[]", '{"keepouts": {}}'])
+def test_an_intent_whose_keepouts_is_no_list_takes_no_hole(tmp_path: Path, text: str) -> None:
+    intent = tmp_path / "intent.json"
+    intent.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"intent\.json"):
+        keep_off_holes(intent, [HoleKeepout("H1", (5.0, 6.0), 4.5)])

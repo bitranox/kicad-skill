@@ -144,7 +144,8 @@ where parts go.
 23. A mounting hole's keep-out covers the screw head or washer plus room for the tool (an M3 washer is 7 mm across:
     keep every courtyard's nearest edge about 4.5 mm from the hole centre); no power package, large capacitor or
     brittle ceramic in it. Corner holes and edge connectors compete for the corners: settle it before placing (move
-    the hole inward, or the connector). **drawer**
+    the hole inward, or the connector). **place-auto** keeps every part it moves out of that 4.5 mm circle; a part
+    the caller fixes is not moved, so **drawer** places fixed parts and the holes themselves.
 24. Never shrink a courtyard or a keep-out to make a placement pass, and never hide a small part under a large one.
     **drawer**
 25. A courtyard stays inside the board outline unless the part is meant to overhang (a pot shaft, an edge connector):

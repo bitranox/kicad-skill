@@ -54,6 +54,7 @@ from kicad_skill.domain.pcb.lint_support import (
     PAD_EDGE_DISTANCE,
     BoardLintLimits,
     courtyards_overlap,
+    hole_centres,
     on_board,
 )
 from kicad_skill.domain.pcb.lint_support import at as _at
@@ -217,13 +218,8 @@ def _connector_edge(board: BoardGeometry, edge: frozenset[str], limit: float) ->
         )
 
 
-def _hole_centres(fp: FootprintView) -> list[Point]:
-    drilled = [pad.centre for pad in fp.pads if pad.drill is not None]
-    return drilled or [fp.position]
-
-
 def _hole_keepout(board: BoardGeometry, limit: float) -> Iterator[Finding]:
-    holes = [(hole, centre) for hole in board.footprints if _is_hole(hole) for centre in _hole_centres(hole)]
+    holes = [(hole, centre) for hole in board.footprints if _is_hole(hole) for centre in hole_centres(hole)]
     for fp in board.footprints:
         if _is_hole(fp):
             continue

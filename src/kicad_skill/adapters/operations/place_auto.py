@@ -55,6 +55,7 @@ from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, ch
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.placer import (
+    HoleKeepout,
     NearPin,
     PlacedSeed,
     PlacerOptions,
@@ -82,7 +83,15 @@ from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.ground_reach import ReachArea, reach_areas
 from kicad_skill.domain.pcb.ground_split import GroundOutline, Joining, ground_outline
 from kicad_skill.domain.pcb.groups import placement_groups
-from kicad_skill.domain.pcb.lint_support import BULK_DECOUPLING_WARNING, natural, part_fits, polarised_kind
+from kicad_skill.domain.pcb.lint_support import (
+    BULK_DECOUPLING_WARNING,
+    HOLE_KEEPOUT,
+    hole_centres,
+    is_hole,
+    natural,
+    part_fits,
+    polarised_kind,
+)
 from kicad_skill.domain.pcb.moves import decoupling_of
 from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.pintypes import with_pin_types
@@ -421,7 +430,8 @@ def placer_options(
     The bulk caps are exempt from the decap limit, so each supply pin needs a non-bulk cap within it (rule
     11), and each is held within rule 13's distance of the pin it serves. Each movable net tie is held at the
     IC pin rule 8 names (:func:`net_tie_ties`), and each power entry part at the one before it
-    (:func:`power_chain_ties`).
+    (:func:`power_chain_ties`). Every part but a mounting hole keeps its courtyard :data:`HOLE_KEEPOUT` from
+    each hole's screw (rule 23).
     """
     bulk = sorted((d for d in roles.decoupling if d.bulk), key=lambda d: d.capacitor)
     near = tuple(
@@ -433,6 +443,12 @@ def placer_options(
         seeds=request.seeds,
         decap_exempt=tuple(d.capacitor for d in bulk),
         near=near + net_tie_ties(board, roles, fixed=fixed) + power_chain_ties(board, roles, fixed=fixed),
+        holes=tuple(
+            HoleKeepout(fp.reference, (c.x, c.y), HOLE_KEEPOUT)
+            for fp in board.footprints
+            if is_hole(fp)
+            for c in hole_centres(fp)
+        ),
     )
 
 

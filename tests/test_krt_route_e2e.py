@@ -43,7 +43,13 @@ from kicad_skill.adapters.operations.board_steer import SteerData, steer_board_r
 from kicad_skill.adapters.operations.llm_config import LlmSettings
 from kicad_skill.adapters.operations.llm_repair import LlmRepairRequest
 from kicad_skill.adapters.operations.llm_runner import AgentSettings
-from kicad_skill.adapters.operations.place_auto import PlaceData, PlaceRequest, place_board_auto, place_request
+from kicad_skill.adapters.operations.place_auto import (
+    PlaceData,
+    PlaceRequest,
+    place_board_auto,
+    place_request,
+    placer_options,
+)
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
 from kicad_skill.adapters.operations.proposal import ChangeCall, encode_changes
@@ -55,10 +61,10 @@ from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput, 
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.groups import PlacementGroup
-from kicad_skill.domain.pcb.lint_support import PAD_EDGE_DISTANCE
+from kicad_skill.domain.pcb.lint_support import HOLE_KEEPOUT, PAD_EDGE_DISTANCE
 from kicad_skill.domain.pcb.moves import PartMove, apply_moves, labels_to_place, nearest_fit
 from kicad_skill.domain.pcb.placement_key import placement_key
-from kicad_skill.domain.pcb.polygon import Box, Point
+from kicad_skill.domain.pcb.polygon import Box, Point, point_polygon_distance
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
 from kicad_skill.domain.pcb.zones import insert_items
 from kicad_skill.domain.placement import FootprintMove, move_footprint
@@ -665,6 +671,26 @@ def test_krt_places_with_pads_at_least_rule_22s_distance_off_the_edge(
         assert done.returncode == 0, done.stderr
         assert json.loads(done.stdout) == {"value": held, "source": "board constraint"}
     assert (project.read_bytes() if project.exists() else None) == before, "the board's own project is left alone"
+
+
+def test_krt_keeps_every_part_off_a_mounting_holes_keep_out(krt: KrtSettings, tmp_path: Path) -> None:
+    # beside the fixed R4, where its group partner R3 lands within 4.5 mm on seeds 0 and 1 without the keep-out
+    hole = Placed("H1", 33, 40, "MountingHole:MountingHole_3.2mm_M3")
+    board = ring_board(tmp_path / "hole" / "ring.kicad_pcb", extra=(hole,))
+    geo = read_board(board.read_text(encoding="utf-8"))
+    request = PlaceRequest(order=OrderRequest(), seeds="0-1", jobs=2)
+    options = placer_options(request, ("R4", "H1"), board=geo, roles=derive_roles(geo))
+    with placed_seeds(provision(krt).installation, board, groups_document(_PAIRS, board.name), options) as run:
+        assert run.ok, [(s.tool, s.returncode, s.log) for s in run.steps]
+        for seed in run.seeds:
+            placed = read_board(seed.board.read_text(encoding="utf-8"))
+            centre = Point(33.0, 40.0)
+            gaps = {
+                fp.reference: min(point_polygon_distance(centre, piece) for piece in fp.courtyards)
+                for fp in placed.footprints
+                if fp.reference != "H1"
+            }
+            assert min(gaps.values()) >= HOLE_KEEPOUT - 0.01, (seed.seed, gaps)
 
 
 def test_a_groups_file_naming_a_part_the_board_lacks_is_refused_before_placing(

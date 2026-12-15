@@ -16,13 +16,16 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
 
 from kicad_skill.domain.sexpr import Span, Symbol, dumps, head, loads, spans
 from kicad_skill.footprint import default_footprint_dirs
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 STOCK_DIRS = default_footprint_dirs()
 AXIAL = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
@@ -171,19 +174,22 @@ def _reference(footprint: Span) -> str:
     return next(i.items[2].text for i in footprint.items if i.head == "property" and i.items[1].text == "Reference")
 
 
-def ring_board(path: Path, *, nets: dict[tuple[str, str], str] | None = None) -> Path:
+def ring_board(path: Path, *, nets: dict[tuple[str, str], str] | None = None, extra: Sequence[Placed] = ()) -> Path:
     """Four stock resistors on a 60 x 50 mm board, their pads joined in a ring of four nets.
 
-    ``nets`` names each pad's net by (reference, pad number); by default :data:`RING_NETS`.
+    ``nets`` names each pad's net by (reference, pad number); by default :data:`RING_NETS`. ``extra`` parts
+    (a mounting hole, say) are placed too, their pads on no net.
     """
     names = RING_NETS if nets is None else nets
-    text = board_text([Placed("R1", 10, 10), Placed("R2", 25, 22), Placed("R3", 10, 34), Placed("R4", 40, 40)])
+    ring = [Placed("R1", 10, 10), Placed("R2", 25, 22), Placed("R3", 10, 34), Placed("R4", 40, 40)]
+    netless = {part.ref for part in extra}
+    text = board_text([*ring, *extra])
     footprints = [item for item in spans(text).items if item.head == "footprint"]
     inserts = [
         (pad.end - 1, f' (net "{names[_reference(footprint), pad.items[1].text]}")')
         for footprint in footprints
         for pad in footprint.items
-        if pad.head == "pad"
+        if pad.head == "pad" and _reference(footprint) not in netless
     ]
     for at, insert in sorted(inserts, reverse=True):
         text = text[:at] + insert + text[at:]

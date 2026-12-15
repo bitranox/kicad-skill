@@ -43,6 +43,7 @@ from kicad_skill.domain.pcb.lint_support import (
     HOLE_KEEPOUT,
     PAD_EDGE_DISTANCE,
     THERMAL_DISTANCE,
+    hole_centres,
     is_hole,
     natural,
     polarised_kind,
@@ -163,8 +164,7 @@ def _blocked(board: BoardGeometry, fixed: frozenset[str], gap: float, keepout: f
             continue
         found.extend(_grown(Box.around(piece.points), gap) for piece in fp.courtyards)
         if is_hole(fp):
-            centres = [pad.centre for pad in fp.pads if pad.drill is not None] or [fp.position]
-            found.extend(Box(c.x - keepout, c.y - keepout, c.x + keepout, c.y + keepout) for c in centres)
+            found.extend(Box(c.x - keepout, c.y - keepout, c.x + keepout, c.y + keepout) for c in hole_centres(fp))
     return tuple(found)
 
 

@@ -8,6 +8,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 
+- `board place-auto` keeps every part it moves at least rule 23's 4.5 mm from each mounting hole's screw: the placer
+  was never told about the holes, so on a 73 x 33 mm board it put F1's courtyard 3.72 mm from a corner hole. Each
+  hole now goes to KRT as a circular keep-out only the hole itself may stand in.
 - `board place-auto` ranks a seed whose traced ground pour cuts another ground's pour in two (`pour_split`) after every
   seed that does not, before the parts left off their pour and the cost or placement key, routed and `--place-only`
   alike: on a 29 mm two-ground board the placement key wrote a seed whose analog pour cut the digital pour in two

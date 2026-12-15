@@ -34,6 +34,7 @@ __all__ = [
     "BoardLintLimits",
     "at",
     "courtyards_overlap",
+    "hole_centres",
     "is_connector",
     "is_hole",
     "names",
@@ -120,6 +121,13 @@ def names(listed: Iterable[str]) -> str:
 def is_hole(fp: FootprintView) -> bool:
     """A mounting hole: reference ``H`` or ``MH`` and a number, or a ``MountingHole`` footprint."""
     return bool(_HOLE_REFERENCE.fullmatch(fp.reference)) or "MountingHole" in fp.fp_id
+
+
+def hole_centres(fp: FootprintView) -> list[Point]:
+    """Where a mounting hole's screw goes: each drilled pad's centre, else the footprint's origin (a hole drawn
+    without a pad)."""
+    drilled = [pad.centre for pad in fp.pads if pad.drill is not None]
+    return drilled or [fp.position]
 
 
 def is_connector(fp: FootprintView) -> bool:

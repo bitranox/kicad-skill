@@ -13,8 +13,9 @@ The chain is the one KRT's own placement skill runs, in the same pinned build th
    cap sits far off; the caller's bulk caps go into ``decaps.exempt``, which takes them out of every pin's
    candidates, so the limit asks what rule 11 asks: a non-bulk cap within reach of each supply pin. The
    exemption also frees the bulk caps from KRT's own decap pull, so the caller's :class:`NearPin` claims
-   (a bulk cap within rule 13's distance of the pin it serves) go in as ``proximity`` claims, and its
-   :class:`ReservedArea` rectangles as ``keepouts`` no part but the ones each allows may stand in;
+   (a bulk cap within rule 13's distance of the pin it serves) go in as ``proximity`` claims, its
+   :class:`ReservedArea` rectangles as ``keepouts`` no part but the ones each allows may stand in, and each
+   :class:`HoleKeepout` as a circular keep-out around a mounting hole's screw (rule 23);
 4. ``py_tools/check_groups.py``: the groups file is checked against the board before anything is placed (exit 4
    refuses it: a movable part in no group, a part in two groups, a reference the board lacks);
 5. ``py_placer/place_simple.py --groups --intent``: each seed placed by annealing, one board per seed; with
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PLACE_TIMEOUT",
+    "HoleKeepout",
     "NearPin",
     "PlacedSeed",
     "PlacerOptions",
@@ -66,6 +68,7 @@ __all__ = [
     "edge_floor_project",
     "groups_document",
     "hold_near",
+    "keep_off_holes",
     "limit_decaps",
     "placed_seeds",
     "reserve_areas",
@@ -140,6 +143,21 @@ class ReservedArea:
 
 
 @dataclass(frozen=True)
+class HoleKeepout:
+    """A mounting hole's keep-out: no part but the hole itself within ``radius`` of the screw's centre (rule 23).
+
+    Attributes:
+        reference: the hole, the one part that may stand in its keep-out.
+        centre: ``(x, y)`` of the screw in board mm (:func:`~kicad_skill.domain.pcb.lint_support.hole_centres`).
+        radius: how far every other courtyard keeps from the centre, mm.
+    """
+
+    reference: str
+    centre: tuple[float, float]
+    radius: float
+
+
+@dataclass(frozen=True)
 class PlacerOptions:
     """How one placer run goes.
 
@@ -155,6 +173,7 @@ class PlacerOptions:
             others within the limit.
         near: parts held near a pin (the bulk caps, rule 13).
         reserved: areas kept free of every part but the ones each allows.
+        holes: the mounting holes' keep-outs (rule 23), kept apart from ``reserved``, which a re-place replaces.
     """
 
     fixed: tuple[str, ...]
@@ -165,6 +184,7 @@ class PlacerOptions:
     decap_exempt: tuple[str, ...] = ()
     near: tuple[NearPin, ...] = ()
     reserved: tuple[ReservedArea, ...] = ()
+    holes: tuple[HoleKeepout, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -346,14 +366,43 @@ def reserve_areas(intent: Path, areas: Sequence[ReservedArea]) -> None:
     Raises:
         ValueError: the file does not hold a JSON object, or its ``keepouts`` is not a list.
     """
+    _add_keepouts(intent, [{"name": a.name, "rect": list(a.box), "allow": list(a.allow)} for a in areas])
+
+
+def keep_off_holes(intent: Path, holes: Sequence[HoleKeepout]) -> None:
+    """Add one circular ``keepouts`` entry per :class:`HoleKeepout` to KRT's intent file, after any it holds.
+
+    KRT tests a circle against each part's courtyard, so no courtyard but the hole's own comes within the radius
+    of the screw's centre (rule 23).
+
+    Args:
+        intent: the ``--emit-intent`` file.
+        holes: the mounting holes to keep clear.
+
+    Raises:
+        ValueError: the file does not hold a JSON object, or its ``keepouts`` is not a list.
+    """
+    _add_keepouts(
+        intent,
+        [
+            {
+                "name": f"{h.reference} screw and tool (rule 23)",
+                "circle": [h.centre[0], h.centre[1], h.radius],
+                "allow": [h.reference],
+            }
+            for h in holes
+        ],
+    )
+
+
+def _add_keepouts(intent: Path, entries: list[dict[str, object]]) -> None:
     data = json.loads(intent.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{intent.name} does not hold a JSON object")
     held = cast("dict[str, object]", data).setdefault("keepouts", [])
     if not isinstance(held, list):
         raise ValueError(f"{intent.name}: keepouts is not a list")
-    rows = cast("list[object]", held)
-    rows.extend({"name": a.name, "rect": list(a.box), "allow": list(a.allow)} for a in areas)
+    cast("list[object]", held).extend(entries)
     intent.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
 
 
@@ -505,4 +554,6 @@ def placed_seeds(
                 hold_near(intent, options.near)
             if tool == _FLOORPLAN and options.reserved:
                 reserve_areas(intent, options.reserved)
+            if tool == _FLOORPLAN and options.holes:
+                keep_off_holes(intent, options.holes)
         yield PlacerRun(tuple(steps), _seeds(out), round(time.monotonic() - started, 2), _report(intent))
