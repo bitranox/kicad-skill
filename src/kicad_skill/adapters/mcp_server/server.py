@@ -42,6 +42,7 @@ from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_draw import draw_board_routes
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.board_problems import list_board_problems
+from kicad_skill.adapters.operations.board_round import round_board_bends
 from kicad_skill.adapters.operations.board_steer import steer_board_routes
 from kicad_skill.adapters.operations.llm_config import llm_settings
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
@@ -115,6 +116,7 @@ WRITE_TOOLS = (
     "schematic_apply_review",
     "board_apply_moves",
     "board_draw_routes",
+    "board_round_bends",
     "board_steer_routes",
     "schematic_review",
 )
@@ -134,7 +136,8 @@ it), running only that same generator, which must be the one the review ran;
 board_problems, board_area (board_area_render draws it) and board_nearest_fit read a routed board for repair;
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part and block moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
-layers, widths, keep-outs) change it and keep the result only when it is better.
+layers, widths, keep-outs) change it and keep the result only when it is better;
+board_round_bends, the last step after routing, makes every 45 and 90 degree bend an arc.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
 Every tool returns {ok, command, answer, data, skipped}; answer is "yes" (clean, same, written) or "no"
@@ -521,6 +524,15 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
         and cost, and only a better result is written (routes.keep "always" writes it regardless). The answer is
         yes when the result was written."""
         return _envelope(lambda: draw_board_routes(board, routes, force=force))
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def board_round_bends(*, board: str, force: bool = False) -> dict[str, Any]:
+        """Make every bend of a routed board's tracks round: an arc in place of each 45 or 90 degree corner, radius
+        3 x the track width, less where room is short. Run it last, after routing and repairs. KiCad refills and checks
+        the result; nothing is written when it has more unconnected items or errors than the board had
+        (data.not_written says so). data.left names every corner that stayed angular, with the reason. The answer is
+        yes when the board was written or has no angular bend."""
+        return _envelope(lambda: round_board_bends(board, force=force))
 
     @server.tool(annotations=_WRITE_DESIGN)
     def board_steer_routes(*, board: str, steer: SteerArgs, force: bool = False) -> dict[str, Any]:

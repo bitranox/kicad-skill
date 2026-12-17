@@ -24,13 +24,13 @@ pinned source commit (about a minute) and every later call reuses the build.
 
 ## Pick the entry point
 
-| Task                                                                         | Use                                                                                             |
-|------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|
-| A check, an export or a routing step in a shell or script                    | the CLI, `--json` on every command                                                              |
-| The same from Claude Code with the MCP server connected                      | the MCP tools (same operations, same envelope)                                                  |
-| Draw schematic sheets (one, or a root with child sheets), derive a footprint | the Python API: `kicad_skill.schematic`, `kicad_skill.footprint` (no CLI or MCP tool does this) |
-| Move or turn parts of a generated schematic, or have Claude Code propose it  | `sheet-changes.json` beside the root; `schematic review`, then `schematic apply-review`         |
-| Checks and exports inside your own Python build script                       | `kicad_skill.check`, `kicad_skill.fab`, `kicad_skill.guard`                                     |
+| Task                                                                         | Use                                                                                     |
+|------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------|
+| A check, an export or a routing step in a shell or script                    | the CLI, `--json` on every command                                                      |
+| The same from Claude Code with the MCP server connected                      | the MCP tools (same operations, same envelope)                                          |
+| Draw schematic sheets (one, or a root with child sheets), derive a footprint | the Python API: `kicad_skill.schematic`, `kicad_skill.footprint` (no CLI or MCP tool)   |
+| Move or turn parts of a generated schematic, or have Claude Code propose it  | `sheet-changes.json` beside the root; `schematic review`, then `schematic apply-review` |
+| Checks and exports inside your own Python build script                       | `kicad_skill.check`, `kicad_skill.fab`, `kicad_skill.guard`                             |
 
 CLI command and MCP tool names: `version`, `erc`, `drc`, `netlist same` / `netlist_same`, `netlist export` /
 `netlist_export`, `schematic check` / `schematic_check`, `bom`, `fab export` / `fab_export`, `jlc`,
@@ -40,6 +40,7 @@ CLI command and MCP tool names: `version`, `erc`, `drc`, `netlist same` / `netli
 `board problems` / `board_problems`, `board area` / `board_area` and `board_area_render`,
 `board nearest-fit` / `board_nearest_fit`, `board apply-moves` / `board_apply_moves`,
 `board draw-routes` / `board_draw_routes`, `board steer-routes` / `board_steer_routes`,
+`board round-bends` / `board_round_bends`,
 `board pour-check` / `board_pour_check`, `board review-placement` / `board_review_placement`,
 `board apply-review` / `board_apply_review`, `board judge-moves` (CLI only: the review's judge),
 `schematic review` / `schematic_review`, `schematic apply-review` / `schematic_apply_review`, and
@@ -169,6 +170,7 @@ kicad-skill jlc board.kicad_pcb --json               # JLCPCB BOM + CPL into fab
 - All five must answer `yes`, with nothing under `skipped`, before you say the files are ready.
 - `jlc` answers `no` while a fitted part has no LCSC number (`data.no_lcsc`) or no position
   (`data.missing_position`); it still writes both files, so a written CSV is not a ready order.
+- Before these checks, after the last routing: `board round-bends` (references/pcb-placement.md, step 11).
 - Zones: `drc --refill-zones` refills for the check only; add `--save-board` to write the refilled
   board (through the guard) before `fab export`, so the Gerbers carry the fills.
 - `fab export` takes the BOM from the schematic; with `--netlist board.net` (a board built from a
@@ -239,14 +241,14 @@ sheet.write(Path("sheets/power.kicad_sch"))  # refused with every problem while 
 
 Use the Read tool to load the page a task needs.
 
-| Page                                                                                   | Read it for                                                                                                 |
-|----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
-| [references/kicad-versions-and-backends.md](references/kicad-versions-and-backends.md) | pcbnew vs IPC (kipy) vs kicad-cli, KiCad 11 changes, the kicad-cli commands and flags, file format versions |
-| [references/schematic-readability.md](references/schematic-readability.md)             | readable-sheet rules, `Schematic`/`Layout`/`lint()`, drawing from code, change lists, review, restructuring |
-| [references/pcb-placement.md](references/pcb-placement.md)                             | where parts go on a board: zones, grounding, decoupling distance, power entry, thermal, edges, holes, silk  |
-| [references/fab-jlcpcb.md](references/fab-jlcpcb.md)                                   | JLCPCB board limits, assembly, part selection, the order checklist                                          |
-| [references/design-review.md](references/design-review.md)                             | the review contract, minimum checklist and report                                                           |
-| [references/gotchas.md](references/gotchas.md)                                         | measured traps: kicad-cli, schematic generation, footprints, pcbnew, Freerouting, parts APIs                |
+| Page                                                                        | Read it for                                                                                                 |
+|-----------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
+| [kicad-versions-and-backends.md](references/kicad-versions-and-backends.md) | pcbnew vs IPC (kipy) vs kicad-cli, KiCad 11 changes, the kicad-cli commands and flags, file format versions |
+| [schematic-readability.md](references/schematic-readability.md)             | readable-sheet rules, `Schematic`/`Layout`/`lint()`, drawing from code, change lists, review, restructuring |
+| [pcb-placement.md](references/pcb-placement.md)                             | where parts go on a board: zones, grounding, decoupling distance, power entry, thermal, edges, holes, silk  |
+| [fab-jlcpcb.md](references/fab-jlcpcb.md)                                   | JLCPCB board limits, assembly, part selection, the order checklist                                          |
+| [design-review.md](references/design-review.md)                             | the review contract, minimum checklist and report                                                           |
+| [gotchas.md](references/gotchas.md)                                         | measured traps: kicad-cli, schematic generation, footprints, pcbnew, Freerouting, parts APIs                |
 
 The router's source, commit and local patches are the `[krt]` configuration section
 (`kicad-skill config --section krt`); override one with `kicad-skill --set krt.commit=<sha>
