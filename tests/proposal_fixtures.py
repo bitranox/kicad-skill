@@ -2,7 +2,7 @@
 
 The calls are judged by the review's own re-judge (:func:`judge_again`) on the board as it is on disk, every input is
 hashed as the review hashes it, and the folder is written by :func:`write_proposal`; only the renders come from a
-stand-in drawer and the stored board keeps its labels as judged (the label step needs the router build).
+stand-in drawer and the stored board keeps its labels as judged.
 
 The board is four parts on role_fixtures' 50 x 40 mm outline: R1 (10, 10) and R2 (40, 10) on net A, R3 (10, 30) and
 R4 (40, 30) on net B, 60 mm of airwire. :data:`R2_IN` takes 20 mm off A and :data:`R4_IN` 25 mm off B, so each is

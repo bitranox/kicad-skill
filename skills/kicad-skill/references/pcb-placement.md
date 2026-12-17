@@ -165,7 +165,10 @@ where parts go.
 
 30. Every part's reference designator sits next to it: not under its body, not on pads or open vias, inside the board,
     readable from at most two directions; pin 1 and polarity marks stay visible after assembly. **DRC** for silk over
-    copper and silk past the edge (`silk_over_copper`, `silk_edge_clearance`), **drawer** for the rest.
+    copper and silk past the edge (`silk_over_copper`, `silk_edge_clearance`), **lint** for a label under a part, over a
+    pad or nearer another part than its own (`reference-over-courtyard`, `reference-over-pad`,
+    `reference-nearer-other`), **drawer** for the rest. `board place-auto` and `board apply-moves` place the labels by
+    this rule.
 
 ## Placement workflow
 

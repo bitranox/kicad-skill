@@ -5,8 +5,7 @@ lists under ``proposals/`` and runs the real ``kicad-skill board judge-moves`` o
 where the review reads it. It also does what a fenced agent cannot (forge a journal line, write the copy directly),
 to show the review trusts neither. The board is board_fixtures' ring of four stock resistors, unrouted: R1 (10, 10),
 R2 (25, 22), R3 (10, 34), R4 (40, 40). Its roles file puts all four in one block, which costs one lint warning, so
-the key shows whether the roles reached the judge: (0, 0, 1, 2, 111.67). The router build is the stand-in, which has
-no label tool, so the label step reports that it did not finish.
+the key shows whether the roles reached the judge: (0, 0, 1, 2, 111.67). The router build is the stand-in.
 """
 
 from __future__ import annotations
@@ -143,7 +142,7 @@ def test_the_kept_calls_judged_better_again_are_proposed_beside_the_board_and_th
     ]
     assert data.after == data.cumulative[-1]
     assert (data.run.cost_usd, data.run.turns, data.run.timed_out) == (0.5, 2, False)
-    assert data.labels is not None and data.labels.log, "the stand-in build has no label tool"
+    assert data.labels is not None and data.labels.placed
     assert data.stale_outlines == ["GND"]
     folder = board.parent / FOLDER
     assert sorted(p.name for p in folder.iterdir()) == sorted(

@@ -27,6 +27,8 @@ Rule numbers in the messages are those of ``references/pcb-placement.md``.
   side.
 * ``reference-over-courtyard`` (info, rule 30): a shown silkscreen reference over a courtyard on its
   side, its own (under the part) or another part's.
+* ``reference-nearer-other`` (info, rule 30): a shown silkscreen reference whose middle stands nearer another
+  part's courtyard than its own part's, so it reads as that part's.
 * ``reference-outside-board`` (warning, rule 30): a shown silkscreen reference not wholly on the board.
 * ``airwire-crossings`` (info, plan 5b): how many pairs of airwires of different nets cross
   (:mod:`kicad_skill.domain.pcb.ratsnest`), ground nets left out (the roles' grounds, else nets named
@@ -41,6 +43,7 @@ Given :class:`~kicad_skill.domain.pcb.roles.Roles`, the role rules of
 
 from __future__ import annotations
 
+import math
 from collections import Counter, defaultdict
 from itertools import combinations
 from typing import TYPE_CHECKING
@@ -65,6 +68,7 @@ from kicad_skill.domain.pcb.lint_support import pad_sides as _pad_sides
 from kicad_skill.domain.pcb.lint_support import polarised_kind as _polarised_kind
 from kicad_skill.domain.pcb.lint_support import pos as _pos
 from kicad_skill.domain.pcb.polygon import (
+    Box,
     Point,
     Polygon,
     boundary_distance,
@@ -104,6 +108,7 @@ GEOMETRY_RULES = (
     "polarity-orientation",
     "reference-over-pad",
     "reference-over-courtyard",
+    "reference-nearer-other",
     "reference-outside-board",
     "airwire-crossings",
 )
@@ -314,6 +319,35 @@ def _reference_over_pad(board: BoardGeometry) -> Iterator[Finding]:
             )
 
 
+def _reference_nearer_other(board: BoardGeometry) -> Iterator[Finding]:
+    for fp in board.footprints:
+        if (text := _shown_reference(fp)) is None or not fp.courtyards:
+            continue
+        centre, side = text.outline.box.centre, _text_side(text)
+        own = _reach(centre, fp.courtyard_box)
+        nearer = [
+            (gap, other.reference)
+            for other in board.footprints
+            if other is not fp and other.side is side and other.courtyards
+            if (gap := _reach(centre, other.courtyard_box)) < own
+        ]
+        if nearer:
+            gap, name = min(nearer)
+            yield Finding(
+                "reference-nearer-other",
+                "info",
+                f"{fp.reference}'s reference text at {_pos(text.position)} stands {gap:.2f} mm from {name} and "
+                f"{own:.2f} mm from {fp.reference}, so it reads as {name}'s; move it beside its own part (rule 30)",
+                _at(text.position),
+                (fp.reference, name),
+            )
+
+
+def _reach(point: Point, box: Box) -> float:
+    """How far ``point`` stands outside ``box``; 0 inside it."""
+    return math.hypot(max(box.x0 - point.x, 0.0, point.x - box.x1), max(box.y0 - point.y, 0.0, point.y - box.y1))
+
+
 def _reference_over_courtyard(board: BoardGeometry) -> Iterator[Finding]:
     for fp in board.footprints:
         if (text := _shown_reference(fp)) is None:
@@ -412,6 +446,7 @@ def lint_board(
         *_polarity(board),
         *_reference_over_pad(board),
         *_reference_over_courtyard(board),
+        *_reference_nearer_other(board),
         *_reference_outside(board),
         *_airwire_crossings(board, roles),
         *(role_findings(board, roles, chosen) if roles is not None else ()),

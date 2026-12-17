@@ -6,8 +6,21 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `board problems` names a reference label that stands nearer another part than its own (`reference-nearer-other`).
+
+### Changed
+
+- `data.labels` of `board place-auto`, `board apply-moves` and the placement review no longer holds `returncode` and
+  `log`: the labels are placed by kicad-skill itself, not by a tool run.
+
 ### Fixed
 
+- `board place-auto` and `board apply-moves` place each reference label where it reads as its own part's: nearer that
+  part than any other, under no body. KRT's label tool, used until now, has no such rule, so on a packed 73 x 33 mm
+  board the labels of R1 and C9 stood at each other's part. A label without a free spot now pushes the labels in its way
+  to other spots of theirs; one that has none stays where it was and is named in `data.labels.unchanged`.
 - A router run that fails while writing the board no longer ends `board place-auto` or `route all` with `the board file
   does not parse whole`: KRT writes the board in place, so it left half a file, which was then read. The copy now goes back to what it was before the failed run, the result names that run and its exit
   code, and `board place-auto` logs the router's last line for the seed and goes on with the next one.

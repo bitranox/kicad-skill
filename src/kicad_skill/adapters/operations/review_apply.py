@@ -43,7 +43,6 @@ from pydantic import BaseModel
 from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, guarded_write
-from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_moves import applied_moves, moves_request, place_moved_labels, route_moved
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail, PlacementKeyData, board_score
 from kicad_skill.adapters.operations.place_auto import LabelData, LabelledBoard
@@ -158,7 +157,7 @@ def apply_review(proposal: str | Path, *, settings: KrtSettings, accept: bool = 
 
     Args:
         proposal: the proposal folder.
-        settings: the router build: it places an unrouted trimmed list's labels and judges a routed one.
+        settings: the router build: it judges a routed trimmed list.
         accept: write the re-judge an earlier call stored for the trimmed list as it is now.
         force: overwrite a tracked board with uncommitted changes (a ``.bak`` keeps them); a KiCad lock refuses
             whatever it says.
@@ -238,7 +237,6 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
     routed = _routed(read, given)
     if routed:
         find_kicad_cli()
-    installation = provision(settings).installation
     applied = apply_all(given, read.changes, routed=routed, settings=settings)
     keys = applied.trail
     # User decision: a list that ends with a part that does not fit is never stored, routed or not; the routed key
@@ -250,7 +248,7 @@ def _rejudge(call: _Call, *, settings: KrtSettings) -> Outcome:
         labelled = applied.labelled
     else:
         judged = JudgedCalls(read.changes, keys, applied.moved, applied.text)
-        labelled = labelled_board(installation, judged, routed=False)
+        labelled = labelled_board(judged, routed=False)
     stored = _store(read, given, labelled.text, keys)
     extras = _Extras(misfits=applied.misfits, labels=labelled.labels, rejudged=str(stored.board))
     return Outcome(command=_COMMAND, answer=Answer.NO, data=_data(call, ApplyStep.REJUDGED, keys=keys, extras=extras))
@@ -337,7 +335,7 @@ def _routed_once(given: ReviewInputs, left: AppliedMoves, roles: Roles, *, setti
     """The routed board as ``given`` and as the list ``left`` it, every moved part routed again once, both scored."""
     before = board_score(given.pcb, given.text.encode("utf-8"), frozenset(roles.grounds), necked=[], roles=roles)
     after, routed = route_moved(given.pcb, left, roles, order=given.order, settings=settings)
-    labelled = place_moved_labels(settings, routed.decode("utf-8"), left.moved)
+    labelled = place_moved_labels(routed.decode("utf-8"), left.moved)
     trail = KeyTrail(before, (after,))
     return AppliedCalls(trail=trail, moved=left.moved, misfits=left.misfits, text=labelled.text, labelled=labelled)
 

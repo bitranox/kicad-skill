@@ -23,11 +23,10 @@
 4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then a pour cut
    in two, then the parts of a traced ground left outside its pour, then the errors of KRT's floorplan grade, then
    track length plus 10 mm per signal via. Only the best routed board is kept in memory.
-5. The best board's reference labels are placed by KRT's ``beautify_labels`` (:func:`place_labels`), which
-   moves Reference text only, so the seed's judgement still holds. The board is then written through the
-   guard, refused like any write (a file open in KiCad, uncommitted changes without ``force``); when the
-   label step does not finish, the board is written with the labels as the placer left them, and
-   :class:`LabelData` says so.
+5. The best board's reference labels are placed (:func:`label_run`): each nearer its own part than any other, off
+   every body, pad and other label. Only Reference text moves, so the seed's judgement still holds. The board is
+   then written through the guard, refused like any write (a file open in KiCad, uncommitted changes without
+   ``force``); a label with no such spot stays where it was, and :class:`LabelData` names it.
 6. With ``place_only`` (``--place-only``) no seed is routed: each placed seed, its electrolytics moved into their
    window as in step 2, gets the ground pour outlines step 3 traces (``route all`` pours through them later) and
    is judged by its placement key, as ``board judge-moves`` judges an unrouted board
@@ -53,7 +52,6 @@ from pydantic import BaseModel
 from kicad_skill.adapters.input_files import InputError, existing_file
 from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
-from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.placer import (
     HoleKeepout,
     NearPin,
@@ -97,6 +95,7 @@ from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.roles import derive_roles
+from kicad_skill.domain.pcb.silk import RELAXED_LIMITS, place_references
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, remove_named, zone_item
 from kicad_skill.domain.placement import PlacementError, turn_group
@@ -230,18 +229,14 @@ class LabelData(BaseModel, frozen=True):
     """The reference labels placed on the written board.
 
     Attributes:
-        returncode: ``beautify_labels``' exit code: 0 every label placed, 4 some left where they were.
         placed: labels placed.
-        total: labels looked at (a hidden one is counted and left alone).
-        unchanged: references whose label could not be placed legally and stayed where it was.
-        log: the tool's last output lines when it did not finish, else empty.
+        total: labels looked at (a hidden one is not).
+        unchanged: references with no spot that reads as their own part's; their labels stayed where they were.
     """
 
-    returncode: int
     placed: int
     total: int
     unchanged: list[str]
-    log: str
 
 
 @dataclass(frozen=True)
@@ -250,24 +245,22 @@ class LabelledBoard:
 
     Attributes:
         labels: the label run; ``None`` when none ran.
-        text: the board with the labels placed; as it was when no run finished (the run's ``log`` then says why).
+        text: the board with the labels placed.
     """
 
     labels: LabelData | None
     text: str
 
 
-def label_run(installation: KrtInstallation, text: str, *, refs: Sequence[str] | None = None) -> LabelledBoard:
-    """The reference labels of the board ``text`` placed: those of ``refs``, or every one when ``None``."""
-    run = place_labels(installation, text, refs=refs)
-    labels = LabelData(
-        returncode=run.returncode,
-        placed=run.placed,
-        total=run.total,
-        unchanged=list(run.unchanged),
-        log="" if run.text is not None else run.log,
-    )
-    return LabelledBoard(labels, text if run.text is None else run.text)
+def label_run(text: str, *, refs: Sequence[str] | None = None) -> LabelledBoard:
+    """The reference labels of the board ``text`` placed: those of ``refs``, or every one when ``None``.
+
+    The strict limits first; a packed board then falls back on :data:`~kicad_skill.domain.pcb.silk.RELAXED_LIMITS`.
+    """
+    run = place_references(text, relaxed=RELAXED_LIMITS, refs=refs)
+    unchanged = [finding.items[0] for finding in run.findings]
+    labels = LabelData(placed=len(run.moved), total=len(run.moved) + len(unchanged), unchanged=unchanged)
+    return LabelledBoard(labels, run.text)
 
 
 class RepairMethod(str, Enum):
@@ -1154,7 +1147,7 @@ def place_board_auto(
         necked = next(seed.ground_necked for seed in judged if seed.seed == best.seed)
         given = GivenBoard(board_text, frozenset(roles.grounds), necked)
         llm, board_text, clean = llm_step(pcb, given, request=request.llm, clean=clean)
-    labelled = label_run(installation, board_text)
+    labelled = label_run(board_text)
     try:
         done = guarded_write(pcb, labelled.text.encode("utf-8"), force=force)
     except WriteRefusedError as refused:

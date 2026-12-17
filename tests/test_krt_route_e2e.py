@@ -32,7 +32,6 @@ from review_agent import judge_line, stand_in
 from role_fixtures import netlist_file
 
 from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, run_tool
-from kicad_skill.adapters.krt.labels import place_labels
 from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_document, placed_seeds
 from kicad_skill.adapters.krt.provision import find_build_tools, provision
 from kicad_skill.adapters.krt.settings import KrtSettings
@@ -44,8 +43,10 @@ from kicad_skill.adapters.operations.llm_config import LlmSettings
 from kicad_skill.adapters.operations.llm_repair import LlmRepairRequest
 from kicad_skill.adapters.operations.llm_runner import AgentSettings
 from kicad_skill.adapters.operations.place_auto import (
+    LabelData,
     PlaceData,
     PlaceRequest,
+    label_run,
     place_board_auto,
     place_request,
     placer_options,
@@ -483,7 +484,7 @@ def test_a_move_places_again_the_label_it_buries_and_leaves_the_others(krt: KrtS
     answer, data = _moves(board, krt, move, keep=Keep.ALWAYS)
     assert (answer, data.kept, data.misfits) == ("yes", True, [])
     assert data.labels is not None
-    assert (data.labels.returncode, data.labels.unchanged) == (0, [])
+    assert data.labels.unchanged == []
     written = board.read_text(encoding="utf-8")
     assert labels_to_place(written, ["R4"]) == ("R4",)
     assert [_label(written, ref) for ref in ("R1", "R3")] == [_label(text, ref) for ref in ("R1", "R3")]
@@ -724,7 +725,7 @@ def test_place_auto_routes_every_seed_and_writes_the_best(krt: KrtSettings, tmp_
     }["R4"]
     assert after.tracks, "the written board is the routed seed"
     assert data.labels is not None
-    assert (data.labels.returncode, data.labels.placed, data.labels.unchanged) == (0, 4, [])
+    assert (data.labels.placed, data.labels.unchanged) == (4, [])
 
 
 def test_place_only_places_every_seed_routes_none_and_writes_the_one_with_the_best_placement_key(
@@ -753,7 +754,7 @@ def test_place_only_places_every_seed_routes_none_and_writes_the_one_with_the_be
     assert data.llm is None
     assert data.write is not None
     assert data.labels is not None
-    assert data.labels.returncode == 0
+    assert data.labels.unchanged == []
     assert outcome.answer.value == ("yes" if (chosen.refused, chosen.lint_errors) == (0, 0) else "no")
 
 
@@ -812,14 +813,13 @@ def _without_references(text: str) -> str:
     return "".join(kept) + text[at:]
 
 
-def test_the_label_step_moves_reference_text_only(krt: KrtSettings, tmp_path: Path) -> None:
+def test_the_label_step_moves_reference_text_only(tmp_path: Path) -> None:
     text = ring_board(tmp_path / "labels" / "ring.kicad_pcb").read_text(encoding="utf-8")
     # R2's label put on its own pad 1, where the fab would clip it
     shifted = text.replace('"R2"\n\t\t\t(at 5.08 -2.37 0)', '"R2"\n\t\t\t(at 0 0 0)', 1)
     assert shifted != text, "the fixture's R2 label was not found"
-    run = place_labels(provision(krt).installation, shifted)
-    assert run.text is not None, run.log
-    assert (run.returncode, run.placed, run.total, run.unchanged) == (0, 4, 4, ())
+    run = label_run(shifted)
+    assert run.labels == LabelData(placed=4, total=4, unchanged=[])
     assert _without_references(run.text) == _without_references(shifted)
     assert run.text != shifted
 

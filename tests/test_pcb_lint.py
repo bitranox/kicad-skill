@@ -41,6 +41,7 @@ SEVERITY = {
     "polarity-orientation": "info",
     "reference-over-pad": "warning",
     "reference-over-courtyard": "info",
+    "reference-nearer-other": "info",
     "reference-outside-board": "warning",
     "airwire-crossings": "info",
 }
@@ -301,6 +302,14 @@ def test_reference_over_courtyard_fires_on_its_own_body_and_on_another_part() ->
     (other,) = _rules(findings, "reference-over-courtyard")
     assert "the courtyard of R2" in other.message
     assert _rules(_lint(_part("R1", 25, 20)), "reference-over-courtyard") == []
+
+
+def test_reference_nearer_other_names_the_part_the_label_reads_as() -> None:
+    # R1's label stands 5 mm below R1, right above R2
+    parts = (_part("R1", 25, 12, text=(0, 5)), _part("R2", 25, 20))
+    (found,) = _rules(_lint(*parts), "reference-nearer-other")
+    assert found.items == ("R1", "R2")
+    assert _rules(_lint(_part("R1", 25, 12), _part("R2", 25, 20)), "reference-nearer-other") == []
 
 
 def test_reference_over_courtyard_ignores_a_courtyard_on_the_other_side() -> None:

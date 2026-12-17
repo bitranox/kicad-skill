@@ -34,7 +34,7 @@ ended in an error (user decision on failure-modes finding F3), naming how many a
 judged. A run with a call that ran answers as ever; either way the data counts the calls that ended in an error
 and gives the first one's error (``errored``, ``first_error``). Everything that can refuse the review is checked
 before the agent starts: the board and its file name (one a report can hold), the roles file, the netlist,
-``claude``, ``kicad-skill``, ``kicad-cli``, the router build (provisioned, so the label step and a routed judge find
+``claude``, ``kicad-skill``, ``kicad-cli``, for a routed board the router build (provisioned, so the judge finds
 it), and the proposal folder, created first so no second review of the board can take its name.
 """
 
@@ -99,7 +99,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
     from pathlib import Path
 
-    from kicad_skill.adapters.krt.provision import KrtInstallation
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.adapters.operations.llm_config import LlmSettings
     from kicad_skill.adapters.operations.routing_inputs import ReviewPlacementInput
@@ -343,7 +342,7 @@ def review_placement(
     Args:
         board: the board; it is read, never written.
         request: the roles file and how the agent runs.
-        settings: the router build, which places the moved parts' labels and judges a routed board.
+        settings: the router build, which judges a routed board.
         now: the clock the proposal folder and the report are stamped with.
 
     Returns:
@@ -354,7 +353,7 @@ def review_placement(
             is one a report cannot hold, or the proposal folder exists already or cannot be created.
         RolesFileError: the roles file is not TOML or names a role that does not exist.
         ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter or in its scripts folder, is
-            missing; or a tool the router build needs.
+            missing; or, for a routed board, a tool the router build needs.
         KicadCliError: kicad-cli is missing, or failed drawing the board or judging a routed one.
         KrtSourceError, KrtBuildError, ToolError, ReportError: the router could not be built or run.
         AgentRunError: the agent did not end normally (an error result, a non-zero exit, its timeout or cost cap)
@@ -366,11 +365,12 @@ def review_placement(
     check_board_name(given.pcb)
     agent_ready(request.settings)
     find_kicad_cli()
-    installation = provision(settings).installation
+    if given.routed:
+        provision(settings)
     created = now()
     folder = proposal_folder(given.pcb, created)
     try:
-        review = _review(given, request, settings=settings, installation=installation)
+        review = _review(given, request, settings=settings)
         trail = review.judged.trail
         if not review.judged.calls or trail is None:
             shutil.rmtree(folder)
@@ -470,9 +470,7 @@ def _decoded(content: bytes) -> str:
     return io.TextIOWrapper(io.BytesIO(content), encoding="utf-8").read()
 
 
-def _review(
-    given: ReviewInputs, request: ReviewRequest, *, settings: KrtSettings, installation: KrtInstallation
-) -> _Review:
+def _review(given: ReviewInputs, request: ReviewRequest, *, settings: KrtSettings) -> _Review:
     """Run the agent, judge its kept calls again on a fresh copy, and place an unrouted board's moved labels.
 
     Raises:
@@ -482,7 +480,7 @@ def _review(
     run, calls = _run_agent(given, request)
     require_judged(run, calls, command=JUDGE_COMMAND)
     judged = judge_again(given, calls.kept, settings=settings)
-    stored = labelled_board(installation, judged, routed=given.routed)
+    stored = labelled_board(judged, routed=given.routed)
     return _Review(run=run, calls=calls, judged=judged, routed=given.routed, labels=stored.labels, stored=stored.text)
 
 
@@ -558,21 +556,19 @@ def _keys(data: JudgeData) -> KeyTrail:
     return KeyTrail(data.before, (data.after,))
 
 
-def labelled_board(installation: KrtInstallation, judged: JudgedCalls, *, routed: bool) -> LabelledBoard:
+def labelled_board(judged: JudgedCalls, *, routed: bool) -> LabelledBoard:
     """The judged board as it is stored, an unrouted one with its moved parts' labels placed again, and the label run.
 
     A routed board's labels were placed by each judged call (``board apply-moves`` places them), so it is stored as
-    judged. With no call proposed nothing moved and the board is as given. A label run that did not finish leaves
-    the board as judged and says so in its ``log``.
+    judged. With no call proposed nothing moved and the board is as given.
 
     Args:
-        installation: the router build, whose label tool places the labels.
         judged: the calls judged again and the board they left.
         routed: whether the board held a track or a via.
     """
     if routed or not judged.calls:
         return LabelledBoard(None, judged.text)
-    return label_run(installation, judged.text, refs=labels_to_place(judged.text, judged.moved))
+    return label_run(judged.text, refs=labels_to_place(judged.text, judged.moved))
 
 
 def _stale_outlines(review: _Review) -> list[str]:

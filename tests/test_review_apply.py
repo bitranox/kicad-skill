@@ -52,7 +52,6 @@ from kicad_skill.adapters.operations.routing_inputs import BlockMoveInput, PartM
 from kicad_skill.composition import build_testing
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.placement_key import PlacementKey
-from kicad_skill.domain.routing.krt import KrtSourceError
 from kicad_skill.domain.write_guard import lock_name
 
 if TYPE_CHECKING:
@@ -299,7 +298,7 @@ def test_a_trimmed_list_is_judged_again_and_stored_and_the_board_is_not_written(
     assert stored.record.board_sha256 == hashlib.sha256(stored.board.read_bytes()).hexdigest()
     assert stored.record.inputs == proposal.report.inputs
     assert (stored.record.before, stored.record.after) == (data.before, data.after)
-    assert data.labels is not None and data.labels.returncode != 0, "the stand-in build has no label tool"
+    assert data.labels is not None and data.labels.unchanged == []
 
 
 #: The netlist's blocks of the four-part board: R1 and R3 on the left, R2 and R4 on the right.
@@ -677,14 +676,13 @@ def test_a_call_edited_to_name_a_part_the_board_lacks_is_an_input_error_and_stor
     assert pcb.read_bytes() == before
 
 
-def test_a_trimmed_list_needs_the_router_build(tmp_path: Path) -> None:
-    """The re-judge places moved labels with the router's label tool, so a missing build is an error, not a no."""
+def test_an_unrouted_trimmed_list_is_judged_again_without_a_router_build(tmp_path: Path) -> None:
     pcb = four_board(tmp_path / "b")
     proposal = proposal_beside(pcb)
     _trim(proposal, [R2_IN])
-    with pytest.raises(KrtSourceError, match="no-patches"):
-        apply_review(proposal.folder, settings=_no_router(tmp_path))
-    assert not (proposal.folder / REJUDGED_FOLDER).exists()
+    data = _apply(proposal, _no_router(tmp_path))
+    assert data.step is ApplyStep.REJUDGED
+    assert (proposal.folder / REJUDGED_FOLDER / pcb.name).is_file()
 
 
 # -- the command line ---------------------------------------------------------------------------------------------
