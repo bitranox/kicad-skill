@@ -8,7 +8,7 @@ from role_fixtures import board, pad, via
 
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.polygon import polygon_inside, polygons_overlap
-from kicad_skill.domain.pcb.silk import SilkLimits, place_references
+from kicad_skill.domain.pcb.silk import RELAXED_LIMITS, SilkLimits, place_references
 
 if TYPE_CHECKING:
     from kicad_skill.domain.pcb.texts import TextView
@@ -230,3 +230,58 @@ def test_a_label_placed_earlier_keeps_off_one_that_found_no_spot_and_stays() -> 
     assert [f.items for f in placed.findings] == [("R1",)]
     c1, r1 = reference_of(placed.text, "C1").outline.box, reference_of(placed.text, "R1").outline.box
     assert c1.y1 <= r1.y0 - 1 / 3 + 1e-6 or c1.x1 <= r1.x0 - 1.0 + 1e-6 or c1.x0 >= r1.x1 + 1.0 - 1e-6
+
+
+def _one_spot_for_r2() -> str:
+    """R2 boxed in but for the gap R1's reference takes first; R1 is free on its other sides."""
+    return board(
+        silk_part("R1", 25, 14, w=1.2, h=1.0),
+        silk_part("R2", 25, 18.5, w=1.2, h=1.0),
+        wall("W1", 10, 19.7, 40, 30),
+        wall("W2", 10, 16.6, 23.6, 19.7),
+        wall("W3", 26.4, 16.6, 40, 19.7),
+        wall("W4", 10, 2, 40, 12.8),
+    )
+
+
+def test_a_reference_with_one_spot_left_pushes_the_one_standing_there_to_another_spot() -> None:
+    limits = SilkLimits(own_margin=0.0)
+    placed = place_references(_one_spot_for_r2(), limits=limits)
+    assert placed.findings == ()
+    assert set(placed.moved) == {"R1", "R2"}
+    first, second = (reference_of(placed.text, ref).outline for ref in ("R1", "R2"))
+    assert not polygons_overlap(first, second)
+    assert 15.0 < second.box.centre.y < 17.5  # the gap between the two parts, R2's only side
+
+
+def _wedged() -> str:
+    """R1 between two walls: above it a spot 0.2 mm nearer R1 than the wall, under the strict half millimetre."""
+    return board(silk_part("R1", 25, 20), *ring(1.9))
+
+
+def test_a_spot_only_just_nearer_its_own_part_is_taken_only_under_the_relaxed_limits() -> None:
+    text = _wedged()
+    assert [f.items for f in place_references(text).findings] == [("R1",)]
+    placed = place_references(text, relaxed=RELAXED_LIMITS)
+    assert placed.findings == ()
+    centre = reference_of(placed.text, "R1").outline.box.centre
+    own = read_board(text).footprint("R1").courtyard_box
+    to_own = max(own.y0 - centre.y, centre.y - own.y1, own.x0 - centre.x, centre.x - own.x1)
+    assert to_own < 1.9 - to_own  # the wall stands 1.9 mm off the courtyard
+
+
+def test_the_relaxed_limits_never_move_a_reference_that_has_a_strict_spot() -> None:
+    text = board(silk_part("R1", 25, 20), silk_part("R2", 25, 10))
+    assert place_references(text, relaxed=RELAXED_LIMITS).text == place_references(text).text
+
+
+def test_only_the_named_references_move_and_the_others_are_kept_clear_of() -> None:
+    # R2 stands far off, its label right above R1, where R1's own would go first
+    away = silk_part("R2", 10, 10).replace('"R2" (at 0 0 0)', '"R2" (at 15 7.2 0)')
+    text = board(silk_part("R1", 25, 20), away)
+    before = reference_of(text, "R2").outline.box
+    placed = place_references(text, refs=("R1",))
+    assert "R2" not in placed.moved
+    assert reference_of(placed.text, "R2").outline.box == before
+    assert not polygons_overlap(reference_of(placed.text, "R1").outline, reference_of(placed.text, "R2").outline)
+    assert all(f.items != ("R2",) for f in placed.findings)

@@ -33,7 +33,11 @@ minimum width); a text that finds no spot even then keeps its place and size, an
 ``reference-no-spot`` finding names it. It never travels further out to find room. A text the font
 size was not written for (no ``(font (size ...))``) is never shrunk.
 
-Parts are taken in reference order, so a board places its references the same way every time.
+On a packed board the strict ``own_margin`` leaves many parts without a spot. A caller may name limits to fall
+back on (:data:`RELAXED_LIMITS`): a reference is tried under them only once the strict ones gave it nothing.
+
+Parts are taken in reference order, so a board places its references the same way every time. A reference whose
+every spot is taken by labels already placed pushes them to other spots of their own, when they have any.
 """
 
 from __future__ import annotations
@@ -52,7 +56,7 @@ from kicad_skill.domain.pcb.texts import ink_box, read_text, reference_item
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Collection, Iterator, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView
     from kicad_skill.domain.pcb.texts import TextView
@@ -60,6 +64,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "LABEL_SIDES",
+    "RELAXED_LIMITS",
     "ReferencePlacement",
     "SilkLimits",
     "label_centres",
@@ -72,6 +77,7 @@ __all__ = [
 ]
 
 _SHRINK_STEP = 0.1
+_MOST_PUSHES = 2  # a label pushed on may push one more; measured on a packed 46-part board, 1 to 3 gave the same result
 _NAMED = 2  # a text list's leading atoms: its name or kind, then what it says
 _DEFAULT_STROKE = 0.12  # KiCad's silkscreen line width for a drawing that names none
 _EPSILON = 1e-6
@@ -105,6 +111,14 @@ class SilkLimits:
     own_margin: float = 0.5
 
 
+#: What a packed board falls back on, in order: a label only has to be nearer its own part than any other, by less and
+#: less, and at last may stand up to 1.5 mm off. The size, the clearances and the edge stay the fab's.
+RELAXED_LIMITS = (
+    SilkLimits(own_margin=0.25),
+    SilkLimits(own_margin=0.05, offsets=(0.1, 0.25, 0.5, 1.0, 1.5)),
+)
+
+
 @dataclass(frozen=True)
 class ReferencePlacement:
     """The board text with the references placed, which ones moved or shrank, and the findings."""
@@ -135,11 +149,20 @@ class _Spot:
 
 @dataclass(frozen=True)
 class _Label:
-    """A reference's ink on the board, its text height and whether it reads upright (else turned)."""
+    """A reference's ink on the board, its side, its text height and whether it reads upright (else turned)."""
 
     box: Box
     height: float
     upright: bool
+    side: Side
+
+
+@dataclass(frozen=True)
+class _Choice:
+    """A spot a reference may take: clear of everything but the other references, and the label it makes there."""
+
+    spot: _Spot
+    label: _Label
 
 
 @dataclass(frozen=True)
@@ -248,23 +271,25 @@ def _apart(first: Box, second: Box) -> bool:
 
 
 class _Board:
-    """The board's outline, cut-outs and the fields both sides keep clear of, plus the texts placed."""
+    """The board's outline, cut-outs and the fields both sides keep clear of."""
 
     def __init__(self, board: BoardGeometry, text: str, limits: SilkLimits) -> None:
         self.board = board
         self.limits = limits
         self.fields = _fields(board, text, limits.clearance)
-        self.placed: dict[Side, list[_Label]] = {side: [] for side in Side}
 
-    def free(self, ink: Box, side: Side, label: _Label) -> bool:
+    def free(self, ink: Box, side: Side) -> bool:
+        """The ink lies on the board, clear of copper, courtyards and every silkscreen but the references."""
         field, polygon = self.fields[side], ink.polygon()
         if any(not _apart(ink, box) for box in (*field.copper, *field.silk)):
-            return False
-        if any(not _apart(ink, self._spaced(other, label)) for other in self.placed[side]):
             return False
         if any(ink.overlaps(piece.box) and polygons_overlap(polygon, piece) for piece in field.courtyards):
             return False
         return self._on_board(polygon)
+
+    def clash(self, label: _Label, other: _Label) -> bool:
+        """The two references stand too close to each other to read as two."""
+        return label.side is other.side and not _apart(label.box, self._spaced(other, label))
 
     def _spaced(self, other: _Label, label: _Label) -> Box:
         """``other``'s ink grown by the gap ``label`` keeps from it.
@@ -283,8 +308,8 @@ class _Board:
         box = other.box
         return Box(box.x0 - gx, box.y0 - gy, box.x1 + gx, box.y1 + gy)
 
-    def owned(self, ink: Box, ref: str, side: Side) -> bool:
-        """The ink's centre is ``own_margin`` nearer ``ref``'s courtyard than any other part's.
+    def owned(self, ink: Box, ref: str, side: Side, margin: float) -> bool:
+        """The ink's centre is ``margin`` nearer ``ref``'s courtyard than any other part's.
 
         The centre, not the ink's edge: a label wider than a narrow part reaches towards the
         neighbours beside it while plainly reading as the part it is centred on.
@@ -292,7 +317,7 @@ class _Board:
         centre, bodies = ink.centre, self.fields[side].bodies
         point = Box(centre.x, centre.y, centre.x, centre.y)
         own = min((_gap(point, box) for r, box in bodies if r == ref), default=0.0)
-        return all(_gap(point, box) >= own + self.limits.own_margin - _EPSILON for r, box in bodies if r != ref)
+        return all(_gap(point, box) >= own + margin - _EPSILON for r, box in bodies if r != ref)
 
     def interior(self) -> Point:
         outline = self.board.outline
@@ -402,15 +427,18 @@ def _sizes(style: _Style, limits: SilkLimits, *, written: bool) -> Iterator[_Sty
         yield _Style((round(height * scale, 6), round(width * scale, 6)), round(pen, 6), style.justify)
 
 
-def _find_spot(area: _Board, fp: FootprintView, text: TextView, *, written: bool) -> _Spot | None:
+def _choices(
+    area: _Board, fp: FootprintView, text: TextView, limits: SilkLimits, *, written: bool
+) -> Iterator[_Choice]:
+    """Every spot of ``fp``'s reference under ``limits`` that only another reference could take, best first."""
     courtyard = fp.courtyard_box
     side = _text_side(text)
     span = pad_span(fp)
     sides = sides_toward(courtyard, area.interior()) if is_connector(fp) else LABEL_SIDES
     style = _Style(text.size, text.pen, text.justify)
-    for size in _sizes(style, area.limits, written=written):
+    for size in _sizes(style, limits, written=written):
         own = ink_box(text.text, size.size, size.pen, size.justify)
-        for offset in area.limits.offsets:
+        for offset in limits.offsets:
             for angle in (0.0, 90.0):
                 turned = turned_box(own, angle)
                 for _, centre in label_centres(courtyard, turned, offset, sides, span):
@@ -420,11 +448,55 @@ def _find_spot(area: _Board, fp: FootprintView, text: TextView, *, written: bool
                         centre.x + turned.width / 2,
                         centre.y + turned.height / 2,
                     )
-                    label = _Label(ink, size.size[0], angle == 0.0)
-                    if area.free(ink, side, label) and area.owned(ink, fp.reference, side):
+                    if area.owned(ink, fp.reference, side, limits.own_margin) and area.free(ink, side):
                         anchor = Point(centre.x - turned.centre.x, centre.y - turned.centre.y)
-                        return _Spot(anchor, angle, size)
-    return None
+                        yield _Choice(_Spot(anchor, angle, size), _Label(ink, size.size[0], angle == 0.0, side))
+
+
+@dataclass
+class _Chooser:
+    """Gives each reference one of its spots so that no two stand too close, pushing labels on where that helps.
+
+    Attributes:
+        area: the board the labels stand on.
+        held: labels that stay where they are.
+        choices: each reference's spots so far, best first; those of relaxed limits follow the strict ones.
+        taken: the spot each reference has now.
+    """
+
+    area: _Board
+    held: list[_Label]
+    choices: dict[str, list[_Choice]]
+    taken: dict[str, _Choice]
+
+    def settle(self, ref: str, pushed_by: frozenset[str] = frozenset()) -> bool:
+        """Give ``ref`` its best free spot, or else one whose labels can all move to another spot of theirs."""
+        open_spots = [c for c in self.choices[ref] if not any(self.area.clash(c.label, h) for h in self.held)]
+        in_the_way = [self._in_the_way(c, ref) for c in open_spots]
+        for choice, others in zip(open_spots, in_the_way, strict=True):
+            if not others:
+                self.taken[ref] = choice
+                return True
+        if len(pushed_by) >= _MOST_PUSHES:
+            return False
+        return any(
+            self._push(ref, choice, others, pushed_by | {ref})
+            for choice, others in zip(open_spots, in_the_way, strict=True)
+            if not pushed_by.intersection(others)
+        )
+
+    def _in_the_way(self, choice: _Choice, ref: str) -> tuple[str, ...]:
+        return tuple(r for r, other in self.taken.items() if r != ref and self.area.clash(choice.label, other.label))
+
+    def _push(self, ref: str, choice: _Choice, others: tuple[str, ...], pushed_by: frozenset[str]) -> bool:
+        before = dict(self.taken)
+        for other in others:
+            del self.taken[other]
+        self.taken[ref] = choice
+        if all(self.settle(other, pushed_by) for other in others):
+            return True
+        self.taken = before
+        return False
 
 
 def _number(value: float) -> str:
@@ -457,12 +529,21 @@ def _font_written(item: Span) -> bool:
     return font is not None and child(font, "size") is not None
 
 
-def place_references(text: str, *, limits: SilkLimits | None = None) -> ReferencePlacement:
+def place_references(
+    text: str,
+    *,
+    limits: SilkLimits | None = None,
+    relaxed: Sequence[SilkLimits] = (),
+    refs: Collection[str] | None = None,
+) -> ReferencePlacement:
     """Every shown silkscreen reference of ``text`` moved beside its part (see the module text).
 
     Args:
         text: a ``.kicad_pcb`` text.
         limits: the clearances and the fab minimum; :class:`SilkLimits` by default.
+        relaxed: limits tried in order for the references ``limits`` leave without a spot (:data:`RELAXED_LIMITS`).
+            Only their ``own_margin``, ``offsets`` and sizes count; the clearances stay those of ``limits``.
+        refs: the references to place; ``None`` places all. The others stay, and the placed ones keep clear of them.
 
     Returns:
         The new text, the references moved and shrunk, and a ``reference-no-spot`` finding for each
@@ -476,54 +557,75 @@ def place_references(text: str, *, limits: SilkLimits | None = None) -> Referenc
         >>> placed.moved, placed.findings
         (('R1',), ())
     """
-    chosen = limits or SilkLimits()
     board = read_board(text)
     items = {reference(item): item for item in spans(text).items if item.head == "footprint"}
+    shown: list[_Shown] = []
+    others: list[_Label] = []
+    for fp in sorted(board.footprints, key=lambda f: natural(f.reference)):
+        label = shown_reference(fp)
+        found = reference_item(items[fp.reference]) if fp.reference in items else None
+        if label is None or found is None:
+            continue
+        if refs is None or fp.reference in refs:
+            shown.append(_Shown(fp, label, found[0]))
+        else:
+            others.append(_standing(label))
+    tiers = (limits or SilkLimits(), *relaxed)
+    area = _Board(board, text, tiers[0])
     stuck: frozenset[str] = frozenset()
     # A reference with no spot keeps its place, so one placed before it may sit on it: run again with
     # the stuck ones held from the start until no new one gets stuck (the set only grows, within the
     # board's references, so this ends).
-    result = _place_all(text, board, items, chosen, stuck)
-    while not (now := frozenset(f.items[0] for f in result.findings)) <= stuck:
+    taken = _take_spots(area, shown, tiers, others, stuck)
+    while not (now := frozenset(s.fp.reference for s in shown if s.fp.reference not in taken)) <= stuck:
         stuck |= now
-        result = _place_all(text, board, items, chosen, stuck)
-    return result
+        taken = _take_spots(area, shown, tiers, others, stuck)
+    return _written(text, shown, taken, tiers[-1])
 
 
-def _place_all(
-    text: str, board: BoardGeometry, items: dict[str, Span], chosen: SilkLimits, stuck: frozenset[str]
-) -> ReferencePlacement:
-    area = _Board(board, text, chosen)
-    order = sorted(board.footprints, key=lambda f: natural(f.reference))
-    for fp in order:
-        if fp.reference in stuck and (shown := shown_reference(fp)) is not None:
-            area.placed[_text_side(shown)].append(_Label(shown.outline.box, shown.size[0], shown.angle % 180 == 0))
+@dataclass(frozen=True)
+class _Shown:
+    """A part whose reference shows: the part, the text as it stands and the item that holds it."""
+
+    fp: FootprintView
+    text: TextView
+    item: Span
+
+
+def _standing(text: TextView) -> _Label:
+    return _Label(text.outline.box, text.size[0], text.angle % 180 == 0, _text_side(text))
+
+
+def _take_spots(
+    area: _Board, shown: Sequence[_Shown], tiers: Sequence[SilkLimits], others: list[_Label], stuck: frozenset[str]
+) -> dict[str, _Choice]:
+    """The spot each reference gets; the ``stuck`` ones get none and are kept clear of where they stand."""
+    held = [*others, *(_standing(s.text) for s in shown if s.fp.reference in stuck)]
+    chooser = _Chooser(area, held, {s.fp.reference: [] for s in shown}, {})
+    for limits in tiers:
+        for one in shown:
+            ref = one.fp.reference
+            if ref in stuck or ref in chooser.taken:
+                continue
+            chooser.choices[ref].extend(_choices(area, one.fp, one.text, limits, written=_font_written(one.item)))
+            chooser.settle(ref)
+    return chooser.taken
+
+
+def _written(text: str, shown: Sequence[_Shown], taken: dict[str, _Choice], last: SilkLimits) -> ReferencePlacement:
     edits: list[tuple[int, int, str]] = []
     moved: list[str] = []
     shrunk: list[str] = []
     findings: list[Finding] = []
-    for fp in order:
-        shown = shown_reference(fp)
-        found = reference_item(items[fp.reference]) if fp.reference in items else None
-        if shown is None or found is None:
+    for one in shown:
+        ref, choice = one.fp.reference, taken.get(one.fp.reference)
+        if choice is None:
+            findings.append(_no_spot(one.fp, one.text, last))
             continue
-        item = found[0]
-        spot = None if fp.reference in stuck else _find_spot(area, fp, shown, written=_font_written(item))
-        if spot is None:
-            findings.append(_no_spot(fp, shown, chosen))
-            if fp.reference not in stuck:
-                area.placed[_text_side(shown)].append(_Label(shown.outline.box, shown.size[0], shown.angle % 180 == 0))
-            continue
-        own = ink_box(shown.text, spot.style.size, spot.style.pen, spot.style.justify)
-        turned = turned_box(own, spot.angle)
-        ink = Box(
-            spot.anchor.x + turned.x0, spot.anchor.y + turned.y0, spot.anchor.x + turned.x1, spot.anchor.y + turned.y1
-        )
-        area.placed[_text_side(shown)].append(_Label(ink, spot.style.size[0], spot.angle == 0.0))
-        edits.extend(_edits(item, fp, spot))
-        moved.append(fp.reference)
-        if spot.style.size != shown.size:
-            shrunk.append(fp.reference)
+        edits.extend(_edits(one.item, one.fp, choice.spot))
+        moved.append(ref)
+        if choice.spot.style.size != one.text.size:
+            shrunk.append(ref)
     for start, end, new in sorted(edits, reverse=True):
         text = text[:start] + new + text[end:]
     return ReferencePlacement(text, tuple(moved), tuple(shrunk), tuple(findings))
