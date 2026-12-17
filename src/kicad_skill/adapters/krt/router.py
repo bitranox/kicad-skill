@@ -98,6 +98,8 @@ def run_on_copy(
 ) -> KrtRun:
     """One ``route.py`` run that edits ``copy`` in place (a staged copy, never the user's board).
 
+    A run that fails leaves ``copy`` as it was before that run.
+
     Raises:
         ToolError: the router's Python cannot start or the run passes ``timeout``.
     """
@@ -114,7 +116,11 @@ def _stage(board: Path, folder: Path) -> Path:
 
 def _run(installation: KrtInstallation, copy: Path, args: Sequence[str], *, timeout: float) -> KrtRun:
     argv = [str(installation.python), str(installation.route_script), str(copy), "--overwrite", *args]
+    before = copy.read_bytes()
     done = run_tool(argv, cwd=copy.parent, env=krt_environment(), timeout=timeout)
+    if done.returncode != 0:
+        # route.py writes the board in place, so one that dies inside the write (a full disk) leaves half a file
+        copy.write_bytes(before)
     log = "\n".join((done.stdout + done.stderr).strip().splitlines()[-LOG_LINES:])
     return KrtRun(args=tuple(args), returncode=done.returncode, log=log)
 

@@ -8,6 +8,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 
+- A router run that fails while writing the board no longer ends `board place-auto` or `route all` with `the board file
+  does not parse whole`: KRT writes the board in place, so it left half a file, which was then read. The copy now goes back to what it was before the failed run, the result names that run and its exit
+  code, and `board place-auto` logs the router's last line for the seed and goes on with the next one.
 - `board place-auto` keeps every part it moves at least rule 23's 4.5 mm from each mounting hole's screw: the placer
   was never told about the holes, so on a 73 x 33 mm board it put F1's courtyard 3.72 mm from a corner hole. Each
   hole now goes to KRT as a circular keep-out only the hole itself may stand in.

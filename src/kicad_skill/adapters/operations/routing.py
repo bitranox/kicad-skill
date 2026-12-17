@@ -62,6 +62,7 @@ __all__ = [
     "route_board",
     "route_setup",
     "routed_drc",
+    "run_failure",
     "settings_from_config",
     "stage_board",
 ]
@@ -204,6 +205,12 @@ def _held_back(action: RouteAction, summary: DrcSummary, *, keep_partial: bool) 
 def _failed_run(routed: RoutedBoard) -> str:
     failed = next(run for run in routed.runs if run.returncode != 0)
     return f"not written: route.py run {len(routed.runs)} ({' '.join(failed.args)}) exited {failed.returncode}"
+
+
+def run_failure(data: RouteData) -> str:
+    """Why a routing has no DRC to judge: which router run failed, and the last line that run printed."""
+    last = next((line for run in data.runs if run.returncode != 0 for line in reversed(run.log.splitlines())), "")
+    return f"{data.not_written}: {last}" if last else data.not_written
 
 
 def stage_board(pcb: Path, folder: Path, text: str) -> Path:

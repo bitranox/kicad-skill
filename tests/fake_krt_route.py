@@ -5,7 +5,8 @@ It understands just enough of route.py's command line to be told apart from it i
 named net at the given width; an undo removes every segment of those nets. Each call is appended
 as one JSON line to the file ``FAKE_KRT_LOG`` names (argv, working folder, the files beside the
 board, any foreign-Python variables it was given, and its KICAD_RECONCILE_RIP_ESCALATION).
-``FAKE_KRT_FAIL`` makes the call whose flags include it exit 3 without writing.
+``FAKE_KRT_FAIL`` makes the call whose flags include it exit 3 without writing; ``FAKE_KRT_CUT`` makes
+it stop inside the write, as route.py does on a full disk: half the board in the file, exit 1.
 """
 
 from __future__ import annotations
@@ -56,13 +57,18 @@ def _edit(text: str, args: list[str]) -> str:
 
 
 def main() -> int:
-    """Edit the board as the arguments say; the exit code is route.py's (0, or 3 when told to fail)."""
+    """Edit the board as the arguments say; the exit code is route.py's (0, or 3 or 1 when told to fail)."""
     board, args = Path(sys.argv[1]), sys.argv[3:]
     _record(board)
     if os.environ.get("FAKE_KRT_FAIL", "\0") in args:
         sys.stdout.write("fake route.py: refusing as asked\n")
         return 3
-    board.write_text(_edit(board.read_text(encoding="utf-8"), args), encoding="utf-8")
+    edited = _edit(board.read_text(encoding="utf-8"), args)
+    if os.environ.get("FAKE_KRT_CUT", "\0") in args:
+        board.write_text(edited[: edited.index('"') + 2], encoding="utf-8")
+        sys.stdout.write("OSError: [Errno 28] No space left on device\n")
+        return 1
+    board.write_text(edited, encoding="utf-8")
     sys.stdout.write("fake route.py: done\n")
     return 0
 

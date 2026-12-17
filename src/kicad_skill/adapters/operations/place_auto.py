@@ -75,7 +75,7 @@ from kicad_skill.adapters.operations.llm_repair import (
 from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSettings
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part, route_board_ordered
-from kicad_skill.adapters.operations.routing import stage_board
+from kicad_skill.adapters.operations.routing import run_failure, stage_board
 from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch
 from kicad_skill.adapters.operations.routing_results import RouteData
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, POWER_CHAIN_HOLD, net_tie_anchor, plan_blocks
@@ -580,6 +580,8 @@ class _SeedRouter:
     def _judged(self, run: _Routed) -> tuple[PlaceSeedData, bytes | None]:
         data = run.outcome.data
         drc = data.drc if isinstance(data, RouteData) else None
+        if isinstance(data, RouteData) and drc is None:
+            logger.warning("seed %d: routing failed: %s", run.seed, run_failure(data))
         geo = read_board(run.routed.decode("utf-8"))
         # Ground nets by name, without the netlist: the cost leaves ground copper out, and a ground only the netlist
         # names has no pad on the board, so the router laid no copper on it; the netlist would change nothing here.

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from krt_fixtures import fake_installation
 
-from kicad_skill.adapters.krt.router import route_copy
+from kicad_skill.adapters.krt.router import route_copy, run_on_copy
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -78,6 +78,20 @@ def test_a_failing_run_stops_the_request_and_yields_no_board(tmp_path: Path, mon
     assert routed.board is None
     assert [run.returncode for run in routed.runs] == [3]
     assert "refusing as asked" in routed.runs[0].log
+
+
+def test_a_run_that_dies_inside_its_write_leaves_the_copy_as_it_was_before_that_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = _project(tmp_path)
+    installation = fake_installation(tmp_path)
+    assert run_on_copy(installation, copy, ("--nets", "B")).returncode == 0
+    before = copy.read_bytes()
+    monkeypatch.setenv("FAKE_KRT_CUT", "--undo")
+    run = run_on_copy(installation, copy, ("--nets", "A", "--undo"))
+    assert run.returncode == 1
+    assert "No space left" in run.log
+    assert copy.read_bytes() == before
 
 
 def test_the_routers_python_does_not_see_this_processs_virtualenv(
