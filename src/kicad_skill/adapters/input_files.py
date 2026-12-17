@@ -18,6 +18,7 @@ from typing import IO, TypeVar
 from pydantic import BaseModel, ValidationError
 
 __all__ = [
+    "MAX_JSON_DEPTH",
     "MAX_JSON_INT_DIGITS",
     "MAX_JSON_VALUES",
     "MAX_SHOWN_PROBLEMS",
@@ -39,6 +40,11 @@ _Model = TypeVar("_Model", bound=BaseModel)
 #: does not fit its model costs a problem of a few hundred bytes more, so a 4 MiB list once took 1.6 GB to refuse.
 MAX_JSON_VALUES = 1 << 16
 
+#: The most arrays and objects a file read here may hold inside one another. A change list, the deepest of them, nests
+#: fewer than ten. Python's own limit is no bound: since 3.14 the decoder nests as deep as the thread's stack reaches,
+#: so under an unlimited stack it reads a list nested as deep as :data:`MAX_JSON_VALUES` allows.
+MAX_JSON_DEPTH = 64
+
 #: The most digits an integer in a file read here may have: CPython's default ``int_max_str_digits``, set here so
 #: every interpreter refuses the same literal whatever its own limit (a Python 3.10 before 3.10.7 has none, and
 #: ``PYTHONINTMAXSTRDIGITS=0`` lifts it). No number a review or a moves file holds comes near it.
@@ -48,8 +54,9 @@ MAX_JSON_INT_DIGITS = 4300
 MAX_SHOWN_PROBLEMS = 10
 
 #: A JSON string, skipped whole (its brackets and commas are text); a lone quote, which opens a string that never
-#: ends, so the count stops there and the parse refuses it; or a bracket or comma, each of which opens a value.
-_JSON_TOKEN = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"|"|[\[{,]')
+#: ends, so the count stops there and the parse refuses it; or an opening bracket or a comma, each of which opens a
+#: value, or a closing bracket.
+_JSON_TOKEN = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"|"|[\[{,\]}]')
 
 
 class InputError(ValueError):
@@ -134,29 +141,44 @@ def capped_json(path: str | Path, *, role: str, max_bytes: int) -> tuple[Path, o
 
 
 def parsed_json(raw: bytes, *, source: Path) -> object:
-    """What the JSON ``raw``, read from ``source``, holds; its values counted before it is parsed.
+    """What the JSON ``raw``, read from ``source``, holds; its values and nesting counted before it is parsed.
 
     Raises:
         InputError: ``raw`` holds more than :data:`MAX_JSON_VALUES` values (the count stops there, so the rest is
-            never looked at), nests deeper than Python parses, holds an integer of more than
+            never looked at), nests deeper than :data:`MAX_JSON_DEPTH`, holds an integer of more than
             :data:`MAX_JSON_INT_DIGITS` digits, or is not UTF-8 or not JSON.
     """
-    values = 1
-    for token in _JSON_TOKEN.finditer(raw):
-        if token.group() == b'"':
-            break
-        if len(token.group()) == 1:
-            values += 1
-            if values > MAX_JSON_VALUES:
-                raise InputError(f"{source} holds more than {MAX_JSON_VALUES} JSON values")
+    _check_shape(raw, source=source)
     try:
         return json.loads(raw.decode("utf-8"), parse_int=_bounded_int)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise InputError(f"{source} is not JSON: {error}") from None
     except _LongIntegerError:
         raise InputError(f"{source} holds an integer of more than {MAX_JSON_INT_DIGITS} digits") from None
-    except RecursionError:
-        raise InputError(f"{source} nests deeper than Python parses JSON") from None
+
+
+def _check_shape(raw: bytes, *, source: Path) -> None:
+    """Refuse JSON of too many values or too deep a nesting from its brackets and commas, parsing nothing.
+
+    Raises:
+        InputError: ``raw`` holds more than :data:`MAX_JSON_VALUES` values or nests deeper than
+            :data:`MAX_JSON_DEPTH`.
+    """
+    values, depth, deepest = 1, 0, 0
+    for found in _JSON_TOKEN.finditer(raw):
+        token = found.group()
+        if token == b'"':
+            break
+        if token in (b"]", b"}"):
+            depth -= 1
+        elif len(token) == 1:
+            values += 1
+            if values > MAX_JSON_VALUES:
+                raise InputError(f"{source} holds more than {MAX_JSON_VALUES} JSON values")
+            depth += token != b","
+            deepest = max(deepest, depth)
+    if deepest > MAX_JSON_DEPTH:
+        raise InputError(f"{source} nests deeper than {MAX_JSON_DEPTH} levels of JSON")
 
 
 class _LongIntegerError(ValueError):

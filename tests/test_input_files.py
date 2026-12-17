@@ -1,6 +1,6 @@
-"""The capped read every caller-passed JSON file goes through: a file that grows while it is read is refused.
+"""The capped read of a caller-passed JSON file: one that grows while it is read, or nests too deep, is refused.
 
-The file here is a real file in ``tmp_path``; what makes it grow is a second handle appending to it after the reader
+The growing file is a real file in ``tmp_path``; what makes it grow is a second handle appending to it after the reader
 took its size, which is what another process writing the file at that moment does. Nothing of kicad_skill is
 patched: the open file is handed to :func:`capped_bytes`, the read every capped JSON reader makes.
 """
@@ -8,12 +8,12 @@ patched: the open file is handed to :func:`capped_bytes`, the read every capped 
 from __future__ import annotations
 
 import io
-from typing import TYPE_CHECKING
+import json
+from pathlib import Path
 
-from kicad_skill.adapters.input_files import InputError, capped_bytes, capped_json
+import pytest
 
-if TYPE_CHECKING:
-    from pathlib import Path
+from kicad_skill.adapters.input_files import MAX_JSON_DEPTH, InputError, capped_bytes, capped_json, parsed_json
 
 
 class GrowsWhenRead(io.FileIO):
@@ -79,3 +79,22 @@ def test_capped_json_reads_through_the_capped_read(tmp_path: Path) -> None:
         assert str(refused) == f"{path} is larger than 14 bytes"
     else:
         raise AssertionError("a file one byte over the cap was read")
+
+
+@pytest.mark.parametrize(("opening", "closing"), [("[", "]"), ('{"a":[', "]}")], ids=["arrays", "objects-and-arrays"])
+def test_json_is_read_to_the_nesting_bound_and_refused_one_level_past_it(opening: str, closing: str) -> None:
+    """The bound is the reader's own: how deep the decoder itself goes differs by Python version and stack size."""
+    source = Path("list.json")
+    pairs = MAX_JSON_DEPTH // len(closing)
+    at_bound = opening * pairs + closing * pairs
+    parsed_json(at_bound.encode(), source=source)
+    with pytest.raises(InputError) as refused:
+        parsed_json(f"[{at_bound}]".encode(), source=source)
+    assert str(refused.value) == f"list.json nests deeper than {MAX_JSON_DEPTH} levels of JSON"
+
+
+def test_only_open_brackets_count_as_nesting() -> None:
+    """Arrays side by side, and brackets inside a string, nest no deeper than the one array around them."""
+    beside: list[object] = [[] for _ in range(MAX_JSON_DEPTH + 1)]
+    text = "[" * (MAX_JSON_DEPTH + 1)
+    assert parsed_json(json.dumps([*beside, {}, text]).encode(), source=Path("list.json")) == [*beside, {}, text]

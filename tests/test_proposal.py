@@ -22,6 +22,7 @@ import pytest
 from role_fixtures import board, pad, part
 
 from kicad_skill.adapters.input_files import (
+    MAX_JSON_DEPTH,
     MAX_JSON_INT_DIGITS,
     MAX_JSON_VALUES,
     MAX_SHOWN_PROBLEMS,
@@ -522,11 +523,11 @@ def test_the_reading_stops_at_the_value_budget_before_the_rest_of_the_file(tmp_p
         read_proposal(folder)
 
 
-def test_json_nested_deeper_than_python_parses_is_refused_as_input(tmp_path: Path) -> None:
+def test_json_nested_as_deep_as_the_value_budget_allows_is_refused_as_input(tmp_path: Path) -> None:
     folder = _written(tmp_path).folder
     depth = MAX_JSON_VALUES - 1
     _replace(folder, PROPOSAL_CHANGES, "[" * depth + "]" * depth)
-    with pytest.raises(InputError, match=f"{PROPOSAL_CHANGES} nests deeper than"):
+    with pytest.raises(InputError, match=f"{PROPOSAL_CHANGES} nests deeper than {MAX_JSON_DEPTH} levels"):
         read_proposal(folder)
 
 

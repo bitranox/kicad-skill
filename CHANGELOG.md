@@ -14,9 +14,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 - `data.labels` of `board place-auto`, `board apply-moves` and the placement review no longer holds `returncode` and
   `log`: the labels are placed by kicad-skill itself, not by a tool run.
+- Runtime floor raised: `filelock>=4.4.2` on Python 3.11 and later.
 
 ### Fixed
 
+- A JSON file a command reads (a moves file, a review's change list, `sheet-changes.json`) is refused when it nests
+  deeper than 64 levels. The refusal relied on Python's own limit, which from Python 3.14 on is the size of the
+  stack: with an unlimited stack such a file was parsed and then refused with a message about its fields.
 - `board place-auto` and `board apply-moves` place each reference label where it reads as its own part's: nearer that
   part than any other, under no body. KRT's label tool, used until now, has no such rule, so on a packed 73 x 33 mm
   board the labels of R1 and C9 stood at each other's part. A label without a free spot now pushes the labels in its way
