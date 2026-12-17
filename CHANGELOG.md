@@ -12,6 +12,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   deeper than 64 levels. The refusal relied on Python's own limit, which from Python 3.14 on is the size of the
   stack: with an unlimited stack such a file was parsed and then refused with a message about its fields.
 
+### Changed
+
+- Runtime floor raised: `filelock>=4.4.2` on Python 3.11 and later.
+
 ## [0.7.1] - 2026-12-14
 
 ### Fixed
