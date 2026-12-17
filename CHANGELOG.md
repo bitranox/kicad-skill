@@ -12,6 +12,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   as `board place-auto` does, or with `--ref` only those of the named parts. It moves silkscreen text only, writes the
   labels that found a spot and names each one that found none in `data.unchanged`.
 
+### Fixed
+
+- The traced ground pours `board place-auto` and `board apply-moves` write now lie above the other ground's pour
+  (priority 1). At equal priority KiCad split the copper where they meet by zone id, so the fill changed with every
+  regenerated set of ids.
+
 ## [0.8.0] - 2026-12-17
 
 ### Added

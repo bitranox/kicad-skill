@@ -97,7 +97,14 @@ from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.silk import RELAXED_LIMITS, place_references
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
-from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, remove_named, zone_item
+from kicad_skill.domain.pcb.zones import (
+    COPPER_LAYERS,
+    TRACED_POUR_PRIORITY,
+    ZoneShape,
+    insert_items,
+    remove_named,
+    zone_item,
+)
 from kicad_skill.domain.placement import PlacementError, turn_group
 from kicad_skill.domain.routing.judge import PlacementGrade, SeedKey, copper_cost, seed_key, traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
@@ -512,7 +519,7 @@ def with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[
     geo = read_board(text)
     outlines = [(net, ground_outline(geo, net, others=grounds - {net}, join=Joining())) for net in traced]
     items = [
-        zone_item(net, layer, ZoneShape(piece), name=f"place {net}")
+        zone_item(net, layer, ZoneShape(piece), name=f"place {net}", priority=TRACED_POUR_PRIORITY)
         for net, outline in outlines
         for piece in outline.pieces
         for layer in COPPER_LAYERS

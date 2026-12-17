@@ -34,6 +34,7 @@ from kicad_skill.adapters.operations.place_auto import (
     unrouted_seed,
     with_ground_outlines,
 )
+from kicad_skill.domain.pcb.cooling import COOLING_PRIORITY
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, POWER_CHAIN_HOLD
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint_support import (
@@ -46,6 +47,7 @@ from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.polygon import Point
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult
+from kicad_skill.domain.pcb.zones import TRACED_POUR_PRIORITY
 from kicad_skill.domain.routing.order import OrderRequest
 from kicad_skill.domain.schematic.netlist import parse_netlist
 
@@ -379,6 +381,17 @@ def test_a_seeds_traced_ground_is_poured_in_one_piece_joined_by_a_strip() -> Non
     poured, summary = with_ground_outlines(text, ("GNDA",), frozenset({"GNDA", "GNDD"}))
     assert _gnda_zones(poured) == [(("F.Cu",), 1), (("B.Cu",), 1)]
     assert (summary.joined, summary.left_out, summary.split) == (1, (), False)
+
+
+def test_a_traced_pour_lies_above_the_rest_pour_and_below_the_cooling_zones() -> None:
+    # At equal priority the copper where the two grounds' pours meet went to one or the other by zone id, so the
+    # fill changed with each regenerated set of ids (pwm SMD: about 4 mm2 between GNDA and GNDD).
+    text = board(_gnda("R1", 10, 20), _gnda("R2", 40, 20), _gndd("R3", 25, 5))
+    poured, _ = with_ground_outlines(text, ("GNDA",), frozenset({"GNDA", "GNDD"}))
+    zones = [line for line in poured.splitlines() if '"kicad_skill:place GNDA"' in line]
+    assert len(zones) == 2
+    assert all(f"(priority {TRACED_POUR_PRIORITY})" in zone for zone in zones)
+    assert 0 < TRACED_POUR_PRIORITY < COOLING_PRIORITY
 
 
 def test_a_place_only_seed_carries_its_traced_pour_and_the_key_judge_moves_reports_for_it_as_written() -> None:

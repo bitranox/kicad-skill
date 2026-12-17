@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 __all__ = [
     "COPPER_LAYERS",
     "NAME_PREFIX",
+    "TRACED_POUR_PRIORITY",
     "Connection",
     "PourRules",
     "ZoneError",
@@ -66,6 +67,10 @@ COPPER_LAYERS = ("F.Cu", "B.Cu")
 
 #: Every item this module writes is named with this prefix.
 NAME_PREFIX = "kicad_skill:"
+
+#: A traced ground pour lies above the pour of the other ground (priority 0): where two zones of equal priority meet,
+#: KiCad decides which one gets the copper by their ids, so the fill moved with every new set of zone ids.
+TRACED_POUR_PRIORITY = 1
 
 _UUIDS = uuid.UUID("6f1c2a52-9d1e-4f5c-8b0e-5d2d7c1a0b5e")
 _EPSILON = 1e-9

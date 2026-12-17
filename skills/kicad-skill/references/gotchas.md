@@ -5,6 +5,13 @@ KiCad 10.0.8. One entry each: the trap, the symptom, what to do.
 
 ## kicad-cli
 
+### Zones of equal priority split their meeting copper by zone id
+
+Two pours of different nets that meet compete for the copper between them. At equal priority the result depends on the zones' ids: measured 2026-12-17 (KiCad 10.0.8) on a two-ground board, four sets of
+fresh zone uuids gave three different fills, up to about 4 mm2 moving between the nets, with no DRC message. With one
+zone at a higher `(priority N)` all four fills were the same. Give overlapping pours distinct priorities; the traced
+ground pours `board place-auto` writes have priority 1, the other ground's pour 0.
+
 ### Messages and descriptions follow the locale
 
 - Trap: kicad-cli prints its status lines and writes each violation's `description` in the user's language.

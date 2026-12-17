@@ -66,7 +66,7 @@ RULE17_TABLES: dict[str, tuple[tuple[float, float], ...]] = {
     "TO-252": ((0.0, 103.0), (194.0, 60.0), (645.0, 47.0)),
 }
 
-#: The cooling zones lie above the ground pours (priority 0) so their copper is never knocked out.
+#: The cooling zones lie above the ground pours (priority 0, a traced one 1) so their copper is never knocked out.
 COOLING_PRIORITY = 2
 
 _STEP = 0.5
