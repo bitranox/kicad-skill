@@ -58,8 +58,12 @@ def _jobset(folder: Path) -> Path:
     return path
 
 
-def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
-    """Route, move, rename and place calls; two route the ring board, where the stand-in router leaves nets open."""
+def _route_calls(board: Path, ring: Path, labels: Path) -> list[ToolCall]:
+    """Route, move, rename and place calls; two route the ring board, where the stand-in router leaves nets open.
+
+    The labels are placed on a copy of the ring board of their own: a write to the ring would replace the
+    ``.bak`` the last route call is judged by.
+    """
     roles = board.parent / "roles.toml"
     roles.write_text('[blocks]\nR1 = "only"\n', encoding="utf-8")
     request = {"scope": "nets", "names": ["A"], "reroute": True, "rules": {"track_width": 0.5}}
@@ -75,7 +79,7 @@ def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
         ),
         ToolCall("board_draw_routes", {"board": str(ring), "routes": {"routes": [_STUB]}}),
         ToolCall("board_round_bends", {"board": str(ring)}),
-        ToolCall("board_place_labels", {"board": str(ring), "refs": ["R2"]}),
+        ToolCall("board_place_labels", {"board": str(labels), "refs": ["R2"]}),
         ToolCall("board_steer_routes", {"board": str(ring), "steer": _STEER}),
         ToolCall("route", {"board": str(ring), "request": request}),
         ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
@@ -218,7 +222,8 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     fake_build(cache)
     ring = ring_board(tmp_path / "ring" / "ring.kicad_pcb")
     ring_before = ring.read_bytes()
-    calls = _calls(small, real, tmp_path) + _route_calls(routed, ring)
+    labels = ring_board(tmp_path / "labels" / "ring.kicad_pcb")
+    calls = _calls(small, real, tmp_path) + _route_calls(routed, ring, labels)
     env = {"KICAD_SKILL___KRT__CACHE_DIR": str(cache), "PATH": claude_on_path(tmp_path / "bin")}
     _, replies = mcp_session(calls, errlog=tmp_path / "server.err", extra_env=env)
     by_call: dict[str, ToolReply] = {}
