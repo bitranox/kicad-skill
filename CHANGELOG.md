@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-17
+
 ### Added
 
 - `board round-bends` (MCP `board_round_bends`) makes every 45 and 90 degree bend of a routed board's tracks an arc, one
