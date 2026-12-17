@@ -6,6 +6,22 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `board finish-tracks` (MCP `board_finish_tracks`) finishes a routed board's tracks before `board round-bends`. It
+  moves a straight track to the middle of its gap where foreign copper is close on both sides and no ground pour could
+  fill either side, its neighbours keeping their directions; then it widens the supply nets into the room around them,
+  each piece to at most twice its routed width and 3.0 mm (`--max-width PATTERN=MM` sets another ceiling,
+  `--net PATTERN` adds nets). Signal and ground tracks keep their width. KiCad refills and checks each change; one that
+  adds an error or an unconnected item, splits a ground pour, or leaves a pour less than 95% of its area
+  (`--keep-pour PERCENT`) is left out and named with the reason.
+
+### Fixed
+
+- The clearance check `board round-bends` runs before KiCad's DRC counts the copper a flattened curve leaves out
+  (round pads, rounded pads, arc tracks), so it no longer passes an arc that KiCad then finds a few hundredths of a
+  millimetre nearer than its clearance.
+
 ## [0.9.1] - 2026-12-17
 
 ### Fixed

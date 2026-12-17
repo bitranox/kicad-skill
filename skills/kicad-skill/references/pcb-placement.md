@@ -326,7 +326,33 @@ where parts go.
     stopped it (`subtype`, `is_error`, `stopped_at_cap`, `max_usd`).
     `kicad-skill board review-placement` (step 8) takes a routed board too: each list of moves is then judged as
     `board apply-moves` judges it, and `board apply-review` writes the result once you have looked.
-11. Make the bends round, as the last change to the copper: commit the board, then run
+11. Finish the tracks, after the repairs and before the round bends: commit the board, then run
+    `kicad-skill board finish-tracks BOARD` (MCP `board_finish_tracks` with `board`). KiCad refills the zones and
+    checks the result of each change below before it is kept.
+    - Centring, first: a straight track with foreign copper close on both sides moves to the middle of its gap, only
+      where neither side could hold the ground pour anyway (narrower than the pour's clearance plus its minimum width).
+      Its neighbours keep their directions; the joints slide along them. The centring is kept or refused as a whole:
+      `data.centred` lists the moved pieces, `data.centring_kept` says whether they are in the result and
+      `data.centring_reason` why not.
+    - Widening: the supply nets, the widest-routed first and each on top of those kept, grow into the room their copper
+      has at the project's clearances. Each run of joined pieces between pads, vias and branches gets one width: at most
+      twice its routed width and 3.0 mm, and only as wide as its tightest spot allows, so widening adds no width step
+      that `board round-bends` would have to skip. `--max-width 'PATTERN=MM'` puts another ceiling, higher or lower, in
+      place of the 3.0 mm for the nets it matches (the first match wins; twice the routed width still holds). A net
+      counts as supply only when it is not ground (a name holding `GND` or starting with `VSS`) and a pin on it is typed
+      as power (a regulator's input or output, an IC's supply pin), so a power entry chain of passive pins (rule 16:
+      connector, fuse, diode) is widened only when named: `--net 'VIN_*'`, under the same limits. Both options repeat
+      and take fnmatch patterns. Signal and ground tracks keep their width unless `--net` names them.
+    - A change (the centring, or one net's widening) is kept only when it adds no DRC error and no unconnected item,
+      leaves each ground pour in as many pieces as before (no option relaxes that), and leaves each pour at least 95% of
+      its area (`--keep-pour 90` allows a loss of 10%). Read `data.nets`: each net's `kept` and, when it was left out,
+      its `reason`; `data.grounds` gives each pour's pieces and area before and after. `yes` means written, some changes
+      left out or none, or nothing to centre or widen; `no` means every change was refused, or the write was. A written
+      board carries the refilled zones.
+    - Run it once: a second run widens the widened tracks again, up to twice their new width and the ceiling. To route a
+      net again afterwards, go back to the board committed before this step (`git checkout COMMIT -- BOARD`, which drops
+      every change made to the board since), route there, and run this step again.
+12. Make the bends round, as the last change to the copper: commit the board, then run
     `kicad-skill board round-bends BOARD` (MCP `board_round_bends` with `board`). Every corner of the tracks, 45 and 90
     degrees or any other angle, becomes an arc where one fits, and one arc replaces a whole straight-diagonal-straight
     bend where that fits. Run it after the repairs and before the final checks and `fab export`: a net routed again

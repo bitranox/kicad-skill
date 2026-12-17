@@ -40,7 +40,8 @@ CLI command and MCP tool names: `version`, `erc`, `drc`, `netlist same` / `netli
 `board problems` / `board_problems`, `board area` / `board_area` and `board_area_render`,
 `board nearest-fit` / `board_nearest_fit`, `board apply-moves` / `board_apply_moves`,
 `board draw-routes` / `board_draw_routes`, `board steer-routes` / `board_steer_routes`,
-`board round-bends` / `board_round_bends`, `board place-labels` / `board_place_labels`,
+`board finish-tracks` / `board_finish_tracks`, `board round-bends` / `board_round_bends`,
+`board place-labels` / `board_place_labels`,
 `board pour-check` / `board_pour_check`, `board review-placement` / `board_review_placement`,
 `board apply-review` / `board_apply_review`, `board judge-moves` (CLI only: the review's judge),
 `schematic review` / `schematic_review`, `schematic apply-review` / `schematic_apply_review`, and
@@ -52,8 +53,7 @@ rip_existing}}` and `keep_partial`; `route_undo` takes `scope: nets|components`,
 `board_apply_moves` takes `moves: {moves: [{reference, shift, rotate, caps_along} or {block or parts, shift, rotate,
 caps_along}], roles, netlist, keep: better|always}`;
 `board_problems` and `board_area` take `files: {roles, netlist}`; `net_rename`
-takes `old`, `new` and `force`; `board_review_placement` takes `board` and `review: {roles, netlist, llm_model,
-llm_max_usd}`; `board_apply_review` and `schematic_apply_review` take `proposal`, `accept` and `force`;
+takes `old`, `new` and `force`; `board_apply_review` and `schematic_apply_review` take `proposal`, `accept` and `force`;
 `schematic_review` takes `root` and `review: {netlist, llm_model, llm_max_usd}`. `schematic_review` and
 `schematic_apply_review` run only the generator `schematic-generator.json` beside the root names
 (`{"argv": [...], "workdir": "."}`) and refuse without that file (`GeneratorFileMissingError`). The CLI
@@ -169,7 +169,8 @@ kicad-skill jlc board.kicad_pcb --json               # JLCPCB BOM + CPL into fab
 - All five must answer `yes`, with nothing under `skipped`, before you say the files are ready.
 - `jlc` answers `no` while a fitted part has no LCSC number (`data.no_lcsc`) or no position
   (`data.missing_position`); it still writes both files, so a written CSV is not a ready order.
-- Before these checks, after the last routing: `board round-bends` (references/pcb-placement.md, step 11).
+- Before these checks, after the last routing: `board finish-tracks`, then `board round-bends`
+  (references/pcb-placement.md, steps 11 and 12).
 - Zones: `drc --refill-zones` refills for the check only; add `--save-board` to write the refilled
   board (through the guard) before `fab export`, so the Gerbers carry the fills.
 - `fab export` takes the BOM from the schematic; with `--netlist board.net` (a board built from a
