@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-17
+
 ### Added
 
 - `board finish-tracks` (MCP `board_finish_tracks`) finishes a routed board's tracks before `board round-bends`. It
