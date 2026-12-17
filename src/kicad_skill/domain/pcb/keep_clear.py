@@ -5,19 +5,21 @@ Each thing is a :class:`Shape` that tells how far a point lies from it and the g
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field
 from itertools import pairwise
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, point_segment_distance
+from kicad_skill.domain.routing.steer import class_sizes
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry
 
-__all__ = ["KeepClear", "OwnCopper", "Shape", "TrackGaps", "own_copper"]
+__all__ = ["KeepClear", "OwnCopper", "Shape", "TrackGaps", "own_copper", "track_gaps"]
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,38 @@ class TrackGaps:
     copper: float = 0.2
     hole: float = 0.25
     edge: float = 0.5
+
+
+def track_gaps(project: str | None) -> TrackGaps:
+    """The gaps a ``.kicad_pro`` text asks for: the largest clearance of any net class, its hole and edge minimums.
+
+    What the text does not set (KiCad writes 0 for "not set"), or no readable text at all, keeps the defaults.
+
+    Example:
+        >>> rules = '"board": {"design_settings": {"rules": {"min_copper_edge_clearance": 0.3}}}'
+        >>> track_gaps('{"net_settings": {"classes": [{"name": "Default", "clearance": 0.25}]}, ' + rules + "}")
+        TrackGaps(copper=0.25, hole=0.25, edge=0.3)
+    """
+    usual = TrackGaps()
+    minimums = _minimums(project)
+    copper = [*class_sizes(project)[1], minimums.get("min_clearance", 0.0)]
+    return TrackGaps(
+        copper=max(copper) or usual.copper,
+        hole=minimums.get("min_hole_clearance") or usual.hole,
+        edge=minimums.get("min_copper_edge_clearance") or usual.edge,
+    )
+
+
+def _minimums(project: str | None) -> dict[str, float]:
+    """The number-valued board design rules of a ``.kicad_pro`` text; none for no or unreadable text."""
+    try:
+        level: object = json.loads(project or "{}")
+    except ValueError:
+        return {}
+    for key in ("board", "design_settings", "rules"):
+        level = cast("dict[str, object]", level).get(key) if isinstance(level, dict) else None
+    rules = cast("dict[str, object]", level) if isinstance(level, dict) else {}
+    return {k: float(v) for k, v in rules.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
 
 
 @dataclass(frozen=True)

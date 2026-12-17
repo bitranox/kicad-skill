@@ -18,6 +18,7 @@ Each rule, or each part of a rule, ends with who handles it in kicad-skill today
 - **pour-check**: `kicad-skill board pour-check BOARD` (MCP `board_pour_check`) answers whether each ground net is
   one piece of copper without its tracks: KiCad refills a copy with the ground tracks taken off and its DRC names
   the pour pieces only tracks joined. A pad outside every pour of its net is listed, never counted as a split.
+- **lint**: `kicad-skill board problems BOARD` (MCP `board_problems`) reports it under the rule id named.
 - **drawer**: nothing in kicad-skill checks it. A clean DRC says nothing about a drawer rule; measure it from the
   pad positions (a script or a test in the board project) or check it by eye on the rendered board.
 
@@ -317,3 +318,25 @@ where parts go.
     stopped it (`subtype`, `is_error`, `stopped_at_cap`, `max_usd`).
     `kicad-skill board review-placement` (step 8) takes a routed board too: each list of moves is then judged as
     `board apply-moves` judges it, and `board apply-review` writes the result once you have looked.
+11. Make the bends round, as the last change to the copper: commit the board, then run
+    `kicad-skill board round-bends BOARD` (MCP `board_round_bends` with `board`). Every corner of the tracks, 45 and 90
+    degrees or any other angle, becomes an arc where one fits, and one arc replaces a whole straight-diagonal-straight
+    bend where that fits. Run it after the repairs and before the final checks and `fab export`: a net routed again
+    later, a moved part's nets included, has the router's angular corners again, so run it once more after that.
+    - A corner no arc fits is skipped on its own; the others are still rounded. KiCad then refills and checks the
+      whole result. When that has more unconnected items or DRC errors than the board had, nothing is written at all,
+      the answer is `no`, `data.not_written` says why and `data.after.errors_by_type` names the kind of error. A written
+      board carries the refilled zones.
+    - The answer `yes` means written, or no angular corner found; it does not mean none is left. `no` also comes when
+      there are corners and none could be rounded. With either, read `data.left`: each corner that stayed angular, with
+      `net`, `layer`, `x`, `y`, `turn` and `reason`. Two kinds are not listed: a branch where three tracks meet (look
+      at those on a render) and a bend covered by its own pad or via, which needs nothing.
+    - `no arc keeps clear of what lies beside it`: move what stands in the corner (step 10), or redraw the whole net
+      with `board draw-routes`, `"replace": true`, along a way with more room.
+    - `a straight beside it is too short`: redraw the net the same way, with a straight of at least the track width on
+      both sides of a 90 degree corner.
+    - `the two tracks differ in width`: redraw the net in one width.
+
+    A redraw or a move made only for a round corner scores no better on a clean board, so give `draw-routes` or
+    `apply-moves` `--keep always` and check `data.after` yourself: still 0 unconnected and 0 DRC errors. Then commit and
+    run `board round-bends` again.

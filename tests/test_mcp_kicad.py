@@ -74,6 +74,7 @@ def _route_calls(board: Path, ring: Path) -> list[ToolCall]:
             "board_apply_moves", {"board": str(board), "moves": {"moves": [{"reference": "R1", "shift": [500, 0]}]}}
         ),
         ToolCall("board_draw_routes", {"board": str(ring), "routes": {"routes": [_STUB]}}),
+        ToolCall("board_round_bends", {"board": str(ring)}),
         ToolCall("board_steer_routes", {"board": str(ring), "steer": _STEER}),
         ToolCall("route", {"board": str(ring), "request": request}),
         ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
@@ -153,6 +154,8 @@ def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
     assert (moved["answer"], moved["data"]["misfits"], moved["data"]["after"]) == ("no", ["R1"], None)
     drawn = by_call["board_draw_routes"].envelope
     assert (drawn["answer"], drawn["data"]["kept"], drawn["data"]["items"]) == ("no", False, 1)
+    bends = by_call["board_round_bends"].envelope
+    assert (bends["answer"], bends["data"]["arcs"], bends["data"]["left"]) == ("yes", 0, [])
     steered = by_call["board_steer_routes"].envelope
     assert (steered["answer"], steered["data"]["kept"], steered["data"]["entered"]) == ("no", False, [])
     (run,) = steered["data"]["runs"]

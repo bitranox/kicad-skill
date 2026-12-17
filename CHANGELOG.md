@@ -8,6 +8,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Added
 
+- `board round-bends` (MCP `board_round_bends`) makes every 45 and 90 degree bend of a routed board's tracks an arc, one
+  arc for a whole straight-diagonal-straight bend where it fits. Nothing is written when KiCad's DRC gets worse, and
+  `data.left` names each corner no arc fits, with the reason.
 - `board problems` names a reference label that stands nearer another part than its own (`reference-nearer-other`).
 
 ### Changed

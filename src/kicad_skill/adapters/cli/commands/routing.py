@@ -28,6 +28,7 @@ from kicad_skill.adapters.operations.board_moves import (
     nearest_board_fit,
 )
 from kicad_skill.adapters.operations.board_problems import list_board_problems
+from kicad_skill.adapters.operations.board_round import round_board_bends
 from kicad_skill.adapters.operations.board_steer import steer_board_routes, steer_file
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL, LLM_SECTION, llm_settings
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT
@@ -974,6 +975,35 @@ def cli_board_draw_routes(
         "board draw-routes",
         output_mode(json_out=json_out, json_bare=json_bare),
         lambda: draw_board_routes(board, routes_file(routes_path, roles=roles_file, keep=Keep(keep)), force=force),
+    )
+
+
+@cli_board.command("round-bends", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_round_bends(*, board: str, force: bool, json_out: bool, json_bare: bool) -> None:
+    """Make every bend of the routed BOARD's tracks round: an arc in place of each 45 or 90 degree corner.
+
+    The arc's radius is 3 x the track width, less where room is short, half the width at least. A straight, its
+    diagonal and the next straight become one arc where that fits. Arcs keep the clearances of the board's project.
+    KiCad refills and checks the result, and nothing is written when it has more unconnected items or errors than the
+    board had. data.left names every corner that stayed angular, with the reason.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["board", "round-bends", "notes.txt", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board round-bends",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: round_board_bends(board, force=force),
     )
 
 

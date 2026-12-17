@@ -186,14 +186,14 @@ def keepout_margin(project: str | None, passes: Sequence[SteerPass], rules: Rout
         >>> keepout_margin(pro, [SteerPass(("S",), width=1.0)], RouteRules())
         0.75
     """
-    widths, clearances = _class_sizes(project)
+    widths, clearances = class_sizes(project)
     widths += [one.width for one in passes if one.width is not None]
     widths += [rules.track_width] if rules.track_width is not None else []
     clearances += [rules.clearance] if rules.clearance is not None else []
     return max(widths, default=_ROUTER_WIDTH) / 2 + max(clearances, default=_ROUTER_CLEARANCE)
 
 
-def _class_sizes(project: str | None) -> tuple[list[float], list[float]]:
+def class_sizes(project: str | None) -> tuple[list[float], list[float]]:
     """Every net class's track width and clearance in a ``.kicad_pro`` text; none for no or unreadable text."""
     if project is None:
         return [], []
