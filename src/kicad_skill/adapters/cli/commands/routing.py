@@ -20,6 +20,7 @@ import rich_click as click
 from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_draw import draw_board_routes, routes_file
+from kicad_skill.adapters.operations.board_finish import finish_board_tracks
 from kicad_skill.adapters.operations.board_judge import judge_board_moves
 from kicad_skill.adapters.operations.board_labels import place_board_labels
 from kicad_skill.adapters.operations.board_moves import (
@@ -50,6 +51,7 @@ from kicad_skill.adapters.operations.routing_inputs import (
     RoleFilesInput,
     footprint_move,
 )
+from kicad_skill.domain.pcb.widen_tracks import DEFAULT_KEEP, parse_cap
 from kicad_skill.domain.placement import Pivot
 from kicad_skill.domain.routing.order import SUPPLY_WIDTH
 from kicad_skill.domain.routing.rules import (
@@ -1005,6 +1007,68 @@ def cli_board_round_bends(*, board: str, force: bool, json_out: bool, json_bare:
         "board round-bends",
         output_mode(json_out=json_out, json_bare=json_bare),
         lambda: round_board_bends(board, force=force),
+    )
+
+
+@cli_board.command("finish-tracks", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option(
+    "--max-width",
+    "max_widths",
+    multiple=True,
+    metavar="PATTERN=MM",
+    help="The widest the nets PATTERN matches may become (the first match wins); 3.0 mm for the others.",
+)
+@option("--net", "nets", multiple=True, metavar="PATTERN", help="Widen the nets PATTERN matches too.")
+@option(
+    "--keep-pour",
+    type=click.FloatRange(0, 100),
+    default=DEFAULT_KEEP * 100,
+    show_default=True,
+    metavar="PERCENT",
+    help="The least share of each ground pour's area that must stay.",
+)
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_finish_tracks(
+    *,
+    board: str,
+    max_widths: tuple[str, ...],
+    nets: tuple[str, ...],
+    keep_pour: float,
+    force: bool,
+    json_out: bool,
+    json_bare: bool,
+) -> None:
+    """Widen the routed BOARD's supply tracks into the room around them, keeping the ground pours whole.
+
+    The supply nets (pins typed as power) and the nets --net names grow, the widest-routed first, each piece to the
+    least of twice its width, its ceiling, and the room its copper has to everything foreign at the project's
+    clearances. Signal and ground tracks keep their width. After each net KiCad refills and checks the board: the net
+    is kept only when nothing new is unconnected or breaks a rule, and every ground pour keeps its pieces and
+    --keep-pour of its area. data.nets says what became of each net, data.grounds what each pour kept. Run it before
+    board round-bends.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["board", "finish-tracks", "notes.txt", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board finish-tracks",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: finish_board_tracks(
+            board,
+            max_width=[parse_cap(text) for text in max_widths],
+            nets=nets,
+            keep_pour=keep_pour / 100,
+            force=force,
+        ),
     )
 
 

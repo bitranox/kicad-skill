@@ -23,18 +23,35 @@ from typing import TYPE_CHECKING
 from kicad_skill.domain.pcb.geometry import TrackView, read_board
 from kicad_skill.domain.pcb.keep_clear import KeepClear, Shape, TrackGaps
 from kicad_skill.domain.pcb.polygon import Point, flatten_arc, segment_distance
+from kicad_skill.domain.pcb.zones import net_fills
 from kicad_skill.domain.routing.copper import board_span
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.sexpr import Span
 
-__all__ = ["DEFAULT_CAP", "WidenedNet", "Widening", "WidthCaps", "widen_net", "widening_order"]
+__all__ = [
+    "DEFAULT_CAP",
+    "DEFAULT_KEEP",
+    "PourState",
+    "WidenedNet",
+    "Widening",
+    "WidthCapError",
+    "WidthCaps",
+    "parse_cap",
+    "pour_loss",
+    "pour_state",
+    "widen_net",
+    "widening_order",
+]
 
 #: The widest a supply track is made unless a pattern says otherwise, mm.
 DEFAULT_CAP = 3.0
+
+#: The share of each ground pour's area that widening must leave.
+DEFAULT_KEEP = 0.95
 
 #: A track grows to at most this many times its routed width.
 _GROWTH = 2.0
@@ -47,6 +64,30 @@ _GRID = 0.05
 _SAGITTA = 0.002
 
 _DIGITS = 6
+
+
+class WidthCapError(ValueError):
+    """A width ceiling that is not ``PATTERN=MM`` with a width above 0."""
+
+
+def parse_cap(text: str) -> tuple[str, float]:
+    """A net pattern and its ceiling, written ``PATTERN=MM`` (the last ``=`` splits, so a pattern may hold one).
+
+    Raises:
+        WidthCapError: the text is not ``PATTERN=MM`` with a width above 0.
+
+    Example:
+        >>> parse_cap("+5V=2.5")
+        ('+5V', 2.5)
+    """
+    pattern, _, width = text.rpartition("=")
+    try:
+        mm = float(width)
+    except ValueError:
+        mm = 0.0
+    if not pattern.strip() or not mm > 0:
+        raise WidthCapError(f"a width ceiling is written PATTERN=MM with MM above 0, such as +5V=2.5; got {text!r}")
+    return pattern, mm
 
 
 @dataclass(frozen=True)
@@ -63,10 +104,6 @@ class WidthCaps:
 
     def of(self, net: str) -> float:
         return next((cap for pattern, cap in self.patterns if fnmatchcase(net, pattern)), self.default)
-
-    def names(self, net: str) -> bool:
-        """Whether a pattern matches ``net``: the caller asked for that net by name."""
-        return any(fnmatchcase(net, pattern) for pattern, _ in self.patterns)
 
 
 @dataclass(frozen=True)
@@ -86,6 +123,40 @@ class Widening:
 
     text: str
     net: WidenedNet
+
+
+@dataclass(frozen=True)
+class PourState:
+    """A net's poured copper after a fill: how many separate pieces it is, and their area, mm2."""
+
+    pieces: int
+    area: float
+
+
+def pour_state(text: str, net: str) -> PourState:
+    """The filled copper of ``net``'s zones in a board ``text`` KiCad has filled."""
+    fills = net_fills(text, net)
+    return PourState(len(fills), sum(piece.area for _, _, piece in fills))
+
+
+def pour_loss(before: Mapping[str, PourState], after: Mapping[str, PourState], *, keep: float) -> str:
+    """Why the pours ``after`` a widening are not good enough: ``""`` when each keeps its pieces and its share.
+
+    A pour that falls into more pieces has lost a strip that held it together; one that keeps less than ``keep`` of
+    its area has given too much to the tracks.
+
+    Example:
+        >>> pour_loss({"GND": PourState(1, 100.0)}, {"GND": PourState(1, 94.0)}, keep=0.95)
+        "GND's pour keeps 94.0% of its area, 95% is the least allowed"
+    """
+    for net, was in sorted(before.items()):
+        now = after.get(net, PourState(0, 0.0))
+        if now.pieces > was.pieces:
+            return f"{net}'s pour falls into {now.pieces} pieces, it had {was.pieces}"
+        if now.area < keep * was.area:
+            kept = 100 * now.area / was.area
+            return f"{net}'s pour keeps {kept:.1f}% of its area, {100 * keep:g}% is the least allowed"
+    return ""
 
 
 def widening_order(board: BoardGeometry, nets: Iterable[str]) -> list[str]:
@@ -171,7 +242,7 @@ def _room(line: Sequence[Point], shape: Shape) -> float:
     if shape.solid is not None and any(shape.solid.contains(p) for p in line):
         return 0.0
     nearest = min(segment_distance(a, b, p, q) for a, b in pairwise(line) for p, q in shape.lines)
-    return nearest - shape.half - shape.gap
+    return nearest - shape.half - shape.slack - shape.gap
 
 
 def _set_width(text: str, span: Span, width: float) -> str:

@@ -40,6 +40,7 @@ from kicad_skill.adapters.operations import (
 )
 from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_draw import draw_board_routes
+from kicad_skill.adapters.operations.board_finish import finish_board_tracks
 from kicad_skill.adapters.operations.board_labels import place_board_labels
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.board_problems import list_board_problems
@@ -75,6 +76,7 @@ from kicad_skill.adapters.operations.schematic_review import (
     review_schematic,
 )
 from kicad_skill.domain.check.report import Severity
+from kicad_skill.domain.pcb.widen_tracks import DEFAULT_KEEP, parse_cap
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteScope, ScopeKind
 
 if TYPE_CHECKING:
@@ -117,6 +119,7 @@ WRITE_TOOLS = (
     "schematic_apply_review",
     "board_apply_moves",
     "board_draw_routes",
+    "board_finish_tracks",
     "board_round_bends",
     "board_place_labels",
     "board_steer_routes",
@@ -139,7 +142,8 @@ board_problems, board_area (board_area_render draws it) and board_nearest_fit re
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part and block moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
 layers, widths, keep-outs) change it and keep the result only when it is better;
-board_round_bends, the last step after routing, makes every 45 and 90 degree bend an arc;
+board_finish_tracks widens the supply tracks into free room while every ground pour stays whole and keeps 95% of
+its area; board_round_bends, the last step after routing, makes every 45 and 90 degree bend an arc;
 board_place_labels places the reference labels of a whole board (or of named parts) beside their own parts.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
@@ -527,6 +531,33 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
         and cost, and only a better result is written (routes.keep "always" writes it regardless). The answer is
         yes when the result was written."""
         return _envelope(lambda: draw_board_routes(board, routes, force=force))
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def board_finish_tracks(
+        *,
+        board: str,
+        max_width: list[str] | None = None,
+        nets: list[str] | None = None,
+        keep_pour_percent: float = DEFAULT_KEEP * 100,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Widen a routed board's supply tracks (pins typed as power, plus the nets the nets patterns name) into the
+        room around them: each piece to the least of twice its width, its ceiling and the room left at the project's
+        clearances. Signal and ground tracks keep their width. max_width holds "PATTERN=MM" ceilings, the first match
+        winning, 3.0 mm for the rest. Nets go one at a time, the widest-routed first; KiCad refills and checks after
+        each, and a net is kept only when nothing new is unconnected or breaks a rule and every ground pour keeps its
+        pieces and keep_pour_percent of its area. data.nets says what became of each net and why, data.grounds what
+        each pour kept. Run it before board_round_bends. The answer is yes when the board was written or had nothing
+        to widen."""
+        return _envelope(
+            lambda: finish_board_tracks(
+                board,
+                max_width=[parse_cap(text) for text in max_width or ()],
+                nets=nets or (),
+                keep_pour=keep_pour_percent / 100,
+                force=force,
+            )
+        )
 
     @server.tool(annotations=_WRITE_DESIGN)
     def board_round_bends(*, board: str, force: bool = False) -> dict[str, Any]:

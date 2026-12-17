@@ -79,6 +79,7 @@ def _route_calls(board: Path, ring: Path, labels: Path) -> list[ToolCall]:
         ),
         ToolCall("board_draw_routes", {"board": str(ring), "routes": {"routes": [_STUB]}}),
         ToolCall("board_round_bends", {"board": str(ring)}),
+        ToolCall("board_finish_tracks", {"board": str(ring), "max_width": ["A=1"]}),
         ToolCall("board_place_labels", {"board": str(labels), "refs": ["R2"]}),
         ToolCall("board_steer_routes", {"board": str(ring), "steer": _STEER}),
         ToolCall("route", {"board": str(ring), "request": request}),
@@ -161,6 +162,8 @@ def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
     assert (drawn["answer"], drawn["data"]["kept"], drawn["data"]["items"]) == ("no", False, 1)
     bends = by_call["board_round_bends"].envelope
     assert (bends["answer"], bends["data"]["arcs"], bends["data"]["left"]) == ("yes", 0, [])
+    finished = by_call["board_finish_tracks"].envelope
+    assert (finished["answer"], finished["data"]["nets"], finished["data"]["write"]) == ("yes", [], None)
     labels = by_call["board_place_labels"].envelope
     assert (labels["answer"], labels["data"]["total"], labels["data"]["unchanged"]) == ("yes", 1, [])
     steered = by_call["board_steer_routes"].envelope

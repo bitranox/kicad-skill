@@ -12,6 +12,7 @@ off the hole, turned with the pad.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,8 @@ __all__ = ["CIRCLE_SIDES", "DEFAULT_ROUNDRECT_RATIO", "PAD_SAGITTA", "PadView", 
 CIRCLE_SIDES = 16
 #: How far a flattened pad corner may fall inside the true arc, mm: pads are small, so finer than drawings.
 PAD_SAGITTA = 0.01
+#: Pad shapes whose outline is drawn without flattening a curve.
+_EXACT_SHAPES = frozenset({"rect", "trapezoid", "custom"})
 #: KiCad's corner ratio for a ``roundrect`` pad that writes none.
 DEFAULT_ROUNDRECT_RATIO = 0.25
 
@@ -71,6 +74,24 @@ class PadView:
     def is_copper(self) -> bool:
         """It has copper: a paste-only pad (a tab's paste windows) or a bare mask opening has none."""
         return any(layer.endswith(".Cu") for layer in self.layers)
+
+    @property
+    def outline_slack(self) -> float:
+        """How far the true copper may reach past ``outline``, mm.
+
+        A curve is flattened with its corners on it, so the true curve bulges past the flat sides: a circle by
+        ``r (1 - cos(pi / sides))``, a rounded corner by at most ``PAD_SAGITTA``. Straight-sided copper is exact, and a
+        custom pad's outline is the box around all its primitives, which never falls short of them.
+
+        Example:
+            >>> outline = Box(0, 0, 1, 1).polygon()
+            >>> pad = PadView("1", "smd", "rect", ("F.Cu",), Point(0, 0), 0.0, (1, 1), None, "", "", "", outline)
+            >>> pad.outline_slack
+            0.0
+        """
+        if self.shape == "circle":
+            return self.size[0] / 2 * (1 - math.cos(math.pi / CIRCLE_SIDES))
+        return 0.0 if self.shape in _EXACT_SHAPES else PAD_SAGITTA
 
 
 def _atom(span: Span, index: int) -> str:
