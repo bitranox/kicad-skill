@@ -1,0 +1,10 @@
+(fp_lib_table
+	(version 7)
+	(lib
+		(name "pwm_pump")
+		(type "KiCad")
+		(uri "${KIPRJMOD}/pwm_pump.pretty")
+		(options "")
+		(descr "")
+	)
+)

@@ -1,0 +1,833 @@
+(kicad_sch
+	(version 20250114)
+	(generator "kicad_schematic_builder")
+	(generator_version "0.1")
+	(uuid c92e3f51-bda4-50a2-9414-7411c97bd1ff)
+	(paper "A4")
+	(title_block
+		(title "PWM pump controller ATtiny45 THT")
+	)
+	(lib_symbols
+		(symbol "Mechanical:MountingHole"
+			(pin_names
+				(offset 1.016)
+			)
+			(exclude_from_sim no)
+			(in_bom no)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "H"
+				(at 0 5.08 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "MountingHole"
+				(at 0 3.175 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Mounting Hole without connection"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "mounting hole"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "MountingHole*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "MountingHole_0_1"
+				(circle
+					(center 0 0)
+					(radius 1.27)
+					(stroke
+						(width 1.27)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+	)
+	(rectangle
+		(start 17.78 35.56)
+		(end 279.4 116.84)
+		(stroke
+			(width 0)
+			(type dash)
+		)
+		(fill
+			(type none)
+		)
+		(uuid 067e99db-b17f-5f10-9cb9-9f03418b8b71)
+	)
+	(text "PWM pump controller: functional blocks"
+		(exclude_from_sim no)
+		(at 19.05 39.37 0)
+		(effects
+			(font
+				(size 2 2)
+				(bold yes)
+			)
+			(justify left bottom)
+		)
+		(uuid 954aa27d-8fb6-525d-b1d1-6ee1bba55afa)
+	)
+	(rectangle
+		(start 20.32 121.92)
+		(end 86.36 138.43)
+		(stroke
+			(width 0)
+			(type dash)
+		)
+		(fill
+			(type none)
+		)
+		(uuid 6ca6d4f3-aa4d-5443-8715-ba1937b227d4)
+	)
+	(text "Mounting holes"
+		(exclude_from_sim no)
+		(at 21.59 125.73 0)
+		(effects
+			(font
+				(size 2 2)
+				(bold yes)
+			)
+			(justify left bottom)
+		)
+		(uuid 38fe8a3b-402c-581b-bb70-5ea3f990eed4)
+	)
+	(text "Notes: grounds, names, jumpers"
+		(exclude_from_sim no)
+		(at 14.54 168.54 0)
+		(effects
+			(font
+				(size 1.524 1.524)
+				(bold yes)
+			)
+			(justify left top)
+		)
+		(uuid 63eeab32-b20e-51d4-a74c-ebcabcbf5b2b)
+	)
+	(text "Grounds: GNDA (analog inputs, ADC front end) and GNDD (supply, MCU, output) join at one point, net\ntie NT1 at U2's GND pin. U2's ADC measures against that pin, so return currents of the regulator,\nLEDs and buffer stay out of GNDA.\n+5V, GNDA, GNDD are power symbols and connect on every sheet; the nets between blocks are the sheet pins.\nNet names say the function; a pin with two roles carries both (ADC_SCK: ADC1 and ISP clock).\nJP1 source (fit one jumper): 1-2 pot (RV1 or panel pot on J3), 3-4 0-10 V (J2.1), 5-6 mA (J2.2).\nJP2 open: 0-20 mA, 0-10 V or pot. JP2 closed: 4-20 mA (U2 reads it on PB4)."
+		(exclude_from_sim no)
+		(at 14.54 172.94 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left top)
+		)
+		(uuid 831b2e49-7057-5d7b-bc88-cb8d218e578f)
+	)
+	(wire
+		(pts
+			(xy 76.2 86.36)
+			(xy 93.98 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid aa99dfbe-e848-5d50-9023-71d7189c3fba)
+	)
+	(wire
+		(pts
+			(xy 139.7 86.36)
+			(xy 157.48 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid f59e4efd-7dab-5537-8bfc-3888908f2ff3)
+	)
+	(wire
+		(pts
+			(xy 139.7 88.9)
+			(xy 157.48 88.9)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid 93ed3208-32ba-56db-85b4-8495c16e5146)
+	)
+	(wire
+		(pts
+			(xy 203.2 86.36)
+			(xy 220.98 86.36)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid 26085840-8736-5896-a219-81af6fb285a2)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 30.48 134.62 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid d2e1dd19-2a0f-5abf-acd6-571b8a3db23e)
+		(property "Reference" "H1"
+			(at 30.48 128.905 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 30.48 131.445 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 30.48 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 30.48 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 30.48 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "SKiDL Tag" "H1"
+			(at 30.48 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "SKiDL Line" "attiny_board.py:283"
+			(at 30.48 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(reference "H1")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 45.72 134.62 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid b9d38720-c28a-52ff-9bae-08bae7c62720)
+		(property "Reference" "H2"
+			(at 45.72 128.905 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 45.72 131.445 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 45.72 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 45.72 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 45.72 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "SKiDL Tag" "H2"
+			(at 45.72 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "SKiDL Line" "attiny_board.py:283"
+			(at 45.72 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(reference "H2")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 60.96 134.62 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid 35fe2576-24a8-559d-bfdf-13d3aa2c4942)
+		(property "Reference" "H3"
+			(at 60.96 128.905 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 60.96 131.445 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 60.96 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 60.96 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 60.96 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "SKiDL Tag" "H3"
+			(at 60.96 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "SKiDL Line" "attiny_board.py:283"
+			(at 60.96 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(reference "H3")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Mechanical:MountingHole")
+		(at 76.2 134.62 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid 8d57ae3a-9933-5901-8255-a6d7468ea18c)
+		(property "Reference" "H4"
+			(at 76.2 128.905 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "MountingHole"
+			(at 76.2 131.445 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "MountingHole:MountingHole_3.2mm_M3"
+			(at 76.2 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 76.2 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "Mounting Hole without connection"
+			(at 76.2 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "SKiDL Tag" "H4"
+			(at 76.2 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "SKiDL Line" "attiny_board.py:283"
+			(at 76.2 134.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(reference "H4")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(sheet
+		(at 125.73 48.26)
+		(size 45.72 20.32)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid 77cf6ee9-61d0-50e8-b8ae-39bc17939cf4)
+		(property "Sheetname" "Power supply"
+			(at 125.73 47.5484 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "power.kicad_sch"
+			(at 125.73 69.1642 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(page "2")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 30.48 83.82)
+		(size 45.72 20.32)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid edd04c46-75e1-58e6-83d1-95671dae46af)
+		(property "Sheetname" "Analog inputs"
+			(at 30.48 83.1084 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "analog_inputs.kicad_sch"
+			(at 30.48 104.7242 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "AIN_SEL" output
+			(at 76.2 86.36 0)
+			(uuid f31a9789-9bbe-5ad1-89d7-5b6cbf238a55)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 93.98 83.82)
+		(size 45.72 20.32)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid 86e6108a-9342-51af-8067-bdb8a852db06)
+		(property "Sheetname" "ADC front end"
+			(at 93.98 83.1084 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "adc_frontend.kicad_sch"
+			(at 93.98 104.7242 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "AIN_SEL" input
+			(at 93.98 86.36 180)
+			(uuid 87ca57ee-4d80-553f-950f-e2a8b8ba9d19)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "ADC_SCK" output
+			(at 139.7 86.36 0)
+			(uuid 79bc28e5-65e1-506e-8152-0b72999afc28)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(pin "VREF_2V5" output
+			(at 139.7 88.9 0)
+			(uuid 36865fcf-2875-5b95-9a8a-c5b17ee77d04)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(page "4")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 157.48 83.82)
+		(size 45.72 20.32)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid c514acbd-69e5-5a3e-967e-07c53c6a12e8)
+		(property "Sheetname" "MCU"
+			(at 157.48 83.1084 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "mcu.kicad_sch"
+			(at 157.48 104.7242 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "PWM_MISO" output
+			(at 203.2 86.36 0)
+			(uuid 8762fa83-3481-5bdf-ae0c-f8eee397e39f)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(pin "ADC_SCK" input
+			(at 157.48 86.36 180)
+			(uuid 72d1e617-db91-5913-9f54-d5efe7c44e51)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "VREF_2V5" input
+			(at 157.48 88.9 180)
+			(uuid d936fd83-d164-566a-bea9-b738a76e63df)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(page "5")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 220.98 83.82)
+		(size 45.72 20.32)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid b275e05a-b76f-50b9-8d38-fe259a22bd04)
+		(property "Sheetname" "Output buffer"
+			(at 220.98 83.1084 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "output_buffer.kicad_sch"
+			(at 220.98 104.7242 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(pin "PWM_MISO" input
+			(at 220.98 86.36 180)
+			(uuid d754bfee-ef56-505a-8088-32470717a166)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(instances
+			(project "pwm_attiny_tht"
+				(path "/c92e3f51-bda4-50a2-9414-7411c97bd1ff"
+					(page "6")
+				)
+			)
+		)
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)

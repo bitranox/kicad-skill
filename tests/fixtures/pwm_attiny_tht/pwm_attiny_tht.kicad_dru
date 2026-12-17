@@ -1,0 +1,17 @@
+(version 1)
+
+(rule "JLCPCB: PTH pad annular ring"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole' && A.Hole_Size_X > 0.5mm")
+  (constraint annular_width (min 0.25mm)))
+
+(rule "JLCPCB: small plated holes are vias (thermal vias in a pad)"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole' && A.Hole_Size_X <= 0.5mm")
+  (constraint annular_width (min 0.15mm)))
+
+(rule "JLCPCB: via annular ring"
+  (condition "A.Type == 'Via'")
+  (constraint annular_width (min 0.15mm)))
+
+(rule "JLCPCB: NPTH hole"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'NPTH, mechanical'")
+  (constraint hole_size (min 0.5mm)))

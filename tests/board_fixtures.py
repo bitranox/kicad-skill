@@ -1,11 +1,12 @@
 """Boards for the kicad-cli tests: a small board built from stock footprints, and copies of a real one.
 
 The small board is written as text from KiCad's stock footprint library (no pcbnew): parts at
-chosen positions, any number of copper layers, an outline. The real board is a two-layer THT
-board from an existing project, found only through the ``KICAD_SKILL_REAL_THT_BOARD`` environment
-variable: a folder holding exactly one ``.kicad_pcb`` with a ``.net`` of the same name, plus its
-schematics and project. The tests that need it skip when the variable is unset. Tests copy the
-board into ``tmp_path`` and never write into the original.
+chosen positions, any number of copper layers, an outline. The real board is a routed two-layer THT
+board of a real project, frozen in ``tests/fixtures/pwm_attiny_tht`` with its schematics, project,
+rules, netlist and footprint library, so every checkout and worktree runs the same tests against the
+same board. ``KICAD_SKILL_REAL_THT_BOARD`` names another folder of that shape (one ``.kicad_pcb``
+with a ``.net`` of the same name) to run them against a live board instead. Tests copy the board
+into ``tmp_path`` and never write into the original.
 """
 
 from __future__ import annotations
@@ -30,7 +31,8 @@ if TYPE_CHECKING:
 STOCK_DIRS = default_footprint_dirs()
 AXIAL = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 REAL_BOARD_ENV = "KICAD_SKILL_REAL_THT_BOARD"
-REAL_BOARD_DIR = Path(_folder) if (_folder := os.environ.get(REAL_BOARD_ENV)) else None
+FROZEN_BOARD_DIR = Path(__file__).parent / "fixtures" / "pwm_attiny_tht"
+REAL_BOARD_DIR = Path(_folder) if (_folder := os.environ.get(REAL_BOARD_ENV)) else FROZEN_BOARD_DIR
 
 
 def _stock_file(fp_id: str) -> Path | None:
@@ -39,10 +41,8 @@ def _stock_file(fp_id: str) -> Path | None:
     return next((p for p in found if p.is_file()), None)
 
 
-def _real_board_stem(folder: Path | None) -> str:
+def real_board_stem(folder: Path) -> str:
     """Return the stem of the folder's only board when its netlist sits beside it, else ``""``."""
-    if folder is None:
-        return ""
     boards = list(folder.glob("*.kicad_pcb"))
     if len(boards) != 1 or not boards[0].with_suffix(".net").is_file():
         return ""
@@ -50,13 +50,11 @@ def _real_board_stem(folder: Path | None) -> str:
 
 
 def _real_board_skip_reason() -> str:
-    if REAL_BOARD_DIR is None:
-        return f"no real THT board: set {REAL_BOARD_ENV} to a folder holding one .kicad_pcb and its .net"
-    return f"{REAL_BOARD_ENV}={REAL_BOARD_DIR} holds no single .kicad_pcb with a .net of the same name"
+    return f"{REAL_BOARD_DIR} holds no single .kicad_pcb with a .net of the same name"
 
 
 HAVE_STOCK_AXIAL = _stock_file(AXIAL) is not None
-REAL_BOARD_STEM = _real_board_stem(REAL_BOARD_DIR)
+REAL_BOARD_STEM = real_board_stem(REAL_BOARD_DIR)
 HAVE_REAL_BOARD = bool(REAL_BOARD_STEM)
 REAL_BOARD_SKIP_REASON = _real_board_skip_reason()
 
@@ -210,13 +208,18 @@ def move_pin(netlist_text: str, ref: str, pin: str) -> str:
 
 
 def copy_real_board(dest: Path) -> Path:
-    """Copy the real THT board, its schematics, project, rules and netlist into ``dest``; returns the board."""
-    assert REAL_BOARD_DIR is not None and HAVE_REAL_BOARD, REAL_BOARD_SKIP_REASON
+    """Copy the real THT board, its schematics, project, rules, netlist and footprint libraries into ``dest``.
+
+    Returns the copied board.
+    """
+    assert HAVE_REAL_BOARD, REAL_BOARD_SKIP_REASON
     dest.mkdir(parents=True, exist_ok=True)
     patterns = ("*.kicad_pcb", "*.kicad_sch", "*.kicad_pro", "*.kicad_dru", "*.net", "fp-lib-table")
     for pattern in patterns:
         for source in REAL_BOARD_DIR.glob(pattern):
             shutil.copy2(source, dest / source.name)
+    for library in REAL_BOARD_DIR.glob("*.pretty"):
+        shutil.copytree(library, dest / library.name, dirs_exist_ok=True)
     return dest / f"{REAL_BOARD_STEM}.kicad_pcb"
 
 
