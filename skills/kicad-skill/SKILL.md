@@ -40,7 +40,7 @@ CLI command and MCP tool names: `version`, `erc`, `drc`, `netlist same` / `netli
 `board problems` / `board_problems`, `board area` / `board_area` and `board_area_render`,
 `board nearest-fit` / `board_nearest_fit`, `board apply-moves` / `board_apply_moves`,
 `board draw-routes` / `board_draw_routes`, `board steer-routes` / `board_steer_routes`,
-`board round-bends` / `board_round_bends`,
+`board round-bends` / `board_round_bends`, `board place-labels` / `board_place_labels`,
 `board pour-check` / `board_pour_check`, `board review-placement` / `board_review_placement`,
 `board apply-review` / `board_apply_review`, `board judge-moves` (CLI only: the review's judge),
 `schematic review` / `schematic_review`, `schematic apply-review` / `schematic_apply_review`, and
@@ -59,12 +59,11 @@ llm_max_usd}`; `board_apply_review` and `schematic_apply_review` take `proposal`
 (`{"argv": [...], "workdir": "."}`) and refuse without that file (`GeneratorFileMissingError`). The CLI
 takes the generator as trailing words, from the folder the review ran in: `schematic apply-review FOLDER
 [--] GENERATOR...`, with `--` before them when one starts with `-`. Apply-review never runs the command a
-proposal's `report.json` stores: the one named (the CLI's words, or the MCP tool's generator file) must
+proposal's `report.json` stores: the one named (the CLI's words or the MCP generator file) must
 equal it, else `GeneratorDiffersError` names both and nothing runs.
 
 Never `import pcbnew` in new code: KiCad 11 removes the SWIG module. The package itself contains no
-`pcbnew` (a test enforces it). Live editing of an open board over KiCad's IPC API is not in this
-version.
+`pcbnew`, and does not edit an open board live over KiCad's IPC API.
 
 ## Read every answer the same way
 

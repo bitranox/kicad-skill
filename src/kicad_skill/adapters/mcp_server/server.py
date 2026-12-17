@@ -40,6 +40,7 @@ from kicad_skill.adapters.operations import (
 )
 from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_draw import draw_board_routes
+from kicad_skill.adapters.operations.board_labels import place_board_labels
 from kicad_skill.adapters.operations.board_moves import apply_board_moves, moves_request, nearest_board_fit
 from kicad_skill.adapters.operations.board_problems import list_board_problems
 from kicad_skill.adapters.operations.board_round import round_board_bends
@@ -117,6 +118,7 @@ WRITE_TOOLS = (
     "board_apply_moves",
     "board_draw_routes",
     "board_round_bends",
+    "board_place_labels",
     "board_steer_routes",
     "schematic_review",
 )
@@ -137,7 +139,8 @@ board_problems, board_area (board_area_render draws it) and board_nearest_fit re
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part and block moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
 layers, widths, keep-outs) change it and keep the result only when it is better;
-board_round_bends, the last step after routing, makes every 45 and 90 degree bend an arc.
+board_round_bends, the last step after routing, makes every 45 and 90 degree bend an arc;
+board_place_labels places the reference labels of a whole board (or of named parts) beside their own parts.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
 Every tool returns {ok, command, answer, data, skipped}; answer is "yes" (clean, same, written) or "no"
@@ -533,6 +536,14 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
         (data.not_written says so). data.left names every corner that stayed angular, with the reason. The answer is
         yes when the board was written or has no angular bend."""
         return _envelope(lambda: round_board_bends(board, force=force))
+
+    @server.tool(annotations=_WRITE_DESIGN)
+    def board_place_labels(*, board: str, refs: list[str] | None = None, force: bool = False) -> dict[str, Any]:
+        """Place a board's reference labels beside their own parts, as board_place_auto places them: every shown
+        label, or those of refs (references such as R1; one the board lacks is refused). Only silkscreen text moves,
+        so KiCad does not run. data.unchanged names every label that found no spot reading as its own part's; it
+        stays where it was, while the others are written. The answer is yes when every label has its spot."""
+        return _envelope(lambda: place_board_labels(board, refs=refs or (), force=force))
 
     @server.tool(annotations=_WRITE_DESIGN)
     def board_steer_routes(*, board: str, steer: SteerArgs, force: bool = False) -> dict[str, Any]:

@@ -21,6 +21,7 @@ from kicad_skill.adapters.krt.router import ROUTE_TIMEOUT
 from kicad_skill.adapters.operations.board_area import report_board_area
 from kicad_skill.adapters.operations.board_draw import draw_board_routes, routes_file
 from kicad_skill.adapters.operations.board_judge import judge_board_moves
+from kicad_skill.adapters.operations.board_labels import place_board_labels
 from kicad_skill.adapters.operations.board_moves import (
     apply_board_moves,
     moves_file,
@@ -1004,6 +1005,35 @@ def cli_board_round_bends(*, board: str, force: bool, json_out: bool, json_bare:
         "board round-bends",
         output_mode(json_out=json_out, json_bare=json_bare),
         lambda: round_board_bends(board, force=force),
+    )
+
+
+@cli_board.command("place-labels", context_settings=CLICK_CONTEXT_SETTINGS)
+@argument("board")
+@option("--ref", "refs", multiple=True, metavar="REF", help="Place only this part's label; repeat for more parts.")
+@option("--force", is_flag=True, default=False, help=_FORCE_HELP)
+@output_options
+def cli_board_place_labels(*, board: str, refs: tuple[str, ...], force: bool, json_out: bool, json_bare: bool) -> None:
+    """Place the reference labels of BOARD beside their own parts: every shown one, or those given with --ref.
+
+    Each label goes to a free spot that reads as its own part's, as board place-auto places them; a label with no such
+    spot stays where it was and is named in data.unchanged. Only silkscreen text moves. The labels that found a spot
+    are written even when others found none.
+
+    \f
+    Example:
+        >>> import json
+        >>> from click.testing import CliRunner
+        >>> from kicad_skill.adapters.cli.root import cli
+        >>> from kicad_skill.composition import build_testing
+        >>> result = CliRunner().invoke(cli, ["board", "place-labels", "notes.txt", "--json-bare"], obj=build_testing)
+        >>> result.exit_code, json.loads(result.stdout)["type"]
+        (2, 'InputError')
+    """
+    run_operation(
+        "board place-labels",
+        output_mode(json_out=json_out, json_bare=json_bare),
+        lambda: place_board_labels(board, refs=refs, force=force),
     )
 
 

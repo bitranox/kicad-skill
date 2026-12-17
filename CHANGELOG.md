@@ -6,6 +6,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- `board place-labels` (MCP `board_place_labels`) places the reference labels of a whole board beside their own parts,
+  as `board place-auto` does, or with `--ref` only those of the named parts. It moves silkscreen text only, writes the
+  labels that found a spot and names each one that found none in `data.unchanged`.
+
 ## [0.8.0] - 2026-12-17
 
 ### Added

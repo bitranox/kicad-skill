@@ -169,7 +169,11 @@ where parts go.
     copper and silk past the edge (`silk_over_copper`, `silk_edge_clearance`), **lint** for a label under a part, over a
     pad or nearer another part than its own (`reference-over-courtyard`, `reference-over-pad`,
     `reference-nearer-other`), **drawer** for the rest. `board place-auto` and `board apply-moves` place the labels by
-    this rule.
+    this rule; on any other board `kicad-skill board place-labels BOARD [--ref REF ...]` (MCP `board_place_labels` with
+    `board` and `refs`) places every shown label, or only those of the named parts, the others kept clear of. It moves
+    silkscreen text only, so it runs no DRC and refills no zone. It writes the labels that found a spot and names each
+    one that found none in `data.unchanged`; that label stays where it was, and the command's answer is `no`. When no
+    label moved, nothing is written (`data.not_written` says why).
 
 ## Placement workflow
 
@@ -264,8 +268,9 @@ where parts go.
     `board_apply_moves` with `board` and `moves: {moves: [...], roles, netlist, keep}`). On the board it writes it places again the reference labels of the moved
     parts and of every part whose silkscreen label a moved part now covers (`data.labels`); the other labels stay
     where they are. A label it finds no legal spot for stays where it was and is named in `data.labels.unchanged`:
-    move it yourself or move the part that covers it. To find where one part fits,
-    `kicad-skill board nearest-fit BOARD REF --x X --y Y` (MCP `board_nearest_fit`; it never writes) gives the move that
+    move the part that covers it, then `board place-labels BOARD --ref REF` places that label again. To find where
+    one part fits, `kicad-skill board nearest-fit BOARD REF --x X --y Y` (MCP `board_nearest_fit`; it never writes)
+    gives the move that
     puts its courtyard centre on the free spot nearest (X, Y), at its own angle or a quarter turn, in the shape the list
     takes (`data.move`); free means what apply-moves accepts, the courtyard clear of every other, with no packing gap
     and no room kept for labels (rule 29's assembler spacing is yours to check). When no spot on the board is free at
