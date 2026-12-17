@@ -154,7 +154,10 @@ where parts go.
 
 ### Assembly
 
-26. Courtyards do not overlap. **DRC** (`courtyards_overlap`; `kicad_skill.check.courtyard_overlaps` in Python)
+26. Courtyards do not overlap. **DRC** (`courtyards_overlap`; `kicad_skill.check.courtyard_overlaps` in Python), which
+    only sees a courtyard KiCad could join: an open or self-crossing one is its `malformed_courtyard`, and two outlines
+    whose lines cross on one courtyard layer are **lint** `courtyard-drawing` (KiCad joins them silently and can lose
+    area). Draw each courtyard as one closed outline.
 27. All SMD parts on one side; THT parts on top. **drawer**
 28. Parts of one kind face the same way, with polarity marks and pin 1 toward one direction; rows of like parts share
     an x or a y and an equal pitch. Do not force one rotation on every IC. Rule 12 wins for a decoupling capacitor: it

@@ -6,6 +6,7 @@ by hand from the file's rule (children relative to the part, angles absolute).
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 import pytest
@@ -34,6 +35,7 @@ HOLE = (
 SEVERITY = {
     "courtyard-outside-board": "error",
     "courtyard-overlap": "error",
+    "courtyard-drawing": "warning",
     "pad-edge-distance": "warning",
     "connector-edge": "info",
     "hole-keepout": "warning",
@@ -101,6 +103,7 @@ def test_a_board_breaking_every_rule_gets_each_rule_with_its_severity() -> None:
         _part("D2", 40, 10, fp_id="Diode:D", angle=90),  # faces another way
         _part("R7", 12, 30, text=(0, 0)),  # its text over its own pads and body
         _part("R8", 25, 37, text=(0, 4)),  # its text past the bottom edge
+        _part("R9", 12, 20, courtyard=CROSSING),  # its courtyard drawn as two crossing rectangles
     )
     assert {f.rule for f in findings} == set(GEOMETRY_RULES)
     assert all(f.severity == SEVERITY[f.rule] for f in findings)
@@ -172,6 +175,55 @@ def test_a_part_without_a_courtyard_overlaps_by_its_pads_copper() -> None:
     bare = _part("NT1", 22.4, 20, courtyard="", text=(0, 3))  # pad copper reaches x 20.9, inside R1's 18..22
     assert _rules(_lint(_part("R1", 20, 20), bare), "courtyard-overlap") != []
     assert _rules(_lint(_part("R1", 20, 20), bare.replace("(at 22.4 20)", "(at 23.6 20)")), "courtyard-overlap") == []
+
+
+# --- courtyard-drawing ----------------------------------------------------------------------
+
+# RV1's courtyard on the pwm boards, scaled down: two rectangles sharing a band, which KiCad joins by line order.
+CROSSING = (
+    '(fp_rect (start -2 -1) (end 1 1) (layer "{side}.CrtYd")) (fp_rect (start -1 0.5) (end 2 2) (layer "{side}.CrtYd"))'
+)
+
+
+def _lines(*corners: tuple[float, float]) -> str:
+    return " ".join(
+        f'(fp_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (layer "{{side}}.CrtYd"))' for a, b in pairwise(corners)
+    )
+
+
+def test_courtyard_drawing_fires_on_two_outlines_whose_lines_cross() -> None:
+    (finding,) = _rules(_lint(_part("RV1", 20, 20, courtyard=CROSSING)), "courtyard-drawing")
+    assert finding.items == ("RV1",)
+    assert "F.CrtYd" in finding.message and "one closed outline" in finding.message
+
+
+def test_courtyard_drawing_judges_each_courtyard_layer_on_its_own() -> None:
+    # Edge-mount connectors draw the same outline on F.CrtYd and B.CrtYd: two layers, nothing crosses.
+    both = '(fp_rect (start -2 -1) (end 2 1) (layer "F.CrtYd")) (fp_rect (start -2 -1) (end 2 1) (layer "B.CrtYd"))'
+    shifted = both.replace('(start -2 -1) (end 2 1) (layer "B', '(start -1 0) (end 3 2) (layer "B')
+    assert _rules(_lint(_part("J1", 20, 20, courtyard=both)), "courtyard-drawing") == []
+    assert _rules(_lint(_part("J1", 20, 20, courtyard=shifted)), "courtyard-drawing") == []
+
+
+def test_courtyard_drawing_keeps_quiet_on_pieces_that_only_touch_or_stand_apart() -> None:
+    body = '(fp_rect (start -2 -1) (end 2 1) (layer "{side}.CrtYd"))'
+    touching = body + ' (fp_rect (start 2 -1) (end 4 0) (layer "{side}.CrtYd"))'
+    apart = body + ' (fp_rect (start 3 -1) (end 5 0) (layer "{side}.CrtYd"))'
+    assert _rules(_lint(_part("RV1", 20, 20, courtyard=touching)), "courtyard-drawing") == []
+    assert _rules(_lint(_part("RV1", 20, 20, courtyard=apart)), "courtyard-drawing") == []
+    assert _rules(_lint(_part("R1", 20, 20)), "courtyard-drawing") == []
+
+
+def test_courtyard_drawing_leaves_a_self_crossing_or_open_outline_to_kicads_drc() -> None:
+    # kicad-cli DRC reports both as malformed_courtyard (measured on KiCad 10.0.8); a second report adds nothing.
+    bowtie = _lines((-2, -1), (2, 1), (2, -1), (-2, 1), (-2, -1))
+    open_box = _lines((-2, -1), (2, -1), (2, 1), (-2, 1))
+    assert _rules(_lint(_part("R1", 20, 20, courtyard=bowtie)), "courtyard-drawing") == []
+    assert _rules(_lint(_part("R1", 20, 20, courtyard=open_box)), "courtyard-drawing") == []
+
+
+def test_a_part_without_a_courtyard_is_not_a_courtyard_drawing_finding() -> None:
+    assert _rules(_lint(_part("NT1", 20, 20, courtyard="")), "courtyard-drawing") == []
 
 
 # --- pad-edge-distance -----------------------------------------------------------------------

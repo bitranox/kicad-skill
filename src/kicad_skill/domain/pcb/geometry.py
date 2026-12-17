@@ -180,6 +180,8 @@ class FootprintView:
         courtyard_source: where the courtyards came from.
         reference_text: its reference text; ``None`` when it has none.
         zones: the zones it holds (keep-outs), in board coordinates.
+        courtyard_layers: each courtyard layer it draws on (``F.CrtYd``, ``B.CrtYd``) with the closed outlines
+            drawn there, so a check can judge one layer's pieces without the other side's.
     """
 
     reference: str
@@ -199,6 +201,7 @@ class FootprintView:
     courtyard_source: CourtyardSource
     reference_text: TextView | None
     zones: tuple[ZoneView, ...]
+    courtyard_layers: tuple[tuple[str, tuple[Polygon, ...]], ...] = ()
 
     @property
     def courtyard_box(self) -> Box:
@@ -386,6 +389,11 @@ def _courtyards(
     return (Polygon(tuple(Point(*frame.to_board((p.x, p.y))) for p in corners)),), CourtyardSource.FALLBACK
 
 
+def _courtyard_layers(footprint: Span, frame: FootprintFrame) -> tuple[tuple[str, tuple[Polygon, ...]], ...]:
+    chained = ((name, chain(_pieces(footprint, frame, frozenset({name}))).closed) for name in sorted(COURTYARD_LAYERS))
+    return tuple((name, closed) for name, closed in chained if closed)
+
+
 def _footprint(text: str, footprint: Span, table: dict[str, str]) -> FootprintView:
     frame = _frame(footprint)
     ref = reference(footprint)
@@ -409,6 +417,7 @@ def _footprint(text: str, footprint: Span, table: dict[str, str]) -> FootprintVi
         courtyard_source=source,
         reference_text=read_reference_text(footprint, frame),
         zones=tuple(_zone(zone, table, ref) for zone in footprint.items if zone.head == "zone"),
+        courtyard_layers=_courtyard_layers(footprint, frame),
     )
 
 

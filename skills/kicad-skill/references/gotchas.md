@@ -5,6 +5,13 @@ KiCad 10.0.8. One entry each: the trap, the symptom, what to do.
 
 ## kicad-cli
 
+### Two crossing courtyard outlines pass DRC and can lose area
+
+A footprint courtyard drawn as two rectangles whose lines cross gets no `malformed_courtyard` from KiCad 10.0.8 (an open
+outline or one crossing itself does). KiCad joins the lines in drawing order, which saving a board changes, so part of
+the courtyard can drop out and `courtyards_overlap` misses a part standing there. `board problems` names such a part
+(`courtyard-drawing`); redraw it as one closed outline. No stock KiCad 10 footprint draws one (15468 checked).
+
 ### Zones of equal priority split their meeting copper by zone id
 
 Two pours of different nets that meet compete for the copper between them. At equal priority the result depends on the zones' ids: measured 2026-12-17 (KiCad 10.0.8) on a two-ground board, four sets of

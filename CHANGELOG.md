@@ -11,6 +11,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `board place-labels` (MCP `board_place_labels`) places the reference labels of a whole board beside their own parts,
   as `board place-auto` does, or with `--ref` only those of the named parts. It moves silkscreen text only, writes the
   labels that found a spot and names each one that found none in `data.unchanged`.
+- `board problems` names a part whose courtyard draws two outlines with crossing lines on one courtyard layer
+  (`courtyard-drawing`): KiCad's DRC passes it, joins the lines in drawing order and can lose part of the courtyard.
+
+### Changed
+
+- Requires `lib_layered_config>=9.2.1` (was 9.2.0).
 
 ### Fixed
 

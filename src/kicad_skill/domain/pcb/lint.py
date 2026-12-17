@@ -10,6 +10,10 @@ Rule numbers in the messages are those of ``references/pcb-placement.md``.
 * ``courtyard-overlap`` (error, rule 26): two courtyards on one side share area. Touching is not
   overlapping, as in KiCad's ``courtyards_overlap``. A footprint without a courtyard takes part
   with its fallback box (its drawings and its pads' copper), which KiCad's check leaves out.
+* ``courtyard-drawing`` (warning, rule 26): two outlines a part draws on one courtyard layer cross (two
+  crossing rectangles). KiCad joins such lines in drawing order, and saving a board reorders them, so the
+  courtyard can lose area without a message and ``courtyard-overlap`` (KiCad's too) misses a part standing
+  there. An outline that crosses itself or closes nothing is left to KiCad's own ``malformed_courtyard``.
 * ``pad-edge-distance`` (warning, rule 22): a pad's copper nearer the board edge (outline or cut-out)
   than 1.5 mm. Connectors, mounting holes and overhanging parts are exempt: rule 21 puts connectors
   on the edge, rule 23 governs holes, and an overhanging part sits at the edge on purpose.
@@ -69,11 +73,13 @@ from kicad_skill.domain.pcb.lint_support import polarised_kind as _polarised_kin
 from kicad_skill.domain.pcb.lint_support import pos as _pos
 from kicad_skill.domain.pcb.polygon import (
     Box,
+    Crossing,
     Point,
     Polygon,
     boundary_distance,
     point_polygon_distance,
     polygons_overlap,
+    segment_crossing,
 )
 from kicad_skill.domain.pcb.ratsnest import ratsnest
 from kicad_skill.domain.pcb.role_lint import ROLE_RULES, role_findings
@@ -101,6 +107,7 @@ __all__ = [
 GEOMETRY_RULES = (
     "courtyard-outside-board",
     "courtyard-overlap",
+    "courtyard-drawing",
     "pad-edge-distance",
     "connector-edge",
     "hole-keepout",
@@ -176,6 +183,36 @@ def _courtyard_overlap(board: BoardGeometry) -> Iterator[Finding]:
             f"the courtyards of {first.reference} and {second.reference} overlap; move one of them (rule 26)",
             _at(middle),
             (first.reference, second.reference),
+        )
+
+
+def _pieces_cross(first: Polygon, second: Polygon) -> bool:
+    """A line of one outline passes through a line of the other."""
+    if not first.box.overlaps(second.box):
+        return False
+    return any(segment_crossing(a, b, c, d) is Crossing.PROPER for a, b in first.edges() for c, d in second.edges())
+
+
+def _crossing_layer(fp: FootprintView) -> str:
+    """The first courtyard layer on which two of the part's outlines cross; empty when none do."""
+    for name, pieces in fp.courtyard_layers:
+        if any(_pieces_cross(a, b) for a, b in combinations(pieces, 2)):
+            return name
+    return ""
+
+
+def _courtyard_drawing(board: BoardGeometry) -> Iterator[Finding]:
+    for fp in board.footprints:
+        if not (layer_name := _crossing_layer(fp)):
+            continue
+        yield Finding(
+            "courtyard-drawing",
+            "warning",
+            f"{fp.reference}'s courtyard on {layer_name} is drawn as outlines whose lines cross. KiCad joins them "
+            "in drawing order, which saving the board changes, so the courtyard can lose area and the overlap "
+            "check miss a part there; redraw it in its footprint as one closed outline (rule 26)",
+            _at(fp.courtyard_box.centre),
+            (fp.reference,),
         )
 
 
@@ -439,6 +476,7 @@ def lint_board(
     return [
         *_courtyard_outside(board, exempt),
         *_courtyard_overlap(board),
+        *_courtyard_drawing(board),
         *_pad_edge(board, exempt, chosen.pad_edge_distance),
         *_connector_edge(board, edge, chosen.connector_edge_distance),
         *_hole_keepout(board, chosen.hole_keepout),
