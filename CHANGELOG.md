@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-17
+
 ### Fixed
 
 - The board reader joins drawn lines as KiCad does: courtyard line ends up to 0.020 mm apart and board outline ends up
