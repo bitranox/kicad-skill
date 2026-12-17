@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
 ### Added
 
 - `board place-labels` (MCP `board_place_labels`) places the reference labels of a whole board beside their own parts,
