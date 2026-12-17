@@ -22,7 +22,7 @@ from collections import Counter
 from dataclasses import dataclass
 from itertools import pairwise
 from math import hypot
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.ground_split import Joining, ground_outline
@@ -34,7 +34,16 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["VIA_MM", "CopperCost", "PlacementGrade", "copper_cost", "parts_outside_pour", "seed_key", "traced_grounds"]
+__all__ = [
+    "VIA_MM",
+    "CopperCost",
+    "PlacementGrade",
+    "SeedKey",
+    "copper_cost",
+    "parts_outside_pour",
+    "seed_key",
+    "traced_grounds",
+]
 
 #: What one signal via costs, in mm of track.
 VIA_MM = 10.0
@@ -89,19 +98,33 @@ class PlacementGrade:
     outside_pour: int
 
 
-def seed_key(
-    unconnected: int, drc_errors: int, cost: float, *, grade: PlacementGrade
-) -> tuple[int, int, int, int, int, float]:
-    """The sort key a routed seed ranks by: fewest unconnected, then fewest DRC errors, then fewest errors in the
-    placer's floorplan grade, then a seed whose traced pour cuts no other ground's pour in two, then fewest parts
-    outside their ground's pour, then lowest cost.
+class SeedKey(NamedTuple):
+    """A routed seed's sort key, lower better; the field order is the ranking order (:func:`seed_key`).
+
+    Read a count by its name, never by unpacking: a reader by position takes another count without a sound once the
+    ranking order changes.
+    """
+
+    unconnected: int
+    drc_errors: int
+    pour_split: int
+    outside_pour: int
+    floorplan_errors: int
+    cost: float
+
+
+def seed_key(unconnected: int, drc_errors: int, cost: float, *, grade: PlacementGrade) -> SeedKey:
+    """The sort key a routed seed ranks by: fewest unconnected, then fewest DRC errors, then a seed whose traced pour
+    cuts no other ground's pour in two, then fewest parts outside their ground's pour, then fewest errors in the
+    placer's floorplan grade, then lowest cost.
 
     A part outside its traced ground's pour has its ground pads reached by tracks only; a routing that connects
     everything that way is still worse than one that keeps the part on its pour. Measured on pwm-pump-controller's
     SMD board (2026-12-14): a ground repair that placed a seed again connected every pad but left the ADC front end
     of five parts off the analog pour, and with no count of it the repair was kept as clean. A split pour comes
     first because it leaves a whole ground in two pieces that only tracks join, where a part off its pour is one
-    part's ground reached by a track.
+    part's ground reached by a track. The floorplan errors come after both: bringing parts back onto their pour means
+    placing the board again, where an error is one distance to shorten.
 
     Args:
         unconnected: KiCad's unconnected items.
@@ -111,10 +134,17 @@ def seed_key(
 
     Example:
         >>> split = seed_key(0, 0, 5.0, grade=PlacementGrade(0, pour_split=True, outside_pour=0))
-        >>> min(split, seed_key(0, 0, 9.0, grade=PlacementGrade(0, pour_split=False, outside_pour=2)))
-        (0, 0, 0, 0, 2, 9.0)
+        >>> min(split, seed_key(0, 0, 9.0, grade=PlacementGrade(0, pour_split=False, outside_pour=2))).outside_pour
+        2
     """
-    return (unconnected, drc_errors, grade.floorplan_errors, int(grade.pour_split), grade.outside_pour, round(cost, 3))
+    return SeedKey(
+        unconnected=unconnected,
+        drc_errors=drc_errors,
+        pour_split=int(grade.pour_split),
+        outside_pour=grade.outside_pour,
+        floorplan_errors=grade.floorplan_errors,
+        cost=round(cost, 3),
+    )
 
 
 def traced_grounds(board: BoardGeometry, roles: Roles) -> tuple[str, ...]:

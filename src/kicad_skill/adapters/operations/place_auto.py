@@ -20,9 +20,9 @@
    held and room kept free beside the pad (:func:`reach_areas`), routed with the ground pass allowed to narrow
    where the supply width still cannot pass (:attr:`OrderRequest.ground_neck`). The best result stands, one
    with full-width ground tracks before one with the same score that narrowed.
-4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then the parts
-   of a traced ground left outside its pour, then track length plus 10 mm per signal via. Only the best routed
-   board is kept in memory.
+4. Seeds rank by :func:`seed_key`: unconnected items, then DRC errors (KiCad's DRC after a refill), then a pour cut
+   in two, then the parts of a traced ground left outside its pour, then the errors of KRT's floorplan grade, then
+   track length plus 10 mm per signal via. Only the best routed board is kept in memory.
 5. The best board's reference labels are placed by KRT's ``beautify_labels`` (:func:`place_labels`), which
    moves Reference text only, so the seed's judgement still holds. The board is then written through the
    guard, refused like any write (a file open in KiCad, uncommitted changes without ``force``); when the
@@ -100,7 +100,7 @@ from kicad_skill.domain.pcb.roles import derive_roles
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, ZoneShape, insert_items, remove_named, zone_item
 from kicad_skill.domain.placement import PlacementError, turn_group
-from kicad_skill.domain.routing.judge import PlacementGrade, copper_cost, seed_key, traced_grounds
+from kicad_skill.domain.routing.judge import PlacementGrade, SeedKey, copper_cost, seed_key, traced_grounds
 from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
@@ -787,8 +787,8 @@ def _stands(seed: PlaceSeedData, first: PlaceSeedData) -> bool:
 def _repair_key(seed: PlaceSeedData) -> tuple[int, int, int, int, float]:
     """Unconnected items, DRC errors, parts outside their pour, ground nets narrowed, cost: a part kept on its pour
     beats one reached by tracks, and a full-width ground beats a narrowed one."""
-    unconnected, errors, _floorplan, _split, outside, cost = _rank(seed)
-    return (unconnected, errors, outside, len(seed.ground_necked), cost)
+    rank = _rank(seed)
+    return (rank.unconnected, rank.drc_errors, rank.outside_pour, len(seed.ground_necked), rank.cost)
 
 
 def _better(
@@ -933,11 +933,14 @@ def _floorplan_rank(seed: PlaceSeedData) -> int:
     return _UNGRADED if seed.krt_floorplan_errors is None else seed.krt_floorplan_errors
 
 
-def _rank(seed: PlaceSeedData) -> tuple[int, int, int, int, int, float]:
-    outside, split, floorplan = len(seed.outside_pour or ()), bool(seed.pour_split), _floorplan_rank(seed)
+def _rank(seed: PlaceSeedData) -> SeedKey:
+    grade = PlacementGrade(
+        floorplan_errors=_floorplan_rank(seed),
+        pour_split=bool(seed.pour_split),
+        outside_pour=len(seed.outside_pour or ()),
+    )
     if seed.unconnected is None or seed.drc_errors is None or seed.cost is None:
-        return (2**31, 2**31, floorplan, int(split), outside, seed.cost or 0.0)
-    grade = PlacementGrade(floorplan_errors=floorplan, pour_split=split, outside_pour=outside)
+        return seed_key(2**31, 2**31, seed.cost or 0.0, grade=grade)
     return seed_key(seed.unconnected, seed.drc_errors, seed.cost, grade=grade)
 
 
@@ -945,14 +948,15 @@ def seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     """What the seeds rank by: a keyed (``place_only``) seed by its placement key, a routed one by :func:`_rank`.
 
     Both start with what makes a board unusable (refused misfits and lint errors; unconnected items and DRC errors),
-    so the written seed is clean when the first two are zero. Both then count the errors KRT's floorplan grade found
-    in the seed (a seed KRT could not grade after every graded one): on pwm-pump-controller's 31 mm board
-    (2026-12-15) a seed that broke six of KRT's proximity claims was written over one that broke one. Both then put
-    a seed whose traced pour cuts another
+    so the written seed is clean when the first two are zero. Both then put a seed whose traced pour cuts another
     ground's pour in two after every seed that does not, then count the parts of a traced ground left outside its
-    pour, before the rest of the key: on pwm-pump-controller's 29 mm board (2026-12-14) the placement key alone chose
-    a seed with nine analog parts off the analog pour over seeds that kept them on it, and with that counted, a seed
-    whose analog pour cut the digital pour in two over seeds whose pours stayed whole.
+    pour: on pwm-pump-controller's 29 mm board (2026-12-14) the placement key alone chose a seed with nine analog
+    parts off the analog pour over seeds that kept them on it, and with that counted, a seed whose analog pour cut
+    the digital pour in two over seeds whose pours stayed whole. Both then count the errors KRT's floorplan grade
+    found in the seed (a seed KRT could not grade after every graded one as well poured), before the rest of the key:
+    on the 31 mm board (2026-12-15) a seed that broke six of KRT's proximity claims was written over one that broke
+    one. Counted before the pour, those errors wrote a 73 x 33 mm seed with nine analog parts off the analog pour
+    over one with a single part off it and a single error.
 
     Args:
         seed: a seed's record, keyed or routed.
@@ -963,7 +967,7 @@ def seed_rank(seed: PlaceSeedData) -> tuple[float, ...]:
     if seed.key is None:
         return _rank(seed)
     refused, errors, *rest = seed.key.rank()
-    return (refused, errors, _floorplan_rank(seed), int(bool(seed.pour_split)), len(seed.outside_pour or ()), *rest)
+    return (refused, errors, int(bool(seed.pour_split)), len(seed.outside_pour or ()), _floorplan_rank(seed), *rest)
 
 
 class KeyedSeed(NamedTuple):

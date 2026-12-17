@@ -379,15 +379,23 @@ def test_a_split_pour_still_ranks_above_a_drc_error() -> None:
     assert seed_rank(_keyed(warnings=30, outside=(), split=True)) < seed_rank(erring)
 
 
-def test_a_place_only_seed_krt_graded_with_floorplan_errors_ranks_below_one_with_a_split_pour_and_parts_off_it() -> (
-    None
-):
-    """KRT's floorplan errors (unmet proximity claims, decap distance) rank right after the lint errors: on pwm's
-    31 mm board a seed that broke six of KRT's claims (U1 40 mm from the chain it was held to) was written over one
-    that broke one."""
-    broken = _keyed(warnings=10, outside=(), floorplan=6)
-    worse_elsewhere = _keyed(warnings=40, outside=("C5", "C6"), split=True, floorplan=1)
-    assert seed_rank(worse_elsewhere) < seed_rank(broken)
+def test_a_place_only_seed_with_parts_off_their_pour_ranks_below_one_krt_graded_with_floorplan_errors() -> None:
+    """Measured on pwm's 73 x 33 mm board: with KRT's errors counted first, a seed with nine analog parts off the
+    analog pour and no error was written over one with a single part off it and a single error."""
+    off_pour = _keyed(warnings=8, outside=("J3", "C5", "C6", "D4", "D5", "NT1", "R4", "RV1", "U4"), floorplan=0)
+    far_cap = _keyed(warnings=6, outside=("RV1",), floorplan=1)
+    assert seed_rank(far_cap) < seed_rank(off_pour)
+    assert seed_rank(_keyed(warnings=40, outside=(), floorplan=6)) < seed_rank(
+        _keyed(warnings=0, outside=(), split=True, floorplan=0)
+    )
+
+
+def test_a_place_only_seed_krt_graded_with_floorplan_errors_ranks_below_one_as_well_poured_with_fewer() -> None:
+    """KRT's floorplan errors (unmet proximity claims, decap distance) rank before the rest of the placement key: on
+    pwm's 31 mm board a seed that broke six of KRT's claims (U1 40 mm from the chain it was held to) was written over
+    one that broke one."""
+    broken = _keyed(warnings=10, outside=("C5",), floorplan=6)
+    assert seed_rank(_keyed(warnings=40, outside=("C5",), floorplan=1)) < seed_rank(broken)
     erring = _keyed(warnings=0, outside=(), floorplan=0).model_copy(
         update={
             "key": PlacementKeyData(
@@ -398,12 +406,14 @@ def test_a_place_only_seed_krt_graded_with_floorplan_errors_ranks_below_one_with
     assert seed_rank(broken) < seed_rank(erring)
 
 
-def test_a_routed_seed_krt_graded_with_floorplan_errors_ranks_below_a_split_pour_and_above_a_drc_error() -> None:
-    assert seed_rank(_seed(0, split=True, outside=("C5",), cost=900.0)) < seed_rank(_seed(0, floorplan=2, cost=10.0))
+def test_a_routed_seed_krt_graded_with_floorplan_errors_ranks_after_the_pour_and_before_cost() -> None:
+    assert seed_rank(_seed(0, floorplan=2, cost=900.0)) < seed_rank(_seed(0, outside=("C5",), cost=10.0))
+    assert seed_rank(_seed(0, floorplan=2, cost=900.0)) < seed_rank(_seed(0, split=True, cost=10.0))
+    assert seed_rank(_seed(0, floorplan=1, cost=900.0)) < seed_rank(_seed(0, floorplan=2, cost=10.0))
     assert seed_rank(_seed(0, floorplan=9)) < seed_rank(_seed(0, 1))
 
 
-def test_a_seed_krt_could_not_grade_ranks_after_every_graded_seed() -> None:
+def test_a_seed_krt_could_not_grade_ranks_after_every_graded_seed_as_well_poured() -> None:
     assert seed_rank(_seed(0, floorplan=50)) < seed_rank(_seed(0, floorplan=None))
     assert seed_rank(_keyed(warnings=0, outside=(), floorplan=50)) < seed_rank(
         _keyed(warnings=0, outside=(), floorplan=None)

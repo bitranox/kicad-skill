@@ -16,9 +16,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   alike: on a 29 mm two-ground board the placement key wrote a seed whose analog pour cut the digital pour in two
   while seeds with both pours whole and no part off them stood beside it.
 - `board place-auto` ranks seeds by the errors KRT's own floorplan grade found in each (`krt_floorplan_errors`,
-  `krt_floorplan_rules` in every seed's record), right after unconnected items and DRC errors (lint errors with
-  `--place-only`); a seed KRT could not grade ranks after every graded one. The ranking never read that grade, so a
-  seed that broke six of KRT's proximity claims was written over one that broke one.
+  `krt_floorplan_rules` in every seed's record), after the two pour counts (`pour_split`, `outside_pour`) and before
+  the cost or placement key; a seed KRT could not grade ranks after every graded one as well poured. The ranking never
+  read that grade, so a seed that broke six of KRT's proximity claims was written over one that broke one.
 - `board place-auto` holds each power entry part (roles `power_entry`) within 6 mm of the part before it, pad to
   pad on the net they share; a bulk capacitor in the chain keeps its own claim to its pin. KRT got the chain only as a
   group, which keeps no order, so a TVS could stand 28 mm from the input connector.

@@ -48,9 +48,9 @@ def test_ground_and_own_zone_vias_are_not_signal_vias() -> None:
     assert cost.cost == pytest.approx(VIA_MM)
 
 
-def test_seeds_rank_by_open_then_errors_then_floorplan_errors_then_a_split_pour_then_parts_outside_then_cost() -> None:
-    """The user's order: unconnected, DRC errors (then the placer's floorplan errors, 2026-12-15), pour split (none
-    first), parts outside, cost (2026-12-10)."""
+def test_seeds_rank_by_open_then_errors_then_a_split_pour_then_parts_outside_then_floorplan_errors_then_cost() -> None:
+    """The user's order: unconnected, DRC errors, pour split (none first), parts outside (2026-12-10), then the
+    placer's floorplan errors ("Pour first", 2026-12-15), then cost."""
 
     def key(
         open_: int, errors: int, cost: float, outside: int = 0, *, split: bool = False, floorplan: int = 0
@@ -69,9 +69,9 @@ def test_seeds_rank_by_open_then_errors_then_floorplan_errors_then_a_split_pour_
     assert sorted(keys) == [
         key(0, 0, 400.0),
         key(0, 0, 500.0),
+        key(0, 0, 5.0, floorplan=1),
         key(0, 0, 100.0, outside=5),
         key(0, 0, 50.0, split=True),
-        key(0, 0, 5.0, floorplan=1),
         key(0, 1, 10.0),
         key(1, 0, 1.0),
     ]

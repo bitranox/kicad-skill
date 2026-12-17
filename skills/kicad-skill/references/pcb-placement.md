@@ -221,12 +221,14 @@ where parts go.
    a routed board the review judges each kept call again by routing its moved parts: up to 32 calls, each router
    run up to 1800 s, so it can take far longer than the agent. To have the parts placed for
    such a review, `kicad-skill board place-auto BOARD --place-only` (MCP `place.place_only`) lets KRT place every
-   seed, routes none, and writes the best seed: no refused misfits or lint errors first, then the fewest errors in
-   KRT's own floorplan grade of the seed (`data.seeds[].krt_floorplan_errors`: unmet proximity claims such as a bulk
-   capacitor held at its pin, a supply pin's cap beyond the decap limit; a seed KRT could not grade after every
-   graded one; KRT grades the seed as it placed it, before its electrolytics move into their window), then a seed
-   whose traced ground pour cuts no other ground's pour in two (`data.seeds[].pour_split`), then the fewest parts off their
-   ground's pour (`outside_pour`), then the rest of its placement key (`data.seeds[].key`). A routed run ranks its
+   seed, routes none, and writes the best seed: no refused misfits or lint errors first, then a seed whose traced
+   ground pour cuts no other ground's pour in two (`data.seeds[].pour_split`), then the fewest parts off their
+   ground's pour (`outside_pour`), then the fewest errors in KRT's own floorplan grade of the seed
+   (`data.seeds[].krt_floorplan_errors`: unmet proximity claims such as a bulk capacitor held at its pin, a supply
+   pin's cap beyond the decap limit; a seed KRT could not grade after every graded one; KRT grades the seed as it
+   placed it, before its electrolytics move into their window), then the rest of its placement key
+   (`data.seeds[].key`). The written seed can therefore carry a floorplan error: read
+   `data.seeds[].krt_floorplan_rules` and shorten that distance afterwards. A routed run ranks its
    seeds the same way, with unconnected items and DRC errors in place of the misfits and lint errors and copper cost
    in place of the key. A placement key does not foretell the routed result, so route the reviewed board and judge
    it as step 9 says.
