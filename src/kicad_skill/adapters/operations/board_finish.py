@@ -1,12 +1,13 @@
 """Widen a routed board's supply tracks into the room around them, and write the result only when the ground holds.
 
-The supply nets (pins typed as power, :mod:`kicad_skill.domain.pcb.roles`) and any net a ``nets`` pattern names are
-widened one at a time, the widest-routed first (:mod:`kicad_skill.domain.pcb.widen_tracks`). Signal and ground tracks
-keep their width: signals carry too little current to gain from copper, and the ground is the pour. After each net
-KiCad refills the zones and checks the board beside its project and rules. The net's widening is kept only when the
-board has no more unconnected items or errors than before, and every ground pour has no more pieces than before and
-keeps its share of its area (95% unless asked otherwise); otherwise that net stays as routed, named with the reason,
-and the next one is tried. The board is written once, with every net that was kept.
+The supply nets (pins typed as power, :mod:`kicad_skill.domain.pcb.roles`), the nets of the power entry chain between
+them and an edge connector (fuse, diode, inductor: :mod:`kicad_skill.domain.pcb.entry_chain`) and any net a ``nets``
+pattern names are widened one at a time, the widest-routed first (:mod:`kicad_skill.domain.pcb.widen_tracks`). Signal
+and ground tracks keep their width: signals carry too little current to gain from copper, and the ground is the pour.
+After each net KiCad refills the zones and checks the board beside its project and rules. The net's widening is kept
+only when the board has no more unconnected items or errors than before, and every ground pour has no more pieces than
+before and keeps its share of its area (95% unless asked otherwise); otherwise that net stays as routed, named with the
+reason, and the next one is tried. The board is written once, with every net that was kept.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData
 from kicad_skill.adapters.operations.routing import drc_summary, stage_board
 from kicad_skill.adapters.operations.routing_results import DrcSummary
 from kicad_skill.domain.pcb.centre_tracks import CentredPiece, centre_tracks
+from kicad_skill.domain.pcb.entry_chain import EntryChain, entry_chains
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.keep_clear import TrackGaps, track_gaps
 from kicad_skill.domain.pcb.roles import derive_roles
@@ -114,10 +116,11 @@ class FinishData(BaseModel, frozen=True):
         centring_kept: the centring is in the written board.
         centring_reason: why it is not; ``""`` when it is or nothing moved.
         nets: every net tried, the widest-routed first.
+        entry_nets: the power entry chain's nets tried as supply although no pin of them is typed as power, sorted.
         grounds: each poured ground net before and after the kept changes.
         before: KiCad's DRC of the board as it was, zones refilled.
         after: the same of the result; ``None`` when no net was kept.
-        notes: what the supply nets were guessed from, for the caller to check.
+        notes: what the supply nets were guessed or walked from, for the caller to check.
         not_written: why the board was not written; ``""`` when it was.
         write: the write's details; ``None`` when nothing was written.
         seconds: how long it took.
@@ -129,6 +132,7 @@ class FinishData(BaseModel, frozen=True):
     centring_kept: bool
     centring_reason: str
     nets: list[NetWidening]
+    entry_nets: list[str]
     grounds: list[GroundPour]
     before: DrcSummary
     after: DrcSummary | None
@@ -136,6 +140,14 @@ class FinishData(BaseModel, frozen=True):
     not_written: str
     write: WriteData | None
     seconds: float
+
+
+def _chain_notes(chains: Sequence[EntryChain]) -> list[str]:
+    """One line per path of the power entry chain, its nets from the connector inward."""
+    return [
+        f"{', '.join(c.nets)}: power entry chain from {c.connector} through {', '.join(c.parts)} to {c.supply}"
+        for c in chains
+    ]
 
 
 @dataclass(frozen=True)
@@ -202,7 +214,10 @@ def finish_board_tracks(
     roles = derive_roles(geometry)
     caps = WidthCaps(patterns=tuple(max_width))
     named = {t.net for t in geometry.tracks if any(fnmatchcase(t.net, pattern) for pattern in nets)}
-    wanted = {p.net for p in roles.supply_pins} | named
+    supply = {p.net for p in roles.supply_pins}
+    chains = entry_chains(geometry, roles)
+    entry = {net for chain in chains for net in chain.nets} - supply
+    wanted = supply | entry | named
     project = pcb.with_suffix(".kicad_pro")
     run = _Board(pcb, track_gaps(read_text(project) if project.is_file() else None), roles.grounds)
     base = _judge(run, text)
@@ -216,10 +231,11 @@ def finish_board_tracks(
         centring_kept=bool(centred) and not centring_reason,
         centring_reason=centring_reason,
         nets=tried,
+        entry_nets=sorted(entry),
         grounds=_grounds(base, current),
         before=base.drc,
         after=current.drc if current is not base else None,
-        notes=list(roles.notes),
+        notes=[*roles.notes, *_chain_notes(chains)],
         not_written="",
         write=None,
         seconds=0.0,

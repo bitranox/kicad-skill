@@ -339,19 +339,31 @@ where parts go.
       twice its routed width and 3.0 mm, and only as wide as its tightest spot allows, so widening adds no width step
       that `board round-bends` would have to skip. `--max-width 'PATTERN=MM'` puts another ceiling, higher or lower, in
       place of the 3.0 mm for the nets it matches (the first match wins; twice the routed width still holds). A net
-      counts as supply only when it is not ground (a name holding `GND` or starting with `VSS`) and a pin on it is typed
-      as power (a regulator's input or output, an IC's supply pin), so a power entry chain of passive pins (rule 16:
-      connector, fuse, diode) is widened only when named: `--net 'VIN_*'`, under the same limits. Both options repeat
-      and take fnmatch patterns. Signal and ground tracks keep their width unless `--net` names them.
+      counts as supply when it is not ground (a name holding `GND` or starting with `VSS`) and a pin on it is typed as
+      power (`power_in` or `power_out`: a regulator's input or output, an IC's supply pin); on an IC with no typed pin,
+      its pins on supply-like net names (`+5V`, `VCC`, `VIN`) count, and `data.notes` says so.
+    - The power entry chain (rule 16) widens too, with no option: the nets between a supply net and an edge connector,
+      through fuses, diodes, inductors and ferrite beads (references `F`, `D`, `L`, `FB`) whose pads sit on exactly two
+      nets, neither of them ground. An edge connector is a `J` or `P` part whose footprint takes a wire or cable from
+      outside (a terminal block, a JST socket), never a pin header, pin socket, IDC box header or test point. A
+      resistor never passes the chain on, so a pull-up from a supply to a terminal pin stays a signal; any other part
+      (a MOSFET for reverse protection, a part on three nets) ends the chain too, so name the nets beyond it with
+      `--net`. `data.entry_nets` names the chain's nets (empty when there is none) and `data.notes` each path, from the
+      connector inward.
+      `--net PATTERN` adds any other net, under the same limits. Every net tried, whichever way it was chosen, takes its
+      turn in the widest-routed order. Both options repeat and take fnmatch patterns. Signal and ground tracks keep
+      their width unless `--net` names them.
     - A change (the centring, or one net's widening) is kept only when it adds no DRC error and no unconnected item,
       leaves each ground pour in as many pieces as before (no option relaxes that), and leaves each pour at least 95% of
-      its area (`--keep-pour 90` allows a loss of 10%). Read `data.nets`: each net's `kept` and, when it was left out,
-      its `reason`; `data.grounds` gives each pour's pieces and area before and after. `yes` means written, some changes
-      left out or none, or nothing to centre or widen; `no` means every change was refused, or the write was. A written
-      board carries the refilled zones.
-    - Run it once: a second run widens the widened tracks again, up to twice their new width and the ceiling. To route a
-      net again afterwards, go back to the board committed before this step (`git checkout COMMIT -- BOARD`, which drops
-      every change made to the board since), route there, and run this step again.
+      its area (`--keep-pour 90` allows a loss of 10%). Read `data.nets`, one entry per net tried: its `kept` and, when
+      it was left out, its `reason`; `data.grounds` gives each pour's pieces and area before and after. `yes` means
+      written, some changes left out or none, or nothing to centre or widen; `no` means every change was refused, or
+      the write was. A written board carries the refilled zones.
+    - Run it once: where room is left, a second run widens the widened tracks again, up to twice their new width and
+      the ceiling, which breaks the limit of twice the routed width (on one board a second run changed nothing,
+      on another it took a 0.6 mm track to 3.0 mm in three runs). To route a net again afterwards, go back to the board
+      committed before this step (`git checkout COMMIT -- BOARD`, which drops every change made to the board since),
+      route there, and run this step again.
 12. Make the bends round, as the last change to the copper: commit the board, then run
     `kicad-skill board round-bends BOARD` (MCP `board_round_bends` with `board`). Every corner of the tracks, 45 and 90
     degrees or any other angle, becomes an arc where one fits, and one arc replaces a whole straight-diagonal-straight

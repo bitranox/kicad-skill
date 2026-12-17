@@ -1043,7 +1043,8 @@ def cli_board_finish_tracks(
     """Centre the routed BOARD's tracks in tight gaps and widen its supply tracks, keeping the ground pours whole.
 
     A straight track with foreign copper close on both sides moves to the middle of its gap, where no ground pour
-    could fill either side (data.centred). Then the supply nets (pins typed as power) and the nets --net names grow,
+    could fill either side (data.centred). Then the supply nets (pins typed as power), the power entry chain between
+    them and an edge connector through fuses, diodes and inductors (data.entry_nets) and the nets --net names grow,
     the widest-routed first, each run of joined pieces to one width: the least of twice its width, its ceiling, and
     the room its copper has to everything foreign at the project's clearances. Signal and ground tracks keep their
     width. KiCad refills and checks the centring and each net: a change is kept only when nothing new is unconnected

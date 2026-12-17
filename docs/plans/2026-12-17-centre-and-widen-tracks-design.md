@@ -22,8 +22,11 @@ ones kept; a net whose widening would break the budget, or add a DRC error or an
 and named with the reason. The result reports each ground pour's pieces and area before and after.
 
 `--net PATTERN` (repeatable, fnmatch) widens more nets beside the supply nets. The role reader types a net as supply
-only from a power pin on it, so a power entry chain (connector, fuse, reverse-polarity diode) before the regulator is
-not one: name it with `--net 'VIN_*'`.
+only from a power pin on it, so the nets of a power entry chain (connector, fuse, reverse-polarity diode) before the
+regulator are found by a walk instead (`domain/pcb/entry_chain.py`): from each supply net through parts referenced
+`F`, `D`, `L` or `FB` whose pads sit on two nets, neither ground, to an edge connector. A resistor is never stepped
+through, so a pull-up to a terminal pin stays a signal. Measured on both pwm boards: exactly `VIN_FUSED` and `VIN_RAW`
+(J1, F1, D1), and the same widening `--net 'VIN_*'` gave before.
 
 ## Centring
 

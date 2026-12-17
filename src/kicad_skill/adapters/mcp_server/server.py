@@ -544,7 +544,8 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
     ) -> dict[str, Any]:
         """Finish a routed board's tracks. First a straight track with foreign copper close on both sides moves to the
         middle of its gap, where no ground pour could fill either side (data.centred, data.centring_kept,
-        data.centring_reason). Then the supply tracks (pins typed as power, plus the nets the nets patterns name) grow
+        data.centring_reason). Then the supply tracks (pins typed as power; the power entry chain between them and an
+        edge connector through fuses, diodes and inductors, data.entry_nets; the nets the nets patterns name) grow
         into the room around them, each run of joined pieces to one width: the least of twice its width, its ceiling
         and the room left at the project's clearances. Signal and ground tracks keep their width. max_width holds
         "PATTERN=MM" ceilings, the first match winning, 3.0 mm for the rest. Nets go one at a time, the widest-routed

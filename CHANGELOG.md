@@ -6,6 +6,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Changed
+
+- `board finish-tracks` (MCP `board_finish_tracks`) also widens the power entry chain with no `--net`: the nets
+  between a supply net and an edge connector through fuses, diodes, inductors and ferrite beads (two pads, neither on
+  ground; never a resistor, so a pull-up to a terminal pin stays a signal). `data.entry_nets` names them and
+  `data.notes` each path from the connector inward.
+
 ## [0.10.0] - 2026-12-17
 
 ### Added
