@@ -10,7 +10,7 @@ from click.testing import CliRunner
 from role_fixtures import board, netlist_file, part
 
 from kicad_skill.adapters.cli.root import cli
-from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
+from kicad_skill.adapters.input_files import MAX_JSON_DEPTH, MAX_JSON_VALUES, InputError
 from kicad_skill.adapters.operations.board_area import AreaData, report_board_area
 from kicad_skill.adapters.operations.board_draw import routes_file
 from kicad_skill.adapters.operations.board_moves import (
@@ -122,9 +122,9 @@ def test_a_file_that_is_not_json_is_refused(tmp_path: Path) -> None:
         moves_file(_file(tmp_path, "[{reference: R1}]"), roles=None, keep=Keep.BETTER)
 
 
-def test_a_file_nested_deeper_than_python_parses_is_refused_as_input(tmp_path: Path) -> None:
+def test_a_file_nested_as_deep_as_the_value_budget_allows_is_refused_as_input(tmp_path: Path) -> None:
     depth = MAX_JSON_VALUES - 1
-    with pytest.raises(InputError, match="nests deeper than"):
+    with pytest.raises(InputError, match=f"nests deeper than {MAX_JSON_DEPTH} levels"):
         moves_file(_file(tmp_path, "[" * depth + "]" * depth), roles=None, keep=Keep.BETTER)
 
 

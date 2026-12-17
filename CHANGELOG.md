@@ -6,6 +6,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- A JSON file a command reads (a moves file, a review's change list, `sheet-changes.json`) is refused when it nests
+  deeper than 64 levels. The refusal relied on Python's own limit, which from Python 3.14 on is the size of the
+  stack: with an unlimited stack such a file was parsed and then refused with a message about its fields.
+
 ## [0.7.1] - 2026-12-14
 
 ### Fixed
