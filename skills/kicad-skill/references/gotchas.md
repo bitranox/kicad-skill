@@ -12,6 +12,13 @@ outline or one crossing itself does). KiCad joins the lines in drawing order, wh
 the courtyard can drop out and `courtyards_overlap` misses a part standing there. `board problems` names such a part
 (`courtyard-drawing`); redraw it as one closed outline. No stock KiCad 10 footprint draws one (15468 checked).
 
+### KiCad closes small gaps between drawn lines, a courtyard's wider than the outline's
+
+KiCad 10.0.8 joins two line ends by their straight-line distance: up to 0.020 mm in a courtyard (0.022 mm is
+`malformed_courtyard`) and up to 0.010 mm in `Edge.Cuts` (0.012 mm is `invalid_outline`). It ignores a zero-length
+courtyard line, while a zero-length `Edge.Cuts` line makes the outline `invalid_outline`. kicad-skill's board reader
+joins lines the same way, so a courtyard KiCad accepts is read as drawn, not replaced by its convex hull.
+
 ### Zones of equal priority split their meeting copper by zone id
 
 Two pours of different nets that meet compete for the copper between them. At equal priority the result depends on the zones' ids: measured 2026-12-17 (KiCad 10.0.8) on a two-ground board, four sets of

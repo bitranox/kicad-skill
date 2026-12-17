@@ -26,10 +26,13 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.frame import XY
     from kicad_skill.domain.sexpr import Span
 
-__all__ = ["CHAIN_TOLERANCE", "Chained", "Piece", "chain", "drawing_piece", "pts_corners"]
+__all__ = ["COURTYARD_JOIN", "OUTLINE_JOIN", "Chained", "Piece", "chain", "drawing_piece", "pts_corners"]
 
-#: Ends closer than this (mm) are joined when chaining; KiCad writes shared ends identically.
-CHAIN_TOLERANCE = 1e-4
+#: How far apart (mm, straight-line distance) two courtyard line ends may be and still join, as KiCad 10.0.8
+#: joins them: a 0.020 mm gap closes, 0.022 is ``malformed_courtyard`` (kicad-cli DRC, one board per gap).
+COURTYARD_JOIN = 0.02
+#: The same for ``Edge.Cuts``: KiCad 10.0.8 closes a 0.010 mm gap in the board outline, 0.012 is ``invalid_outline``.
+OUTLINE_JOIN = 0.01
 #: The longest chord (mm) a Bezier curve is cut into; curves are rare on outlines and courtyards.
 _CURVE_CHORD = 0.25
 _MIN_CURVE_STEPS = 8
@@ -153,56 +156,74 @@ def drawing_piece(shape: Span, place: Callable[[XY], Point] = _local) -> Piece |
     return Piece(points=tuple(place((p.x, p.y)) for p in points), closed=kind in _CLOSED)
 
 
-def _near(a: Point, b: Point) -> bool:
-    return abs(a.x - b.x) <= CHAIN_TOLERANCE and abs(a.y - b.y) <= CHAIN_TOLERANCE
+def _distance(a: Point, b: Point) -> float:
+    return math.hypot(a.x - b.x, a.y - b.y)
 
 
-def _take_next(path: list[Point], rest: list[tuple[Point, ...]]) -> bool:
-    """Append to ``path`` the first piece in ``rest`` that starts or ends where ``path`` ends; False when none does."""
-    for index, points in enumerate(rest):
-        if _near(points[0], path[-1]):
-            path.extend(points[1:])
-        elif _near(points[-1], path[-1]):
-            path.extend(reversed(points[:-1]))
-        else:
-            continue
-        del rest[index]
-        return True
-    return False
+def _take_next(path: list[Point], rest: list[tuple[Point, ...]], join: float) -> bool:
+    """Append to ``path`` the piece in ``rest`` whose start or end lies nearest ``path``'s end, within ``join``.
+
+    The nearest end wins, not the first one in reach: two outlines drawn closer than ``join`` would
+    otherwise be stitched into one path that closes neither. False when no end is in reach.
+    """
+    end = path[-1]
+    reach = [
+        (_distance(points[at], end), index, at == 0)
+        for index, points in enumerate(rest)
+        for at in (0, -1)
+        if _distance(points[at], end) <= join
+    ]
+    if not reach:
+        return False
+    _, index, forward = min(reach)
+    points = rest.pop(index)
+    path.extend(points[1:] if forward else reversed(points[:-1]))
+    return True
 
 
-def _closes(path: list[Point]) -> bool:
-    return len(path) > _MIN_CORNERS and _near(path[0], path[-1])
+def _closes(path: list[Point], join: float) -> bool:
+    return len(path) > _MIN_CORNERS and _distance(path[0], path[-1]) <= join
 
 
-def _extend(path: list[Point], rest: list[tuple[Point, ...]]) -> list[Point]:
+def _extend(path: list[Point], rest: list[tuple[Point, ...]], join: float) -> list[Point]:
     """``path`` grown at its end, then (when still open) at its start, by every piece that joins it."""
     for _ in range(2):
-        while not _closes(path) and _take_next(path, rest):
+        while not _closes(path, join) and _take_next(path, rest, join):
             pass
-        if _closes(path):
+        if _closes(path, join):
             break
         path.reverse()
     return path
 
 
-def chain(pieces: Iterable[Piece]) -> Chained:
+def chain(pieces: Iterable[Piece], *, join: float) -> Chained:
     """Join open pieces end to end (either direction) into closed outlines; closed pieces stay as they are.
+
+    Args:
+        pieces: the drawings of one layer group.
+        join: how far apart two ends may be and still join, mm (:data:`COURTYARD_JOIN`,
+            :data:`OUTLINE_JOIN`): KiCad joins courtyard and outline lines at different distances.
+
+    Returns:
+        The closed outlines, and the paths that close nothing.
 
     Example:
         >>> lines = [Piece((Point(0, 0), Point(2, 0)), closed=False), Piece((Point(0, 1), Point(2, 1)), closed=False),
-        ...          Piece((Point(2, 0), Point(2, 1)), closed=False), Piece((Point(0, 1), Point(0, 0)), closed=False)]
-        >>> result = chain(lines)
-        >>> len(result.closed), result.closed[0].area, result.open
+        ...          Piece((Point(2, 0), Point(2, 1)), closed=False),
+        ...          Piece((Point(0, 1), Point(0, 0.01)), closed=False)]
+        >>> result = chain(lines, join=COURTYARD_JOIN)
+        >>> len(result.closed), round(result.closed[0].area, 2), result.open
         (1, 2.0, ())
+        >>> len(chain(lines, join=0.001).open)
+        1
     """
     listed = list(pieces)
     closed = [Polygon(p.points) for p in listed if p.closed and len(p.points) >= _MIN_CORNERS]
     rest = [p.points for p in listed if not p.closed]
     still_open: list[tuple[Point, ...]] = []
     while rest:
-        path = _extend(list(rest.pop(0)), rest)
-        if _closes(path):
+        path = _extend(list(rest.pop(0)), rest, join)
+        if _closes(path, join):
             closed.append(Polygon(tuple(path[:-1])))
         else:
             still_open.append(tuple(path))

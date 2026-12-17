@@ -6,6 +6,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- The board reader joins drawn lines as KiCad does: courtyard line ends up to 0.020 mm apart and board outline ends up
+  to 0.010 mm apart (it joined only at 0.0001 mm), each end to the nearest one in reach, and it ignores a zero-length
+  courtyard line. A courtyard KiCad accepts with such a gap or line is now read as drawn, not as its convex hull, which
+  every courtyard check then saw larger than drawn (28 stock footprints).
+
 ## [0.9.0] - 2026-12-17
 
 ### Added

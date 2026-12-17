@@ -43,7 +43,7 @@ from kicad_skill.domain.pcb.frame import (
 )
 from kicad_skill.domain.pcb.pads import PadView, read_pad
 from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, convex_hull, flatten_arc
-from kicad_skill.domain.pcb.shapes import Piece, chain, drawing_piece, pts_corners
+from kicad_skill.domain.pcb.shapes import COURTYARD_JOIN, OUTLINE_JOIN, Piece, chain, drawing_piece, pts_corners
 from kicad_skill.domain.pcb.texts import TextView, read_reference_text
 from kicad_skill.domain.sexpr import SexprError, spans, unescape_string
 
@@ -373,12 +373,21 @@ def _pieces(footprint: Span, frame: FootprintFrame, layers: frozenset[str]) -> l
     return [piece for shape in shapes if (piece := drawing_piece(shape, place)) is not None]
 
 
+def _courtyard_pieces(footprint: Span, frame: FootprintFrame, layers: frozenset[str]) -> list[Piece]:
+    """The courtyard drawings on ``layers``, without zero-length lines.
+
+    KiCad 10.0.8's DRC passes a courtyard holding a zero-length line (four stock footprints carry
+    one), while the same line in ``Edge.Cuts`` makes ``invalid_outline``; so only courtyards drop it.
+    """
+    return [piece for piece in _pieces(footprint, frame, layers) if piece.closed or len(set(piece.points)) > 1]
+
+
 def _courtyards(
     footprint: Span, frame: FootprintFrame, pads: tuple[PadView, ...]
 ) -> tuple[tuple[Polygon, ...], CourtyardSource]:
-    pieces = _pieces(footprint, frame, COURTYARD_LAYERS)
+    pieces = _courtyard_pieces(footprint, frame, COURTYARD_LAYERS)
     if pieces:
-        chained = chain(pieces)
+        chained = chain(pieces, join=COURTYARD_JOIN)
         if chained.closed and not chained.open:
             return chained.closed, CourtyardSource.DRAWN
         return (convex_hull(p for piece in pieces for p in piece.points),), CourtyardSource.HULL
@@ -390,7 +399,10 @@ def _courtyards(
 
 
 def _courtyard_layers(footprint: Span, frame: FootprintFrame) -> tuple[tuple[str, tuple[Polygon, ...]], ...]:
-    chained = ((name, chain(_pieces(footprint, frame, frozenset({name}))).closed) for name in sorted(COURTYARD_LAYERS))
+    chained = (
+        (name, chain(_courtyard_pieces(footprint, frame, frozenset({name})), join=COURTYARD_JOIN).closed)
+        for name in sorted(COURTYARD_LAYERS)
+    )
     return tuple((name, closed) for name, closed in chained if closed)
 
 
@@ -445,7 +457,7 @@ def _root(text: str) -> Span:
 
 def _read(text: str, root: Span) -> BoardGeometry:
     table = _net_table(root)
-    chained = chain(_edge_pieces(root))
+    chained = chain(_edge_pieces(root), join=OUTLINE_JOIN)
     by_area = sorted(chained.closed, key=lambda polygon: polygon.area, reverse=True)
     return BoardGeometry(
         outline=by_area[0] if by_area else None,

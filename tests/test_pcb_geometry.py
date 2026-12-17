@@ -8,6 +8,7 @@ The KiCad oracle tests (``test_pcb_geometry_kicad_oracle.py``) check the same ru
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 
 import pytest
 
@@ -421,3 +422,77 @@ def test_footprints_are_found_by_reference() -> None:
 def test_what_is_not_a_readable_board_is_refused(text: str, message: str) -> None:
     with pytest.raises(BoardGeometryError, match=message):
         read_board(text)
+
+
+# KiCad 10.0.8 joins line ends by their distance (not per axis): a courtyard's up to 0.020 mm
+# (0.022 is malformed_courtyard), the board outline's up to 0.010 mm (0.012 is invalid_outline).
+# Measured with kicad-cli DRC, one board per gap, straight and diagonal.
+
+
+def _courtyard_lines(gap: tuple[float, float]) -> str:
+    """A 4 x 2 courtyard of four lines whose last line stops ``gap`` short of the first corner."""
+    corners = [(-2, -1), (2, -1), (2, 1), (-2, 1), (-2 + gap[0], -1 + gap[1])]
+    return "".join(
+        f'\t\t(fp_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (layer "F.CrtYd"))\n' for a, b in pairwise(corners)
+    )
+
+
+def _outline_lines(gap: tuple[float, float]) -> list[str]:
+    corners = [(0, 0), (50, 0), (50, 40), (0, 40), (gap[0], gap[1])]
+    return [f'\t(gr_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (layer "Edge.Cuts"))' for a, b in pairwise(corners)]
+
+
+@pytest.mark.parametrize("gap", [(0, 0.02), (0.0141, 0.0141)])
+def test_a_courtyard_gap_kicad_closes_reads_as_drawn(gap: tuple[float, float]) -> None:
+    (fp,) = read_board(_board(_part(courtyard=False, extra=_courtyard_lines(gap)))).footprints
+    assert fp.courtyard_source is CourtyardSource.DRAWN
+    (outline,) = fp.courtyards
+    assert math.isclose(outline.area, 8, abs_tol=0.05)
+
+
+@pytest.mark.parametrize("gap", [(0, 0.022), (0.0156, 0.0156)])
+def test_a_courtyard_gap_kicad_calls_malformed_stays_open(gap: tuple[float, float]) -> None:
+    (fp,) = read_board(_board(_part(courtyard=False, extra=_courtyard_lines(gap)))).footprints
+    assert fp.courtyard_source is CourtyardSource.HULL
+
+
+def test_an_outline_gap_kicad_closes_reads_as_closed() -> None:
+    board = read_board(_board(*_outline_lines((0, 0.01))))
+    assert board.outline is not None and board.open_outline == ()
+    assert math.isclose(board.outline.area, 2000, abs_tol=0.5)
+
+
+@pytest.mark.parametrize("gap", [(0, 0.012), (0.0085, 0.0085)])
+def test_an_outline_gap_kicad_calls_invalid_stays_open(gap: tuple[float, float]) -> None:
+    board = read_board(_board(*_outline_lines(gap)))
+    assert board.outline is None
+    assert len(board.open_outline) == 1
+
+
+def test_a_line_end_joins_the_nearest_end_not_the_first_within_reach() -> None:
+    # Two courtyards drawn as lines, 0.015 mm apart: the left box's top line ends at (0, -1), where
+    # its own right side starts and, 0.015 mm away, the right box's top line starts too.
+    left = [((-2, -1), (0, -1)), ((0.015, -1), (2, -1)), ((0, -1), (0, 1)), ((0, 1), (-2, 1)), ((-2, 1), (-2, -1))]
+    right = [((2, -1), (2, 1)), ((2, 1), (0.015, 1)), ((0.015, 1), (0.015, -1))]
+    lines = "".join(
+        f'\t\t(fp_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (layer "F.CrtYd"))\n' for a, b in left + right
+    )
+    (fp,) = read_board(_board(_part(courtyard=False, extra=lines))).footprints
+    assert fp.courtyard_source is CourtyardSource.DRAWN
+    assert sorted(round(c.area, 3) for c in fp.courtyards) == [3.97, 4.0]
+
+
+def test_a_zero_length_courtyard_line_is_ignored_as_kicad_does() -> None:
+    # Four stock footprints (nRF24L01_Breakout among them) carry one; kicad-cli DRC accepts them.
+    dot = '\t\t(fp_line (start 2 -1) (end 2 -1) (layer "F.CrtYd"))\n'
+    (fp,) = read_board(_board(_part(extra=dot))).footprints
+    assert fp.courtyard_source is CourtyardSource.DRAWN
+    assert [c.box for c in fp.courtyards] == [Box(8, 19, 12, 21)]
+    assert [name for name, _ in fp.courtyard_layers] == ["F.CrtYd"]
+
+
+def test_a_zero_length_outline_line_leaves_the_outline_open_as_kicad_does() -> None:
+    # kicad-cli DRC reports such a board outline as invalid_outline.
+    board = read_board(_board(*_outline_lines((0, 0)), '\t(gr_line (start 50 0) (end 50 0) (layer "Edge.Cuts"))'))
+    assert board.outline is not None
+    assert board.open_outline == ((Point(50, 0),) * 2,)
