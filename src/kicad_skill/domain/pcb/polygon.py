@@ -39,6 +39,7 @@ __all__ = [
     "regular_polygon",
     "rounded_box",
     "segment_crossing",
+    "segment_distance",
 ]
 
 #: Lengths below this (mm, a thousandth of a nanometre) count as zero, so float rounding never decides.
@@ -216,7 +217,13 @@ def point_segment_distance(point: Point, a: Point, b: Point) -> float:
     return math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy))
 
 
-def _segment_distance(a: Point, b: Point, c: Point, d: Point) -> float:
+def segment_distance(a: Point, b: Point, c: Point, d: Point) -> float:
+    """The shortest distance between segment a-b and segment c-d; 0 where they meet.
+
+    Example:
+        >>> segment_distance(Point(0, 0), Point(2, 0), Point(1, 3), Point(4, 3))
+        3.0
+    """
     if segment_crossing(a, b, c, d) is not Crossing.NONE:
         return 0.0
     return min(
@@ -251,7 +258,7 @@ def polygon_distance(first: Polygon, second: Polygon) -> float:
     """
     if polygons_intersect(first, second):
         return 0.0
-    return min(_segment_distance(a, b, c, d) for a, b in first.edges() for c, d in second.edges())
+    return min(segment_distance(a, b, c, d) for a, b in first.edges() for c, d in second.edges())
 
 
 def point_polygon_distance(point: Point, polygon: Polygon) -> float:
@@ -275,7 +282,7 @@ def boundary_distance(first: Polygon, second: Polygon) -> float:
         >>> boundary_distance(Box(1, 1, 2, 2).polygon(), Box(0, 0, 4, 4).polygon())
         1.0
     """
-    return min(_segment_distance(a, b, c, d) for a, b in first.edges() for c, d in second.edges())
+    return min(segment_distance(a, b, c, d) for a, b in first.edges() for c, d in second.edges())
 
 
 def _probes(polygon: Polygon) -> Iterator[Point]:

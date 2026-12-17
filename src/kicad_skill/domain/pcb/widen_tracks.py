@@ -1,0 +1,181 @@
+"""Supply tracks widened into the room around them: more copper for the current, never less clearance.
+
+Each track piece of one net grows to the smallest of twice its routed width, the net's ceiling, and what the copper
+around it leaves: every foreign pad, track, via, hole, keep-out and the board edge stays its clearance away from the
+widened piece, its round ends included. A piece with no room to spare keeps its width; none gets narrower. A piece
+widens evenly about its centre line, so nothing else moves.
+
+Copper pours are no obstacle: they yield when the zones are refilled, and what they lose is the caller's to judge
+(KiCad refills, and the caller weighs the ground that is left against the copper gained). So one net is widened per
+call, and the board is read afresh for the next: a net widened earlier is foreign copper to the next one.
+
+Pure text in, text out.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from itertools import pairwise
+from typing import TYPE_CHECKING
+
+from kicad_skill.domain.pcb.geometry import TrackView, read_board
+from kicad_skill.domain.pcb.keep_clear import KeepClear, Shape, TrackGaps
+from kicad_skill.domain.pcb.polygon import Point, flatten_arc, segment_distance
+from kicad_skill.domain.routing.copper import board_span
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from kicad_skill.domain.pcb.geometry import BoardGeometry
+    from kicad_skill.domain.sexpr import Span
+
+__all__ = ["DEFAULT_CAP", "WidenedNet", "Widening", "WidthCaps", "widen_net", "widening_order"]
+
+#: The widest a supply track is made unless a pattern says otherwise, mm.
+DEFAULT_CAP = 3.0
+
+#: A track grows to at most this many times its routed width.
+_GROWTH = 2.0
+
+#: Widths are written on this grid, mm, rounded down so rounding never eats into the clearance. A grid this coarse
+#: keeps a run of pieces from carrying a dozen widths a hair apart, and drops gains too small to matter.
+_GRID = 0.05
+
+#: An arc's centre line is measured on chords this close to the true curve, mm; the room is shrunk by as much.
+_SAGITTA = 0.002
+
+_DIGITS = 6
+
+
+@dataclass(frozen=True)
+class WidthCaps:
+    """The widest each net may become, mm: the first pattern matching the net's name, else ``default``.
+
+    Example:
+        >>> WidthCaps(patterns=(("+5V", 2.0),)).of("+5V"), WidthCaps().of("VIN")
+        (2.0, 3.0)
+    """
+
+    default: float = DEFAULT_CAP
+    patterns: tuple[tuple[str, float], ...] = ()
+
+    def of(self, net: str) -> float:
+        return next((cap for pattern, cap in self.patterns if fnmatchcase(net, pattern)), self.default)
+
+    def names(self, net: str) -> bool:
+        """Whether a pattern matches ``net``: the caller asked for that net by name."""
+        return any(fnmatchcase(net, pattern) for pattern, _ in self.patterns)
+
+
+@dataclass(frozen=True)
+class WidenedNet:
+    """What widening did to one net: its track pieces, how many grew, their distinct widths before and after, mm."""
+
+    net: str
+    pieces: int
+    widened: int
+    widths_before: tuple[float, ...]
+    widths_after: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class Widening:
+    """The board ``text`` with one net's tracks widened, and what happened to them."""
+
+    text: str
+    net: WidenedNet
+
+
+def widening_order(board: BoardGeometry, nets: Iterable[str]) -> list[str]:
+    """``nets`` that have tracks, widest-routed first (a stand-in for current: a board holds no current figures).
+
+    Ties go by name, so the order never depends on the board's item order.
+    """
+    widest: dict[str, float] = {}
+    for one in board.tracks:
+        widest[one.net] = max(widest.get(one.net, 0.0), one.width)
+    return sorted((net for net in set(nets) if net in widest), key=lambda net: (-widest[net], net))
+
+
+def widen_net(text: str, *, net: str, cap: float, gaps: TrackGaps | None = None) -> Widening:
+    """Widen every track piece of ``net`` on the board ``text`` into the room around it, up to ``cap`` mm.
+
+    Args:
+        text: the board file's text.
+        net: the net whose tracks grow.
+        cap: the widest a piece may become, mm.
+        gaps: the clearances the widened copper keeps; the defaults when not given.
+
+    Returns:
+        The new text (unchanged when no piece could grow) and what happened to the net's pieces.
+
+    Raises:
+        BoardFileError, BoardGeometryError: the text is not a whole board.
+    """
+    board = read_board(text)
+    spans = [item for item in board_span(text).items if item.is_list and item.head in ("segment", "arc")]
+    keep = KeepClear(board, gaps or TrackGaps())
+    changes: list[tuple[Span, float]] = []
+    before: list[float] = []
+    after: list[float] = []
+    pieces = [(span, one) for span, one in zip(spans, board.tracks, strict=True) if one.net == net]
+    for span, one in pieces:
+        width = _new_width(one, keep.foreign(net, one.layer), cap=cap)
+        before.append(one.width)
+        after.append(width)
+        if width > one.width:
+            changes.append((span, width))
+    for span, width in sorted(changes, key=lambda change: change[0].start, reverse=True):
+        text = _set_width(text, span, width)
+    done = WidenedNet(net, len(pieces), len(changes), _distinct(before), _distinct(after))
+    return Widening(text, done)
+
+
+def _distinct(widths: Iterable[float]) -> tuple[float, ...]:
+    return tuple(sorted({round(width, _DIGITS) for width in widths}))
+
+
+def _centre_line(one: TrackView) -> tuple[tuple[Point, ...], float]:
+    """The piece's centre line as a polyline, and how far it may lie inside the true curve, mm."""
+    if one.mid is None:
+        return (one.start, one.end), 0.0
+    return flatten_arc(one.start, one.mid, one.end, sagitta=_SAGITTA), _SAGITTA
+
+
+def _new_width(one: TrackView, foreign: Sequence[Shape], *, cap: float) -> float:
+    """The widest the piece may become: twice its width, the cap and the room, on the grid; never narrower."""
+    line, slack = _centre_line(one)
+    target = min(_GROWTH * one.width, cap)
+    half = target / 2
+    for shape in _near(line, foreign, reach=half):
+        half = min(half, _room(line, shape) - slack)
+    width = math.floor(2 * half / _GRID + 1e-6) * _GRID
+    return round(width, _DIGITS) if width > one.width else one.width
+
+
+def _near(line: Sequence[Point], foreign: Sequence[Shape], *, reach: float) -> Iterable[Shape]:
+    """The shapes whose box comes within ``reach`` plus their own gap of the line's box: no other can limit it."""
+    x0, x1 = min(p.x for p in line), max(p.x for p in line)
+    y0, y1 = min(p.y for p in line), max(p.y for p in line)
+    for shape in foreign:
+        margin = reach + shape.gap
+        box = shape.box
+        if box.x0 - margin <= x1 and x0 <= box.x1 + margin and box.y0 - margin <= y1 and y0 <= box.y1 + margin:
+            yield shape
+
+
+def _room(line: Sequence[Point], shape: Shape) -> float:
+    """The half width the centre line can carry before its copper comes within the shape's gap."""
+    if shape.solid is not None and any(shape.solid.contains(p) for p in line):
+        return 0.0
+    nearest = min(segment_distance(a, b, p, q) for a, b in pairwise(line) for p, q in shape.lines)
+    return nearest - shape.half - shape.gap
+
+
+def _set_width(text: str, span: Span, width: float) -> str:
+    """The text with the ``(width ...)`` of the track ``span`` set to ``width``."""
+    child = next(item for item in span.items if item.is_list and item.head == "width")
+    value = child.items[1]
+    return text[: value.start] + f"{width:g}" + text[value.end :]
