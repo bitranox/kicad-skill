@@ -1,0 +1,119 @@
+"""What a track on one net and layer has to keep clear of: foreign copper, holes, the board's edge and keep-outs.
+
+Each thing is a :class:`Shape` that tells how far a point lies from it and the gap a track's copper keeps to it.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from itertools import pairwise
+from typing import TYPE_CHECKING
+
+from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, point_segment_distance
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Sequence
+
+    from kicad_skill.domain.pcb.geometry import BoardGeometry
+
+__all__ = ["KeepClear", "OwnCopper", "Shape", "TrackGaps", "own_copper"]
+
+
+@dataclass(frozen=True)
+class TrackGaps:
+    """What a track keeps clear by, mm: ``copper`` to other copper, ``hole`` to a hole, ``edge`` to the board edge."""
+
+    copper: float = 0.2
+    hole: float = 0.25
+    edge: float = 0.5
+
+
+@dataclass(frozen=True)
+class OwnCopper:
+    """A pad or via of the path's own net."""
+
+    centre: Point
+    outline: Polygon | None
+    radius: float
+
+    def covers(self, point: Point) -> bool:
+        if self.outline is not None:
+            return self.outline.contains(point)
+        return math.dist((point.x, point.y), (self.centre.x, self.centre.y)) < self.radius
+
+
+def _on_layer(layers: Iterable[str], layer: str) -> bool:
+    return any(name in (layer, "*.Cu", "F&B.Cu") for name in layers)
+
+
+def own_copper(board: BoardGeometry, net: str, layer: str) -> list[OwnCopper]:
+    pads = [p for fp in board.footprints for p in fp.pads if p.net == net and _on_layer(p.layers, layer)]
+    return [
+        *(OwnCopper(pad.centre, pad.outline, 0.0) for pad in pads),
+        *(OwnCopper(via.position, None, via.size / 2) for via in board.vias if via.net == net),
+    ]
+
+
+@dataclass(frozen=True)
+class Shape:
+    """Something to keep ``gap`` away from: lines with a half ``width``, filled when ``solid``."""
+
+    lines: tuple[tuple[Point, Point], ...]
+    half: float
+    gap: float
+    box: Box
+    solid: Polygon | None = None
+
+    def distance(self, point: Point) -> float:
+        if self.solid is not None and self.solid.contains(point):
+            return 0.0
+        return max(0.0, min(point_segment_distance(point, a, b) for a, b in self.lines) - self.half)
+
+
+def _filled(polygon: Polygon, gap: float) -> Shape:
+    return Shape(tuple(polygon.edges()), 0.0, gap, polygon.box, polygon)
+
+
+def _line(points: Sequence[Point], width: float, gap: float) -> Shape:
+    half = width / 2
+    box = Box.around(points)
+    grown = Box(box.x0 - half, box.y0 - half, box.x1 + half, box.y1 + half)
+    return Shape(tuple(pairwise(points)), half, gap, grown)
+
+
+def _disc(centre: Point, diameter: float, gap: float) -> Shape:
+    return _line((centre, centre), diameter, gap)
+
+
+@dataclass
+class KeepClear:
+    """Everything on the board an arc must stay clear of, per net and layer."""
+
+    board: BoardGeometry
+    gaps: TrackGaps
+    _known: dict[tuple[str, str], list[Shape]] = field(default_factory=dict[tuple[str, str], list[Shape]])
+
+    def foreign(self, net: str, layer: str) -> list[Shape]:
+        key = (net, layer)
+        if key not in self._known:
+            self._known[key] = list(self._collect(net, layer))
+        return self._known[key]
+
+    def _collect(self, net: str, layer: str) -> Iterator[Shape]:
+        board, copper = self.board, self.gaps.copper
+        for pad in (p for fp in board.footprints for p in fp.pads if not p.net or p.net != net):
+            if _on_layer(pad.layers, layer):
+                yield _filled(pad.outline, copper)
+            if pad.drill is not None:
+                yield _disc(pad.centre, max(pad.drill), self.gaps.hole)
+        for via in (v for v in board.vias if v.net != net):
+            yield _disc(via.position, via.size, copper)
+            yield _disc(via.position, via.drill, self.gaps.hole)
+        for track in (t for t in board.tracks if t.net != net and t.layer == layer):
+            yield _line(track.points, track.width, copper)
+        for zone in (*board.zones, *(z for fp in board.footprints for z in fp.zones)):
+            if "tracks" in zone.keepout and _on_layer(zone.layers, layer):
+                yield from (_filled(polygon, 0.0) for polygon in zone.polygons)
+        for outline in (*((board.outline,) if board.outline else ()), *board.cutouts):
+            yield Shape(tuple(outline.edges()), 0.0, self.gaps.edge, outline.box)
