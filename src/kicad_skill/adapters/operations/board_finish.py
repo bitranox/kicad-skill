@@ -27,6 +27,7 @@ from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.routing import drc_summary, stage_board
 from kicad_skill.adapters.operations.routing_results import DrcSummary
+from kicad_skill.domain.pcb.centre_tracks import CentredPiece, centre_tracks
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.keep_clear import TrackGaps, track_gaps
 from kicad_skill.domain.pcb.roles import derive_roles
@@ -45,9 +46,12 @@ if TYPE_CHECKING:
 
     from kicad_skill.domain.pcb.widen_tracks import Widening
 
-__all__ = ["FinishData", "GroundPour", "KeepPourError", "NetWidening", "finish_board_tracks"]
+__all__ = ["CentredTrack", "FinishData", "GroundPour", "KeepPourError", "NetWidening", "finish_board_tracks"]
 
 _COMMAND = "board finish-tracks"
+
+#: Centring moves each piece once per pass and leaves a piece near a moved one for the next pass.
+_CENTRE_PASSES = 3
 
 
 class KeepPourError(ValueError):
@@ -78,6 +82,18 @@ class NetWidening(BaseModel, frozen=True):
     reason: str
 
 
+class CentredTrack(BaseModel, frozen=True):
+    """A straight piece moved to the middle of its gap: its net, layer, ends as routed (mm) and the shift, mm."""
+
+    net: str
+    layer: str
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    shift: float
+
+
 class GroundPour(BaseModel, frozen=True):
     """A ground net's filled copper before and after, pieces and mm2."""
 
@@ -94,8 +110,11 @@ class FinishData(BaseModel, frozen=True):
     Attributes:
         board: the board file.
         keep_pour: the least share of each ground pour's area that had to stay.
+        centred: the pieces centring moved, before any widening.
+        centring_kept: the centring is in the written board.
+        centring_reason: why it is not; ``""`` when it is or nothing moved.
         nets: every net tried, the widest-routed first.
-        grounds: each poured ground net before and after the kept widenings.
+        grounds: each poured ground net before and after the kept changes.
         before: KiCad's DRC of the board as it was, zones refilled.
         after: the same of the result; ``None`` when no net was kept.
         notes: what the supply nets were guessed from, for the caller to check.
@@ -106,6 +125,9 @@ class FinishData(BaseModel, frozen=True):
 
     board: str
     keep_pour: float
+    centred: list[CentredTrack]
+    centring_kept: bool
+    centring_reason: str
     nets: list[NetWidening]
     grounds: list[GroundPour]
     before: DrcSummary
@@ -126,6 +148,14 @@ class _Judged:
 
 
 @dataclass(frozen=True)
+class _Kept:
+    """The board as far as it has been kept: its text, and KiCad's fill and check of it."""
+
+    judged: _Judged
+    text: str
+
+
+@dataclass(frozen=True)
 class _Board:
     """What the run reads once: the board file, its clearances and the ground nets that have a pour."""
 
@@ -142,7 +172,7 @@ def finish_board_tracks(
     keep_pour: float = DEFAULT_KEEP,
     force: bool = False,
 ) -> Outcome:
-    """Widen ``board``'s supply tracks where they have room, keeping each ground pour whole and its share of area.
+    """Centre tracks in gaps no pour can fill, then widen the supply tracks, keeping each ground pour whole.
 
     Args:
         board: the routed ``.kicad_pcb``.
@@ -151,8 +181,8 @@ def finish_board_tracks(
         keep_pour: the least share of each ground pour's area that must stay, 0 to 1.
         force: write over uncommitted changes (a ``.bak`` keeps them); never past a KiCad lock.
 
-    The answer is ``yes`` when the board was written, or when it has no net to widen or no room to widen one;
-    ``no`` when every widening was refused or the write was. Read ``nets`` with either answer.
+    The answer is ``yes`` when the board was written, or when it had nothing to centre or widen; ``no`` when every
+    change was refused or the write was. Read ``nets`` and ``centring_reason`` with either answer.
 
     Raises:
         KeepPourError: ``keep_pour`` is not between 0 and 1.
@@ -176,10 +206,15 @@ def finish_board_tracks(
     project = pcb.with_suffix(".kicad_pro")
     run = _Board(pcb, track_gaps(read_text(project) if project.is_file() else None), roles.grounds)
     base = _judge(run, text)
-    tried, current = _widen_each(run, base, text, plan=(widening_order(geometry, wanted), caps, keep_pour))
+    centred, centring_reason, kept = _centre_all(run, base, text, keep=keep_pour)
+    tried, kept = _widen_each(run, base, kept, plan=(widening_order(geometry, wanted), caps, keep_pour))
+    current = kept.judged
     data = FinishData(
         board=str(pcb),
         keep_pour=keep_pour,
+        centred=centred,
+        centring_kept=bool(centred) and not centring_reason,
+        centring_reason=centring_reason,
         nets=tried,
         grounds=_grounds(base, current),
         before=base.drc,
@@ -190,7 +225,7 @@ def finish_board_tracks(
         seconds=0.0,
     )
     if current is base:
-        return _answer(data, started, not_written=_nothing_kept(tried))
+        return _answer(data, started, not_written=_nothing_kept(data))
     try:
         wrote = guarded_write(pcb, current.filled.encode("utf-8"), force=force)
     except WriteRefusedError as refused:
@@ -199,15 +234,41 @@ def finish_board_tracks(
     return _answer(data, started, not_written="")
 
 
+def _centre_all(run: _Board, base: _Judged, text: str, *, keep: float) -> tuple[list[CentredTrack], str, _Kept]:
+    """Centre the board's pieces pass by pass and judge it all at once.
+
+    Returns:
+        The pieces moved, why they are not kept (``""`` when they are or none moved), and the board as kept.
+    """
+    moved: list[CentredPiece] = []
+    centred = text
+    for _ in range(_CENTRE_PASSES):
+        done = centre_tracks(centred, gaps=run.gaps)
+        if not done.moved:
+            break
+        moved.extend(done.moved)
+        centred = done.text
+    pieces = [_centred(piece) for piece in moved]
+    if not moved:
+        return pieces, "", _Kept(base, text)
+    judged = _judge(run, centred)
+    reason = _worse(base, judged, keep=keep)
+    return pieces, reason, _Kept(base, text) if reason else _Kept(judged, centred)
+
+
+def _centred(piece: CentredPiece) -> CentredTrack:
+    start, end = piece.start, piece.end
+    return CentredTrack(net=piece.net, layer=piece.layer, x0=start.x, y0=start.y, x1=end.x, y1=end.y, shift=piece.shift)
+
+
 def _widen_each(
-    run: _Board, base: _Judged, text: str, *, plan: tuple[list[str], WidthCaps, float]
-) -> tuple[list[NetWidening], _Judged]:
-    """Widen each net in turn on top of the ones kept so far; the nets tried and the last board kept."""
+    run: _Board, base: _Judged, kept: _Kept, *, plan: tuple[list[str], WidthCaps, float]
+) -> tuple[list[NetWidening], _Kept]:
+    """Widen each net in turn on top of what is kept so far; the nets tried and the board as kept."""
     order, caps, keep = plan
     tried: list[NetWidening] = []
-    current = base
     for net in order:
-        done = widen_net(text, net=net, cap=caps.of(net), gaps=run.gaps)
+        done = widen_net(kept.text, net=net, cap=caps.of(net), gaps=run.gaps)
         if not done.net.widened:
             tried.append(_net(done, caps.of(net), reason="no track of it can grow: no room, or at its ceiling already"))
             continue
@@ -215,8 +276,8 @@ def _widen_each(
         reason = _worse(base, judged, keep=keep)
         tried.append(_net(done, caps.of(net), reason=reason))
         if not reason:
-            current, text = judged, done.text
-    return tried, current
+            kept = _Kept(judged, done.text)
+    return tried, kept
 
 
 def _judge(run: _Board, text: str) -> _Judged:
@@ -267,16 +328,16 @@ def _grounds(base: _Judged, now: _Judged) -> list[GroundPour]:
     ]
 
 
-def _nothing_kept(tried: list[NetWidening]) -> str:
-    if not tried:
-        return "the board has no supply net with tracks to widen"
-    if all(net.widened == 0 for net in tried):
-        return "no track can grow: no room, or at its ceiling already"
-    return "no net's widening kept the board as good; each net's reason is in nets"
+def _nothing_kept(data: FinishData) -> str:
+    if data.centring_reason or any(net.widened for net in data.nets):
+        return "no change kept the board as good; centring_reason and each net's reason say why"
+    if not data.nets:
+        return "no track to centre, and no supply net with tracks to widen"
+    return "no track to centre, and no track can grow: no room, or at its ceiling already"
 
 
 def _answer(data: FinishData, started: float, *, not_written: str) -> Outcome:
-    refused = any(net.widened and not net.kept for net in data.nets)
+    refused = bool(data.centring_reason) or any(net.widened and not net.kept for net in data.nets)
     answer = Answer.NO if not_written and refused else Answer.YES
     update = {"not_written": not_written, "seconds": seconds_since(started)}
     return Outcome(command=_COMMAND, answer=answer, data=data.model_copy(update=update))

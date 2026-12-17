@@ -142,9 +142,10 @@ board_problems, board_area (board_area_render draws it) and board_nearest_fit re
 board_pour_check checks that each ground net is one piece of copper without its tracks;
 board_apply_moves (part and block moves), board_draw_routes (hand-drawn tracks) and board_steer_routes (router passes,
 layers, widths, keep-outs) change it and keep the result only when it is better;
-board_finish_tracks widens the supply tracks into free room while every ground pour stays whole and keeps 95% of
-its area; board_round_bends, the last step after routing, makes every 45 and 90 degree bend an arc;
-board_place_labels places the reference labels of a whole board (or of named parts) beside their own parts.
+board_finish_tracks centres tracks in gaps no pour can fill, then widens the supply tracks into free room while every
+ground pour stays whole and keeps 95% of its area; board_round_bends, the last step after routing, makes every 45 and
+90 degree bend an arc; board_place_labels places the reference labels of a whole board (or of named parts)
+beside their own parts.
 To improve part of a board: footprint_move the part, then route with scope "components", its reference
 and reroute=true; data.changed_nets names every net whose copper changed and data.drc the result.
 Every tool returns {ok, command, answer, data, skipped}; answer is "yes" (clean, same, written) or "no"
@@ -541,14 +542,16 @@ def _register_repair_tools(server: MCPServer[Any], krt_section: object) -> None:
         keep_pour_percent: float = DEFAULT_KEEP * 100,
         force: bool = False,
     ) -> dict[str, Any]:
-        """Widen a routed board's supply tracks (pins typed as power, plus the nets the nets patterns name) into the
-        room around them: each piece to the least of twice its width, its ceiling and the room left at the project's
-        clearances. Signal and ground tracks keep their width. max_width holds "PATTERN=MM" ceilings, the first match
-        winning, 3.0 mm for the rest. Nets go one at a time, the widest-routed first; KiCad refills and checks after
-        each, and a net is kept only when nothing new is unconnected or breaks a rule and every ground pour keeps its
-        pieces and keep_pour_percent of its area. data.nets says what became of each net and why, data.grounds what
-        each pour kept. Run it before board_round_bends. The answer is yes when the board was written or had nothing
-        to widen."""
+        """Finish a routed board's tracks. First a straight track with foreign copper close on both sides moves to the
+        middle of its gap, where no ground pour could fill either side (data.centred, data.centring_kept,
+        data.centring_reason). Then the supply tracks (pins typed as power, plus the nets the nets patterns name) grow
+        into the room around them, each run of joined pieces to one width: the least of twice its width, its ceiling
+        and the room left at the project's clearances. Signal and ground tracks keep their width. max_width holds
+        "PATTERN=MM" ceilings, the first match winning, 3.0 mm for the rest. Nets go one at a time, the widest-routed
+        first; KiCad refills and checks the centring and each net, and a change is kept only when nothing new is
+        unconnected or breaks a rule and every ground pour keeps its pieces and keep_pour_percent of its area.
+        data.nets says what became of each net and why, data.grounds what each pour kept. Run it before
+        board_round_bends. The answer is yes when the board was written or had nothing to centre or widen."""
         return _envelope(
             lambda: finish_board_tracks(
                 board,

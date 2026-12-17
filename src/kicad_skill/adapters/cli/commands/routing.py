@@ -1040,14 +1040,15 @@ def cli_board_finish_tracks(
     json_out: bool,
     json_bare: bool,
 ) -> None:
-    """Widen the routed BOARD's supply tracks into the room around them, keeping the ground pours whole.
+    """Centre the routed BOARD's tracks in tight gaps and widen its supply tracks, keeping the ground pours whole.
 
-    The supply nets (pins typed as power) and the nets --net names grow, the widest-routed first, each piece to the
-    least of twice its width, its ceiling, and the room its copper has to everything foreign at the project's
-    clearances. Signal and ground tracks keep their width. After each net KiCad refills and checks the board: the net
-    is kept only when nothing new is unconnected or breaks a rule, and every ground pour keeps its pieces and
-    --keep-pour of its area. data.nets says what became of each net, data.grounds what each pour kept. Run it before
-    board round-bends.
+    A straight track with foreign copper close on both sides moves to the middle of its gap, where no ground pour
+    could fill either side (data.centred). Then the supply nets (pins typed as power) and the nets --net names grow,
+    the widest-routed first, each run of joined pieces to one width: the least of twice its width, its ceiling, and
+    the room its copper has to everything foreign at the project's clearances. Signal and ground tracks keep their
+    width. KiCad refills and checks the centring and each net: a change is kept only when nothing new is unconnected
+    or breaks a rule, and every ground pour keeps its pieces and --keep-pour of its area. data.centring_reason,
+    data.nets and data.grounds say what became of each. Run it before board round-bends.
 
     \f
     Example:

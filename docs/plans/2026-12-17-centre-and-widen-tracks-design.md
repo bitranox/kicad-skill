@@ -15,26 +15,44 @@ much ground pouring, but supply lines are also important".
 
 ## The pour budget
 
-The board is written only when every ground pour is still one piece (`board pour-check`) and keeps at least 95% of its
-filled area. Supply nets are widened one at a time, the widest-routed first (a stand-in for current: the board holds no
-current figures); a net whose widening would break the budget is left as routed and named. The result reports each
-ground pour's area before and after.
+The board is written only when every ground pour keeps its piece count (a pour of one piece stays one piece, as
+`board pour-check` asks) and keeps at least 95% of its filled area (`--keep-pour PERCENT`). Supply nets are widened one
+at a time, the widest-routed first (a stand-in for current: the board holds no current figures), each on top of the
+ones kept; a net whose widening would break the budget, or add a DRC error or an unconnected item, is left as routed
+and named with the reason. The result reports each ground pour's pieces and area before and after.
+
+`--net PATTERN` (repeatable, fnmatch) widens more nets beside the supply nets. The role reader types a net as supply
+only from a power pin on it, so a power entry chain (connector, fuse, reverse-polarity diode) before the regulator is
+not one: name it with `--net 'VIN_*'`.
 
 ## Centring
 
 A straight piece is moved to the middle of its gap only where the ground pour cannot reach the gap on either side
-anyway: the room on each side, before and after the move, is below the pour's minimum width plus two clearances. A
-centred piece keeps its direction, and so do its neighbours: each joint slides along the neighbour's own line. So the
-router's 45 and 90 degree geometry stays, and `board round-bends` can run afterwards.
+anyway: the free room on each side is below the pour's reach on that layer, its clearance plus its minimum width
+(0.55 mm on the pwm boards), and below 1.0 mm on a layer with no pour. Beside copper of another net a pour needs one
+clearance more; the rule leaves those gaps alone, on the safe side. A centred piece keeps its direction, and so do its
+neighbours: each joint slides along the neighbour's own line. So the router's 45 and 90 degree geometry stays, and
+`board round-bends` can run afterwards.
 
-A piece stays where it is when an end lies on a pad, a via or a third track, when a neighbour is an arc, or when a
-neighbour would get shorter than its own width or come too near foreign copper.
+A piece stays where it is when an end lies on a pad or via of its own net, on a third track or on an arc, when a
+neighbour meets it at less than 15 degrees, when a joint would slide past a neighbour's far end or leave it shorter
+than its width, or when a neighbour would come nearer to foreign copper than its clearance (or nearer than it already
+was). A shift under 0.01 mm is not made. One pass moves each piece once and leaves a piece near a moved one alone;
+finish-tracks runs three passes.
+
+Centring runs before widening and is judged by KiCad as a whole, by the same rule as a widening; refused, the board
+keeps the routed positions and the widening goes on from there (`data.centring_reason`).
 
 ## The free room
 
-Measured along the piece at points a fixed step apart, away from its ends: for each side, how far the track's edge can
-move before it comes within the clearance of something foreign (`keep_clear.KeepClear.foreign`). The room of a side is
-the least over the points. Own-net copper does not limit it.
+For each side, how far the whole piece can move square to itself before its copper comes within the clearance of
+something foreign (`keep_clear.KeepClear.foreign`), found in steps of 0.02 mm and then halved to 0.0005 mm. The free
+room is that shift plus the clearance kept. Own-net copper does not limit it.
+
+Curves are flattened for these distances, and a flattened curve's corners lie on the curve, so its flat sides lie
+inside the true copper: a 16-gon circle pad by r(1 - cos(pi/16)), a rounded pad by up to 0.01 mm, an arc track by up to
+0.05 mm. Each shape carries that amount as slack and every distance subtracts it; without it KiCad refused widenings
+for 0.249 mm to a round pad where 0.25 mm was due.
 
 ## Judge
 
@@ -44,8 +62,8 @@ names every piece it moved or widened, and every one it left with the reason.
 
 ## Command
 
-`board finish-tracks BOARD [--max-width PATTERN=MM]... [--force]`, MCP `board_finish_tracks`. Run before
-`board round-bends`.
+`board finish-tracks BOARD [--max-width PATTERN=MM]... [--net PATTERN]... [--keep-pour PERCENT] [--force]`, MCP
+`board_finish_tracks`. Run before `board round-bends`.
 
 ## Measured before building (2026-12-17, rough ray-march probe, 2 mm horizon)
 
@@ -54,4 +72,6 @@ names every piece it moved or widened, and every one it left with the reason.
 | THT   | 283             | 186                          | 147                            |
 | SMD   | 119             | 45                           | 32                             |
 
-How many of the off-centre pieces lie in gaps the pour cannot reach is not measured yet.
+Of those, the pieces in gaps the pour cannot reach (built rule, three passes): THT 3, SMD 0. Widening on the built
+code: THT +5V 40 of 51 pieces and VIN 10 of 10 wider, ground pours at 97.6% and 99.1% of their area; SMD +5V 52 of 54
+and VIN 16 of 17, pours at 99.1%; DRC 0 errors, 0 unconnected before and after on both.

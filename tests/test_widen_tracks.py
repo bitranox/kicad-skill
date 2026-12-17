@@ -128,6 +128,39 @@ def test_an_arc_squeezed_by_a_neighbour_widens_only_as_far_as_its_nearest_point_
     assert widths(done) == [pytest.approx(0.85)]
 
 
+#: A foreign track beside the run's second piece (down x = 30 from y = 20 to 35) leaves it room for 0.6 mm.
+PINCH = track((30.7, 24), (30.7, 31), net="SIG")
+
+
+def test_a_run_of_joined_pieces_takes_the_one_width_its_tightest_piece_allows() -> None:
+    # One width per run: a step between two pieces of a run would be a neck, and round-bends cannot round it.
+    done = widened(track((10, 20), (30, 20), (30, 35)), PINCH)
+    assert widths(done) == [pytest.approx(0.6), pytest.approx(0.6)]
+    assert (done.net.widened, done.net.widths_after) == (2, (0.6,))
+
+
+def test_a_pad_of_the_net_at_a_joint_ends_the_run() -> None:
+    done = widened(track((10, 20), (30, 20), (30, 35)), PINCH, part("J1", 30, 20, "VIN"))
+    assert widths(done) == [0.8, pytest.approx(0.6)]
+
+
+def test_a_branch_ends_the_runs_that_meet_there() -> None:
+    done = widened(track((10, 20), (30, 20), (30, 35)), track((30, 20), (40, 20)), PINCH)
+    assert widths(done) == [0.8, pytest.approx(0.6), 0.8]
+
+
+def test_pieces_routed_in_different_widths_are_runs_of_their_own() -> None:
+    done = widened(track((10, 20), (30, 20)), track((30, 20), (30, 35), width=0.5), PINCH)
+    assert widths(done) == [0.8, pytest.approx(0.6)]
+
+
+def test_an_arc_joined_to_a_straight_shares_its_run() -> None:
+    # The arc leaves the straight at (30, 20) and has room for 1.0; the straight is pinched to 0.6, so both get 0.6.
+    items = (track((30, 35), (30, 20), width=0.5), arc((30, 20), (31.464, 16.464), (35, 15), width=0.5), PINCH)
+    done = widened(*items)
+    assert widths(done) == [pytest.approx(0.6), pytest.approx(0.6)]
+
+
 def test_widths_are_written_on_a_twentieth_of_a_millimetre_rounded_down() -> None:
     # The room allows 0.666 mm.
     done = widened(track((10, 20), (30, 20)), track((10, 20.733), (30, 20.733), net="SIG"))
@@ -161,7 +194,8 @@ def test_a_pour_that_keeps_its_pieces_and_its_share_passes() -> None:
 def test_a_pour_below_its_share_is_named_with_what_it_kept() -> None:
     before = {"GNDA": PourState(2, 100.0), "GNDD": PourState(5, 400.0)}
     after = {"GNDA": PourState(2, 100.0), "GNDD": PourState(5, 379.0)}
-    assert pour_loss(before, after, keep=0.95) == "GNDD's pour keeps 94.8% of its area, 95% is the least allowed"
+    expected = "GNDD's pour keeps 94.8% of its area (379.00 of 400.00 mm2), 95% is the least allowed"
+    assert pour_loss(before, after, keep=0.95) == expected
 
 
 def test_a_pour_split_into_more_pieces_is_named_even_with_its_area_kept() -> None:

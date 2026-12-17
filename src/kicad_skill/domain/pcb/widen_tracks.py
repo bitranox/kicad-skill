@@ -1,9 +1,13 @@
 """Supply tracks widened into the room around them: more copper for the current, never less clearance.
 
-Each track piece of one net grows to the smallest of twice its routed width, the net's ceiling, and what the copper
+Each track piece of one net may grow to the smallest of twice its routed width, the net's ceiling, and what the copper
 around it leaves: every foreign pad, track, via, hole, keep-out and the board edge stays its clearance away from the
-widened piece, its round ends included. A piece with no room to spare keeps its width; none gets narrower. A piece
-widens evenly about its centre line, so nothing else moves.
+widened piece, its round ends included. A piece widens evenly about its centre line, so nothing else moves.
+
+A run of pieces joined end to end, two at each joint with no pad or via of the net there, all routed in one width,
+gets one width: the least its pieces allow. A step in width inside a run would be a neck that carries no more than its
+narrow side, and round-bends cannot round a corner across it. A run with no room to spare keeps its width; none gets
+narrower.
 
 Copper pours are no obstacle: they yield when the zones are refilled, and what they lose is the caller's to judge
 (KiCad refills, and the caller weighs the ground that is left against the copper gained). So one net is widened per
@@ -21,7 +25,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb.geometry import TrackView, read_board
-from kicad_skill.domain.pcb.keep_clear import KeepClear, Shape, TrackGaps
+from kicad_skill.domain.pcb.keep_clear import KeepClear, OwnCopper, Shape, TrackGaps, own_copper
 from kicad_skill.domain.pcb.polygon import Point, flatten_arc, segment_distance
 from kicad_skill.domain.pcb.zones import net_fills
 from kicad_skill.domain.routing.copper import board_span
@@ -64,6 +68,10 @@ _GRID = 0.05
 _SAGITTA = 0.002
 
 _DIGITS = 6
+
+#: Two piece ends are one joint when they agree to this many decimals of a millimetre, as round-bends joins them.
+_JOINT = 4
+_PAIR = 2
 
 
 class WidthCapError(ValueError):
@@ -147,15 +155,15 @@ def pour_loss(before: Mapping[str, PourState], after: Mapping[str, PourState], *
 
     Example:
         >>> pour_loss({"GND": PourState(1, 100.0)}, {"GND": PourState(1, 94.0)}, keep=0.95)
-        "GND's pour keeps 94.0% of its area, 95% is the least allowed"
+        "GND's pour keeps 94.0% of its area (94.00 of 100.00 mm2), 95% is the least allowed"
     """
     for net, was in sorted(before.items()):
         now = after.get(net, PourState(0, 0.0))
         if now.pieces > was.pieces:
             return f"{net}'s pour falls into {now.pieces} pieces, it had {was.pieces}"
         if now.area < keep * was.area:
-            kept = 100 * now.area / was.area
-            return f"{net}'s pour keeps {kept:.1f}% of its area, {100 * keep:g}% is the least allowed"
+            kept = f"{100 * now.area / was.area:.1f}% of its area ({now.area:.2f} of {was.area:.2f} mm2)"
+            return f"{net}'s pour keeps {kept}, {100 * keep:g}% is the least allowed"
     return ""
 
 
@@ -171,7 +179,7 @@ def widening_order(board: BoardGeometry, nets: Iterable[str]) -> list[str]:
 
 
 def widen_net(text: str, *, net: str, cap: float, gaps: TrackGaps | None = None) -> Widening:
-    """Widen every track piece of ``net`` on the board ``text`` into the room around it, up to ``cap`` mm.
+    """Widen every run of ``net``'s tracks on the board ``text`` into the room around it, up to ``cap`` mm.
 
     Args:
         text: the board file's text.
@@ -192,8 +200,12 @@ def widen_net(text: str, *, net: str, cap: float, gaps: TrackGaps | None = None)
     before: list[float] = []
     after: list[float] = []
     pieces = [(span, one) for span, one in zip(spans, board.tracks, strict=True) if one.net == net]
-    for span, one in pieces:
-        width = _new_width(one, keep.foreign(net, one.layer), cap=cap)
+    wanted = [_new_width(one, keep.foreign(net, one.layer), cap=cap) for _, one in pieces]
+    for run in _runs(board, net, [one for _, one in pieces]):
+        least = min(wanted[index] for index in run)
+        for index in run:
+            wanted[index] = least
+    for (span, one), width in zip(pieces, wanted, strict=True):
         before.append(one.width)
         after.append(width)
         if width > one.width:
@@ -202,6 +214,34 @@ def widen_net(text: str, *, net: str, cap: float, gaps: TrackGaps | None = None)
         text = _set_width(text, span, width)
     done = WidenedNet(net, len(pieces), len(changes), _distinct(before), _distinct(after))
     return Widening(text, done)
+
+
+def _runs(board: BoardGeometry, net: str, pieces: Sequence[TrackView]) -> list[list[int]]:
+    """The indices of ``pieces`` grouped into runs: joined end to end, two at a joint, no own pad or via, one width."""
+    ends: dict[tuple[str, float, float], list[int]] = {}
+    for index, one in enumerate(pieces):
+        for point in (one.start, one.end):
+            ends.setdefault((one.layer, round(point.x, _JOINT), round(point.y, _JOINT)), []).append(index)
+    leader = list(range(len(pieces)))
+
+    def find(index: int) -> int:
+        while leader[index] != index:
+            leader[index] = leader[leader[index]]
+            index = leader[index]
+        return index
+
+    own: dict[str, list[OwnCopper]] = {}
+    for (layer, x, y), at in ends.items():
+        if len(at) != _PAIR or not math.isclose(pieces[at[0]].width, pieces[at[1]].width, abs_tol=1e-9):
+            continue
+        copper = own.setdefault(layer, own_copper(board, net, layer))
+        if any(item.covers(Point(x, y)) for item in copper):
+            continue
+        leader[find(at[0])] = find(at[1])
+    runs: dict[int, list[int]] = {}
+    for index in range(len(pieces)):
+        runs.setdefault(find(index), []).append(index)
+    return list(runs.values())
 
 
 def _distinct(widths: Iterable[float]) -> tuple[float, ...]:

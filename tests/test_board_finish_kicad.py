@@ -9,7 +9,7 @@ import pytest
 from board_fixtures import copy_real_board, needs_cli_and_footprints, needs_real_board, ring_board
 
 from kicad_skill.adapters.operations.board_finish import FinishData, KeepPourError, finish_board_tracks
-from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.geometry import TrackView, read_board
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -22,6 +22,10 @@ def _widths(board: Path) -> dict[str, list[float]]:
     for one in read_board(board.read_text(encoding="utf-8")).tracks:
         found[one.net].append(one.width)
     return found
+
+
+def _tracks(board: Path) -> tuple[TrackView, ...]:
+    return read_board(board.read_text(encoding="utf-8")).tracks
 
 
 def _data(outcome: object) -> FinishData:
@@ -42,6 +46,12 @@ class TestOnTheRealBoard:
         assert (outcome.answer.value, data.not_written) == ("yes", "")
         assert data.write is not None and data.after is not None
         assert [(n.net, n.kept) for n in data.nets] == [("+5V", True), ("VIN", True)]
+        # Three pieces lie in gaps the pour cannot fill (0.55 mm: clearance 0.3 plus minimum width 0.25).
+        assert (sorted(c.net for c in data.centred), data.centring_kept) == (["+5V", "LED_MOSI", "SRC_V"], True)
+        written = {
+            (round(t.start.x, 4), round(t.start.y, 4), round(t.end.x, 4), round(t.end.y, 4)) for t in _tracks(board)
+        }
+        assert not any((c.x0, c.y0, c.x1, c.y1) in written for c in data.centred)
         for net in SUPPLY:
             assert all(new >= old for old, new in zip(before[net], after[net], strict=True))
             assert sum(after[net]) > sum(before[net])
@@ -76,20 +86,33 @@ class TestOnTheRealBoard:
         data = _data(outcome)
         assert (outcome.answer.value, data.write, board.read_bytes()) == ("no", None, before)
         assert all(not n.kept and "pour keeps" in n.reason for n in data.nets)
-        assert data.not_written == "no net's widening kept the board as good; each net's reason is in nets"
-
+        assert data.not_written == "no change kept the board as good; centring_reason and each net's reason say why"
 
     def test_a_widening_that_breaks_a_rule_of_the_board_is_refused_and_named(self, tmp_path: Path) -> None:
         board = copy_real_board(tmp_path / "b")
         rules = board.with_suffix(".kicad_dru")
-        rule = '\n(rule "no wide tracks"\n  (condition "A.Type == \'Track\'")\n  (constraint track_width (max 2.5mm)))\n'
+        rule = (
+            '\n(rule "no wide tracks"\n  (condition "A.Type == \'Track\'")\n  (constraint track_width (max 2.5mm)))\n'
+        )
         rules.write_text(rules.read_text(encoding="utf-8") + rule, encoding="utf-8")
-        before = board.read_bytes()
+        before = _widths(board)
         outcome = finish_board_tracks(board)
         data = _data(outcome)
-        assert (outcome.answer.value, data.write, board.read_bytes()) == ("no", None, before)
         assert [(n.net, n.kept) for n in data.nets] == [("+5V", False), ("VIN", False)]
         assert all(n.reason.startswith("it leaves 0 unconnected and ") for n in data.nets)
+        # The centring breaks no rule, so it is written on its own; no width changed.
+        assert (outcome.answer.value, data.centring_kept, _widths(board)) == ("yes", True, before)
+
+    def test_a_centring_that_takes_pour_beyond_the_share_is_refused_on_its_own(self, tmp_path: Path) -> None:
+        # Ceilings of 0.1 mm leave nothing to widen, and no pour may lose anything: only the centring is judged.
+        board = copy_real_board(tmp_path / "b")
+        before = board.read_bytes()
+        outcome = finish_board_tracks(board, keep_pour=1.0, max_width=[("*", 0.1)])
+        data = _data(outcome)
+        assert (outcome.answer.value, data.write, board.read_bytes()) == ("no", None, before)
+        assert (bool(data.centred), data.centring_kept) == (True, False)
+        assert "'s pour keeps " in data.centring_reason
+        assert all(n.widened == 0 for n in data.nets)
 
 
 class TestWithoutSupplyNets:
@@ -101,7 +124,7 @@ class TestWithoutSupplyNets:
         outcome = finish_board_tracks(board)
         data = _data(outcome)
         assert (outcome.answer.value, data.nets, data.write) == ("yes", [], None)
-        assert data.not_written == "the board has no supply net with tracks to widen"
+        assert data.not_written == "no track to centre, and no supply net with tracks to widen"
         assert board.read_bytes() == before
 
 
