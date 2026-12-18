@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-18
+
 ### Changed
 
 - Written sheets name their writer in the header: `(generator "kicad_skill") (generator_version "1")`, in place
