@@ -7,6 +7,7 @@ asserts the drawing matches its netlist first, so a fixture that stops doing so 
 
 from __future__ import annotations
 
+import gc
 import tracemalloc
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -469,6 +470,10 @@ def test_an_entry_for_unit_0_is_refused_when_it_is_made() -> None:
 def _peak(design: Schematic, count: int) -> int:
     """Peak traced bytes of applying ``count`` moves of R2, right and back, each against where the last left it."""
     changes = [move("R2", (76.2 + 2 * GRID * (i % 2), 50.8), -2 if i % 2 else 2, 0) for i in range(count)]
+    # tracemalloc counts the blocks the interpreter's free lists keep for reuse (tuples, floats, ...), so the
+    # peak depends on how full the tests before this one left them: 571 to 981 bytes per entry on 3.11 for
+    # the same code. A full collection empties them, so every measurement starts from the same state.
+    gc.collect()
     tracemalloc.start()
     try:
         changed = apply_changes(design, changes, root_file=TOP)
@@ -482,5 +487,8 @@ def _peak(design: Schematic, count: int) -> int:
 def test_each_entry_keeps_only_its_outcome_once_it_is_done(library: SymbolLibrary) -> None:
     design = chain(library)
     _peak(design, 2)  # warm the symbol caches the first call fills
-    small, large = _peak(design, 8), _peak(design, 64)
-    assert (large - small) / (64 - 8) < 1024, (small, large)  # measured about 340 bytes per entry
+    # from 64 entries on the free lists have stopped filling, so the slope is what one entry costs: measured
+    # about 720 bytes on 3.11 and 3.12 and about 120 on 3.14; between 8 and 64 entries their filling added
+    # some 180 bytes more on 3.11
+    small, large = _peak(design, 64), _peak(design, 256)
+    assert (large - small) / (256 - 64) < 1024, (small, large)

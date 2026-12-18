@@ -13,6 +13,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - The skill's decision ledger quotes the current wording of two schematic rules (a chain's ground symbol under the
   bus's last column, everything on a wire of its own), so `skill_decisions.py check` reports no stale anchor. No
   skill text changed.
+- The test that bounds a change list's memory per entry no longer depends on the tests run before it: on Python
+  3.11 the interpreter's free lists, which `tracemalloc` counts, made the same code measure 571 to 981 bytes per
+  entry, and one run went over the 1024-byte limit.
 
 ## [0.11.0] - 2026-12-18
 
