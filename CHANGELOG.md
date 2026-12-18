@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-18
+
 ### Changed
 
 - `board finish-tracks` (MCP `board_finish_tracks`) also widens the power entry chain with no `--net`: the nets
