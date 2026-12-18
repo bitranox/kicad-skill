@@ -6,6 +6,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-18
+
+### Fixed
+
+- The skill's decision ledger quotes the current wording of two schematic rules (a chain's ground symbol under the
+  bus's last column, everything on a wire of its own), so `skill_decisions.py check` reports no stale anchor. No
+  skill text changed.
+
 ## [0.11.0] - 2026-12-18
 
 ### Changed
