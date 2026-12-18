@@ -71,6 +71,14 @@ __all__ = [
 # 20260306 and adds fields this writer does not emit (body_style and in_pos_files on each symbol);
 # it reads a 20250114 sheet and upgrades it when the sheet is saved there.
 FILE_VERSION = 20250114
+# The header's (generator ...) and (generator_version ...). KiCad reads neither and writes its own on save. The
+# version is a number of this writer's layout, not the package's: tying it to releases would rewrite the header of
+# every committed sheet in every project at each release. Raise it only when the written layout changes.
+_GENERATOR = "kicad_skill"
+_GENERATOR_VERSION = "1"
+# The name string the sheet UUIDs are derived from. It names the tool that wrote the first sheets and must never
+# change: board footprints refer to their symbols by these UUIDs, so a new string would cut every link.
+_UUID_NAMESPACE = "kicad-schematic-builder"
 FONT = 1.27
 _POWER_FLAG = "power:PWR_FLAG"
 #: How far a ``PWR_FLAG`` stands off the line it marks, on a wire of its own: two grid steps.
@@ -690,7 +698,7 @@ def _yes_no(*, flag: bool) -> Symbol:
 
 
 def _uuid(project: str, *parts: object) -> Symbol:
-    name = ":".join(map(str, ("kicad-schematic-builder", project, *parts)))
+    name = ":".join(map(str, (_UUID_NAMESPACE, project, *parts)))
     return Symbol(str(uuid.uuid5(uuid.NAMESPACE_URL, name)))
 
 
@@ -930,8 +938,8 @@ class SheetWriter:
         tree: list[Any] = [
             Symbol("kicad_sch"),
             [Symbol("version"), FILE_VERSION],
-            [Symbol("generator"), "kicad_schematic_builder"],
-            [Symbol("generator_version"), "0.1"],
+            [Symbol("generator"), _GENERATOR],
+            [Symbol("generator_version"), _GENERATOR_VERSION],
             [Symbol("uuid"), self.file],
             [Symbol("paper"), self.sheet.paper],
             [Symbol("title_block"), [Symbol("title"), self.sheet.title]],

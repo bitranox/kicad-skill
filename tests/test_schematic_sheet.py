@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -110,6 +111,20 @@ def test_a_correct_drawing_has_no_problems_and_writes_a_readable_file(
     power_refs = [r for r in symbols if r.startswith("#PWR")]
     assert len(power_refs) == 4
     assert [tuple(map(float, j[1][1:])) for j in _items(tree, "junction")] == [(76.2, 72.39)]
+
+
+def test_the_header_names_kicad_skill_and_the_uuids_keep_their_namespace(
+    divider: Netlist, library: SymbolLibrary, tmp_path: Path
+) -> None:
+    sheet = Sheet(divider, library, project="demo", title="Divider")
+    draw_divider(sheet)
+    tree = loads(sheet.write(tmp_path / "demo.kicad_sch").read_text(encoding="utf-8"))
+    assert _items(tree, "generator")[0][1:] == ["kicad_skill"]
+    # a fixed number, raised only when the written layout changes: a release must not rewrite every sheet's header
+    assert _items(tree, "generator_version")[0][1:] == ["1"]
+    # the UUIDs link board and schematic, so they keep the name string of the tool that wrote the first sheets
+    root = uuid.uuid5(uuid.NAMESPACE_URL, "kicad-schematic-builder:demo:root")
+    assert str(_items(tree, "uuid")[0][1]) == str(root)
 
 
 def test_every_other_netlist_field_is_written_hidden_and_the_datasheet_comes_from_the_netlist(

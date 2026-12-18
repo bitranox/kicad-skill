@@ -6,6 +6,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Changed
+
+- Written sheets name their writer in the header: `(generator "kicad_skill") (generator_version "1")`, in place
+  of `kicad_schematic_builder` `0.1`. The next generator run changes these two lines in every sheet once; the
+  version is the writer's layout number and does not follow releases. KiCad reads neither field, and the UUIDs
+  that link board and schematic stay as they were.
+
 ## [0.11.1] - 2026-12-18
 
 ### Fixed
