@@ -6,6 +6,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Changed
+
+- `Placer.untangle` turns a part together with its decoupling and bulk capacitors, as one group about the part's
+  courtyard centre, so each capacitor stays at the pin it serves; the crossings are counted with the capacitors
+  moved. Before, an IC turned alone and left its capacitors behind, up to the far side of the IC. A part whose
+  capacitors cannot come along (locked, fixed, or landing on another part or off the board) is not turned.
+  `UntangleResult` gains `caps_along` (the capacitors turned with their part), `no_room` (the parts left unturned
+  for that) and `steps` (the kept turns in order, `UntangleTurn`).
+- `decoupling_of` moved from `kicad_skill.domain.pcb.moves` to `kicad_skill.domain.pcb.roles`.
+
 ## [0.12.0] - 2026-12-18
 
 ### Changed

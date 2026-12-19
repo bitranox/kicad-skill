@@ -64,6 +64,7 @@ __all__ = [
     "RolesFileError",
     "SupplyKind",
     "SupplyPin",
+    "decoupling_of",
     "derive_roles",
     "given_roles_from_toml",
     "is_edge_connector",
@@ -461,3 +462,12 @@ def derive_roles(board: BoardGeometry, *, netlist: Netlist | None = None, given:
         power_entry=chosen.power_entry,
         notes=tuple(notes),
     )
+
+
+def decoupling_of(roles: Roles) -> dict[str, tuple[str, ...]]:
+    """Each part's decoupling and bulk caps, by the part's reference; a cap never lists itself."""
+    caps: dict[str, set[str]] = {}
+    for cap in roles.decoupling:
+        if cap.capacitor != cap.serves.reference:
+            caps.setdefault(cap.serves.reference, set()).add(cap.capacitor)
+    return {part: tuple(sorted(found)) for part, found in caps.items()}

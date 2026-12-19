@@ -90,11 +90,10 @@ from kicad_skill.domain.pcb.lint_support import (
     part_fits,
     polarised_kind,
 )
-from kicad_skill.domain.pcb.moves import decoupling_of
 from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.placement_key import placement_key
-from kicad_skill.domain.pcb.roles import derive_roles
+from kicad_skill.domain.pcb.roles import decoupling_of, derive_roles
 from kicad_skill.domain.pcb.silk import RELAXED_LIMITS, place_references
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
 from kicad_skill.domain.pcb.zones import (

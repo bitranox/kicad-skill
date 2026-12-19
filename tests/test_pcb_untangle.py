@@ -6,7 +6,7 @@ from itertools import combinations, product
 from math import hypot
 from typing import TYPE_CHECKING
 
-from role_fixtures import board, cap, ic, pad, part
+from role_fixtures import board, cap, ic, pad, part, wall
 
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.lint import lint_board
@@ -169,7 +169,8 @@ def test_ground_nets_are_left_out_unless_asked_for() -> None:
 
 def test_a_turn_that_would_stop_a_decoupling_cap_facing_its_pin_is_undone() -> None:
     # C1's supply pad (x 21) faces U1's pin 8 (x 23.5). The +5V airwire from P5 runs down to it and
-    # crosses S1-S2; turning C1 would clear that crossing, but its ground pad would face the pin.
+    # crosses S1-S2; turning C1 would clear that crossing, but its ground pad would face the pin. U1 is held:
+    # turned with C1 along it would clear the crossing too, keeping C1 facing.
     parts = (
         ic("U1", 25, 20),
         cap("C1", 20, 20, "100n", flip=True),
@@ -177,7 +178,7 @@ def test_a_turn_that_would_stop_a_decoupling_cap_facing_its_pin_is_undone() -> N
         part("S1", 20.5, 23, pad("1", 0, 0, "S")),
         part("S2", 21.5, 23, pad("1", 0, 0, "S")),
     )
-    result = Placer(board(*parts)).untangle()
+    result = Placer(board(*parts)).untangle(fixed=("U1",))
     assert result.crossings_before == 1
     assert "C1" in result.undone
     assert "C1" not in result.turned
@@ -232,3 +233,84 @@ def test_the_same_board_untangles_the_same_way_every_time_and_the_text_matches_t
 def test_a_board_without_airwires_reports_its_length_as_the_float_zero() -> None:
     result = Placer(board(part("R1", 10, 10))).untangle()
     assert repr((result.length_before, result.length_after)) == "(0.0, 0.0)"
+
+
+# --- caps turn with their part ([22]) ------------------------------------------------------------
+
+
+def _decoupled_ic(*extra: str, x: float = 25) -> tuple[str, ...]:
+    """U1 at (x, 20) with C1 (100n, facing pin 8) and C2 (47u bulk) 5 mm to its left, P5 (+5V) 10 mm right.
+
+    The +5V airwire from the caps to P5 runs along y 20 and crosses the SIG airwire from U1 pin 1 down to S1;
+    turning U1 half a turn puts pin 8 on the right and clears the crossing.
+    """
+    return (
+        ic("U1", x, 20),
+        cap("C1", x - 5, 20, "100n", flip=True),
+        cap("C2", x - 5, 23, "47u"),
+        part("P5", x + 10, 20, pad("1", 0, 0, "+5V")),
+        part("S1", x, 15, pad("1", 0, 0, "SIG")),
+        *extra,
+    )
+
+
+def _pin_gap(geometry_text: str, cap_ref: str, cap_pad: str) -> float:
+    geometry = read_board(geometry_text)
+    pin = next(p.centre for p in geometry.footprint("U1").pads if p.number == "8")
+    supply = next(p.centre for p in geometry.footprint(cap_ref).pads if p.number == cap_pad)
+    return hypot(supply.x - pin.x, supply.y - pin.y)
+
+
+def test_an_ic_turned_half_a_turn_takes_its_decoupling_and_bulk_caps_along() -> None:
+    parts = _decoupled_ic()
+    before = board(*parts)
+    placer = Placer(before)
+    result = placer.untangle()
+    assert "U1" in result.turned
+    assert {"C1", "C2"} <= set(result.turned)
+    assert result.caps_along == ("C1", "C2")
+    assert result.crossings_after < result.crossings_before
+    after = placer.text()
+    for cap_ref, supply_pad in (("C1", "1"), ("C2", "1")):
+        assert abs(_pin_gap(after, cap_ref, supply_pad) - _pin_gap(before, cap_ref, supply_pad)) < 1e-6
+    assert _pin_gap(after, "C1", "1") < 3.0
+    # The plan scored the board the text now holds, caps moved.
+    measured = ratsnest(read_board(after), exclude=set(result.excluded_nets))
+    assert (measured.crossings, round(measured.length, 6)) == (result.crossings_after, result.length_after)
+    assert [f for f in lint_board(read_board(after)) if f.rule.startswith("courtyard")] == []
+
+
+def test_a_turn_whose_caps_would_land_on_another_part_is_not_made() -> None:
+    # W1 stands where C1 would go after U1's half turn.
+    result = Placer(board(*_decoupled_ic(wall("W1", 28, 18.5, 32, 21.5)))).untangle()
+    assert "U1" not in result.turned
+    assert "U1" in result.no_room
+
+
+def test_a_turn_whose_caps_would_land_off_the_board_is_not_made() -> None:
+    # U1 at x 44: its caps would go to x 49, their courtyards past the edge at x 50.
+    result = Placer(board(*_decoupled_ic(x=44))).untangle()
+    assert result.crossings_before == 1
+    assert "U1" not in result.turned
+    assert "U1" in result.no_room
+
+
+def test_a_locked_cap_keeps_its_ic_from_turning() -> None:
+    parts = list(_decoupled_ic())
+    parts[1] = parts[1].replace('(layer "F.Cu") (at', '(layer "F.Cu") (locked yes) (at')
+    locked = Placer(board(*parts)).untangle()
+    assert "U1" not in locked.turned
+    assert "U1" in locked.no_room
+
+
+def test_a_fixed_cap_keeps_its_ic_from_turning() -> None:
+    fixed = Placer(board(*_decoupled_ic())).untangle(fixed=("C1",))
+    assert "U1" not in fixed.turned
+    assert "U1" in fixed.no_room
+
+
+def test_a_part_on_the_other_side_does_not_block_the_caps() -> None:
+    bottom = wall("W1", 28, 18.5, 32, 21.5).replace('(layer "F.Cu")', '(layer "B.Cu")', 1).replace("F.CrtYd", "B.CrtYd")
+    result = Placer(board(*_decoupled_ic(bottom))).untangle()
+    assert "U1" in result.turned
+    assert result.no_room == ()

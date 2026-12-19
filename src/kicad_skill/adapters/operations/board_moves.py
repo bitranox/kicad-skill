@@ -46,10 +46,10 @@ from kicad_skill.domain.pcb.moves import (
     BlockMove,
     PartMove,
     apply_moves,
-    decoupling_of,
     labels_to_place,
     nearest_fit,
 )
+from kicad_skill.domain.pcb.roles import decoupling_of
 from kicad_skill.domain.pcb.zones import remove_named
 from kicad_skill.domain.placement import PlacementError
 from kicad_skill.domain.routing.judge import traced_grounds

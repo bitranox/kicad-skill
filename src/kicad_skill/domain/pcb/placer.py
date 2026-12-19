@@ -994,7 +994,8 @@ class Placer:
         """Turn parts half a turn about their courtyard centre where that lowers the airwire crossings (plan 5b).
 
         :func:`~kicad_skill.domain.pcb.untangle.plan_untangle` decides; the kept turns are made here, one
-        footprint move each. Run it after placing and before routing.
+        footprint move each. A part's decoupling and bulk caps turn with it, about its centre; a part whose caps
+        cannot come along is not turned (``no_room``). Run it after placing and before routing.
 
         Args:
             refs: the parts that may turn; every part when ``None``.
@@ -1021,9 +1022,14 @@ class Placer:
             exclude=exclude,
         )
         result = plan_untangle(board, chosen, pivots=pivots, scope=scope)
-        for ref in result.turned:
-            centre, angle = self._pose[ref]
-            self.place(ref, centre, frame.wrap360(angle + 180.0))
+        # Replayed step by step, not by result.turned: a cap's half turn about its IC moves its centre,
+        # and a later step can turn that cap again about its new centre.
+        for step in result.steps:
+            pivot = self._pose[step.reference][0]
+            for member in (step.reference, *step.along):
+                centre, angle = self._pose[member]
+                mirrored = Point(2 * pivot.x - centre.x, 2 * pivot.y - centre.y)
+                self.place(member, mirrored, frame.wrap360(angle + 180.0))
         return result
 
     # --- reference texts ---------------------------------------------------------------------

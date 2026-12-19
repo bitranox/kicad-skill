@@ -24,9 +24,7 @@ from kicad_skill.domain.placement import PlacementError, shift_group, turn_block
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
-    from kicad_skill.domain.pcb.roles import Roles
-
-__all__ = ["AppliedMoves", "BlockMove", "PartMove", "apply_moves", "decoupling_of", "labels_to_place", "nearest_fit"]
+__all__ = ["AppliedMoves", "BlockMove", "PartMove", "apply_moves", "labels_to_place", "nearest_fit"]
 
 
 @dataclass(frozen=True)
@@ -151,15 +149,6 @@ def _turned(text: str, move: PartMove | BlockMove, group: tuple[str, ...]) -> st
     if isinstance(move, PartMove):
         return turn_group(text, move.reference, move.rotate, along=group[1:]).text
     return turn_block(text, group, move.rotate)
-
-
-def decoupling_of(roles: Roles) -> dict[str, tuple[str, ...]]:
-    """Each part's decoupling and bulk caps, by the part's reference; a cap never lists itself."""
-    caps: dict[str, set[str]] = {}
-    for cap in roles.decoupling:
-        if cap.capacitor != cap.serves.reference:
-            caps.setdefault(cap.serves.reference, set()).add(cap.capacitor)
-    return {part: tuple(sorted(found)) for part, found in caps.items()}
 
 
 def nearest_fit(text: str, reference: str, target: tuple[float, float]) -> PartMove | None:
