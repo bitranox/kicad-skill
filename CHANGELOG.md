@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-19
+
 ### Changed
 
 - `Placer.untangle` turns a part together with its decoupling and bulk capacitors, as one group about the part's
