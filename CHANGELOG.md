@@ -6,6 +6,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-22
+
+### Changed
+
+- Skill, "High-quality 3D renders are not bit-reproducible": the render compare gives the noise per view (about
+  0.02 % top and bottom, about 0.8 % iso after `-fuzz 5%`), calls a result under half of a view's figure noise and
+  sends anything from about half upward to the diff image, which tells edge noise from a change in one place. It
+  also names the compare's exit codes and says when to restore or commit the new renders.
+
 ## [0.13.0] - 2026-12-19
 
 ### Changed

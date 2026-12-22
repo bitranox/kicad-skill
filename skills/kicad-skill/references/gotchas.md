@@ -78,8 +78,16 @@ ground pours `board place-auto` writes have priority 1, the other ground's pour 
 - Trap: `kicad-cli pcb render --quality high` of an unchanged board differs from the previous render; 4 to 13 % of the
   pixels differed in a plain compare.
 - Symptom: every re-export shows the PNG renders as modified.
-- Do: compare with a tolerance (`magick compare -metric AE -fuzz 5% a.png b.png null:`, under 0.4 % of pixels left);
-  when the board did not change, restore the committed renders instead of committing new ones. The Gerbers of an
+- Do: compare with a tolerance and a diff image in one command,
+  `magick compare -metric AE -fuzz 5% a.png b.png -compose src -highlight-color red -lowlight-color white diff.png`.
+  It prints the differing pixels and, in parentheses, their fraction (`121 (6.30208e-05)`: times 100 is the
+  percentage). It exits 0 when no pixel differs, 1 when some do and 2 on an error such as a missing file, so treat only
+  2 as a failure. On an unchanged board noise alone left up to about 0.02 % in the top and bottom views and up to about
+  0.8 % in the iso views: a result under half of that view's figure is noise, and from about half upward the
+  percentage cannot tell a small real change from noise, so open `diff.png`, where noise shows as red specks along
+  every edge of the board and a real change as red in one place. When it shows edge noise only (a net rename that
+  moved nothing gives that), restore the committed renders (`git checkout -- <render paths>`) instead of committing
+  new ones; when it shows a change in one place, commit the new renders with the board change. The Gerbers of an
   unchanged board differ only in their date lines; restore those too.
 
 ### Schematic SVG shows ghost text when rasterised with ImageMagick
