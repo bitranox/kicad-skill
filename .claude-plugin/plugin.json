@@ -12,7 +12,7 @@
     "kicad-skill": {
       "command": "uvx",
       "args": [
-        "kicad-skill==0.13.0",
+        "kicad-skill==0.13.1",
         "mcp"
       ]
     }
