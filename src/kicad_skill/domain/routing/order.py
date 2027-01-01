@@ -26,14 +26,16 @@ Example:
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
+from glob import escape
 from typing import TYPE_CHECKING
 
+from kicad_skill.domain.pcb.board_groups import BlockReading
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles, is_ground_net
 from kicad_skill.domain.pcb.zones import PourRules
-from kicad_skill.domain.routing.rules import Escalation, PowerNet, RouteRules, krt_name, krt_rule_args
+from kicad_skill.domain.routing.kept_widths import StoodWidths
+from kicad_skill.domain.routing.rules import ROUTER_WIDTH, Escalation, PowerNet, RouteRules, krt_name, krt_rule_args
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -42,12 +44,19 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.roles import Roles
     from kicad_skill.domain.schematic.netlist import Netlist
 
-__all__ = ["SUPPLY_WIDTH", "NetGroups", "OrderRequest", "ground_run", "item_nets", "net_groups", "order_runs"]
+__all__ = [
+    "SUPPLY_WIDTH",
+    "NetGroups",
+    "OrderRequest",
+    "ground_run",
+    "item_nets",
+    "net_groups",
+    "order_runs",
+    "raised_nets",
+]
 
 #: The width supply and ground tracks are routed at when no ``--power-net`` pattern names them, mm.
 SUPPLY_WIDTH = 0.6
-
-_BRACKETED = re.compile(r"\[([^\]]+)\]")
 
 
 @dataclass(frozen=True)
@@ -63,6 +72,7 @@ class OrderRequest:
         ground_neck: route a ground net the ground pass left open once more, letting the track narrow
             where the supply width cannot pass (KiCadRoutingTools' ``--escalation board``: down to the
             board's own minimums); off, every size stays exact and such a pad stays unconnected.
+        stood: how wide the nets' tracks were before a move, which routes none of them narrower; empty otherwise.
     """
 
     rules: RouteRules = field(default_factory=RouteRules)
@@ -71,11 +81,18 @@ class OrderRequest:
     given: GivenRoles | None = None
     netlist: Netlist | None = None
     ground_neck: bool = False
+    stood: StoodWidths = field(default_factory=StoodWidths)
 
     def roles(self, board: BoardGeometry) -> Roles:
         """``board``'s roles from the board, the caller's roles and the netlist: as every command that takes a
         roles file and a netlist derives them for the placement it judges or reports."""
         return derive_roles(board, netlist=self.netlist, given=self.given)
+
+    def block_reading(self, board: BoardGeometry) -> BlockReading | None:
+        """Each part's block, to judge ``board``'s block groups against; ``None`` when the caller named none."""
+        if self.given is None and self.netlist is None:
+            return None
+        return BlockReading(self.roles(board).blocks, from_netlist=self.netlist is not None)
 
 
 @dataclass(frozen=True)
@@ -113,40 +130,94 @@ def _widths(nets: Iterable[str], rules: RouteRules, width: float) -> RouteRules:
     return replace(rules, power_nets=(*rules.power_nets, *(PowerNet(net, width) for net in unmatched)))
 
 
+def _raised(nets: Iterable[str], rules: RouteRules, stood: StoodWidths) -> dict[str, float]:
+    """Those of ``nets`` that ``rules`` would route narrower than they stood, with the width they stood at."""
+
+    def own(net: str) -> float:
+        named = next((power.width for power in rules.power_nets if fnmatchcase(net, power.pattern)), None)
+        if named is not None:  # the router takes the class width out of play here, but not --track-width
+            return max(named, rules.track_width or 0.0)
+        return rules.track_width or stood.classes.get(net, ROUTER_WIDTH)
+
+    return stood.raised(nets, own)
+
+
+def _no_narrower(nets: Sequence[str], rules: RouteRules, stood: StoodWidths) -> RouteRules:
+    """``rules`` with each net they would narrow named at the width it stood at.
+
+    These names come first: the router takes the first pattern that matches a net.
+    """
+    kept = tuple(PowerNet(escape(net), width) for net, width in _raised(nets, rules, stood).items())
+    return replace(rules, power_nets=(*kept, *rules.power_nets)) if kept else rules
+
+
 def _run(nets: Sequence[str], rules: RouteRules) -> tuple[str, ...]:
     return ("--nets", *(krt_name(net) for net in nets), *krt_rule_args(rules))
 
 
 def order_runs(
-    nets: NetGroups, rules: RouteRules, *, supply_width: float = SUPPLY_WIDTH
+    nets: NetGroups, rules: RouteRules, *, supply_width: float = SUPPLY_WIDTH, stood: StoodWidths | None = None
 ) -> tuple[tuple[str, ...], ...]:
-    """The supply pass (wide) and the signal pass, each left out when it has no nets."""
+    """The supply pass (wide) and the signal pass, each left out when it has no nets.
+
+    A net ``stood`` names is routed no narrower than that, whatever the rules, the supply width or its class say.
+    """
+    stood = stood or StoodWidths()
     runs: list[tuple[str, ...]] = []
     if nets.supply:
-        runs.append(_run(nets.supply, _widths(nets.supply, rules, supply_width)))
+        runs.append(_run(nets.supply, _no_narrower(nets.supply, _widths(nets.supply, rules, supply_width), stood)))
     if nets.signal:
-        runs.append(_run(nets.signal, rules))
+        runs.append(_run(nets.signal, _no_narrower(nets.signal, rules, stood)))
     return tuple(runs)
 
 
-def ground_run(
-    net: str, rules: RouteRules, *, supply_width: float = SUPPLY_WIDTH, neck: bool = False
-) -> tuple[str, ...]:
-    """The pass that routes the pads of ground ``net`` its pour left unconnected, at the supply width.
+def raised_nets(nets: NetGroups, order: OrderRequest) -> frozenset[str]:
+    """Those of ``nets`` that ``order`` routes wider than its rules alone would, since their tracks were before."""
+    wide = (*nets.supply, *nets.ground)
+    raised = _raised(wide, _widths(wide, order.rules, order.supply_width), order.stood)
+    return frozenset(raised) | frozenset(_raised(nets.signal, order.rules, order.stood))
 
-    With ``neck`` the track may narrow, where the width cannot pass, down to the board's own minimums.
+
+def ground_run(net: str, order: OrderRequest, *, neck: bool = False) -> tuple[str, ...]:
+    """The pass that routes the pads of ground ``net`` its pour left unconnected, at the supply width of ``order``.
+
+    With ``neck`` the track may narrow, where the width cannot pass, down to the board's own minimums. It is no
+    narrower than the net's tracks were before a move (:attr:`OrderRequest.stood`).
     """
-    chosen = replace(rules, escalation=Escalation.BOARD) if neck else rules
-    return _run((net,), _widths((net,), chosen, supply_width))
+    chosen = replace(order.rules, escalation=Escalation.BOARD) if neck else order.rules
+    return _run((net,), _no_narrower((net,), _widths((net,), chosen, order.supply_width), order.stood))
+
+
+def _bracketed(text: str) -> list[str]:
+    """What stands in each outermost pair of brackets; every bracketed piece when they do not pair up."""
+    found: list[str] = []
+    depth = start = 0
+    for at, char in enumerate(text):
+        if char == "[":
+            start = start if depth else at + 1
+            depth += 1
+        elif char == "]":
+            depth -= 1
+            if depth < 0:
+                break
+            if not depth:
+                found.append(text[start:at])
+    if not depth:
+        return found
+    opened = [at + 1 for at, char in enumerate(text) if char == "["]
+    closed = [at for at, char in enumerate(text) if char == "]"]
+    return [text[first:last] for first in opened for last in closed if first < last]
 
 
 def item_nets(descriptions: Iterable[str]) -> frozenset[str]:
     """The nets KiCad names in DRC item descriptions, in brackets (``Pad 4 [GNDD] of U2``).
 
-    The words around the brackets follow KiCad's language; the bracketed net name does not.
+    The words around the brackets follow KiCad's language; the bracketed net name does not. A name with brackets of its
+    own (``D[0]``) is read whole. In a description whose brackets do not pair up (a net named ``D[0``) the name's end
+    cannot be told, so every reading is given.
 
     Example:
-        >>> sorted(item_nets(["Pad 4 [GNDD] von U2 auf F.Cu", "Zone [GNDA] auf B.Cu"]))
-        ['GNDA', 'GNDD']
+        >>> sorted(item_nets(["Pad 4 [GNDD] von U2 auf F.Cu", "Zone [GNDA] auf B.Cu", "Pad 1 [D[0]] von R1"]))
+        ['D[0]', 'GNDA', 'GNDD']
     """
-    return frozenset(found for text in descriptions for found in _BRACKETED.findall(text))
+    return frozenset(found for text in descriptions for found in _bracketed(text) if found)

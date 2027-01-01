@@ -12,13 +12,16 @@ from kicad_skill.domain.routing.rules import RouteRules
 from kicad_skill.domain.routing.steer import (
     KeepAway,
     KeepOut,
+    NetSizes,
     SteerError,
     SteerPass,
+    default_class_width,
     entered_nets,
     free_user_layer,
     keep_away_arg,
     keepout_items,
     keepout_margin,
+    net_class_sizes,
     steer_runs,
     without_layer_graphics,
 )
@@ -171,3 +174,73 @@ def test_copper_touching_the_edge_is_not_inside_but_a_via_reaching_in_is() -> No
 def test_only_the_named_nets_are_judged() -> None:
     board = read_board(_segment_board('(segment (start 0 3) (end 10 3) (width 0.2) (layer "F.Cu") (net "X"))'))
     assert entered_nets(board, KeepOut(2, 1, 4, 5), {"Y"}) == []
+
+
+def test_the_default_class_width_is_read_from_the_class_of_that_name_only() -> None:
+    project = _project({"name": "Power", "track_width": 1.0}, {"name": "Default", "track_width": 0.4})
+    assert default_class_width(project) == 0.4
+
+
+@pytest.mark.parametrize(
+    "project",
+    [
+        None,
+        "not json",
+        "[]",
+        _project({"name": "Power", "track_width": 1.0}),
+        _project({"name": "Default"}),
+        _project({"name": "Default", "track_width": True}),
+    ],
+    ids=["no project", "no JSON", "no object", "no Default class", "no width", "a width that is no number"],
+)
+def test_no_default_class_width_is_read_where_the_project_sets_none(project: str | None) -> None:
+    assert default_class_width(project) is None
+
+
+def _classed(patterns: dict[str, str], assigned: dict[str, object] | None = None) -> str:
+    """A project with the classes the net class tests use, a lower priority number going first."""
+    classes = [
+        {"name": "Default", "priority": 2147483647, "track_width": 0.2, "via_diameter": 0.6, "via_drill": 0.3},
+        {"name": "Low", "priority": 9, "track_width": 11.0, "via_diameter": 1.1},
+        {"name": "High", "priority": 1, "track_width": 9.0},
+    ]
+    named = [{"netclass": name, "pattern": pattern} for pattern, name in patterns.items()]
+    settings = {"classes": classes, "netclass_patterns": named, "netclass_assignments": assigned}
+    return json.dumps({"net_settings": settings})
+
+
+@pytest.mark.parametrize(
+    ("pattern", "net", "matches"),
+    [
+        ("VIN*", "VIN_RAW", True),
+        ("M?", "M1", True),
+        ("A[12]", "A2", True),
+        ("[Q]", "[Q]", True),
+        ("N$1", "N$1", True),
+        ("+5V", "+5V", True),
+        ("+5V", "VIN", False),
+        ("A.B", "AXB", True),
+        ("CLK", "/x/CLK", False),
+        ("a1", "A1", False),
+        ("VIN", "VIN2", False),
+    ],
+)
+def test_a_net_class_pattern_is_a_wildcard_or_a_regular_expression_for_the_whole_name(
+    pattern: str, net: str, matches: bool
+) -> None:
+    # as KiCad 10.0.8 answers through NETINFO_ITEM.GetNetClassSlow()
+    assert (net_class_sizes(_classed({pattern: "High"}), net).track == 9.0) is matches
+
+
+def test_each_size_comes_from_the_first_class_of_the_net_that_sets_it() -> None:
+    project = _classed({"M*": "Low"}, {"M1": ["High"]})
+    assert net_class_sizes(project, "M1") == NetSizes(track=9.0, via=1.1, drill=0.3)
+    assert net_class_sizes(project, "M2") == NetSizes(track=11.0, via=1.1, drill=0.3)
+    assert net_class_sizes(project, "X") == NetSizes(track=0.2, via=0.6, drill=0.3)
+
+
+@pytest.mark.parametrize(
+    "project", [None, "not json", "[]", '{"net_settings": {"classes": [{"name": "Default", "track_width": 0}]}}']
+)
+def test_a_project_that_sets_no_size_gives_none(project: str | None) -> None:
+    assert net_class_sizes(project, "A") == NetSizes()

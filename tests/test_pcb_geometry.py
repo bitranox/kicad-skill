@@ -316,6 +316,13 @@ def test_kicad_10_names_nets_on_each_item() -> None:
     assert zone.polygons[0].area == 16.0 and not zone.is_keepout
 
 
+def test_a_zone_knows_its_priority_and_one_that_names_none_has_the_lowest() -> None:
+    area = "(polygon (pts (xy 0 0) (xy 9 0) (xy 9 9)))"
+    named, bare = f'(net "VOUT") (layer "F.Cu") (priority 3) {area}', f'(net "GND") (layer "F.Cu") {area}'
+    board = read_board(f"(kicad_pcb (zone {named}) (zone {bare}))")
+    assert [(zone.net, zone.priority) for zone in board.zones] == [("VOUT", 3), ("GND", 0)]
+
+
 def test_keep_out_zones_on_the_board_and_in_a_footprint() -> None:
     keepout = (
         '(zone (layer "F.Cu") (keepout (tracks not_allowed) (vias not_allowed) (pads allowed)'
@@ -496,3 +503,10 @@ def test_a_zero_length_outline_line_leaves_the_outline_open_as_kicad_does() -> N
     board = read_board(_board(*_outline_lines((0, 0)), '\t(gr_line (start 50 0) (end 50 0) (layer "Edge.Cuts"))'))
     assert board.outline is not None
     assert board.open_outline == ((Point(50, 0),) * 2,)
+
+
+def test_a_teardrop_is_told_from_a_pour() -> None:
+    corners = "(polygon (pts (xy 0 0) (xy 4 0) (xy 4 4)))"
+    drop = f'(zone (net "A") (layer "F.Cu") (attr (teardrop (type padvia))) {corners})'
+    board = read_board(f'(kicad_pcb {drop} (zone (net "A") (layer "F.Cu") {corners}))')
+    assert [zone.is_teardrop for zone in board.zones] == [True, False]

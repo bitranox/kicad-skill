@@ -86,8 +86,13 @@ def test_a_reroute_is_an_undo_then_a_route_of_the_same_scope() -> None:
     assert route[:5] == ("--nets", "LED_MOSI", "N$2", "--track-width", "0.5")
 
 
-def test_undoing_or_rerouting_everything_must_be_asked_for_by_scope() -> None:
-    assert krt_runs(RouteAction.UNDO, RouteScope(kind=ScopeKind.ALL), RouteRules()) == (("--undo",),)
+def test_undoing_everything_names_every_net_since_the_router_undoes_no_scope_it_was_not_given() -> None:
+    everything = RouteScope(kind=ScopeKind.ALL)
+    undo = ("--nets", "*", "--undo")
+    assert krt_runs(RouteAction.UNDO, everything, RouteRules()) == (undo,)
+    route = krt_runs(RouteAction.ROUTE, everything, RouteRules())
+    assert "--nets" not in route[0]
+    assert krt_runs(RouteAction.REROUTE, everything, RouteRules()) == (undo, *route)
 
 
 def test_a_net_name_starting_with_a_dash_is_passed_as_a_pattern_argparse_cannot_mistake_for_a_flag() -> None:

@@ -42,9 +42,10 @@ SEVERITY = {
     "smd-both-sides": "info",
     "polarity-orientation": "info",
     "reference-over-pad": "warning",
-    "reference-over-courtyard": "info",
+    "reference-over-courtyard": "warning",
     "reference-nearer-other": "info",
     "reference-outside-board": "warning",
+    "text-under-part": "warning",
     "airwire-crossings": "info",
 }
 
@@ -104,6 +105,7 @@ def test_a_board_breaking_every_rule_gets_each_rule_with_its_severity() -> None:
         _part("R7", 12, 30, text=(0, 0)),  # its text over its own pads and body
         _part("R8", 25, 37, text=(0, 4)),  # its text past the bottom edge
         _part("R9", 12, 20, courtyard=CROSSING),  # its courtyard drawn as two crossing rectangles
+        '\t(gr_text "+12V" (at 20 30) (layer "F.SilkS"))',  # a text under R2
     )
     assert {f.rule for f in findings} == set(GEOMETRY_RULES)
     assert all(f.severity == SEVERITY[f.rule] for f in findings)
@@ -352,7 +354,7 @@ def test_reference_over_courtyard_fires_on_its_own_body_and_on_another_part() ->
     assert "its own body" in own.message
     findings = _lint(_part("R1", 25, 20, text=(0, 5)), _part("R2", 25, 25.5, text=(0, 3)))
     (other,) = _rules(findings, "reference-over-courtyard")
-    assert "the courtyard of R2" in other.message
+    assert "the body or courtyard of R2" in other.message
     assert _rules(_lint(_part("R1", 25, 20)), "reference-over-courtyard") == []
 
 

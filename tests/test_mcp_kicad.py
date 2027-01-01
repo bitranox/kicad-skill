@@ -25,11 +25,14 @@ from board_fixtures import (
 )
 from cli_helpers import kicad_report, violation_keys, violation_kinds
 from kicad_fixtures import HAVE_KICAD_CLI, kicad_cli
-from krt_fixtures import fake_build
 from mcp_helpers import ToolCall, ToolReply, mcp_session
 from proposal_fixtures import four_board, proposal_beside
+from redraw_fixtures import StandIn, written
 from role_fixtures import netlist_file
+from test_pcb_ground_lattice import drawn, pad
+from test_pcb_ground_lattice_kicad import board_file
 from test_placement_review_kicad import claude_on_path
+from test_redraw_tracks import JOINT, A
 from test_route_operation import routed_board_file
 from test_schematic_apply import proposal_at
 from test_schematic_judge import STAND_IN
@@ -58,7 +61,7 @@ def _jobset(folder: Path) -> Path:
     return path
 
 
-def _route_calls(board: Path, ring: Path, labels: Path) -> list[ToolCall]:
+def _route_calls(board: Path, ring: Path, labels: Path, redrawn: Path) -> list[ToolCall]:
     """Route, move, rename and place calls; two route the ring board, where the stand-in router leaves nets open.
 
     The labels are placed on a copy of the ring board of their own: a write to the ring would replace the
@@ -80,16 +83,39 @@ def _route_calls(board: Path, ring: Path, labels: Path) -> list[ToolCall]:
         ToolCall("board_draw_routes", {"board": str(ring), "routes": {"routes": [_STUB]}}),
         ToolCall("board_round_bends", {"board": str(ring)}),
         ToolCall("board_finish_tracks", {"board": str(ring), "max_width": ["A=1"]}),
+        _vias_call(labels.parent.parent / "poured"),
+        ToolCall("board_redraw_tracks", {"board": str(redrawn), "request": {"nets": ["A"], "via_price": 25}}),
+        ToolCall("board_align_parts", {"board": str(labels), "request": {"fixed": ["R1", "R2", "R3"], "seeds": 1}}),
+        ToolCall("board_place_texts", {"board": str(labels), "texts": _TEXTS}),
         ToolCall("board_place_labels", {"board": str(labels), "refs": ["R2"]}),
         ToolCall("board_steer_routes", {"board": str(ring), "steer": _STEER}),
+        _blocks_call(labels.parent.parent / "blocks"),
         ToolCall("route", {"board": str(ring), "request": request}),
         ToolCall("route", {"board": str(ring), "request": request, "keep_partial": True}),
     ]
 
 
+def _vias_call(folder: Path) -> ToolCall:
+    """ground-vias on a board of its own with one ground poured on both sides."""
+    folder.mkdir()
+    board = board_file(folder, drawn(pad(5, 20, 1.5, 1.5, net="GND", more="thru_hole circle")))
+    return ToolCall("board_ground_vias", {"board": str(board), "request": {"spacing": 6.0}})
+
+
+def _blocks_call(folder: Path) -> ToolCall:
+    """route-blocks over a ring board of its own whose four parts are one block, named by a roles file."""
+    ring = ring_board(folder / "ring.kicad_pcb")
+    roles = folder / "roles.toml"
+    roles.write_text("[blocks]\n" + "".join(f'R{n} = "ring"\n' for n in range(1, 5)), encoding="utf-8")
+    return ToolCall("board_route_blocks", {"board": str(ring), "request": {"roles": str(roles), "blocks": ["ring"]}})
+
+
 #: A stub on the ring board's net A that reaches nothing: KiCad judges it no better, so it is not written and the
 #: ring is routed afterwards as it was.
 _STUB = {"net": "A", "width": 0.25, "legs": [{"layer": "F.Cu", "points": [[1, 1], [2, 1]]}]}
+
+#: One text beside a part of the ring board.
+_TEXTS = {"parts": [{"ref": "R1", "text": "IN", "side": "any"}]}
 
 #: One steered pass over net A with a keep-out in a corner: the stand-in router adds a segment that joins nothing,
 #: away from the keep-out, so the result is judged no better and the ring board stays as it was.
@@ -164,6 +190,15 @@ def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
     assert (bends["answer"], bends["data"]["arcs"], bends["data"]["left"]) == ("yes", 0, [])
     finished = by_call["board_finish_tracks"].envelope
     assert (finished["answer"], finished["data"]["nets"], finished["data"]["write"]) == ("yes", [], None)
+    redrawn = by_call["board_redraw_tracks"].envelope
+    assert (redrawn["answer"], redrawn["data"]["nets"], redrawn["data"]["drawings"]) == ("yes", ["A"], 1)
+    aligned = by_call["board_align_parts"].envelope  # one part alone makes no row, so nothing is searched
+    assert (aligned["answer"], aligned["data"]["seeds"], aligned["data"]["write"]) == ("no", [], None)
+    assert "only R4 can move" in aligned["data"]["not_written"]
+    vias = by_call["board_ground_vias"].envelope
+    assert (vias["answer"], {one["net"] for one in vias["data"]["placed"]}) == ("yes", {"GND"})
+    texts = by_call["board_place_texts"].envelope
+    assert (texts["answer"], [t["text"] for t in texts["data"]["texts"]]) == ("yes", ["IN"])
     labels = by_call["board_place_labels"].envelope
     assert (labels["answer"], labels["data"]["total"], labels["data"]["unchanged"]) == ("yes", 1, [])
     steered = by_call["board_steer_routes"].envelope
@@ -172,6 +207,12 @@ def _assert_route_calls(by_call: dict[str, ToolReply], cache: Path) -> None:
     layer = steered["data"]["keepout_layer"]
     assert run["args"][run["args"].index("--keepout-layer") + 1] == layer
     assert run["args"][run["args"].index("--track-width") + 1] == "0.3"
+    # the stand-in writes tracks without a UUID, which no group can hold: the block's fault, not the tool's error
+    routed = by_call["board_route_blocks"].envelope
+    assert (routed["answer"], routed["data"]["write"]) == ("no", None)
+    (block,) = routed["data"]["blocks"]
+    assert (block["name"], block["nets"]) == ("ring", ["A", "B", "C", "D"])
+    assert [(fault["kind"], "no UUID" in fault["message"]) for fault in block["faults"]] == [("router_failed", True)]
 
 
 def _assert_reviews(by_call: dict[str, ToolReply], small: Path, tmp_path: Path) -> None:
@@ -221,12 +262,13 @@ def test_every_tool_answers_over_stdio_and_checks_equal_kicad_cli(tmp_path: Path
     direct_small = kicad_report(tmp_path, "pcb", "drc", str(small))
     direct_real = kicad_report(tmp_path, "pcb", "drc", "--schematic-parity", str(real))
     routed = routed_board_file(tmp_path / "routed", with_parts=True)
-    cache = tmp_path / "krt-cache"
-    fake_build(cache)
+    (tmp_path / "redrawn").mkdir()
+    redrawn = written(tmp_path / "redrawn", JOINT, *A)
+    cache = Path(StandIn(tmp_path, redrawn).settings.cache_dir)
     ring = ring_board(tmp_path / "ring" / "ring.kicad_pcb")
     ring_before = ring.read_bytes()
     labels = ring_board(tmp_path / "labels" / "ring.kicad_pcb")
-    calls = _calls(small, real, tmp_path) + _route_calls(routed, ring, labels)
+    calls = _calls(small, real, tmp_path) + _route_calls(routed, ring, labels, redrawn)
     env = {"KICAD_SKILL___KRT__CACHE_DIR": str(cache), "PATH": claude_on_path(tmp_path / "bin")}
     _, replies = mcp_session(calls, errlog=tmp_path / "server.err", extra_env=env)
     by_call: dict[str, ToolReply] = {}

@@ -116,6 +116,8 @@ Rules that follow:
 8. Parts not fitted: mark the symbol DNP; `kicad-cli sch export bom --exclude-dnp` and `pcb export pos --exclude-dnp`
    leave it out.
 9. Keep connectors cheap: through-hole connectors JLCPCB solders by hand cost labour; fitting them yourself is free.
+   Which connectors, switches and capacitors to take, and that a saving never decides against a better capacitor, is in
+   `design-rules.md` ("Parts and connectors").
 
 Looking parts up by script: see the jlcsearch entry in `gotchas.md`.
 

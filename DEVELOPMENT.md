@@ -57,6 +57,33 @@ def test_real_external_service(...):
 
 These tests are skipped by `make test` and in CI, and run with `make testintegration`.
 
+## The router's patches
+
+`src/kicad_skill/adapters/krt/patches/*.patch` are applied to the pinned KiCadRoutingTools source (`DEFAULT_COMMIT` in
+`domain/routing/krt.py`) by every build, before a user's own patches. Their names and SHA-256 are part of the build's cache
+key, so each change to a patch makes every user's router build once more on the first routing call after the update.
+
+- There are two: `10-calm-draw.patch` (the track drawing engine) and `20-part-rows.patch` (the engine that puts parts into
+  rows). Each is made against the plain pinned source, and git applies them in either order.
+- A shipped patch that does not fit, or that the source does not compile with, is left out without an error, because a
+  user may have pinned a fork; the other one stays in, and the manifest keeps the reason for each.
+- When the source does not compile with all of them, each is tried in the order of the names, beside those kept before it
+  (`_judged` in `adapters/krt/provision.py`). Of two that compile only apart the first stays. With two patches that is at
+  most four compiles: both, the first, the second, none. `BUILD_LOCK_TIMEOUT` counts them, and its test turns red when a
+  third patch comes. A normal build compiles once.
+- Only an error rustc places in the router's own files (`source_error` in `domain/routing/krt.py`) starts a further
+  build; a full disk or a failed download ends the build with that error.
+- When you move the pin, `test_the_patch_fits_the_pinned_commit` in `tests/test_krt_calm_draw.py` and
+  `test_the_patch_fits_the_pinned_commit_beside_the_drawing_engine` in `tests/test_krt_part_rows.py` are what turns red.
+- `tests/data/part_rows/` holds three invented problems, made by `tests/make_part_rows_problems.py`, and the answers the row
+  engine gave to them, to the last bit. They are the check that every system finds the same rows, so never store an answer
+  anew because one system differs. No problem taken from a real board goes in there.
+- The tests marked `krt` build the router with `route setup`'s own code, once per test run: the xdist workers share one
+  cache and wait for each other at the build lock. Without cargo they are skipped, so read the skips
+  (`pytest tests/test_krt_calm_draw.py tests/test_krt_part_rows.py -rs`) before you take a green run as proof for a system. The nightly run (`default_cicd_public.yml`) is
+  where they run on Linux, Windows and macOS: read in its log that they passed on all three before the changelog says
+  that a command using the engine works on Windows or macOS.
+
 ## Versioning & Metadata
 
 - Single source of truth for package metadata is `pyproject.toml` (`[project]`).

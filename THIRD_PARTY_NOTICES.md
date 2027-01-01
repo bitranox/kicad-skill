@@ -82,3 +82,14 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 For more information, please refer to <https://unlicense.org/>
 ```
+
+## NewStroke font
+
+- Source: http://vovanium.ru/sledy/newstroke/en, and `tools/newstroke` in
+  https://gitlab.com/kicad/code/kicad
+- Author: Vladimir Uryvaev
+- Files: the glyph corners in `src/kicad_skill/domain/pcb/stroke_font.py`, measured from Gerber
+  plots kicad-cli makes of the font. No text of KiCad's generated `newstroke_font.cpp`, which
+  carries a GPL notice, is used.
+- License: CC0, by the author's page and the font's own `README.txt` in KiCad's repository:
+  https://creativecommons.org/publicdomain/zero/1.0/

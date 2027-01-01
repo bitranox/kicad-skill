@@ -20,10 +20,11 @@ measures against.
   own supply pad, edge to edge, among the parts of its own block when that block has one: a schematic
   draws an IC's capacitor in the IC's block, so a neighbouring block's IC that happens to sit nearer
   does not take it.
-* **Edge connectors**: connectors (reference ``J`` or ``P``) whose footprint takes a wire or a cable
-  from outside: everything but pin headers, pin sockets, IDC box headers and test points, which take
-  jumpers, programmers and cables inside the case and may sit anywhere. The pin count does not tell
-  the two apart (a two-pin terminal block and a two-pin header have the same); the library name does.
+* **Edge connectors**: connectors (:mod:`~kicad_skill.domain.pcb.connectors` says which parts are one,
+  by reference and footprint) whose footprint takes a wire or a cable from outside: everything but pin
+  headers, pin sockets, IDC box headers and test points, which take jumpers, programmers and cables
+  inside the case and may sit anywhere. The pin count does not tell the two apart (a two-pin terminal
+  block and a two-pin header have the same); the library name does.
   The caller adds or removes connectors by name.
 * **Caller-only roles**: heat sources, precision analog parts, parts that overhang the edge on purpose,
   and the power entry chain in netlist order. Nothing on the board says these, so they come from
@@ -40,6 +41,8 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from kicad_skill.domain.ground_names import is_ground_net
+from kicad_skill.domain.pcb.connectors import is_edge_connector
 from kicad_skill.domain.pcb.polygon import polygon_distance
 from kicad_skill.domain.schematic.values import capacitance
 
@@ -67,7 +70,6 @@ __all__ = [
     "decoupling_of",
     "derive_roles",
     "given_roles_from_toml",
-    "is_edge_connector",
     "is_ground_net",
     "is_ic",
     "normalise_block",
@@ -77,9 +79,7 @@ __all__ = [
 BULK_FARADS = 10e-6
 
 _CAPACITOR = re.compile(r"C\d+")
-_CONNECTOR = re.compile(r"[JP]\d+")
 _IC = re.compile(r"(U|IC)\d+")
-_INBOARD_CONNECTOR = re.compile(r"PinHeader|PinSocket|IDC|Box_?Header|TestPoint", re.IGNORECASE)
 _SUPPLY_NAME = re.compile(r"\+?\d+V\d*|V(CC|DD|IN|BAT|BUS|USB|SYS)\w*|\+\w+", re.IGNORECASE)
 _SKIDL_AFTER_DIGIT = re.compile(r"(.*\d)_(\d+)")
 _SKIDL_AFTER_OTHER = re.compile(r"(.*\D)(\d+)")
@@ -237,17 +237,6 @@ def given_roles_from_toml(text: str) -> GivenRoles:
 # --- names -----------------------------------------------------------------------------------
 
 
-def is_ground_net(name: str) -> bool:
-    """A net named as ground: ``GND`` anywhere in its last path part (``GNDA``, ``/mcu/GND``), or ``VSS...``.
-
-    Example:
-        >>> [is_ground_net(n) for n in ("GNDA", "/x/AGND", "VSS", "VCC")]
-        [True, True, True, False]
-    """
-    bare = name.rsplit("/", 1)[-1].upper()
-    return "GND" in bare or bare.startswith("VSS")
-
-
 def _skidl_base(segment: str) -> str:
     """The ``Group`` name SKiDL numbered: ``power_input1`` -> ``power_input``, ``stage2_1`` -> ``stage2``."""
     found = _SKIDL_AFTER_DIGIT.fullmatch(segment) or _SKIDL_AFTER_OTHER.fullmatch(segment)
@@ -289,19 +278,6 @@ def is_ic(reference: str) -> bool:
         (True, True, False, False)
     """
     return bool(_IC.fullmatch(reference))
-
-
-def is_edge_connector(fp: FootprintView) -> bool:
-    """A connector (reference ``J``/``P`` and a number) whose footprint takes a wire from outside the board.
-
-    Example:
-        >>> from types import SimpleNamespace as F
-        >>> is_edge_connector(F(reference="J1", fp_id="TerminalBlock:TerminalBlock_1x02_P5.00mm"))
-        True
-        >>> is_edge_connector(F(reference="J5", fp_id="Connector_PinHeader_2.54mm:PinHeader_2x03_P2.54mm"))
-        False
-    """
-    return bool(_CONNECTOR.fullmatch(fp.reference)) and not _INBOARD_CONNECTOR.search(fp.fp_id)
 
 
 # --- blocks ----------------------------------------------------------------------------------

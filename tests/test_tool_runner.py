@@ -12,6 +12,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
+from time_limits import HANG_GUARD
 
 from kicad_skill.adapters.kicad_cli.runner import (
     EnvChange,
@@ -57,13 +58,13 @@ def test_a_missing_tool_is_named_with_its_remedy(tmp_path: Path) -> None:
 def test_a_tool_runs_in_its_folder_with_this_environment_changed(tmp_path: Path) -> None:
     script = "import json, os; print(json.dumps([os.getcwd(), os.environ.get('PYO3_PYTHON'), os.environ.get('PATH')]))"
     change = EnvChange(values={"PYO3_PYTHON": "/x/python"})
-    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env=change, timeout=60)
+    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env=change, timeout=HANG_GUARD)
     assert done.ok
     assert json.loads(done.stdout) == [str(tmp_path), "/x/python", os.environ.get("PATH")]
 
 
 def test_a_failing_tool_is_returned_not_raised(tmp_path: Path) -> None:
-    done = run_tool([sys.executable, "-c", "import sys; sys.exit(4)"], cwd=tmp_path, env=None, timeout=60)
+    done = run_tool([sys.executable, "-c", "import sys; sys.exit(4)"], cwd=tmp_path, env=None, timeout=HANG_GUARD)
     assert done.returncode == 4
 
 
@@ -74,7 +75,7 @@ def test_a_tool_past_its_timeout_is_reported(tmp_path: Path) -> None:
 
 def test_a_tool_that_cannot_start_is_reported(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="cannot start"):
-        run_tool([str(tmp_path / "no-such-tool")], cwd=tmp_path, env=None, timeout=60)
+        run_tool([str(tmp_path / "no-such-tool")], cwd=tmp_path, env=None, timeout=HANG_GUARD)
 
 
 def test_a_child_environment_is_this_process_s_with_the_change_applied() -> None:
@@ -107,6 +108,6 @@ def test_no_environment_means_the_child_inherits_this_process() -> None:
 def test_a_tool_run_with_a_changed_environment_on_windows_sees_systemroot(tmp_path: Path) -> None:
     script = "import os; print(os.environ.get('SYSTEMROOT', ''))"
     change = EnvChange(values={"PYO3_PYTHON": "/x/python"}, drop=frozenset({"PATH"}))
-    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env=change, timeout=60)
+    done = run_tool([sys.executable, "-c", script], cwd=tmp_path, env=change, timeout=HANG_GUARD)
     assert done.ok, done.stderr
     assert done.stdout.strip() == os.environ["SYSTEMROOT"]

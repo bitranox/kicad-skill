@@ -3,7 +3,10 @@
 A build lives in ``<cache>/<commit>[-<patch digest>]/``:
 
 * ``src/`` - the repository checked out at the pinned commit (``git rev-parse HEAD`` must equal
-  the pin), with the configured patches applied by ``git apply``;
+  the pin), with the package's own patches (:data:`SHIPPED_PATCHES`) and then the configured ones
+  applied by ``git apply``. One of the package's own that does not fit another source, or does not
+  compile with it, is left out, each judged for itself (:func:`_judged`), and the manifest says why;
+  a configured one that does not fit fails the build;
 * ``venv/`` - the router's own Python environment, made by uv from its ``requirements.txt``;
 * ``src/rust_router/grid_router.so`` (``.pyd`` on Windows) - the Rust core, built by
   ``cargo build --release --locked`` against that environment's Python;
@@ -27,21 +30,26 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 from filelock import FileLock, Timeout
 from pydantic import ValidationError
 
 from kicad_skill.adapters.kicad_cli.runner import CliResult, EnvChange, find_tool, run_git, run_tool
 from kicad_skill.domain.routing.krt import (
+    DRAW_PATCH,
+    ROWS_PATCH,
     BuiltModule,
     KrtManifest,
     KrtSourceError,
+    LeftOutCause,
+    LeftOutPatch,
     PatchFile,
     cargo_package_version,
     install_key,
     module_files,
     reuse_problem,
+    source_error,
 )
 
 if TYPE_CHECKING:
@@ -55,11 +63,13 @@ __all__ = [
     "BUILD_TIMEOUT",
     "FETCH_TIMEOUT",
     "INSTALL_TIMEOUT",
+    "SHIPPED_PATCHES",
     "KrtBuildError",
     "KrtInstallation",
     "ProvisionResult",
     "Tools",
     "apply_patches",
+    "apply_shipped",
     "build_lock",
     "fetch_source",
     "find_build_tools",
@@ -70,16 +80,31 @@ __all__ = [
 
 #: Seconds the source fetch may take.
 FETCH_TIMEOUT = 600.0
-#: Seconds uv may take to make the environment and install the router's requirements.
+#: Seconds each of uv's two steps may take: making the environment, installing the router's requirements.
 INSTALL_TIMEOUT = 900.0
 #: Seconds the Rust build may take; measured 37 s on a warm crate cache, minutes on a cold one.
 BUILD_TIMEOUT = 1800.0
-#: Seconds a provision waits for another process's build of the same key. Every step of that build has
-#: its own timeout, so a holder still building past their sum (plus the version checks) is stuck.
-BUILD_LOCK_TIMEOUT = FETCH_TIMEOUT + INSTALL_TIMEOUT + BUILD_TIMEOUT + 300.0
+#: The most often one build compiles (:func:`_judged`): with every shipped patch, with each alone, with none.
+_MOST_COMPILES = len((DRAW_PATCH, ROWS_PATCH)) + 2
+#: Seconds a provision waits for another process's build of the same key: the limits of that build's long
+#: steps, and ten minutes for the short ones (git in the checkout, the version checks), which take seconds.
+#: A holder still building after that is stuck.
+BUILD_LOCK_TIMEOUT = FETCH_TIMEOUT + 2 * INSTALL_TIMEOUT + _MOST_COMPILES * BUILD_TIMEOUT + 600.0
+
+#: The package's own patches, applied before the user's.
+SHIPPED_PATCHES = Path(__file__).with_name("patches")
 
 _PATCH_SUFFIXES = (".patch", ".diff")
+#: Added lines, removed lines and the path: a row of ``git apply --numstat`` has two tabs before the path.
+_NUMSTAT_TABS = 2
+#: ``git apply`` exits with this when a patch it could read does not fit the source; a patch file it
+#: cannot read, or no repository, is 128.
+_DOES_NOT_FIT = 1
 _OUTPUT_TAIL = 40
+#: How much of the tool's last output line a build error's first line keeps. That line can be a
+#: failed child's whole command (cargo quotes the full rustc command line) with the cause at its
+#: end ("(signal: 9, SIGKILL: kill)"), so a longer line is cut at its start, never its end.
+_REASON_WIDTH = 200
 
 _VERIFY_MODULE = """import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -89,7 +114,11 @@ print(json.dumps({"module": grid_router.__version__, "python": sys.version.split
 
 
 class KrtBuildError(RuntimeError):
-    """A step of the router build failed; the message names the step and carries the tool's last output."""
+    """A step of the router build failed.
+
+    The message's first line names the step, its exit code and the tool's last output line; the
+    lines after it are the tool's last output.
+    """
 
 
 @dataclass(frozen=True)
@@ -111,6 +140,16 @@ class KrtInstallation:
     route_script: Path
     manifest: KrtManifest
 
+    @property
+    def drawing_problem(self) -> str | None:
+        """Why this build cannot draw a board's tracks anew, or ``None`` when it can."""
+        return self.manifest.drawing_problem
+
+    @property
+    def rows_problem(self) -> str | None:
+        """Why this build cannot put a board's parts into rows, or ``None`` when it can."""
+        return self.manifest.rows_problem
+
 
 @dataclass(frozen=True)
 class ProvisionResult:
@@ -129,14 +168,32 @@ class ProvisionResult:
     rebuilt_because: str = ""
 
 
-def _tail(done: CliResult) -> str:
-    return "\n".join((done.stdout + done.stderr).strip().splitlines()[-_OUTPUT_TAIL:])
+def _output_lines(done: CliResult) -> list[str]:
+    # Each stream split on its own: concatenated, a stdout without a final newline ran into the
+    # first stderr line.
+    return [*done.stdout.strip().splitlines(), *done.stderr.strip().splitlines()]
+
+
+def _reason(lines: Sequence[str]) -> str:
+    """The tool's last non-blank output line, cut at its START to :data:`_REASON_WIDTH`."""
+    last = next((line.strip() for line in reversed(lines) if line.strip()), "")
+    return last if len(last) <= _REASON_WIDTH else "..." + last[-(_REASON_WIDTH - 3) :]
 
 
 def _checked(step: str, done: CliResult) -> CliResult:
-    if not done.ok:
-        raise KrtBuildError(f"{step} failed (exit {done.returncode}):\n{_tail(done)}")
-    return done
+    if done.ok:
+        return done
+    raise KrtBuildError(_failure(step, done))
+
+
+def _failure(step: str, done: CliResult) -> str:
+    lines = _output_lines(done)
+    if not lines:
+        return f"{step} failed (exit {done.returncode}) with no output"
+    # The reason goes on the first line because a one-line view of the error keeps only that
+    # line: pytest's short summary, a log line, the test-all summary of a failed build.
+    tail = "\n".join(lines[-_OUTPUT_TAIL:])
+    return f"{step} failed (exit {done.returncode}): {_reason(lines)}\n{tail}"
 
 
 def _sha256(path: Path) -> str:
@@ -234,8 +291,10 @@ def fetch_source(git: str, folder: Path, source: KrtSource) -> None:
     folder.mkdir(parents=True)
     _checked("git init", run_git(["init", "-q"], cwd=folder, git=git))
     # The checkout holds the commit's bytes on every OS: a CRLF conversion (core.autocrlf on Windows)
-    # would make a patch written against the repository fail to apply.
-    _checked("git config", run_git(["config", "core.autocrlf", "false"], cwd=folder, git=git))
+    # would hand every tool after it, a user's patch included, another source than the pinned one.
+    # core.eol covers the files the repository's attributes mark as text, which autocrlf does not.
+    for name, value in (("core.autocrlf", "false"), ("core.eol", "lf")):
+        _checked("git config", run_git(["config", name, value], cwd=folder, git=git))
     fetch = ["fetch", "-q", "--depth", "1", source.repository, source.commit]
     _checked(
         f"git fetch of {source.commit} from {source.repository}",
@@ -248,14 +307,67 @@ def fetch_source(git: str, folder: Path, source: KrtSource) -> None:
         raise KrtBuildError(f"checked out {head.stdout.strip() or 'nothing'}, pinned {source.commit}")
 
 
-def apply_patches(git: str, folder: Path, patches: Sequence[Path]) -> None:
+def apply_patches(git: str, folder: Path, patches: Sequence[Path], *, shipped: Sequence[Path] = ()) -> None:
     """Apply each of ``patches`` to the checkout in ``folder`` with ``git apply``, in order.
+
+    Args:
+        git: the git executable.
+        folder: the checkout.
+        patches: the patches to apply.
+        shipped: the package's own patches applied before them, named when one changes the same file as a
+            patch that does not apply.
 
     Raises:
         KrtBuildError: a patch does not apply; git's message names the file and line.
     """
     for patch in patches:
-        _checked(f"git apply {patch.name}", run_git(["apply", "--whitespace=nowarn", str(patch)], cwd=folder, git=git))
+        done = run_git(["apply", "--whitespace=nowarn", str(patch)], cwd=folder, git=git)
+        met = "" if done.ok else _shipped_met(git, folder, patch, shipped)
+        _checked(f"git apply {patch.name}{met}", done)
+
+
+def _check_patch(git: str, folder: Path, patch: Path) -> CliResult:
+    """Whether ``patch`` fits the checkout, which stays as it is: exit 0, or :data:`_DOES_NOT_FIT`."""
+    return run_git(["apply", "--check", "--whitespace=nowarn", str(patch)], cwd=folder, git=git)
+
+
+def apply_shipped(git: str, folder: Path, patches: Sequence[tuple[PatchFile, Path]]) -> tuple[LeftOutPatch, ...]:
+    """Apply the package's own ``patches`` in order, leaving out each one that does not fit the source.
+
+    They are written for the default pin; on a fork or another commit the router must still build.
+
+    Returns:
+        The patches left out, each with git's reason.
+
+    Raises:
+        KrtBuildError: git could not read a patch, so the package itself is damaged.
+    """
+    left_out: list[LeftOutPatch] = []
+    for patch, path in patches:
+        check = _check_patch(git, folder, path)
+        if check.returncode == _DOES_NOT_FIT:
+            left_out.append(
+                LeftOutPatch(patch=patch, cause=LeftOutCause.DOES_NOT_FIT, reason=_reason(_output_lines(check)))
+            )
+            continue
+        _checked(f"git apply --check {patch.name}", check)
+        apply_patches(git, folder, [path])
+    return tuple(left_out)
+
+
+def _changed_files(git: str, folder: Path, patch: Path) -> set[str]:
+    """The files ``patch`` changes; none when git cannot read it, which its own failure then says."""
+    done = run_git(["apply", "--numstat", "-z", str(patch)], cwd=folder, git=git)
+    return {row.split("\t", 2)[2] for row in done.stdout.split("\0") if row.count("\t") >= _NUMSTAT_TABS}
+
+
+def _shipped_met(git: str, folder: Path, patch: Path, shipped: Sequence[Path]) -> str:
+    """The first of ``shipped`` that changes a file ``patch`` changes too, in words for an error, else ``""``."""
+    wanted = _changed_files(git, folder, patch)
+    for own in shipped:
+        if both := sorted(wanted & _changed_files(git, folder, own)):
+            return f" (after kicad-skill's own {own.name}, which changes {', '.join(both)} too)"
+    return ""
 
 
 def _tool_env(env: Mapping[str, str], tools: Tools, **extra: str) -> EnvChange:
@@ -275,16 +387,19 @@ def _make_venv(tools: Tools, root: Path, *, python: str, env: Mapping[str, str])
     return interpreter
 
 
-def _build_module(tools: Tools, root: Path, *, python: Path, env: Mapping[str, str]) -> Path:
-    crate = root / "src" / "rust_router"
-    target = root / "target"
-    build_env = _tool_env(env, tools, CARGO_TARGET_DIR=str(target), PYO3_PYTHON=str(python))
-    build = [tools.cargo, "build", "--release", "--locked"]
-    _checked("cargo build", run_tool(build, cwd=crate, env=build_env, timeout=BUILD_TIMEOUT))
+def _cargo_build(tools: Tools, root: Path, *, python: Path, env: Mapping[str, str]) -> CliResult:
+    build_env = _tool_env(env, tools, CARGO_TARGET_DIR=str(root / "target"), PYO3_PYTHON=str(python))
+    # No colours, whatever the user's cargo settings say: source_error reads the output.
+    build = [tools.cargo, "build", "--release", "--locked", "--color", "never"]
+    return run_tool(build, cwd=root / "src" / "rust_router", env=build_env, timeout=BUILD_TIMEOUT)
+
+
+def _take_module(root: Path) -> Path:
+    """Copy the library cargo built beside its crate, under the name Python imports, and delete cargo's folder."""
     built, imported = module_files(sys.platform)
-    module = crate / imported
-    shutil.copyfile(target / "release" / built, module)
-    shutil.rmtree(target)
+    module = root / "src" / "rust_router" / imported
+    shutil.copyfile(root / "target" / "release" / built, module)
+    shutil.rmtree(root / "target")
     return module
 
 
@@ -313,24 +428,173 @@ def _version(tool: str, tools: Tools, *, root: Path, env: Mapping[str, str]) -> 
     return _checked(f"{Path(tool).name} --version", done).stdout.strip()
 
 
+#: One of the package's own patches: what it is, and its file.
+_Shipped: TypeAlias = tuple[PatchFile, Path]
+
+
 @dataclass(frozen=True)
 class _Request:
+    """What to build; ``shipped`` are the package's own patches, ``patches`` the user's."""
+
     source: KrtSource
+    shipped: tuple[_Shipped, ...]
     patches: tuple[tuple[PatchFile, Path], ...]
     python: str
+
+    @property
+    def users(self) -> list[Path]:
+        """The user's patch files, in order."""
+        return [path for _, path in self.patches]
+
+    @property
+    def asked(self) -> tuple[PatchFile, ...]:
+        """Every patch in the order it is applied: what the build's key and its manifest name."""
+        return tuple(patch for patch, _ in (*self.shipped, *self.patches))
+
+
+@dataclass(frozen=True)
+class _Bench:
+    """A checkout with its Python environment, where one set of the package's patches after another is tried."""
+
+    root: Path
+    request: _Request
+    tools: Tools
+    python: Path
+    env: Mapping[str, str]
+
+    def lay_shipped(self, shipped: Sequence[_Shipped]) -> tuple[LeftOutPatch, ...]:
+        """Take every patch out of the checkout, new files included, and apply ``shipped``; returns those unfit."""
+        git, folder = self.tools.git, self.root / "src"
+        _checked("git reset", run_git(["reset", "-q", "--hard", "HEAD"], cwd=folder, git=git))
+        _checked("git clean", run_git(["clean", "-q", "-ffdx"], cwd=folder, git=git))
+        return apply_shipped(git, folder, shipped)
+
+    def lay_users(self) -> str | None:
+        """Apply the user's patches to what is laid; returns git's words about the first that does not fit."""
+        git, folder = self.tools.git, self.root / "src"
+        for path in self.request.users:
+            check = _check_patch(git, folder, path)
+            if check.returncode == _DOES_NOT_FIT:
+                return _failure(f"git apply {path.name}", check).splitlines()[0]
+            apply_patches(git, folder, [path])
+        return None
+
+    def compile(self) -> CliResult:
+        """Build what is laid."""
+        return _cargo_build(self.tools, self.root, python=self.python, env=self.env)
+
+    def failure(self, done: CliResult) -> str:
+        """The error of the failed build ``done``. It names the user's patches, the ones its reader can change."""
+        names = ", ".join(patch.name for patch, _ in self.request.patches)
+        return _failure(f"cargo build (patched with {names})" if names else "cargo build", done)
+
+    def source_fault(self, done: CliResult) -> str:
+        """The error in the source the failed build ``done`` stopped at.
+
+        Raises:
+            KrtBuildError: it failed for a reason another set of patches would not change.
+        """
+        reason = source_error(done.stderr)
+        if reason is None:
+            raise KrtBuildError(self.failure(done))
+        return reason
+
+
+def _not_compiled(patch: PatchFile, reason: str) -> LeftOutPatch:
+    return LeftOutPatch(patch=patch, cause=LeftOutCause.DOES_NOT_COMPILE, reason=reason)
+
+
+def _compiled(bench: _Bench, unfit: tuple[LeftOutPatch, ...]) -> tuple[LeftOutPatch, ...]:
+    """Build the source as it is laid, and with fewer of the package's patches when it does not compile.
+
+    A patch can fit a fork's text and still not compile there, and a router that builds without it must go on
+    building. An error in the source is the one reason for a further build.
+
+    Args:
+        bench: the checkout, holding the user's patches and the package's but ``unfit``.
+        unfit: the package's patches that do not fit.
+
+    Returns:
+        The package's patches the finished build is without, each with its own reason.
+
+    Raises:
+        KrtBuildError: the source does not compile without them either, or cargo failed for another reason.
+    """
+    missing = {left.patch for left in unfit}
+    inside = tuple(own for own in bench.request.shipped if own[0] not in missing)
+    done = bench.compile()
+    if done.ok:
+        return unfit
+    if not inside:
+        raise KrtBuildError(bench.failure(done))
+    return _judged(bench, inside=inside, failed=done, unfit=unfit)
+
+
+def _judged(
+    bench: _Bench, *, inside: tuple[_Shipped, ...], failed: CliResult, unfit: tuple[LeftOutPatch, ...]
+) -> tuple[LeftOutPatch, ...]:
+    """Judge each of the package's patches for itself after the build ``failed`` with those ``inside``, in order.
+
+    Each is tried beside those kept before it, so of two that compile only apart the first stays. The set that
+    failed already is not built again: its last patch is then what the source does not compile with. One that did
+    not fit is tried too, since the patch in its way may be gone. That makes one build for each patch at most, and
+    one more when the last one tried is not what stays (:data:`_MOST_COMPILES`).
+
+    Returns:
+        The patches left out, each with the reason of the last build or check it failed.
+    """
+    reason = bench.source_fault(failed)
+    left = {patch: _not_compiled(patch, reason) for patch, _ in inside} | {one.patch: one for one in unfit}
+    kept: tuple[_Shipped, ...] = ()
+    built = False
+    for own in bench.request.shipped:
+        tried = (*kept, own)
+        if tried == inside:
+            continue
+        built = False
+        if misfit := bench.lay_shipped(tried):
+            left[own[0]] = misfit[-1]
+            continue
+        if bench.lay_users() is not None:
+            continue  # a user's patch needs one of ours that is not in this set, so nothing new is learned here
+        done = bench.compile()
+        if done.ok:
+            kept, built = tried, True
+            continue
+        left[own[0]] = _not_compiled(own[0], bench.source_fault(done))
+        failed = done
+    if not built:
+        _build_kept(bench, kept, failed)
+    return tuple(left[own[0]] for own in bench.request.shipped if own not in kept)
+
+
+def _build_kept(bench: _Bench, kept: tuple[_Shipped, ...], failed: CliResult) -> None:
+    """Build with the package's patches ``kept`` only; ``failed`` is the build to report when that cannot be tried."""
+    bench.lay_shipped(kept)
+    if (misfit := bench.lay_users()) is not None:
+        own = ", ".join(one[0].name for one in bench.request.shipped if one not in kept)
+        raise KrtBuildError(f"{bench.failure(failed)}\nwithout kicad-skill's own {own} it cannot be tried: {misfit}")
+    done = bench.compile()
+    if not done.ok:
+        raise KrtBuildError(bench.failure(done))
 
 
 def _build(staging: Path, request: _Request, tools: Tools, env: Mapping[str, str]) -> KrtManifest:
     started = time.monotonic()
     fetch_source(tools.git, staging / "src", request.source)
-    apply_patches(tools.git, staging / "src", [path for _, path in request.patches])
+    unfit = apply_shipped(tools.git, staging / "src", request.shipped)
+    missing = {left.patch for left in unfit}
+    inside = [path for patch, path in request.shipped if patch not in missing]
+    apply_patches(tools.git, staging / "src", request.users, shipped=inside)
     python = _make_venv(tools, staging, python=request.python, env=env)
-    module = _build_module(tools, staging, python=python, env=env)
+    left_out = _compiled(_Bench(root=staging, request=request, tools=tools, python=python, env=env), unfit)
+    module = _take_module(staging)
     module_version, python_version = _module_version(python, module.parent)
     manifest = KrtManifest(
         repository=request.source.repository,
         commit=request.source.commit,
-        patches=tuple(patch for patch, _ in request.patches),
+        patches=request.asked,
+        left_out=left_out,
         python_request=request.python,
         python_version=python_version,
         packages=_packages(tools, python, env),
@@ -369,8 +633,13 @@ def _publish(staging: Path, final: Path) -> None:
     staging.rename(final)
 
 
-def provision(settings: KrtSettings, *, env: Mapping[str, str] = os.environ) -> ProvisionResult:
+def provision(
+    settings: KrtSettings, *, env: Mapping[str, str] = os.environ, shipped: Path = SHIPPED_PATCHES
+) -> ProvisionResult:
     """The router build the settings pin: the cached one when it matches, else a fresh build.
+
+    The package's own patches (``shipped``) are applied before the user's and are part of the build's key,
+    so a release that changes one builds the router once more and leaves the older build where it is.
 
     A fresh build happens under :func:`build_lock`, so of several processes that find no build
     (two sessions, the workers of one test run) one builds and the others wait and reuse it.
@@ -383,10 +652,14 @@ def provision(settings: KrtSettings, *, env: Mapping[str, str] = os.environ) -> 
         ToolError: a step could not start or ran past its timeout.
     """
     started = time.monotonic()
-    request = _Request(source=settings.source(), patches=patch_files(settings.patches_dir()), python=settings.python)
-    applied = tuple(patch for patch, _ in request.patches)
-    final = settings.cache_root() / install_key(request.source.commit, applied)
-    found, why = find_installation(final, commit=request.source.commit, patches=applied)
+    request = _Request(
+        source=settings.source(),
+        shipped=patch_files(shipped),
+        patches=patch_files(settings.patches_dir()),
+        python=settings.python,
+    )
+    final = settings.cache_root() / install_key(request.source.commit, request.asked)
+    found, why = find_installation(final, commit=request.source.commit, patches=request.asked)
     if found is not None:
         return ProvisionResult(installation=found, reused=True, seconds=round(time.monotonic() - started, 2))
     tools = find_build_tools(env)
@@ -394,7 +667,7 @@ def provision(settings: KrtSettings, *, env: Mapping[str, str] = os.environ) -> 
     try:
         with lock:
             # another process may have published this build while this one waited for the lock
-            found, why = find_installation(final, commit=request.source.commit, patches=applied)
+            found, why = find_installation(final, commit=request.source.commit, patches=request.asked)
             if found is not None:
                 return ProvisionResult(installation=found, reused=True, seconds=round(time.monotonic() - started, 2))
             manifest = _build_and_publish(final, request, tools, env)

@@ -29,6 +29,7 @@ from kicad_skill.domain.pcb.fill_pieces import CELL, FillPiece, Groups
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, point_segment_distance
 from kicad_skill.domain.pcb.zones import COPPER_LAYERS, PourRules, net_fills, pieces_abut
+from kicad_skill.domain.sexpr import quoted
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -89,7 +90,7 @@ class _Obstacles:
         )
 
 
-def _obstacles(board: BoardGeometry) -> _Obstacles:
+def _obstacles(board: BoardGeometry, avoid: Iterable[Polygon]) -> _Obstacles:
     keepouts = tuple(
         polygon
         for zone in board.zones
@@ -99,7 +100,7 @@ def _obstacles(board: BoardGeometry) -> _Obstacles:
     return _Obstacles(
         pads=tuple(pad.outline.box for fp in board.footprints for pad in fp.pads),
         vias=tuple((v.position, v.size / 2) for v in board.vias),
-        keepouts=keepouts,
+        keepouts=(*keepouts, *avoid),
     )
 
 
@@ -155,13 +156,16 @@ def _spot(first: FillPiece, second: FillPiece, obstacles: _Obstacles, rules: Sti
     return best[1] if best is not None else None
 
 
-def stitch_points(text: str, net: str, rules: StitchRules | None = None) -> tuple[Point, ...]:
+def stitch_points(
+    text: str, net: str, rules: StitchRules | None = None, *, avoid: Iterable[Polygon] = ()
+) -> tuple[Point, ...]:
     """Where to put a via so that every filled piece of ``net`` that can be joined to its main piece is.
 
     Args:
         text: the board's ``.kicad_pcb`` text, its zones filled.
         net: the ground net.
         rules: the via and the search; the defaults otherwise.
+        avoid: areas no stitch via's copper may enter, beside the board's own via keep-outs.
 
     Returns:
         The via centres in the order they were found; empty when every piece is joined or none can be.
@@ -175,7 +179,7 @@ def stitch_points(text: str, net: str, rules: StitchRules | None = None) -> tupl
     board = read_board(text)
     groups = Groups(len(pieces))
     _join_existing(pieces, groups, _joints(board, net))
-    obstacles = _obstacles(board)
+    obstacles = _obstacles(board, avoid)
     area: dict[int, float] = {}
     for i, piece in enumerate(pieces):
         area[groups.find(i)] = area.get(groups.find(i), 0.0) + piece.polygon.area
@@ -212,6 +216,6 @@ def stitch_items(points: Iterable[Point], net: str, rules: StitchRules | None = 
     chosen = rules or StitchRules()
     return [
         f"\t(via (at {p.x:g} {p.y:g}) (size {chosen.via_size:g}) (drill {chosen.via_drill:g})"
-        f' (layers "F.Cu" "B.Cu") (net "{net}"))\n'
+        f' (layers "F.Cu" "B.Cu") (net {quoted(net)}))\n'
         for p in points
     ]

@@ -52,9 +52,10 @@ from itertools import accumulate
 from math import hypot, inf
 from typing import TYPE_CHECKING
 
+from kicad_skill.domain.pcb.cell_outline import outer_loops
+from kicad_skill.domain.pcb.connectors import is_edge_connector
 from kicad_skill.domain.pcb.lint_support import natural
 from kicad_skill.domain.pcb.polygon import Box, Point, Polygon
-from kicad_skill.domain.pcb.roles import is_edge_connector
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Sequence
@@ -76,7 +77,6 @@ PASS = 0.5
 CORRIDOR = 2.0
 
 _Grid = list[bytearray]
-_Cell = tuple[int, int]
 _STEPS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
@@ -136,56 +136,6 @@ def _fill(boxes: Iterable[Box], frame: Box) -> _Grid:
 
 def _grown(box: Box, by: float) -> Box:
     return Box(box.x0 - by, box.y0 - by, box.x1 + by, box.y1 + by)
-
-
-def _edges(grid: _Grid) -> dict[_Cell, _Cell]:
-    """Every boundary edge of the filled cells, as corner to next corner, the filled side on the left."""
-    ny, nx = len(grid), len(grid[0])
-
-    def filled(i: int, j: int) -> bool:
-        return 0 <= i < nx and 0 <= j < ny and bool(grid[j][i])
-
-    step: dict[_Cell, _Cell] = {}
-    for j in range(ny):
-        for i in range(nx):
-            if not grid[j][i]:
-                continue
-            if not filled(i, j - 1):
-                step[(i, j)] = (i + 1, j)
-            if not filled(i + 1, j):
-                step[(i + 1, j)] = (i + 1, j + 1)
-            if not filled(i, j + 1):
-                step[(i + 1, j + 1)] = (i, j + 1)
-            if not filled(i - 1, j):
-                step[(i, j + 1)] = (i, j)
-    return step
-
-
-def _loops(step: dict[_Cell, _Cell]) -> list[list[_Cell]]:
-    loops: list[list[_Cell]] = []
-    while step:
-        start = next(iter(step))
-        loop, corner = [start], step.pop(start)
-        while corner != start and corner in step:
-            loop.append(corner)
-            corner = step.pop(corner)
-        loops.append(loop)
-    return loops
-
-
-def _signed_area(loop: Sequence[_Cell]) -> float:
-    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(loop, [*loop[1:], loop[0]], strict=True)) / 2
-
-
-def _corners(loop: Sequence[_Cell]) -> list[_Cell]:
-    """Only the corners where the direction turns."""
-    n = len(loop)
-    turns: list[_Cell] = []
-    for k in range(n):
-        a, b, c = loop[k - 1], loop[k], loop[(k + 1) % n]
-        if (b[0] - a[0]) * (c[1] - b[1]) != (b[1] - a[1]) * (c[0] - b[0]):
-            turns.append(b)
-    return turns
 
 
 @dataclass(frozen=True)
@@ -331,15 +281,9 @@ def _open(ground: _Ground, grid: _Grid, rest: Sequence[Point], baseline: list[li
 
 def _trace(grid: _Grid, frame: Box) -> tuple[Polygon, ...]:
     # the last grid row and column end up to one STEP past the board's box: corners are clipped back to it.
-    # y runs down, so an outer loop with the filled side on its left has a positive signed area
-    outer = [loop for loop in _loops(_edges(grid)) if _signed_area(loop) > 0]
     return tuple(
-        Polygon(
-            tuple(
-                Point(min(frame.x0 + i * STEP, frame.x1), min(frame.y0 + j * STEP, frame.y1)) for i, j in _corners(loop)
-            )
-        )
-        for loop in outer
+        Polygon(tuple(Point(min(frame.x0 + i * STEP, frame.x1), min(frame.y0 + j * STEP, frame.y1)) for i, j in loop))
+        for loop in outer_loops(grid)
     )
 
 

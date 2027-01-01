@@ -11,13 +11,14 @@ from __future__ import annotations
 import itertools
 import json
 import math
-import os
+import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from block_fixtures import ident
 from board_fixtures import (
     HAVE_REAL_BOARD,
     REAL_BOARD_SKIP_REASON,
@@ -28,17 +29,23 @@ from board_fixtures import (
     needs_cli_and_footprints,
     ring_board,
 )
+from cli_helpers import cli
+from kicad_fixtures import kicad_cli
+from krt_fixtures import cargo_missing
 from review_agent import judge_line, stand_in
+from ring_block_fixtures import ring_track
 from role_fixtures import netlist_file
+from test_board_draw_kicad import NETS
+from text_fixtures import with_printed_texts
 
-from kicad_skill.adapters.kicad_cli.runner import ToolMissingError, run_tool
+from kicad_skill.adapters.kicad_cli.runner import run_tool
 from kicad_skill.adapters.krt.placer import NearPin, PlacerOptions, groups_document, placed_seeds
-from kicad_skill.adapters.krt.provision import find_build_tools, provision
-from kicad_skill.adapters.krt.settings import KrtSettings
+from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.board_score import MoveScore
 from kicad_skill.adapters.operations.board_steer import SteerData, steer_board_routes
+from kicad_skill.adapters.operations.clear_loose import clear_loose
 from kicad_skill.adapters.operations.llm_config import LlmSettings
 from kicad_skill.adapters.operations.llm_repair import LlmRepairRequest
 from kicad_skill.adapters.operations.llm_runner import AgentSettings
@@ -51,6 +58,7 @@ from kicad_skill.adapters.operations.place_auto import (
     place_request,
     placer_options,
 )
+from kicad_skill.adapters.operations.place_guard import tracks_in_the_way
 from kicad_skill.adapters.operations.placement import move_board_footprint
 from kicad_skill.adapters.operations.placement_review import ReviewData, ReviewRequest, review_placement
 from kicad_skill.adapters.operations.proposal import ChangeCall, encode_changes
@@ -67,6 +75,7 @@ from kicad_skill.domain.pcb.moves import PartMove, apply_moves, labels_to_place,
 from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.polygon import Box, Point, point_polygon_distance
 from kicad_skill.domain.pcb.roles import GivenRoles, derive_roles
+from kicad_skill.domain.pcb.silk import SilkLimits
 from kicad_skill.domain.pcb.zones import insert_items
 from kicad_skill.domain.placement import FootprintMove, move_footprint
 from kicad_skill.domain.routing.order import OrderRequest
@@ -76,40 +85,17 @@ from kicad_skill.domain.schematic.netlist import parse_netlist
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
+    from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.adapters.operations.results import Outcome
     from kicad_skill.domain.pcb.geometry import TrackView
     from kicad_skill.domain.sexpr import Span
 
 
-def _cargo_missing() -> str:
-    try:
-        find_build_tools(os.environ)
-    except ToolMissingError as missing:
-        return str(missing) if missing.tool in ("cargo", "rustc") else ""
-    return ""
-
-
 pytestmark = [
     *needs_cli_and_footprints,
     pytest.mark.krt,
-    pytest.mark.skipif(bool(_cargo_missing()), reason=f"KiCadRoutingTools cannot be built: {_cargo_missing()}"),
+    pytest.mark.skipif(bool(cargo_missing()), reason=f"KiCadRoutingTools cannot be built: {cargo_missing()}"),
 ]
-
-
-@pytest.fixture(scope="session")
-def krt(tmp_path_factory: pytest.TempPathFactory) -> KrtSettings:
-    """The default pinned commit, built into a cache that is fresh for each test run.
-
-    Every xdist worker runs this fixture; they share one cache in the run's base folder (a worker's
-    own base folder sits inside it), so provisioning's build lock lets one worker build and the
-    others reuse that build, instead of each cloning and compiling the same commit.
-    """
-    base = tmp_path_factory.getbasetemp()
-    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
-    settings = KrtSettings(cache_dir=str(shared / "krt-cache"))
-    outcome = route_setup(settings=settings)
-    assert isinstance(outcome.data, KrtBuildData)
-    return settings
 
 
 def _route(board: Path, request: RouteRequest, settings: KrtSettings) -> RouteData:
@@ -327,6 +313,26 @@ def test_a_turned_part_is_routed_again_with_the_pour_drawn_anew_and_the_rest_lef
     assert final.count('"kicad_skill:pour GND"') == 2  # one per copper layer, the old ones gone
     before, after = read_board(routed), read_board(final)
     assert [t for t in after.tracks if t.net == "B"] == [t for t in before.tracks if t.net == "B"]
+
+
+def test_the_pour_and_the_vias_of_a_ground_the_file_escapes_join_it_in_route_all_and_after_a_move(
+    krt: KrtSettings, tmp_path: Path
+) -> None:
+    """The board of the island test, its ground shown ``PWR/GND``: every item stays on the net the file holds."""
+    board = _pour_board(tmp_path / "escaped" / "escaped.kicad_pcb", ring=True)
+    board.write_text(board.read_text(encoding="utf-8").replace('"GND"', '"PWR{slash}GND"'), encoding="utf-8")
+    routed = _ordered(board, krt)
+    assert routed.order is not None and routed.drc is not None
+    assert (routed.order.stitch_vias, routed.drc.unconnected, routed.drc.errors) == ({"PWR/GND": 2}, 0, 0)
+
+    board.write_text(move_footprint(board.read_text(encoding="utf-8"), "R1", rotate=180).text, encoding="utf-8")
+    again = reroute_part(board, PartReroute("R1", OrderRequest()), settings=krt).data
+    assert isinstance(again, RouteData), again
+    assert again.order is not None and again.drc is not None
+    assert (again.order.pours, again.drc.unconnected, again.drc.errors) == (["PWR/GND"], 0, 0)
+    final = board.read_text(encoding="utf-8")
+    assert '"kicad_skill:pour PWR/GND"' in final
+    assert '(net "PWR/GND")' not in final
 
 
 def test_the_parts_moved_along_with_a_part_are_routed_again_with_it(krt: KrtSettings, tmp_path: Path) -> None:
@@ -728,6 +734,50 @@ def test_place_auto_routes_every_seed_and_writes_the_best(krt: KrtSettings, tmp_
     assert (data.labels.placed, data.labels.unchanged) == (4, [])
 
 
+def test_a_board_with_tracks_is_placed_after_the_way_out_place_auto_names(krt: KrtSettings, tmp_path: Path) -> None:
+    """The placer takes no board with a track, ground tracks included, which --clear-loose keeps."""
+    board = ring_board(tmp_path / "tracks" / "ring.kicad_pcb", nets=NETS)
+    tracks = [ring_track(ident(net), y, net=net, locked=False) for net, y in (("A", 45), ("GND", 47))]
+    board.write_text(insert_items(board.read_text(encoding="utf-8"), tracks), encoding="utf-8")
+    given = GivenRoles(blocks={"R1": "left", "R2": "left", "R3": "right", "R4": "right"})
+    request = PlaceRequest(order=OrderRequest(given=given), fixed=(), seeds="0", jobs=1, place_only=True)
+
+    def placed() -> PlaceData:
+        data = place_board_auto(board, request=request, settings=krt).data
+        assert isinstance(data, PlaceData)
+        return data
+
+    refused = placed()
+    assert (refused.steps[-1].returncode, refused.write) == (3, None)
+    assert "--clear-loose" in refused.not_placed and "route undo BOARD GND" in refused.not_placed
+    assert clear_loose(board, command="board route-blocks").answer.value == "yes"
+    ground_left = placed()
+    assert ground_left.steps[-1].returncode == 3, "the premise: the placer refuses ground tracks too"
+    assert "--clear-loose" not in ground_left.not_placed and "route undo BOARD GND" in ground_left.not_placed
+    undo = RouteRequest(scope=RouteScope(kind=ScopeKind.NETS, names=("GND",)), action=RouteAction.UNDO)
+    assert route_board(board, request=undo, settings=krt).answer.value == "yes"
+    done = placed()
+    assert (done.write is not None, done.not_placed) == (True, "")
+
+
+def test_the_printed_undo_deletes_the_ground_tracks_and_no_others(
+    krt: KrtSettings, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The nets of ``route undo`` are patterns and its arguments may be options; a net's name can read as either."""
+    renamed = {"GND": "GND*", "A": "GND/SIG", "B": "-GND"}
+    nets = {pin: renamed.get(net, net) for pin, net in NETS.items()}
+    board = ring_board(tmp_path / "names" / "ring.kicad_pcb", nets=nets)
+    tracks = [
+        ring_track(ident(net), y, net=net, locked=False) for net, y in (("GND*", 45), ("GND/SIG", 47), ("-GND", 49))
+    ]
+    board.write_text(insert_items(board.read_text(encoding="utf-8"), tracks), encoding="utf-8")
+    printed = tracks_in_the_way(board.read_text(encoding="utf-8")).partition("route undo BOARD ")[2]
+    names = shlex.split(printed.partition(" deletes")[0])
+    code, out, err = cli(capsys, "--set", f"krt.cache_dir={krt.cache_dir}", "route", "undo", str(board), *names)
+    assert code == 0, out + err
+    assert {track.net for track in read_board(board.read_text(encoding="utf-8")).tracks} == {"GND/SIG"}
+
+
 def test_place_only_places_every_seed_routes_none_and_writes_the_one_with_the_best_placement_key(
     krt: KrtSettings, tmp_path: Path
 ) -> None:
@@ -756,6 +806,56 @@ def test_place_only_places_every_seed_routes_none_and_writes_the_one_with_the_be
     assert data.labels is not None
     assert data.labels.unchanged == []
     assert outcome.answer.value == ("yes" if (chosen.refused, chosen.lint_errors) == (0, 0) else "no")
+
+
+def test_place_auto_says_that_the_printed_texts_need_another_run(krt: KrtSettings, tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "printed" / "ring.kicad_pcb")
+    board.write_text(with_printed_texts(board.read_text(encoding="utf-8")), encoding="utf-8")
+    given = GivenRoles(blocks={"R1": "left", "R2": "left", "R3": "right", "R4": "right"})
+    request = PlaceRequest(order=OrderRequest(given=given), fixed=("R4",), seeds="0", jobs=1, place_only=True)
+    data = place_board_auto(board, request=request, settings=krt).data
+    assert isinstance(data, PlaceData)
+    assert data.write is not None
+    assert "board place-texts" in data.texts_note
+    assert "kicad_skill:texts" in board.read_text(encoding="utf-8"), "the placer keeps the group"
+
+
+def _screw_hole(uid: str, x: float, y: float, *, layer: str) -> str:
+    """KiCad's M3 hole, never annotated, with its reference on ``layer``."""
+    return (
+        f'(footprint "MountingHole:MountingHole_3.2mm_M3" (layer "F.Cu") (uuid "{uid}") (at {x} {y})'
+        f' (property "Reference" "REF**" (at 0 0) (layer "{layer}") (uuid "{uid[:-1]}a"))'
+        f' (fp_circle (center 0 0) (end 3.45 0) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")'
+        f' (uuid "{uid[:-1]}b"))'
+        ' (pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask")'
+        f' (uuid "{uid[:-1]}c")))'
+    )
+
+
+@pytest.mark.parametrize("layer", ["F.Fab", "F.SilkS"])
+def test_place_auto_moves_no_hole_of_those_that_share_a_reference(krt: KrtSettings, tmp_path: Path, layer: str) -> None:
+    """The label run places a reference on the silkscreen, where KiCad's own hole has it, but none on the fab layer."""
+    board = ring_board(tmp_path / "holes" / "ring.kicad_pcb")
+    text = board.read_text(encoding="utf-8")
+    edges = read_board(text).outline
+    assert edges is not None
+    box = edges.box
+    # on the board: beside it no label finds a spot, and none is written
+    spots = [(box.x0 + 6, box.y0 + 6), (box.x1 - 6, box.y0 + 6), (box.x1 - 6, box.y1 - 6)]
+    holes = [
+        _screw_hole(f"aaaaaaaa-0000-4000-8000-0000000000{k}0", *spot, layer=layer) for k, spot in enumerate(spots, 1)
+    ]
+    board.write_text(insert_items(text, holes), encoding="utf-8")
+    given = GivenRoles(blocks={"R1": "left", "R2": "left", "R3": "right", "R4": "right"})
+    request = PlaceRequest(order=OrderRequest(given=given), fixed=("R4",), seeds="0", jobs=1, place_only=True)
+    data = place_board_auto(board, request=request, settings=krt).data
+    assert isinstance(data, PlaceData)
+    assert data.chosen == 0, [step.log for step in data.steps]
+    written = read_board(board.read_text(encoding="utf-8"))
+    stand = [(fp.position.x, fp.position.y) for fp in written.footprints if fp.reference == "REF**"]
+    assert stand == [pytest.approx(spot) for spot in spots]
+    kicad_cli("pcb", "export", "pos", "-o", str(tmp_path / "parts.pos"), str(board))
+    assert "## End" in (tmp_path / "parts.pos").read_text(encoding="utf-8"), "KiCad loads what was written"
 
 
 def test_place_only_keys_its_seeds_with_the_netlist_as_judge_moves_does(krt: KrtSettings, tmp_path: Path) -> None:
@@ -818,7 +918,7 @@ def test_the_label_step_moves_reference_text_only(tmp_path: Path) -> None:
     # R2's label put on its own pad 1, where the fab would clip it
     shifted = text.replace('"R2"\n\t\t\t(at 5.08 -2.37 0)', '"R2"\n\t\t\t(at 0 0 0)', 1)
     assert shifted != text, "the fixture's R2 label was not found"
-    run = label_run(shifted)
+    run = label_run(shifted, limits=SilkLimits())
     assert run.labels == LabelData(placed=4, total=4, unchanged=[])
     assert _without_references(run.text) == _without_references(shifted)
     assert run.text != shifted

@@ -11,8 +11,10 @@ import re
 from pathlib import Path
 
 import pytest
+from block_fixtures import BLOCKS, ident, two_blocks
+from brief_helpers import board_arguments
 from click.testing import CliRunner
-from role_fixtures import board, pad, part
+from role_fixtures import board, netlist_file, pad, part
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.input_files import InputError
@@ -36,6 +38,7 @@ from kicad_skill.adapters.operations.proposal import MAX_CHANGE_CALLS, ChangeCal
 from kicad_skill.adapters.operations.results import Answer
 from kicad_skill.adapters.operations.routing_inputs import Keep, PartMoveInput, ReviewPlacementInput
 from kicad_skill.composition import build_testing
+from kicad_skill.domain.pcb.board_groups import BoardGroup, render_group
 from kicad_skill.domain.pcb.moves import BlockMove, PartMove
 from kicad_skill.domain.pcb.placement_key import PlacementKey
 from kicad_skill.domain.pcb.roles import RolesFileError
@@ -81,6 +84,12 @@ def test_the_brief_names_the_copy_its_roles_the_rules_page_and_the_judge_with_th
     assert "--netlist" not in bare
 
 
+@pytest.mark.parametrize("name", ["my board.kicad_pcb", "it's; rm x.kicad_pcb", "-x.kicad_pcb"])
+def test_each_command_of_the_brief_gives_the_boards_file_name_back_as_one_argument(name: str) -> None:
+    brief = review_brief(name, roles=None, netlist=None, rules="r.md")
+    assert board_arguments(brief) == {verb: Path(name) for verb in ("problems", "area", "judge-moves")}
+
+
 def test_the_brief_passes_the_netlist_to_every_board_command_that_reads_roles() -> None:
     brief = review_brief("p.kicad_pcb", roles="roles.toml", netlist="p.net", rules="pcb-placement.md")
     assert "kicad-skill board problems p.kicad_pcb --roles roles.toml --netlist p.net --json" in brief
@@ -102,6 +111,24 @@ def test_the_brief_shows_the_agent_a_part_move_and_a_block_by_its_name_and_by_it
     kinds = [type(move) for move in moves_request(moves_file(listed, roles=None, keep=Keep.BETTER)).moves]
     assert kinds == [PartMove, BlockMove, BlockMove]
     assert "make room for it with moves of the parts in its way in the same list" in brief
+
+
+def test_the_brief_says_how_a_routed_block_moves_and_what_moving_one_part_of_it_costs() -> None:
+    brief = review_brief("p.kicad_pcb", roles=None, netlist=None, rules="r.md")
+    assert (
+        "A routed block moves with its tracks when an entry names it (`block`) or lists all its parts. A move of one "
+        "part of a routed block routes that whole block again, which takes longer."
+    ) in brief
+    assert "cannot move" not in brief
+
+
+def test_a_broken_block_group_is_refused_before_the_agent_is_looked_for(tmp_path: Path) -> None:
+    pcb = tmp_path / "p.kicad_pcb"
+    pcb.write_text(two_blocks(render_group(BoardGroup("block:left", ident("g"), (ident("R1"), ident("no"))))))
+    _refused(tmp_path, pcb, None, InputError, "broken block groups: .*names nothing")
+    pcb.write_text(two_blocks(render_group(BoardGroup("block:left", ident("g"), (ident("R1"),)))))
+    netlist = str(netlist_file(tmp_path / "p.net", BLOCKS))
+    _refused(tmp_path, pcb, None, InputError, "R2 is in the block but not in its group", netlist=netlist)
 
 
 def test_the_agent_may_run_the_three_reading_commands_its_judge_and_the_board_help_and_nothing_else() -> None:

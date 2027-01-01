@@ -22,6 +22,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.routing.copper import board_span, item_net, item_uuid, net_numbers
+from kicad_skill.domain.sexpr import unescape_string
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
@@ -68,7 +69,7 @@ class CopperItem:
     Attributes:
         kind: zone, pad, via or track.
         name: a zone's name, a pad's ``REF.PAD``; empty for a via or a track.
-        net: its net.
+        net: its net, as KiCad shows its name.
     """
 
     kind: CopperKind
@@ -111,6 +112,10 @@ def _child_text(item: Span, key: str, index: int = 1) -> str:
     return found.items[index].text if found is not None and len(found.items) > index else ""
 
 
+def _shown_net(item: Span, numbered: Mapping[str, str]) -> str:
+    return unescape_string(item_net(item, numbered))
+
+
 def _reference(footprint: Span) -> str:
     properties = (c for c in footprint.items if c.is_list and c.head == "property" and len(c.items) > _PROPERTY_VALUE)
     return next((c.items[_PROPERTY_VALUE].text for c in properties if c.items[1].text == "Reference"), "")
@@ -129,16 +134,16 @@ def copper_items(text: str) -> dict[str, CopperItem]:
         if not item.is_list:
             continue
         if item.head == "zone":
-            items[item_uuid(item)] = CopperItem(CopperKind.ZONE, _child_text(item, "name"), item_net(item, numbered))
+            items[item_uuid(item)] = CopperItem(CopperKind.ZONE, _child_text(item, "name"), _shown_net(item, numbered))
         elif item.head == "via":
-            items[item_uuid(item)] = CopperItem(CopperKind.VIA, "", item_net(item, numbered))
+            items[item_uuid(item)] = CopperItem(CopperKind.VIA, "", _shown_net(item, numbered))
         elif item.head in ("segment", "arc"):
-            items[item_uuid(item)] = CopperItem(CopperKind.TRACK, "", item_net(item, numbered))
+            items[item_uuid(item)] = CopperItem(CopperKind.TRACK, "", _shown_net(item, numbered))
         elif item.head == "footprint":
             reference = _reference(item)
             for pad in (child for child in item.items if child.is_list and child.head == "pad"):
                 name = f"{reference}.{pad.items[1].text}"
-                items[item_uuid(pad)] = CopperItem(CopperKind.PAD, name, item_net(pad, numbered))
+                items[item_uuid(pad)] = CopperItem(CopperKind.PAD, name, _shown_net(pad, numbered))
     items.pop("", None)
     return items
 

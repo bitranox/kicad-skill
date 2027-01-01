@@ -26,6 +26,7 @@ from click.testing import CliRunner
 from mcp_helpers import ToolCall, mcp_session
 from proposal_fixtures import NOW, RUN
 from test_schematic_judge import CLEAN, CROWDED, STAND_IN, TOP, Checks, attempt, change_list, move, workspace
+from time_limits import HANG_GUARD
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.input_files import InputError
@@ -174,7 +175,7 @@ def real_design(tmp_path: Path, runs: Runs, *, approved: Sequence[dict[str, Any]
         root=str(real / TOP),
         netlist="board.net",
         changes=str(listed),
-        timeout=120,
+        timeout=HANG_GUARD,
     )
 
 

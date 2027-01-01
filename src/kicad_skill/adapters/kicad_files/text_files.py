@@ -7,6 +7,7 @@ refusal.
 
 from __future__ import annotations
 
+import io
 from typing import TYPE_CHECKING
 
 from kicad_skill.adapters.kicad_files.guarded_write import guarded_write
@@ -14,12 +15,34 @@ from kicad_skill.adapters.kicad_files.guarded_write import guarded_write
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["read_text", "write_if_changed"]
+__all__ = ["decoded_text", "project_text", "read_text", "write_if_changed"]
 
 
 def read_text(path: Path) -> str:
     """The text of ``path``, read as UTF-8."""
     return path.read_text(encoding="utf-8")
+
+
+def project_text(board: Path) -> str | None:
+    """The text of the ``.kicad_pro`` beside ``board``, ``None`` without one; bytes that are no UTF-8 are replaced.
+
+    For a reader of the rules in it, which takes an unreadable project for one that sets nothing.
+    """
+    project = board.with_suffix(".kicad_pro")
+    return project.read_text(encoding="utf-8", errors="replace") if project.is_file() else None
+
+
+def decoded_text(data: bytes) -> str:
+    r"""The text :func:`read_text` gives for a file holding ``data``: UTF-8, every line end read as ``\n``.
+
+    For a caller that also needs the bytes themselves, to tell later whether the file still holds them.
+
+    Example:
+        >>> decoded_text(b"(kicad_pcb\r\n)\r\n")
+        '(kicad_pcb\n)\n'
+    """
+    with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8") as stream:
+        return stream.read()
 
 
 def write_if_changed(path: Path, text: str, *, force: bool = False) -> Path:

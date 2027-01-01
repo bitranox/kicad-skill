@@ -11,13 +11,16 @@ from role_fixtures import board, pad
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.keep_clear import TrackGaps
 from kicad_skill.domain.pcb.widen_tracks import (
+    DEFAULT_KEEP,
     PourState,
+    ShrunkPour,
     Widening,
     WidthCapError,
     WidthCaps,
     parse_cap,
     pour_loss,
     pour_state,
+    shrunk_pours,
     widen_net,
     widening_order,
 )
@@ -213,6 +216,34 @@ def test_the_pour_state_counts_each_filled_polygon_of_the_net_and_adds_their_are
     zone = f'\t(zone (net "GND") (net_name "GND") (layer "F.Cu") {fill} {other})'
     foreign = f'\t(zone (net "VIN") (net_name "VIN") (layer "F.Cu") {fill})'
     assert pour_state(board(zone, foreign), "GND") == PourState(2, 9.0)
+
+
+def _shrunk(before: dict[str, float], after: dict[str, float]) -> list[ShrunkPour]:
+    return list(shrunk_pours(before, after, keep=DEFAULT_KEEP))
+
+
+def test_a_single_pour_that_shrank_is_told_though_all_together_kept_enough() -> None:
+    before, after = {"GND": 3000.0, "GNDA": 500.0}, {"GND": 3010.0, "GNDA": 401.0}
+    (told,) = _shrunk(before, after)
+    assert (told, told.percent) == (ShrunkPour("GNDA", 500.0, 401.0), 80.2)
+
+
+@pytest.mark.parametrize("was", [100.0, 14.0, 6.0, 2.0, 1234.0])
+def test_exactly_the_least_share_is_no_shrunk_pour_and_a_tenth_less_is(was: float) -> None:
+    least = round(was * 95 / 100, 1)
+    assert _shrunk({"GND": was}, {"GND": least}) == []
+    assert _shrunk({"GND": was}, {"GND": round(least - 0.1, 1)}) != []
+
+
+def test_the_share_a_pour_keeps_is_never_rounded_up_to_the_least() -> None:
+    (told,) = _shrunk({"GND": 2000.0}, {"GND": 1899.9})
+    assert told.percent == 94.9
+
+
+@pytest.mark.parametrize("after", [{}, {"GND": 0.0}], ids=["no zone left", "nothing filled"])
+def test_a_pour_gone_altogether_is_told_and_one_that_never_was_is_not(after: dict[str, float]) -> None:
+    (told,) = _shrunk({"GND": 40.0, "GNDA": 0.0}, after)
+    assert (told, told.percent) == (ShrunkPour("GND", 40.0, 0.0), 0.0)
 
 
 @pytest.mark.parametrize("text", ["+5V", "=1", "VIN=0", "VIN=-1", "VIN=wide"])

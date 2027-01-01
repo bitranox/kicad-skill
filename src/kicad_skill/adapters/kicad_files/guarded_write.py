@@ -6,15 +6,26 @@ git knows about it. The decision itself is :func:`kicad_skill.domain.write_guard
 A write goes to a temporary file in the target's folder and replaces the target with
 ``os.replace``, so a reader (or KiCad) never sees half a file. When the guard asks for a backup,
 ``<file>.bak`` is written the same way first.
+
+A caller that made its text from the file as it read it says so (``expected``), and a file that holds something else by
+now is refused. Comparing and replacing are one step against every other writer that passes ``expected``: each holds
+:func:`write_lock` over both, so the second one waits, then finds the file changed. The lock is one of this user on this
+machine: a writer under another account, on another machine that shares the folder, or that passes no ``expected`` does
+not wait for it, and neither does an editor.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+import platformdirs
+from filelock import FileLock, Timeout
 
 from kicad_skill.adapters.kicad_cli.runner import GitError, run_git
 from kicad_skill.domain.write_guard import (
@@ -29,9 +40,14 @@ from kicad_skill.domain.write_guard import (
     is_project_file,
     lock_name,
     parse_lock,
+    refuse_busy,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
 __all__ = [
+    "WRITE_LOCK_TIMEOUT",
     "PendingWrite",
     "WriteOutcome",
     "WriteRefusedError",
@@ -42,7 +58,11 @@ __all__ = [
     "git_state",
     "guard_input",
     "guarded_write",
+    "write_lock",
 ]
+
+#: Seconds a write waits for another one's compare and replace, which take git's answers and one file copy.
+WRITE_LOCK_TIMEOUT = 30.0
 
 
 class WriteRefusedError(RuntimeError):
@@ -188,23 +208,79 @@ class PendingWrite:
         return change_summary(self.target, before=self.before, after=after, backup=self.decision.backup)
 
 
+def _bytes_of(path: Path) -> bytes | None:
+    return path.read_bytes() if path.is_file() else None
+
+
+@contextlib.contextmanager
+def write_lock(target: Path, *, wait: float = WRITE_LOCK_TIMEOUT) -> Generator[None, None, None]:
+    """The turn of one writer of ``target`` among those that compare before they replace, held until the block ends.
+
+    The lock file lies in the user's cache folder, never beside the target. It is one of 256, chosen by the target's
+    path, so boards that come and go leave no growing heap of them; two files that share one only wait for each other.
+    The operating system frees a lock whose holder died.
+
+    Args:
+        target: the file; every spelling of its path, links followed, takes the same lock.
+        wait: seconds to wait for it.
+
+    Raises:
+        WriteRefusedError: it was not free in that time, or cannot be made.
+    """
+    real = target.resolve()
+    # case folded: on a filesystem that ignores case two spellings are one file, elsewhere they merely share a lock
+    slot = hashlib.sha256(str(real).casefold().encode("utf-8", "surrogateescape")).hexdigest()[:2]
+    path = platformdirs.user_cache_path("kicad-skill", appauthor=False) / "locks" / f"write-{slot}.lock"
+    with contextlib.ExitStack() as held:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            held.enter_context(FileLock(path, timeout=wait))
+        except Timeout as error:
+            why = f"another kicad-skill command is writing and has held {path} for {wait:g} s"
+            raise WriteRefusedError(refuse_busy(real, why)) from error
+        except OSError as error:
+            why = f"the lock that keeps two kicad-skill commands apart cannot be had: {error}"
+            raise WriteRefusedError(refuse_busy(real, why)) from error
+        yield
+
+
 def begin_write(target: Path, *, force: bool = False) -> PendingWrite:
     """Ask the guard about ``target``, write the backup it asks for, and remember the old bytes.
+
+    Args:
+        target: the file to write.
+        force: as for :func:`guarded_write`.
 
     Raises:
         WriteRefusedError: the guard refused; nothing was written.
     """
-    decision = check_write(target, force=force)
+    return _begin(target, force=force, expected=None)
+
+
+def _begin(target: Path, *, force: bool, expected: bytes | None) -> PendingWrite:
+    state = guard_input(target)
+    real = Path(state.target)
+    if expected is None:
+        decision = decide(state, force=force)
+    else:
+        # read after git was asked, which takes the longest, so little time is left for an edit to slip through
+        decision = decide(replace(state, changed=_bytes_of(real) != expected), force=force)
     if not decision.allowed:
         raise WriteRefusedError(decision)
-    real = Path(decision.target)
-    before = real.read_bytes() if real.is_file() else None
+    before = _bytes_of(real)
     if decision.verdict is Verdict.ALLOW_WITH_BACKUP and before is not None and decision.backup is not None:
         atomic_write(Path(decision.backup), before)
     return PendingWrite(decision=decision, target=real, before=before)
 
 
-def guarded_write(target: Path, data: bytes, *, force: bool = False) -> WriteOutcome:
+def guarded_write(
+    target: Path,
+    data: bytes,
+    *,
+    force: bool = False,
+    expected: bytes | None = None,
+    wait: float = WRITE_LOCK_TIMEOUT,
+) -> WriteOutcome:
     """Write ``data`` to ``target`` if the guard allows it, atomically, and report what changed.
 
     A missing folder is created: nothing in it can be lost or open in KiCad, so the guard has
@@ -215,11 +291,19 @@ def guarded_write(target: Path, data: bytes, *, force: bool = False) -> WriteOut
         data: its new content.
         force: overwrite a tracked file with uncommitted changes (a ``.bak`` keeps them). A KiCad
             lock refuses the write whatever ``force`` says.
+        expected: the bytes the caller read and made ``data`` from; a target that no longer holds exactly these is
+            refused, whatever ``force`` says. ``None``: not compared, and no other write is waited for.
+        wait: seconds to wait for another write that compares, when this one does (:func:`write_lock`).
 
     Raises:
-        WriteRefusedError: the guard refused; nothing was written.
+        WriteRefusedError: the guard refused, or the write did not get its turn; nothing was written.
     """
-    pending = begin_write(target, force=force)
+    with write_lock(target, wait=wait) if expected is not None else contextlib.nullcontext():
+        return _replaced(target, data, force=force, expected=expected)
+
+
+def _replaced(target: Path, data: bytes, *, force: bool, expected: bytes | None) -> WriteOutcome:
+    pending = _begin(target, force=force, expected=expected)
     pending.target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(pending.target, data)
     return WriteOutcome(decision=pending.decision, summary=pending.finish())

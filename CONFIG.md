@@ -521,6 +521,17 @@ git, uv and a Rust toolchain (`cargo`, `rustc`: <https://rustup.rs>); a missing 
 by name with how to install it. One build is kept per commit and patch set and reused while its
 manifest (commit, patches, module SHA-256) still matches.
 
+kicad-skill ships two patches of its own: `10-calm-draw.patch` adds an engine that draws a board's tracks anew,
+`20-part-rows.patch` one that puts a board's parts into rows, for `board align-parts`. They are applied before yours, so
+make a patch to the same file (`rust_router/src/lib.rs`) against the source with both applied; the files are in the
+package under `kicad_skill/adapters/krt/patches/`. They count as part of the patch set: a kicad-skill release that changes
+or adds one builds the router once more. The older build stays in `cache_dir` (about 340 MB) until you delete its folder.
+On a fork or another commit a patch of ours may not fit, or the source may not compile with it. The router is then built
+without that one and keeps the other; of two that compile only apart, `10-calm-draw.patch` stays. To find out which one it
+is, the router is compiled up to four times instead of once, on the first build only. `route setup` names each patch left
+out with git's or cargo's reason (`left_out` in the JSON), and routing works as before. A patch of yours that does not fit
+is an error, and so is a source that does not compile without our patches either.
+
 | Key          | Default                                           | Meaning                                                                     |
 |--------------|---------------------------------------------------|-----------------------------------------------------------------------------|
 | `repository` | `https://github.com/drandyhaas/KiCadRoutingTools` | The git repository to build from: upstream or a fork (URL or local folder). |

@@ -43,6 +43,8 @@ from kicad_skill.adapters.operations.results import (
 )
 
 from . import safe_console
+from .align_output import align_lines
+from .redraw_output import redraw_lines
 from .route_output import routing_lines
 from .typed_click import get_current_context, option
 
@@ -169,7 +171,10 @@ def _same_lines(data: NetlistSameData) -> list[str]:
 def _check_data_lines(data: BaseModel) -> list[str] | None:
     if isinstance(data, ErcData | DrcData):
         lines = _check_lines(data, _violation_text(data))
-        return lines + (_write_lines(data.refill) if isinstance(data, DrcData) and data.refill else [])
+        if isinstance(data, DrcData):
+            lines += [data.not_written] if data.not_written else []
+            lines += _write_lines(data.refill) if data.refill else []
+        return lines
     if isinstance(data, NetlistSameData):
         return _same_lines(data)
     if isinstance(data, SchematicCheckData):
@@ -187,13 +192,23 @@ def _output_data_lines(data: BaseModel) -> list[str] | None:
     return None
 
 
+def _as_json(data: BaseModel) -> str:
+    return json.dumps(data.model_dump(mode="json"), ensure_ascii=False, indent=2)
+
+
 def _data_lines(data: BaseModel) -> list[str]:
-    renderers = (_check_data_lines, _output_data_lines, partial(routing_lines, write_lines=_write_lines))
+    renderers = (
+        _check_data_lines,
+        _output_data_lines,
+        partial(routing_lines, write_lines=_write_lines),
+        partial(align_lines, write_lines=_write_lines),
+        partial(redraw_lines, as_json=_as_json),
+    )
     for render in renderers:
         lines = render(data)
         if lines is not None:
             return lines
-    return [json.dumps(data.model_dump(mode="json"), ensure_ascii=False, indent=2)]
+    return [_as_json(data)]
 
 
 def _warnings(outcome: Outcome) -> list[str]:

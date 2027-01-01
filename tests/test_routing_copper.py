@@ -8,6 +8,7 @@ import pytest
 
 from kicad_skill.domain.board import BoardFileError
 from kicad_skill.domain.routing.copper import changed_nets, net_copper, without_copper
+from kicad_skill.domain.sexpr import unescape_string
 
 BOARD = """(kicad_pcb
 	(version 20260206)
@@ -108,3 +109,10 @@ def test_without_copper_takes_a_pad_off_its_net_by_the_pads_uuid() -> None:
     assert re.search(r'\(layers "F.Cu"\)\s+\(uuid "p1"\)', stripped.text)
     assert '(net "A") (uuid "p2")' in stripped.text
     assert stripped.text.count('(net "A")') == board.count('(net "A")') - 1  # a via's uuid names no pad
+
+
+@pytest.mark.parametrize("written", ["PWR{slash}GND", "/a/PWR{slash}GND", "GND"])
+def test_without_copper_knows_a_net_by_the_name_kicad_shows(written: str) -> None:
+    board = f'(kicad_pcb (segment (net "{written}")) (arc (net "{written}")) (segment (net "B")))'
+    stripped = without_copper(board, nets={unescape_string(written)})
+    assert (stripped.tracks, stripped.text) == (2, '(kicad_pcb   (segment (net "B")))')

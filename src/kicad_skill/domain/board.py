@@ -21,6 +21,7 @@ __all__ = [
     "BoardFileError",
     "board_netlist",
     "copper_layers",
+    "copper_order",
     "fab_layers",
     "footprint_references",
     "pad_net",
@@ -53,7 +54,8 @@ def _children(node: list[Node], name: str) -> list[list[Node]]:
     return [c for c in node if isinstance(c, list) and c and c[0] == name]
 
 
-def _copper_order(name: str) -> int:
+def copper_order(name: str) -> int:
+    """The place of the copper layer ``name`` in any stack, from the front."""
     if name == "F.Cu":
         return 0
     inner = _INNER.fullmatch(name)
@@ -81,7 +83,7 @@ def copper_layers(text: str) -> tuple[str, ...]:
                     pass
     if not found:
         raise BoardFileError("the board declares no copper layer")
-    return tuple(sorted(found, key=_copper_order))
+    return tuple(sorted(found, key=copper_order))
 
 
 def fab_layers(copper: tuple[str, ...]) -> tuple[str, ...]:

@@ -40,13 +40,14 @@ from kicad_skill.adapters.operations.llm_runner import (
     JournalEnvelope,
     agent_ready,
     agent_workspace,
+    board_argument,
     fence,
     never_worked,
     review_with_llm,
     stage_side_files,
 )
 from kicad_skill.adapters.operations.results import Answer, seconds_since
-from kicad_skill.adapters.operations.routing import stage_board
+from kicad_skill.adapters.operations.routing import stage_to_compare
 from kicad_skill.adapters.operations.routing_inputs import RoleFilesInput
 from kicad_skill.domain.pcb.geometry import read_board
 
@@ -82,12 +83,13 @@ _BRIEF = """You repair a placed and routed KiCad board with the `kicad-skill` co
 folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
 The board is `{board}` (a copy made for you: write it only through the commands below){roles_clause}. First read the \
 placement rules and their step 10 in `{rules}`, in this folder. Then run \
-`kicad-skill board problems {board}{options} --json`. For each problem, look at its surroundings with \
-`kicad-skill board area {board} --x X --y Y{options} --render PNG --json` and read the PNG; find free spots with \
-`kicad-skill board nearest-fit`. Decide the repair yourself and send it with `kicad-skill board apply-moves` \
+`kicad-skill board problems {board_argument}{options} --json`. For each problem, look at its surroundings with \
+`kicad-skill board area {board_argument} --x X --y Y{options} --render PNG --json` and read the PNG; find free spots \
+with `kicad-skill board nearest-fit`. Decide the repair yourself and send it with `kicad-skill board apply-moves` \
 (with{options} --json), `kicad-skill board draw-routes` or `kicad-skill board steer-routes` (each with{roles} --json); \
 a result is written \
-only when it is better than the board as it was (`data.kept`). You may make at most {budget} of these writing calls, \
+only when it is better than the board as it was (`data.kept`); moves must also beat the \
+board without them, routed again the same way (`data.unmoved`). You may make at most {budget} of these writing calls, \
 refused ones included; reading calls are not counted. Stop when `board problems` lists no error, or after the \
 {ordinal} writing call. Change no file in any other way. Report every writing call (the JSON file you sent, the \
 answer, `data.before` and `data.after`), then the final `board problems` error and warning counts.
@@ -200,6 +202,7 @@ def repair_brief(board: str, *, roles: str | None, netlist: str | None, rules: s
     with_roles = "" if roles is None else f" --roles {roles}"
     return _BRIEF.format(
         board=board,
+        board_argument=board_argument(board),
         options=with_roles + ("" if netlist is None else f" --netlist {netlist}"),
         roles=with_roles,
         roles_clause=f", {' and '.join(named)}" if named else "",
@@ -279,7 +282,7 @@ def repair_with_llm(pcb: Path, given: GivenBoard, *, request: LlmRepairRequest) 
     """
     started = time.monotonic()
     with agent_workspace() as workspace:
-        staged = stage_board(pcb, workspace.folder, given.text)
+        staged = stage_to_compare(pcb, workspace.folder, given.text)
         sides = stage_side_files(workspace, roles=_read(request.roles_file), netlist=_read(request.netlist_file))
         errors = _errors(staged, request)
         if not errors:

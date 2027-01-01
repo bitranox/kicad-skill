@@ -3,14 +3,37 @@
 Where two straight tracks of one net and width meet, the corner becomes an arc tangent to both. Its radius is 3 x
 the track width, shrunk down to half the width where the straights are too short or other copper too near. Two
 corners turning the same way (a straight, its 45 degree diagonal, a straight) become ONE arc tangent to the outer
-straights that hugs the diagonal; where that has no room, each corner gets its own. A jog or an end piece shorter
-than half the width, the router's grid showing through, is straightened first: no arc fits beside it.
+straights that hugs the diagonal; where that has no room, each corner gets its own.
+
+A jog or an end piece shorter than half the width, the router's grid showing through, is taken out first, and no
+straight turns for it: the two beside it run on to where their lines meet, or one of them moves over sideways, the
+shorter one if it can. A straight stays where it is when it ends where the path does, when a pad, a via or another
+track of the net is joined to it, or when it would come too near to other copper. A jog neither side can close stays,
+its corners rounded where they have the room. No straight moves so that the track enters a pad of its net aslant, and
+the last short piece into a pad is no jog. Where only that, or a corner right at a pad, stands in the way, the jogs
+between two straights become one 45 degree diagonal, placed so that the track leaves the pads at both its ends straight.
 
 An arc never comes nearer to foreign copper, a hole, the board's edge or a keep-out than the clearance asked for,
 or than the tracks it replaces already did. A corner no arc fits stays as it was and is named with the reason.
+An arc starts where the track has left the pad it comes from or runs through, so the track leaves the pad straight:
+at the pad's edge, or up to half a track width further out as long as a radius of a whole width remains. A corner so
+near the pad that not even the least radius starts outside gets that least radius, for of all arcs there the tightest
+slants least where it crosses the edge; the bare corner it replaces would show as a kink. A via is round and covers
+an arc's start whichever way it leaves, so an arc may start inside one.
+
 Left alone and not named: a bend inside a pad or via of its own net, whose copper covers it, and a point where three
 tracks meet, which is a branch. Tracks ending on, or a pad or via lying on, a straight keep it: the arc starts past
 them.
+
+No new track joins two owners. Where the tracks of a KiCad group meet those of another one or of none, each side is
+rounded up to that point and no further, so a corner right there stays and is named, and a routed block
+(:mod:`~kicad_skill.domain.pcb.board_groups`) loses no copper to an item outside it. Within one owner the new tracks
+take over the group, and a new track is locked when one of those it replaces was
+(:func:`~kicad_skill.domain.pcb.replaced_copper.replace_copper`): a straight stands for the tracks it runs along, an
+arc for those of the straights it joins.
+
+New tracks are on the net name the file holds (``PWR{slash}GND``): KiCad reads the name it shows (``PWR/GND``) as a
+second net, and only copper that touches a pad is put right when it loads the board.
 
 Pure text in, text out. KiCad's DRC stays the judge: the caller refills the zones and checks the result.
 """
@@ -23,21 +46,34 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from kicad_skill.domain.pcb.geometry import BoardGeometry, TrackView, read_board
+from kicad_skill.domain.pcb.copper_lock import copper_items
+from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.keep_clear import KeepClear, Shape, TrackGaps, own_copper
-from kicad_skill.domain.pcb.polygon import EPSILON, Box, Point, flatten_arc, point_segment_distance
-from kicad_skill.domain.pcb.zones import insert_items
-from kicad_skill.domain.routing.copper import board_span
-from kicad_skill.domain.sexpr import quoted
+from kicad_skill.domain.pcb.polygon import EPSILON, Box, Point, first_crossing, flatten_arc, point_segment_distance
+from kicad_skill.domain.pcb.replaced_copper import CopperSwap, replace_copper
+from kicad_skill.domain.pcb.track_paths import PAIR, node_of, straight_tracks, track_paths, why_apart
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Collection, Iterator, Sequence
 
-__all__ = ["LeftBend", "RoundedBends", "round_bends"]
+    from kicad_skill.domain.pcb.keep_clear import CopperGaps
+    from kicad_skill.domain.pcb.polygon import Polygon
+    from kicad_skill.domain.pcb.replaced_copper import ReplacedItem
+    from kicad_skill.domain.pcb.track_paths import Node, Path
+
+__all__ = ["WIDEST_ARC", "LeftBend", "RoundedBends", "round_bends"]
 
 #: The arc radius aimed at, and the least one taken, as multiples of the track width.
 _TARGET = 3.0
 _LEAST = 0.5
+
+#: So much straight, in track widths, an arc leaves at a pad where its radius stays at least ``_EASY`` widths for it.
+_LEAD = 0.5
+_EASY = 1.0
+
+#: One arc takes two corners up to this radius, in track widths, where the caller says no other; beyond it the straight
+#: between them stays.
+WIDEST_ARC = 6.0
 
 #: A straight shorter than this many track widths is a jog to straighten, not a straight to join an arc to.
 _JOG = 0.5
@@ -48,17 +84,14 @@ _SHRINK = 0.85
 #: Below this turn two tracks are one straight line; above the other it is a turn back on itself (degrees).
 _LEAST_TURN = 0.5
 _MOST_TURN = 175.0
+_HALF_RIGHT = 45.0
 
-#: Two track ends meeting make a corner; more make a branch.
-_PAIR = 2
-
-_DIGITS = 4
+#: Off the line at 0, 45 or 90 degrees by less than this, mm, a straight lies on it: a file holds four decimals.
+_WRITTEN = 1.5e-4
 
 #: Points along a track tested for clearance stand this far apart, mm, and the gap they find is trusted to ``_SLACK``.
 _STEP = 0.05
 _SLACK = 0.003
-
-Node = tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -81,141 +114,71 @@ class RoundedBends:
         rounded: how many arcs it got.
         merged: how many of them replaced two corners.
         left: the corners that stayed angular.
+        replaced: which new tracks stand for which old ones, for
+            :func:`~kicad_skill.domain.pcb.kept_blocks.kept_blocks`; new tracks outside every group have no entry.
     """
 
     text: str
     rounded: int
     merged: int
     left: tuple[LeftBend, ...]
+    replaced: tuple[ReplacedItem, ...]
 
 
-def round_bends(text: str, *, gaps: TrackGaps | None = None) -> RoundedBends:
+def round_bends(
+    text: str, *, gaps: CopperGaps | None = None, widest: float = WIDEST_ARC, only: Collection[str] | None = None
+) -> RoundedBends:
     """Replace every bend of the board ``text``'s straight tracks with an arc where one fits.
+
+    Args:
+        text: the board file's text.
+        gaps: the clearances an arc keeps; the usual ones when not given.
+        widest: the largest radius, in track widths, of one arc that takes two corners.
+        only: the UUIDs of the tracks whose bends are made round; every track's when not given. Where one of them
+            meets another, its path ends, as at a branch.
 
     Raises:
         BoardFileError, BoardGeometryError: the text is not a whole board.
     """
     board = read_board(text)
-    segments = [item for item in board_span(text).items if item.is_list and item.head in ("segment", "arc")]
-    tracks = [_Track(i, view) for i, view in enumerate(board.tracks) if not view.is_arc]
+    tracks = straight_tracks(text, board)
+    if only is not None:
+        items = copper_items(text)
+        tracks = [track for track in tracks if items[track.index].uuid in only]
     shapes = KeepClear(board, gaps or TrackGaps())
-    cuts: set[int] = set()
-    items: list[str] = []
+    swaps: list[CopperSwap] = []
     left: list[LeftBend] = []
     rounded = merged = 0
-    paths = list(_paths(board, tracks))
-    left.extend(_width_changes(paths))
+    paths = list(track_paths(board, tracks))
+    left.extend(_split_corners(paths))
     for path in paths:
-        done = _Rounder(path, shapes).run()
+        rounder = _Rounder(path, shapes, widest=widest)
+        if rounder.moved:  # the next net must not move into the room this one just took
+            shapes.add_line(path.first.net, path.first.layer, rounder.line, path.first.width)
+        done = rounder.run()
         left.extend(done.left)
-        if not done.arcs:
+        if not done.arcs and not rounder.moved:
             continue
         rounded += done.arcs
         merged += done.merged
-        cuts.update(track.index for track in path.tracks)
-        items.extend(done.items)
-    for index in sorted(cuts, reverse=True):
-        text = text[: segments[index].start] + text[segments[index].end :]
-    return RoundedBends(insert_items(text, items) if items else text, rounded, merged, tuple(left))
+        swaps.extend(done.swaps)
+    copper = replace_copper(text, swaps)
+    return RoundedBends(copper.text, rounded, merged, tuple(left), copper.replaced)
 
 
-# -- what the tracks are ---------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _Track:
-    """A straight track and its place among the board's tracks and arcs."""
-
-    index: int
-    view: TrackView
-
-
-@dataclass(frozen=True)
-class _Path:
-    """Straight tracks of one width in a row: ``points`` has one more entry than ``tracks``.
-
-    ``holds`` are the places other copper of the net may join it: an arc never takes the straight there.
-    ``open_ends`` are the net's corners of two tracks with different widths, where a path ends in the open.
-    """
-
-    tracks: tuple[_Track, ...]
-    points: tuple[Point, ...]
-    holds: tuple[Point, ...]
-    open_ends: frozenset[Node]
-
-    @property
-    def first(self) -> TrackView:
-        return self.tracks[0].view
-
-
-def _node(point: Point) -> Node:
-    return (round(point.x, _DIGITS), round(point.y, _DIGITS))
-
-
-def _paths(board: BoardGeometry, tracks: Sequence[_Track]) -> Iterator[_Path]:
-    groups: dict[tuple[str, str], list[_Track]] = defaultdict(list)
-    for track in tracks:
-        if _node(track.view.start) != _node(track.view.end):
-            groups[track.view.net, track.view.layer].append(track)
-    for (net, layer), group in groups.items():
-        yield from _net_paths(board, net, layer, group)
-
-
-def _net_paths(board: BoardGeometry, net: str, layer: str, group: list[_Track]) -> Iterator[_Path]:
-    ends: dict[Node, int] = defaultdict(int)
-    for view in board.tracks:
-        if (view.net, view.layer) == (net, layer):
-            ends[_node(view.start)] += 1
-            ends[_node(view.end)] += 1
-    meeting: dict[Node, list[_Track]] = defaultdict(list)
-    for track in group:
-        meeting[_node(track.view.start)].append(track)
-        meeting[_node(track.view.end)].append(track)
-    own = own_copper(board, net, layer)
-    open_pairs = {
-        node: here
-        for node, here in meeting.items()
-        if len(here) == ends[node] == _PAIR and not any(shape.covers(Point(*node)) for shape in own)
-    }
-    joints = {node for node, (one, other) in open_pairs.items() if one.view.width == other.view.width}
-    holds = [shape.centre for shape in own]
-    todo = {track.index: track for track in group}
-    while todo:
-        chain, points = _chain(next(iter(todo.values())), meeting, joints)
-        for track in chain:
-            todo.pop(track.index, None)
-        inner = {_node(point) for point in points}
-        others = [Point(*node) for node in ends if node not in inner]
-        yield _Path(tuple(chain), tuple(points), (*holds, *others), frozenset(open_pairs.keys() - joints))
-
-
-def _width_changes(paths: Sequence[_Path]) -> Iterator[LeftBend]:
-    """The corners where two paths of different widths end on each other: no arc has both widths."""
-    ends: dict[tuple[str, str, Node], list[tuple[_Path, Point]]] = defaultdict(list)
+def _split_corners(paths: Sequence[Path]) -> Iterator[LeftBend]:
+    """The corners where two paths end on each other because no track can stand for both."""
+    ends: dict[tuple[str, str, Node], list[tuple[Path, Point]]] = defaultdict(list)
     for path in paths:
         for end, beside in ((path.points[0], path.points[1]), (path.points[-1], path.points[-2])):
-            ends[path.first.net, path.first.layer, _node(end)].append((path, beside))
+            ends[path.first.net, path.first.layer, node_of(end)].append((path, beside))
     for (net, layer, node), here in ends.items():
-        if node not in here[0][0].open_ends or len(here) != _PAIR:
+        if node not in here[0][0].open_ends or len(here) != PAIR:
             continue
         turn = _turn(here[0][1], Point(*node), here[1][1])
         if turn >= _LEAST_TURN:
-            yield LeftBend(net, layer, Point(*node), round(turn, 1), "the two tracks differ in width")
-
-
-def _chain(track: _Track, meeting: dict[Node, list[_Track]], joints: set[Node]) -> tuple[list[_Track], list[Point]]:
-    """``track`` with everything joined to it end to end at the ``joints``, and the points along it."""
-    chain, points = [track], [track.view.start, track.view.end]
-    for _ in range(2):
-        while (node := _node(points[-1])) in joints:
-            following = next(t for t in meeting[node] if t.index != chain[-1].index)
-            if following in chain:
-                break
-            chain.append(following)
-            points.append(following.view.end if _node(following.view.start) == node else following.view.start)
-        chain.reverse()
-        points.reverse()
-    return chain, points
+            reason = why_apart(here[0][0].tracks[0], here[1][0].tracks[0])
+            yield LeftBend(net, layer, Point(*node), round(turn, 1), reason)
 
 
 # -- the arcs --------------------------------------------------------------------------------------------------------
@@ -243,8 +206,31 @@ class _Arc:
 
 
 @dataclass(frozen=True)
+class _Line:
+    """The points of a path, and for the straight between each two the places of the tracks it stands for."""
+
+    points: tuple[Point, ...]
+    legs: tuple[frozenset[int], ...]
+
+
+@dataclass(frozen=True)
+class _Piece:
+    """A point or an arc of the rounded path.
+
+    Attributes:
+        shape: the point or the arc.
+        leg: the tracks the straight leading to it stands for.
+        old: the tracks an arc stands for: those of every straight it takes a part of.
+    """
+
+    shape: Point | _Arc
+    leg: frozenset[int]
+    old: frozenset[int] = frozenset()
+
+
+@dataclass(frozen=True)
 class _Done:
-    items: list[str]
+    swaps: list[CopperSwap]
     arcs: int
     merged: int
     left: list[LeftBend]
@@ -253,69 +239,182 @@ class _Done:
 class _Rounder:
     """Rounds the corners of one path."""
 
-    def __init__(self, path: _Path, shapes: KeepClear) -> None:
+    def __init__(self, path: Path, shapes: KeepClear, *, widest: float) -> None:
         self._path = path
+        self._widest = widest
         self._width = path.first.width
         self._shapes = shapes.foreign(path.first.net, path.first.layer)
-        self._points = self._without_jogs(_straightened(path.points))
+        self._own = own_copper(shapes.board, path.first.net, path.first.layer)
+        self._pads = [own.outline for own in self._own if own.outline is not None]
+        arcs = [t for t in shapes.board.tracks if t.is_arc and (t.net, t.layer) == (path.first.net, path.first.layer)]
+        self._arc_ends = {node_of(end) for arc in arcs for end in (arc.start, arc.end)}
+        line = _straightened(_Line(path.points, tuple(frozenset({track.index}) for track in path.tracks)))
+        self._line = self._without_jogs(line)
+        self._points = self._line.points
+        self.moved = self._points != line.points
+
+    @property
+    def line(self) -> tuple[Point, ...]:
+        """The points of the path once its jogs are out, the arcs not drawn yet."""
+        return self._points
 
     def run(self) -> _Done:
-        points = self._points
-        arcs: list[_Arc | None] = []
+        points, legs = self._points, self._line.legs
         left: list[LeftBend] = []
         merged = 0
         corner = 1
-        kept: list[Point | _Arc] = [points[0]]
+        kept = [_Piece(points[0], frozenset())]
         used = 0.0  # how much of the straight coming into the corner the arc before it took
         while corner < len(points) - 1:
             if corner + 2 < len(points) and (joined := self._merge(corner)) is not None:
                 arc = self._fit(joined, used, self._spare(corner + 1), widest=self._hugging(joined))
                 if arc is not None:
-                    kept.append(arc)
-                    arcs.append(arc)
+                    kept.append(_Piece(arc, legs[corner - 1], legs[corner - 1] | legs[corner] | legs[corner + 1]))
                     merged += 1
                     used = _gap(points[corner + 1], arc.end)
                     corner += 2
                     continue
             here = _Corner(points[corner - 1], points[corner], points[corner + 1], (points[corner],))
+            if here.turn < _LEAST_TURN:  # too slight to round, and smoothing it away would tilt a straight
+                kept.append(_Piece(points[corner], legs[corner - 1]))
+                used = 0.0
+                corner += 1
+                continue
             arc = self._fit(here, used, self._spare(corner), widest=_TARGET * self._width)
             if arc is None:
                 left.append(self._left(here))
-                kept.append(points[corner])
+                kept.append(_Piece(points[corner], legs[corner - 1]))
                 used = 0.0
             else:
-                kept.append(arc)
-                arcs.append(arc)
+                kept.append(_Piece(arc, legs[corner - 1], legs[corner - 1] | legs[corner]))
                 used = _gap(points[corner], arc.end)
             corner += 1
-        kept.append(points[-1])
-        return _Done(list(self._items(kept)), len(arcs), merged, left)
+        kept.append(_Piece(points[-1], legs[-1]))
+        arcs = sum(isinstance(piece.shape, _Arc) for piece in kept)
+        return _Done(list(self._swaps(kept)), arcs, merged, left)
 
-    def _without_jogs(self, points: tuple[Point, ...]) -> tuple[Point, ...]:
-        """``points`` with each jog that can go taken out: its two ends become one point, the path's own end kept."""
+    def _without_jogs(self, line: _Line) -> _Line:
+        """``line`` with each jog that can go taken out."""
         index = 0
-        while index < len(points) - 1 and len(points) > 2:  # noqa: PLR2004 - a path of two points has no corner
-            shorter = self._jog_out(points, index)
+        while index < len(line.legs) and len(line.legs) > 1:
+            shorter = self._jog_out(line, index)
             if shorter is None:
                 index += 1
             else:
-                points, index = _straightened(shorter), 0
-        return points
+                line, index = _straightened(shorter), 0
+        return line
 
-    def _jog_out(self, points: tuple[Point, ...], index: int) -> tuple[Point, ...] | None:
+    def _jog_out(self, line: _Line, index: int) -> _Line | None:
+        points = line.points
         a, b = points[index], points[index + 1]
         if _gap(a, b) >= _JOG * self._width:
             return None
-        first, last = index == 0, index + 2 == len(points)
-        if not first and not last and _signed(points[index - 1], a, b) * _signed(a, b, points[index + 2]) > 0:
+        inside = 0 < index < len(points) - 2
+        if inside and _signed(points[index - 1], a, b) * _signed(a, b, points[index + 2]) > 0:
             return None  # a chamfer: one arc takes it
-        one = a if first else b if last else Point((a.x + b.x) / 2, (a.y + b.y) / 2)
-        was = points[max(index - 1, 0) : index + 3]
-        now = (*points[max(index - 1, 0) : index], one, *points[index + 2 : index + 3])
-        carried = [h for h in self._path.holds if self._carries(was, h)]
-        if not all(self._carries(now, hold) for hold in carried) or not self._keeps(now, self._allowed(was)):
+        if (index == 0 and self._goes_on_round(a)) or (index == len(points) - 2 and self._goes_on_round(b)):
+            return None  # without it the track would leave the arc at an angle
+        first = max(index - 2, 0)
+        was = points[first : index + 4]
+        ways = [
+            way
+            for way in _ways_out(points, index, self._width)
+            if self._may_go(was, way.points[first : index + 3], way.moved)
+        ]
+        straight = [way for way in ways if not self._aslant_at_a_pad(was, way.points[first : index + 3])]
+        best = next((way for way in straight if not self._cramped(way.points[first : index + 3])), None)
+        if best is None and ways and (diagonal := self._one_diagonal(line, index)) is not None:
+            return diagonal
+        best = best or next(iter(straight), None)
+        return None if best is None else _Line(best.points, _legs_without(line.legs, index))
+
+    def _goes_on_round(self, end: Point) -> bool:
+        """Whether an arc of the net goes on where the path has its ``end``."""
+        return node_of(end) in self._arc_ends
+
+    def _one_diagonal(self, line: _Line, index: int) -> _Line | None:
+        """The jog at ``index`` and those beside it as one diagonal between the two straights, which run on to it.
+
+        It stands where the jogs were, moved along the straights until the arcs at both its ends start outside the
+        net's pads; between two pads too near for that, in the middle.
+        """
+        points = line.points
+        long = [leg for leg, (a, b) in enumerate(pairwise(points)) if _gap(a, b) >= _JOG * self._width]
+        before = max((leg for leg in long if leg < index), default=None)
+        after = min((leg for leg in long if leg > index), default=None)
+        if before is None or after is None:
             return None
-        return (*points[:index], one, *points[index + 2 :])
+        a, b, c, d = points[before], points[before + 1], points[after], points[after + 1]
+        way = _unit(a, b)
+        side = (c.x - b.x) * -way[1] + (c.y - b.y) * way[0]
+        if _turn(a, b, Point(b.x + d.x - c.x, b.y + d.y - c.y)) >= _LEAST_TURN or abs(side) < EPSILON:
+            return None
+        if after - before == PAIR and abs(_turn(a, b, c) - _HALF_RIGHT) < _LEAST_TURN:
+            return None  # one diagonal already
+        along = (c.x - b.x) * way[0] + (c.y - b.y) * way[1]  # from b, the way the straights run
+        first, last = -self._to_a_pad(b, a), along + self._to_a_pad(c, d)
+        least = _LEAST * self._width * math.tan(math.radians(_HALF_RIGHT) / 2)
+        low, high = first + least, last - least - abs(side)
+        start = min(max((along - abs(side)) / 2, low), high) if low <= high else (low + high) / 2
+        end = start + abs(side)
+        if start <= -_gap(a, b) or end >= along + _gap(c, d):
+            return None
+        near = Point(b.x + way[0] * start, b.y + way[1] * start)
+        far = Point(b.x + way[0] * end - way[1] * side, b.y + way[1] * end + way[0] * side)
+        was, now = points[before : after + 2], (a, near, far, d)
+        if not self._may_go(was, now, None) or self._aslant_at_a_pad(was, now):
+            return None
+        jogs = frozenset[int]().union(*line.legs[before + 1 : after])
+        return _Line(
+            (*points[: before + 1], near, far, *points[after + 1 :]),
+            (*line.legs[: before + 1], jogs, *line.legs[after:]),
+        )
+
+    def _to_a_pad(self, start: Point, far: Point) -> float:
+        """How far it is from ``start`` towards ``far`` to a pad of the net, or to ``far`` without one."""
+        met = [off for pad in self._pads if (off := first_crossing(start, far, pad)) is not None]
+        return min(met, default=_gap(start, far))
+
+    def _cramped(self, now: Sequence[Point]) -> bool:
+        """Whether a corner of ``now`` lies too near a pad of the net for the least arc to start outside it."""
+        return any(
+            min(self._to_a_pad(at, a), self._to_a_pad(at, b))
+            < _LEAST * self._width * math.tan(math.radians(_turn(a, at, b)) / 2)
+            for a, at, b in zip(now, now[1:], now[2:], strict=False)
+        )
+
+    def _may_go(
+        self, was: Sequence[Point], now: Sequence[Point], moved: tuple[tuple[Point, Point], tuple[Point, Point]] | None
+    ) -> bool:
+        """Whether the track may run as ``now``: what it joins stays joined, and it keeps clear.
+
+        ``moved`` is the straight that moved over for it, where it was and where it is.
+        """
+        carried = [h for h in self._path.holds if self._carries(was, h)]
+        return (
+            all(self._carries(now, hold) for hold in carried)
+            and (moved is None or not self._is_held(*moved))
+            and self._keeps(now, self._allowed(was, *now))
+        )
+
+    def _aslant_at_a_pad(self, was: Sequence[Point], now: Sequence[Point]) -> bool:
+        """Whether the track crosses the edge of one of the net's pads further off 0 and 90 degrees ``now``."""
+        return any(_slant_at(now, pad) > _slant_at(was, pad) + _LEAST_TURN for pad in self._pads)
+
+    def _is_held(self, was: tuple[Point, Point], now: tuple[Point, Point]) -> bool:
+        """Whether a pad, a via or a track of the net joined to the straight ``was`` lies further from it ``now``.
+
+        A pad or via the path ends in does not hold it: the track stays joined to that one by its end.
+        """
+        ends = self._path.points[0], self._path.points[-1]
+        joined = [
+            own.centre
+            for own in self._own
+            if own.shape.apart(*was) <= self._width / 2 and not any(own.covers(end) for end in ends)
+        ]
+        centres = {own.centre for own in self._own}
+        joined += [hold for hold in self._path.holds if hold not in centres and self._carries(was, hold)]
+        return any(point_segment_distance(p, *now) > point_segment_distance(p, *was) + EPSILON for p in joined)
 
     def _carries(self, line: Sequence[Point], hold: Point) -> bool:
         return any(point_segment_distance(hold, a, b) <= self._width / 2 for a, b in pairwise(line))
@@ -327,7 +426,8 @@ class _Rounder:
         if turns[0] * turns[1] <= 0 or abs(sum(turns)) > _MOST_TURN:
             return None
         at = _crossing(a, b, c, d)
-        return None if at is None else _Corner(a, at, d, (b, c))
+        joined = None if at is None else _Corner(a, at, d, (b, c))
+        return joined if joined is not None and self._hugging(joined) <= self._widest * self._width else None
 
     def _hugging(self, corner: _Corner) -> float:
         """The radius whose arc's middle lies on the straight it replaces, or the target when that is larger."""
@@ -347,12 +447,16 @@ class _Rounder:
     def _fit(self, corner: _Corner, used: float, spare: float, *, widest: float) -> _Arc | None:
         if corner.turn > _MOST_TURN:
             return None
-        into = min(_gap(corner.before, corner.at) - used, self._held(corner.at, corner.was[0], corner.before))
-        out = min(_gap(corner.at, corner.was[-1]) + spare, self._held(corner.at, corner.was[-1], corner.after))
+        first, last = corner.was[0], corner.was[-1]
+        into = min(_gap(corner.before, corner.at) - used, self._held(corner.at, first, corner.before))
+        out = min(_gap(corner.at, last) + spare, self._held(corner.at, last, corner.after))
         half = math.tan(math.radians(corner.turn) / 2)
-        radius, least = min(widest, min(into, out) / half), _LEAST * self._width
+        least = _LEAST * self._width
         if len(corner.was) > 1:  # an arc starting inside the diagonal's own corners would leave the track's way
-            least = max(least, min(_gap(corner.at, corner.was[0]), _gap(corner.at, corner.was[-1])) / half)
+            least = max(least, min(_gap(corner.at, first), _gap(corner.at, last)) / half)
+        into = min(into, self._outside(corner, first, corner.before, least * half))
+        out = min(out, self._outside(corner, last, corner.after, least * half))
+        radius = min(widest, min(into, out) / half)
         allowed = self._allowed((corner.before, *corner.was, corner.after), corner.at)
         while radius >= least - 1e-9:
             arc = _arc(corner, radius)
@@ -369,6 +473,16 @@ class _Rounder:
             if point_segment_distance(hold, start, far) <= self._width / 2 and _gap(hold, far) > self._width / 2
         ]
         return min(reach, default=math.inf)
+
+    def _outside(self, corner: _Corner, start: Point, far: Point, least: float) -> float:
+        """How much of the straight from ``start`` to ``far`` an arc at ``corner`` may take to start outside the pads.
+
+        The arc of the least radius takes ``least``, and that much it may take even where a pad lies nearer.
+        """
+        met = [off for pad in self._pads if (off := first_crossing(start, far, pad)) is not None]
+        room = min(met, default=math.inf) + _gap(corner.at, start)
+        easy = _EASY * self._width * math.tan(math.radians(corner.turn) / 2)
+        return max(least, min(room, max(easy, room - _LEAD * self._width)))
 
     def _allowed(self, was: Sequence[Point], *more: Point) -> list[tuple[Shape, float]]:
         """Each shape near the track ``was`` with the gap to keep: its own, or less where there was less."""
@@ -393,35 +507,24 @@ class _Rounder:
         return all(shape.distance(p) - self._width / 2 >= gap - 1e-6 for shape, gap in allowed for p in new)
 
     def _left(self, corner: _Corner) -> LeftBend:
-        least = _LEAST * self._width * math.tan(math.radians(corner.turn) / 2)
+        least = max(_LEAST * math.tan(math.radians(corner.turn) / 2), _JOG) * self._width
         short = min(_gap(corner.before, corner.at), _gap(corner.at, corner.after)) < least
         reason = "a straight beside it is too short" if short else "no arc keeps clear of what lies beside it"
         first = self._path.first
         return LeftBend(first.net, first.layer, corner.at, round(corner.turn, 1), reason)
 
-    def _items(self, kept: Sequence[Point | _Arc]) -> Iterator[str]:
+    def _swaps(self, kept: Sequence[_Piece]) -> Iterator[CopperSwap]:
         here: Point | None = None
         for piece in kept:
-            start = piece.start if isinstance(piece, _Arc) else piece
-            if here is not None and _node(here) != _node(start):
-                yield self._item("segment", here, start)
-            if isinstance(piece, _Arc):
-                yield self._item("arc", piece.start, piece.end, piece.mid)
-                here = piece.end
+            shape = piece.shape
+            start = shape.start if isinstance(shape, _Arc) else shape
+            if here is not None and node_of(here) != node_of(start):
+                yield CopperSwap(self._path.item(here, start), tuple(sorted(piece.leg)))
+            if isinstance(shape, _Arc):
+                yield CopperSwap(self._path.item(shape.start, shape.end, shape.mid), tuple(sorted(piece.old)))
+                here = shape.end
             else:
-                here = piece
-
-    def _item(self, kind: str, start: Point, end: Point, mid: Point | None = None) -> str:
-        between = "" if mid is None else f" (mid {_show(mid)})"
-        first = self._path.first
-        return (
-            f"\t({kind} (start {_show(start)}){between} (end {_show(end)}) (width {first.width:g})"
-            f" (layer {quoted(first.layer)}) (net {quoted(first.net)}))\n"
-        )
-
-
-def _show(point: Point) -> str:
-    return f"{round(point.x, _DIGITS) + 0.0:.10g} {round(point.y, _DIGITS) + 0.0:.10g}"
+                here = shape
 
 
 def _gap(a: Point, b: Point) -> float:
@@ -438,14 +541,97 @@ def _turn(a: Point, b: Point, c: Point) -> float:
     return abs(_signed(a, b, c))
 
 
-def _straightened(points: Sequence[Point]) -> tuple[Point, ...]:
-    """``points`` without those on a straight line through their neighbours."""
-    kept: list[Point] = []
-    for point in points:
-        while len(kept) > 1 and _turn(kept[-2], kept[-1], point) < _LEAST_TURN:
+@dataclass(frozen=True)
+class _Way:
+    """A path with one jog out, and the straight that ``moved`` over for it: where it was and where it is."""
+
+    points: tuple[Point, ...]
+    moved: tuple[tuple[Point, Point], tuple[Point, Point]] | None = None
+
+
+def _legs_without(legs: Sequence[frozenset[int]], jog: int) -> tuple[frozenset[int], ...]:
+    """``legs`` without the ``jog``, whose tracks the straights on both its sides then stand for too."""
+    beside = {max(jog - 1, 0), min(jog + 1, len(legs) - 1)}
+    return tuple(leg | legs[jog] if at in beside else leg for at, leg in enumerate(legs) if at != jog)
+
+
+def _ways_out(points: tuple[Point, ...], index: int, reach: float) -> Iterator[_Way]:
+    """The ways to close the jog at ``index`` with every straight at its own angle, the best first.
+
+    No corner travels further than ``reach``, or two straights almost in line would meet somewhere far away.
+    """
+    if 0 < index < len(points) - 2 and (met := _run_together(points, index, reach)) is not None:
+        yield met
+    a, b = points[index], points[index + 1]
+    sides: list[tuple[float, _Way]] = []
+    if (way := _moved_over(points, index, reach)) is not None:
+        sides.append((_gap(points[index - 1], a), way))
+    if (way := _moved_over(points[::-1], len(points) - 2 - index, reach)) is not None:
+        sides.append((_gap(b, points[index + 2]), _Way(way.points[::-1], way.moved)))
+    yield from (way for _, way in sorted(sides, key=lambda side: side[0]))
+
+
+def _run_together(points: tuple[Point, ...], index: int, reach: float) -> _Way | None:
+    """The straights on both sides of the jog run on, or cut back, to the point where their lines meet."""
+    before, a, b, after = points[index - 1 : index + 3]
+    at = _crossing(before, a, b, after)
+    if at is None or max(_gap(a, at), _gap(b, at)) > reach:
+        return None
+    if not (_same_way(before, a, before, at) and _same_way(b, after, at, after)):
+        return None
+    return _Way((*points[:index], at, *points[index + 2 :]))
+
+
+def _moved_over(points: tuple[Point, ...], index: int, reach: float) -> _Way | None:
+    """The straight before the jog moved sideways to end at the jog's far end, the one before it longer or shorter."""
+    first = index - 2
+    if first < 0:
+        return None
+    ahead, start, a, b = points[first : index + 2]
+    at = _crossing(ahead, start, b, Point(b.x - a.x + start.x, b.y - a.y + start.y))
+    if at is None or _gap(start, at) > reach:
+        return None
+    if not (_same_way(ahead, start, ahead, at) and _same_way(start, a, at, b)):
+        return None
+    return _Way((*points[: index - 1], at, *points[index + 1 :]), ((start, a), (at, b)))
+
+
+def _slant_at(line: Sequence[Point], pad: Polygon) -> float:
+    """The furthest off 0 and 90 degrees one of the straights of ``line`` crosses the edge of ``pad``, degrees."""
+    crossing = [(a, b) for a, b in pairwise(line) if first_crossing(a, b, pad) is not None]
+    ways = [math.degrees(math.atan2(abs(b.y - a.y), abs(b.x - a.x))) for a, b in crossing]
+    return max((min(way, 90 - way) for way in ways), default=0.0)
+
+
+def _same_way(a: Point, b: Point, c: Point, d: Point) -> bool:
+    """Whether c-d, on or beside the line a-b, runs the way a-b does and is no mere point."""
+    return (b.x - a.x) * (d.x - c.x) + (b.y - a.y) * (d.y - c.y) > EPSILON
+
+
+def _off_line(a: Point, b: Point) -> float:
+    """How far b lies off the nearest line at 0, 45 or 90 degrees through a, mm."""
+    x, y = abs(b.x - a.x), abs(b.y - a.y)
+    return min(x, y, abs(x - y) / math.sqrt(2))
+
+
+def _in_line(a: Point, b: Point, c: Point) -> bool:
+    """Whether a-b-c is one straight track: it hardly turns, and a-c is no tilted stand-in for one that was not."""
+    if _turn(a, b, c) >= _LEAST_TURN:
+        return False
+    return _off_line(a, c) <= _WRITTEN or min(_off_line(a, b), _off_line(b, c)) > _WRITTEN
+
+
+def _straightened(line: _Line) -> _Line:
+    """``line`` without the points on a straight line through their neighbours, the straights there made one."""
+    kept, legs = [line.points[0]], list[frozenset[int]]()
+    for point, reached in zip(line.points[1:], line.legs, strict=True):
+        leg = reached
+        while len(kept) > 1 and _in_line(kept[-2], kept[-1], point):
             kept.pop()
+            leg |= legs.pop()
         kept.append(point)
-    return tuple(kept)
+        legs.append(leg)
+    return _Line(tuple(kept), tuple(legs))
 
 
 def _crossing(a: Point, b: Point, c: Point, d: Point) -> Point | None:

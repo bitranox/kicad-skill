@@ -8,11 +8,14 @@ The rules, in order:
    ``~<name>.<ext>.lck`` beside every file it opens and a ``~<project>.kicad_pro.lck`` for the
    project; a running editor would overwrite the write on its next save, and a killed one leaves
    the lock behind, so the refusal names the owner and how to clear a stale lock instead.
-3. A file that does not exist yet has nothing to lose and is written.
-4. A tracked file with uncommitted changes is refused unless ``force`` is set; with ``force`` a
+3. A file that is no longer what the caller read (``changed``) refuses the write, ``force`` or not, generated output
+   too: what would be written was made from the old content and holds nothing of the edit. ``force`` accepts the loss
+   of changes the caller was asked about, not of one nobody has seen.
+4. A file that does not exist yet has nothing to lose and is written.
+5. A tracked file with uncommitted changes is refused unless ``force`` is set; with ``force`` a
    ``<file>.bak`` keeps the uncommitted text.
-5. A file git cannot restore (outside a repository, or untracked) gets a ``<file>.bak`` first.
-6. A tracked, unchanged file is written; git holds the previous text.
+6. A file git cannot restore (outside a repository, or untracked) gets a ``<file>.bak`` first.
+7. A tracked, unchanged file is written; git holds the previous text.
 
 Example:
     >>> from pathlib import PurePath
@@ -55,6 +58,7 @@ __all__ = [
     "is_project_file",
     "lock_name",
     "parse_lock",
+    "refuse_busy",
 ]
 
 #: KiCad's own design files; everything else a command writes is generated output.
@@ -88,6 +92,8 @@ class Verdict(str, Enum):
     ALLOW = "allow"
     ALLOW_WITH_BACKUP = "allow_with_backup"
     REFUSE_LOCKED = "refuse_locked"
+    REFUSE_BUSY = "refuse_busy"
+    REFUSE_CHANGED = "refuse_changed"
     REFUSE_DIRTY = "refuse_dirty"
 
 
@@ -116,12 +122,14 @@ class GuardInput:
         exists: whether it exists now.
         git: what git knows about it.
         locks: the KiCad lock files that cover it.
+        changed: it is not what the caller read before it made what it wants to write.
     """
 
     target: PurePath
     exists: bool
     git: GitState
     locks: tuple[Lock, ...] = ()
+    changed: bool = False
 
 
 @dataclass(frozen=True)
@@ -271,6 +279,26 @@ def _refuse_locked(state: GuardInput) -> Decision:
     return Decision(verdict=Verdict.REFUSE_LOCKED, target=state.target, reason=reason, locks=state.locks)
 
 
+def _refuse_changed(state: GuardInput) -> Decision:
+    how = "was changed" if state.exists else "was removed"
+    reason = f"{state.target.name} {how} since it was read; nothing was written, run the command again on it as it is"
+    return Decision(verdict=Verdict.REFUSE_CHANGED, target=state.target, reason=reason)
+
+
+def refuse_busy(target: PurePath, why: str) -> Decision:
+    """The refusal of a write of ``target`` that could not get its turn among kicad-skill's own writers.
+
+    Not one of :func:`decide`'s rules: nothing about the file is known to stand against the write.
+
+    Example:
+        >>> from pathlib import PurePath
+        >>> refuse_busy(PurePath("b.kicad_pcb"), "it is held").reason
+        'b.kicad_pcb: it is held; nothing was written, run the command again'
+    """
+    reason = f"{target.name}: {why}; nothing was written, run the command again"
+    return Decision(verdict=Verdict.REFUSE_BUSY, target=target, reason=reason)
+
+
 def _with_backup(state: GuardInput, why: str) -> Decision:
     return Decision(
         verdict=Verdict.ALLOW_WITH_BACKUP,
@@ -291,10 +319,13 @@ def decide(state: GuardInput, *, force: bool) -> Decision:
         <Verdict.REFUSE_LOCKED: 'refuse_locked'>
     """
     target = state.target
-    if not is_design_file(target):
-        return Decision(verdict=Verdict.ALLOW, target=target, reason="generated output, overwritten freely")
-    if state.locks:
+    design = is_design_file(target)
+    if design and state.locks:
         return _refuse_locked(state)
+    if state.changed:
+        return _refuse_changed(state)
+    if not design:
+        return Decision(verdict=Verdict.ALLOW, target=target, reason="generated output, overwritten freely")
     if not state.exists:
         return Decision(verdict=Verdict.ALLOW, target=target, reason="new file, nothing to lose")
     return _decide_by_git(state, force=force)

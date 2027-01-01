@@ -16,7 +16,7 @@ from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.adapters.operations.results import Answer, RefusedData
 from kicad_skill.adapters.operations.routing import route_board, route_setup, settings_from_config
 from kicad_skill.adapters.operations.routing_results import KrtBuildData, RouteData
-from kicad_skill.domain.routing.krt import DEFAULT_COMMIT, KrtSourceError
+from kicad_skill.domain.routing.krt import DEFAULT_COMMIT, DRAW_PATCH, ROWS_PATCH, KrtSourceError, LeftOutCause
 from kicad_skill.domain.routing.rules import RouteAction, RouteRequest, RouteRules, RouteScope, ScopeKind
 from kicad_skill.domain.write_guard import Verdict
 
@@ -83,6 +83,19 @@ def test_setup_reports_the_build_it_found(tmp_path: Path) -> None:
     assert outcome.answer is Answer.YES
     assert isinstance(outcome.data, KrtBuildData)
     assert (outcome.data.commit, outcome.data.reused) == (DEFAULT_COMMIT, True)
+    assert (outcome.data.patches, outcome.data.left_out) == ([DRAW_PATCH, ROWS_PATCH], [])
+
+
+@pytest.mark.os_posix
+def test_setup_reports_a_patch_the_build_is_without(tmp_path: Path) -> None:
+    cause = LeftOutCause.DOES_NOT_COMPILE
+    data = route_setup(settings=fake_build(tmp_path / "cache", left_out="no such type", cause=cause)).data
+    assert isinstance(data, KrtBuildData)
+    assert data.patches == []
+    assert [(left.name, left.cause, left.reason) for left in data.left_out] == [
+        (patch, cause, "no such type") for patch in (DRAW_PATCH, ROWS_PATCH)
+    ]
+    assert data.model_dump(mode="json")["left_out"][0]["cause"] == "does_not_compile"
 
 
 def test_the_configuration_section_becomes_settings() -> None:

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.board import pad_net
-from kicad_skill.domain.pcb.frame import FrameError, child, floats, turn, wrap360, xy
+from kicad_skill.domain.pcb.frame import child, finite_numbers, floats, turn, wrap360, xy
 from kicad_skill.domain.pcb.polygon import Box, Point, Polygon, regular_polygon, rounded_box
 from kicad_skill.domain.pcb.shapes import drawing_piece
 from kicad_skill.domain.sexpr import parse
@@ -129,10 +129,8 @@ def _drill(pad: Span) -> tuple[tuple[float, float] | None, XY]:
     drill = child(pad, "drill")
     if drill is None:
         return None, (0.0, 0.0)
-    try:
-        numbers = [float(i.text) for i in drill.items[1:] if not i.is_list and not i.quoted and i.text != "oval"]
-    except ValueError:
-        raise FrameError("(drill ...) holds something that is not a number") from None
+    words = (i.text for i in drill.items[1:] if not i.is_list and not i.quoted and i.text != "oval")
+    numbers = finite_numbers("drill", words)
     offset = xy(child(drill, "offset")) or (0.0, 0.0)
     match numbers:
         case [width, height, *_]:

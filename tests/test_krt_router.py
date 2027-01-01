@@ -118,3 +118,16 @@ def test_the_router_never_grants_itself_rip_authority_over_nets_the_request_left
     assert route_copy(fake_installation(tmp_path), board, [("--nets", "A")]).ok
     (call,) = _calls(log)
     assert call["rip_escalation"] == "0"
+
+
+def test_a_net_the_file_holds_escaped_reaches_the_router_as_written_and_the_run_names_it_as_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board = _project(tmp_path)
+    board.write_text(BOARD.replace('"A"', '"/PB0{slash}MOSI"'), encoding="utf-8")
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("FAKE_KRT_LOG", str(log))
+    routed = route_copy(fake_installation(tmp_path), board, [("--nets", "/PB0/MOSI")])
+    (call,) = _calls(log)
+    assert call["argv"][2:] == ["--nets", "/PB0{slash}MOSI"]
+    assert [run.args for run in routed.runs] == [("--nets", "/PB0/MOSI")]

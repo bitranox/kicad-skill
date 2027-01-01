@@ -14,6 +14,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
+from block_fixtures import ident, segment, two_blocks
 from mcp_helpers import ToolCall, mcp_session
 from role_fixtures import board as role_board
 from role_fixtures import part
@@ -265,3 +266,28 @@ def test_the_schematic_review_tool_runs_the_generator_file_s_command_in_its_work
     argv, folder = json.loads(record.read_text(encoding="utf-8"))
     assert (argv, folder) == (["smd"], str((tmp_path / "project").resolve()))
     assert not any(path.name.startswith("top.review-") for path in root.parent.iterdir())
+
+
+def test_route_blocks_takes_a_block_away_and_clears_loose_copper_without_kicad(tmp_path: Path) -> None:
+    group = " ".join(f'"{ident(name)}"' for name in ("R1", "R2", "in"))
+    text = two_blocks(
+        segment("A", "in"), segment("A", "out"), f'\t(group "block:left" (uuid "{ident("g")}") (members {group}))'
+    )
+    board = tmp_path / "b.kicad_pcb"
+    board.write_text(text, encoding="utf-8")
+
+    def call(**request: object) -> ToolCall:
+        return ToolCall("board_route_blocks", {"board": str(board), "request": request})
+
+    calls = [call(clear_loose=True), call(remove=["left"]), call(remove=["left"], clear_loose=True)]
+    _, (cleared, removed, both) = mcp_session(calls, errlog=tmp_path / "server.err")
+    assert (cleared.envelope["answer"], cleared.envelope["data"]["deleted"]) == (
+        "yes",
+        [{"net": "A", "tracks": 1, "vias": 0}],
+    )
+    assert (removed.envelope["answer"], removed.envelope["data"]["removed"]) == (
+        "yes",
+        [{"name": "left", "tracks": 1, "vias": 0}],
+    )
+    assert both.is_error and "leave out remove" in both.text
+    assert "(segment" not in board.read_text(encoding="utf-8")

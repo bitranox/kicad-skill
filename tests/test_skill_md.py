@@ -27,6 +27,8 @@ _PAGE_LINK = re.compile(r"\]\((references/[a-z0-9-]+\.md)\)")
 _INVOCATION = re.compile(r"(?<![/\w-])kicad-skill((?: --(?:set|profile|env-file) [^\s`]+)*) ([a-z][a-z-]*)([^`\n]*)")
 _SUBCOMMAND = re.compile(r"\s*([a-z][a-z-]*)")
 _OPTION = re.compile(r"(?<![\w-])(--[a-z][a-z-]*)\b")
+#: A command written without the program's name, as the design rules do: `board pour-check`.
+_BARE_COMMAND = re.compile(r"`((?:board|route|schematic|netlist) [a-z][a-z-]*[^`]*)`")
 #: Options the skill names that belong to other programs (git, the Python interpreter).
 _FOREIGN = {"--"}
 
@@ -144,6 +146,34 @@ def test_every_option_after_a_command_belongs_to_it() -> None:
 @pytest.mark.os_agnostic
 def test_every_option_the_skill_names_exists_on_some_command() -> None:
     assert _unknown_options(_text()) == set()
+
+
+def _with_program(text: str) -> str:
+    """``text`` with the program's name put before each command written without it, for the scans."""
+    return _BARE_COMMAND.sub(r"`kicad-skill \1`", text)
+
+
+@pytest.mark.os_agnostic
+def test_the_skill_sends_the_reader_to_the_design_rules_before_anything_else() -> None:
+    opening = _text().split("\n## ", 1)[0]
+    assert "(references/design-rules.md)" in opening
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize("name", ["design-rules.md", "pcb-placement.md", "mcp-tools.md"])
+def test_the_pages_that_name_commands_promise_only_commands_and_options_that_exist(name: str) -> None:
+    page = _with_program((SKILL_DIR / "references" / name).read_text(encoding="utf-8"))
+    assert page.isascii()
+    assert len(_invocations(page)) >= 20
+    assert _missing_commands(page) == set()
+    assert _misplaced_options(page) == []
+
+
+@pytest.mark.os_agnostic
+def test_the_scan_of_the_design_rules_reports_an_invented_command() -> None:
+    planted = _with_program("`board no-such-command` `board round-bends --no-such-option`")
+    assert _missing_commands(planted) == {("board", "no-such-command")}
+    assert _misplaced_options(planted) == [(("board", "round-bends"), "--no-such-option")]
 
 
 @pytest.mark.os_agnostic

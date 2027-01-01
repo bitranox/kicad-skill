@@ -16,9 +16,12 @@ turn:
 * **Copper**: one zone of the tab's net per copper layer over that box, joining its pads solidly (no
   relief spokes), above the ground pours in priority; and the tab pad itself set to a solid zone
   connection.
-* **Thermal vias**: a grid of vias of the tab's net in the tab pad and around it (up to ``via_reach``
-  past its edge), inside the box, clear of every other pad; none when the footprint brings its own
-  (more than one plated hole on the tab's net, as a heatsink footprint has).
+* **Thermal vias**: a raster of vias of the tab's net in the tab pad and around it (up to ``via_reach``
+  past its edge), inside the box, clear of the part's other pads, and beside the pads a second raster
+  between its places. In the pad there is only the first: an open hole there draws the solder away. No hole
+  comes nearer to a hole of a pad or of another via than the board's ``min_hole_to_hole``, vias that stand
+  on the board already included (:func:`without_standing_vias`): a larger rule gives fewer vias. None when the
+  footprint brings its own (more than one plated hole on the tab's net, as a heatsink footprint has).
 * **Keep-out**: before anything is routed, a rule area over the box keeps every track out of it
   (vias stay allowed, the thermal vias among them), so no signal cuts the copper in two.
 
@@ -32,20 +35,33 @@ Example:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
-from math import ceil, floor, log
+from math import ceil, floor, hypot, log
 from typing import TYPE_CHECKING
 
+from kicad_skill.domain.pcb.keep_clear import hole_to_hole_gap
 from kicad_skill.domain.pcb.lint_support import polarised_kind
+from kicad_skill.domain.pcb.owned_groups import mm
 from kicad_skill.domain.pcb.polygon import Box, Point
-from kicad_skill.domain.pcb.zones import COPPER_LAYERS, Connection, PourRules, ZoneShape, keepout_item, zone_item
-from kicad_skill.domain.sexpr import spans
+from kicad_skill.domain.pcb.zones import (
+    COPPER_LAYERS,
+    NAME_PREFIX,
+    Connection,
+    PourRules,
+    ZoneShape,
+    keepout_item,
+    named_areas,
+    without_zones,
+    zone_item,
+    zone_layers,
+)
+from kicad_skill.domain.sexpr import quoted, spans
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView
+    from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView, ViaView
     from kicad_skill.domain.pcb.pads import PadView
 
 __all__ = [
@@ -54,11 +70,19 @@ __all__ = [
     "Cooling",
     "CoolingRules",
     "cooling_layout",
+    "cooling_rules",
     "cooling_zones",
     "keepout_items",
+    "keepout_layers",
+    "laid_places",
     "solid_pad",
     "thermal_resistance",
     "via_items",
+    "vias_not_standing",
+    "with_cooling_laid",
+    "without_cooling",
+    "without_keepouts",
+    "without_standing_vias",
 ]
 
 #: Rule 17's tables: package keyword, then (copper mm2, C/W) pairs, the minimum pad first.
@@ -69,6 +93,8 @@ RULE17_TABLES: dict[str, tuple[tuple[float, float], ...]] = {
 #: The cooling zones lie above the ground pours (priority 0, a traced one 1) so their copper is never knocked out.
 COOLING_PRIORITY = 2
 
+_ZONE = "cooling "  # then the reference
+_KEEPOUT = "cooling-keepout "  # so too
 _STEP = 0.5
 _NAMED = 2  # a list's leading atoms: its keyword, then its name or number
 _EPSILON = 1e-6
@@ -84,8 +110,11 @@ class CoolingRules:
         edge: from the board edge.
         via_size: a thermal via's copper diameter.
         via_drill: its hole.
-        via_pitch: the grid the thermal vias sit on.
+        via_pitch: the raster the thermal vias sit on; beside the pads a second one stands half a step off in both
+            axes.
         via_reach: how far past the tab pad's edge thermal vias go.
+        pad_room: from a via of the second raster to the copper of a pad on the tab's net.
+        hole_to_hole: what a thermal via's hole keeps to every other hole, rim to rim: the board's own rule.
     """
 
     target_area: float = 322.5
@@ -95,11 +124,30 @@ class CoolingRules:
     via_drill: float = 0.3
     via_pitch: float = 1.2
     via_reach: float = 2.5
+    pad_room: float = 0.15
+    hole_to_hole: float = 0.25
+
+    def hole_apart(self, radius: float) -> float:
+        """From a thermal via's centre to the centre of a hole of ``radius``, at least."""
+        return radius + self.via_drill / 2 + self.hole_to_hole
+
+
+def cooling_rules(project: str | None) -> CoolingRules:
+    """The usual rules with the hole distance a ``.kicad_pro`` text asks for; KiCad's own without one.
+
+    Example:
+        >>> cooling_rules('{"board": {"design_settings": {"rules": {"min_hole_to_hole": 0.5}}}}').hole_to_hole
+        0.5
+    """
+    return CoolingRules(hole_to_hole=hole_to_hole_gap(project))
 
 
 @dataclass(frozen=True)
 class Cooling:
-    """One heat part's cooling copper: its tab pad, the pad's centre and net, the box, the thermal vias."""
+    """One heat part's cooling copper: its tab pad, the pad's centre and net, the box, the thermal vias.
+
+    ``rules`` are those it was laid out by; the vias are written and judged beside standing ones by the same.
+    """
 
     reference: str
     footprint: str
@@ -108,6 +156,7 @@ class Cooling:
     box: Box
     vias: tuple[Point, ...]
     tab_centre: Point
+    rules: CoolingRules = CoolingRules()
 
     @property
     def area(self) -> float:
@@ -202,28 +251,69 @@ def _grow_box(start: Box, direction: tuple[float, float], room: _Room) -> Box:
     return box
 
 
-def _vias(box: Box, tab: Box, room: _Room) -> tuple[Point, ...]:
+@dataclass(frozen=True)
+class _Hole:
+    """A hole that is there already: its centre and radius (half its longer side, for a slot)."""
+
+    at: Point
+    radius: float
+
+
+def _raster(origin: Point, area: Box, pitch: float) -> list[Point]:
+    """The points of ``area`` on the square raster through ``origin``."""
+    columns = range(ceil((area.x0 - origin.x) / pitch), floor((area.x1 - origin.x) / pitch) + 1)
+    rows = range(ceil((area.y0 - origin.y) / pitch), floor((area.y1 - origin.y) / pitch) + 1)
+    return [Point(round(origin.x + i * pitch, 4), round(origin.y + j * pitch, 4)) for i in columns for j in rows]
+
+
+def _clear_of(points: Iterable[Point], pads: Sequence[Box], gap: float) -> list[Point]:
+    return [p for p in points if all(_apart(Box(p.x, p.y, p.x, p.y), pad, gap) for pad in pads)]
+
+
+def _vias(box: Box, tab: Box, room: _Room, joined: Sequence[Box]) -> list[Point]:
+    """The places wanted for thermal vias, those of the first raster first; ``joined`` are the pads on the tab's net.
+
+    The first raster runs through the tab's centre, in the pad and beside it. The second stands between its places
+    and only beside the pads: an open hole in a pad or at its edge draws the solder away from the part.
+    """
     rules = room.rules
-    inset = rules.via_size / 2 + _EPSILON
-    pitch = rules.via_pitch
-    keep = rules.clearance + rules.via_size / 2
-    points: list[Point] = []
-    reach = rules.via_reach
-    x0, x1 = max(box.x0 + inset, tab.x0 - reach), min(box.x1 - inset, tab.x1 + reach)
-    y0, y1 = max(box.y0 + inset, tab.y0 - reach), min(box.y1 - inset, tab.y1 + reach)
-    centre = tab.centre
-    for i in range(ceil((x0 - centre.x) / pitch), floor((x1 - centre.x) / pitch) + 1):
-        for j in range(ceil((y0 - centre.y) / pitch), floor((y1 - centre.y) / pitch) + 1):
-            point = Point(round(centre.x + i * pitch, 4), round(centre.y + j * pitch, 4))
-            dot = Box(point.x, point.y, point.x, point.y)
-            if all(_apart(dot, pad, keep) for pad in room.pads):
-                points.append(point)
-    return tuple(points)
+    inset, reach = rules.via_size / 2 + _EPSILON, rules.via_reach
+    area = Box(
+        max(box.x0 + inset, tab.x0 - reach),
+        max(box.y0 + inset, tab.y0 - reach),
+        min(box.x1 - inset, tab.x1 + reach),
+        min(box.y1 - inset, tab.y1 + reach),
+    )
+    # rounded before the steps are added, so two neighbours stand exactly one step apart
+    centre = Point(round(tab.centre.x, 4), round(tab.centre.y, 4))
+    half = rules.via_pitch / 2
+    first = _raster(centre, area, rules.via_pitch)
+    second = _raster(Point(centre.x + half, centre.y + half), area, rules.via_pitch)
+    beside = _clear_of(second, joined, rules.pad_room + rules.via_size / 2)
+    return _clear_of([*first, *beside], room.pads, rules.clearance + rules.via_size / 2)
+
+
+def _drillable(wanted: Iterable[Point], holes: Iterable[_Hole], rules: CoolingRules) -> tuple[Point, ...]:
+    """The points of ``wanted`` a via can stand on, in order: each as far from every hole and from those before it
+    as the board's rule asks."""
+    there, kept = list(holes), list[Point]()
+    drilled = rules.via_drill / 2
+    for point in wanted:
+        if all(_between(point, hole.at) >= rules.hole_apart(hole.radius) - _EPSILON for hole in there):
+            kept.append(point)
+            there.append(_Hole(point, drilled))
+    return tuple(kept)
+
+
+def _between(first: Point, second: Point) -> float:
+    return hypot(first.x - second.x, first.y - second.y)
 
 
 def cooling_layout(board: BoardGeometry, heat: Iterable[str], rules: CoolingRules | None = None) -> tuple[Cooling, ...]:
     """Each heat part's cooling copper where it stands now (see the module text); parts without a netted pad skipped."""
     chosen = rules or CoolingRules()
+    pads = [pad for fp in board.footprints for pad in fp.pads]
+    holes = [_Hole(pad.centre, max(pad.drill) / 2) for pad in pads if pad.drill is not None]
     outline = board.outline.box if board.outline is not None else None
     out: list[Cooling] = []
     for ref in sorted(heat):
@@ -248,28 +338,110 @@ def cooling_layout(board: BoardGeometry, heat: Iterable[str], rules: CoolingRule
         )
         room = _Room(others + cool, own, outline, chosen)
         box = _grow_box(_pad_box(tab), _direction(fp, tab), room)
-        holes = sum(1 for pad in fp.pads if pad.net == tab.net and pad.drill is not None)
-        vias = () if holes > 1 else _vias(box, _pad_box(tab), room)
-        out.append(Cooling(ref, fp.fp_id, tab.number, tab.net, box, vias, tab.centre))
+        plated = sum(1 for pad in fp.pads if pad.net == tab.net and pad.drill is not None)
+        joined = [_pad_box(pad) for pad in pads if pad.is_copper and pad.net == tab.net]
+        vias = () if plated > 1 else _drillable(_vias(box, _pad_box(tab), room, joined), holes, chosen)
+        # the next heat part's vias keep the distance to these too
+        holes += [_Hole(point, chosen.via_drill / 2) for point in vias]
+        out.append(Cooling(ref, fp.fp_id, tab.number, tab.net, box, vias, tab.centre, chosen))
     return tuple(out)
 
 
-def keepout_items(coolings: Sequence[Cooling]) -> list[str]:
-    """The pre-routing keep-outs: no track of any net over a cooling box, vias allowed."""
-    return [
-        keepout_item(c.box.polygon(), COPPER_LAYERS, name=f"cooling-keepout {c.reference}", vias=True) for c in coolings
-    ]
+def _zone_name(cooling: Cooling) -> str:
+    return f"{_ZONE}{cooling.reference}"
 
 
-def via_items(coolings: Sequence[Cooling], rules: CoolingRules | None = None) -> list[str]:
-    """The thermal vias as board item lines."""
-    chosen = rules or CoolingRules()
+def _keepout_name(cooling: Cooling) -> str:
+    return f"{_KEEPOUT}{cooling.reference}"
+
+
+def laid_places(text: str) -> dict[str, tuple[str, Box]]:
+    """The net and the box of the cooling copper that lies on the board ``text``, by the reference of its heat part.
+
+    Its zones tell both. Where they are gone and the keep-out still lies, that tells the box, and the net is ``""``.
+    """
+    if NAME_PREFIX + _ZONE.strip() not in text:
+        return {}
+    areas = {**named_areas(text, _KEEPOUT), **named_areas(text, _ZONE)}
+    return {ref: (net, Box.around(outline.points)) for ref, (net, outline) in areas.items()}
+
+
+def without_cooling(text: str, coolings: Sequence[Cooling]) -> str:
+    """The board text without the cooling zones and keep-outs an earlier run laid for the parts of ``coolings``.
+
+    They are known by the names :func:`cooling_zones` and :func:`keepout_items` give; every other zone stays. The
+    thermal vias carry no name and stay too (:func:`~kicad_skill.domain.pcb.laid_cooling.without_laid_cooling` takes
+    them off as well).
+    """
+    return without_zones(text, [name(cooling) for cooling in coolings for name in (_zone_name, _keepout_name)])
+
+
+def with_cooling_laid(text: str, coolings: Iterable[Cooling]) -> tuple[Cooling, ...]:
+    """Those of ``coolings`` whose part has a cooling zone or a keep-out on the board ``text``."""
+    return tuple(cooling for cooling in coolings if without_cooling(text, [cooling]) != text)
+
+
+def _is_it(cooling: Cooling, point: Point, via: ViaView) -> bool:
+    """Whether ``via`` is the thermal via wanted at ``point``: one of the tab's net whose copper would overlap it."""
+    return via.net == cooling.net and _between(point, via.position) < via.size
+
+
+def vias_not_standing(cooling: Cooling, standing: Iterable[ViaView]) -> tuple[Point, ...]:
+    """The places of ``cooling`` at which no thermal via stands among ``standing``, those without room included."""
+    vias = tuple(standing)
+    return tuple(point for point in cooling.vias if not any(_is_it(cooling, point, via) for via in vias))
+
+
+def _may_stand(cooling: Cooling, point: Point, via: ViaView) -> bool:
+    if _is_it(cooling, point, via):
+        return False
+    apart = _between(point, via.position)
+    if via.net != cooling.net and apart < (via.size + cooling.rules.via_size) / 2:
+        return True
+    return apart >= cooling.rules.hole_apart(via.drill / 2) - _EPSILON
+
+
+def without_standing_vias(coolings: Sequence[Cooling], standing: Iterable[ViaView]) -> tuple[Cooling, ...]:
+    """``coolings`` without the thermal vias a via on the board already leaves no room for.
+
+    Those are the ones whose copper would overlap a via of their net, and those whose hole would come nearer to the
+    hole of any via than the board's rule allows. A thermal via that overlaps a via of another net stays: KiCad's
+    check must show that short, not a missing via hide it.
+    """
+    vias = tuple(standing)
+
+    def free(cooling: Cooling, point: Point) -> bool:
+        return all(_may_stand(cooling, point, via) for via in vias)
+
+    return tuple(replace(c, vias=tuple(point for point in c.vias if free(c, point))) for c in coolings)
+
+
+def keepout_items(coolings: Sequence[Cooling], layers: Sequence[str] = COPPER_LAYERS) -> list[str]:
+    """The pre-routing keep-outs: no track of any net over a cooling box on ``layers``, vias allowed."""
+    if not layers:
+        return []
+    return [keepout_item(c.box.polygon(), layers, name=_keepout_name(c), vias=True) for c in coolings]
+
+
+def keepout_layers(text: str, cooling: Cooling) -> tuple[str, ...]:
+    """The layers the keep-out of ``cooling`` is on on the board ``text``; none when it is not there."""
+    return zone_layers(text, _keepout_name(cooling))
+
+
+def without_keepouts(text: str, coolings: Sequence[Cooling]) -> str:
+    """The board text without the keep-outs of ``coolings``; their zones and thermal vias stay."""
+    return without_zones(text, [_keepout_name(cooling) for cooling in coolings])
+
+
+def via_items(coolings: Sequence[Cooling]) -> list[str]:
+    """The thermal vias as board item lines, at the size and drill of the rules they were laid out by."""
     lines: list[str] = []
     for cooling in coolings:
+        rules = cooling.rules
         for point in cooling.vias:
             body = (
-                f"(at {point.x:g} {point.y:g}) (size {chosen.via_size:g}) (drill {chosen.via_drill:g})"
-                f' (layers "F.Cu" "B.Cu") (net "{cooling.net}")'
+                f"(at {mm(point.x)} {mm(point.y)}) (size {mm(rules.via_size)}) (drill {mm(rules.via_drill)})"
+                f' (layers "F.Cu" "B.Cu") (net {quoted(cooling.net)})'
             )
             lines.append(f"\t(via {body})\n")
     return lines
@@ -282,7 +454,7 @@ def cooling_zones(coolings: Sequence[Cooling], rules: PourRules | None = None) -
             c.net,
             layer,
             ZoneShape(c.box.polygon()),
-            name=f"cooling {c.reference}",
+            name=_zone_name(c),
             rules=rules,
             connection=Connection.SOLID,
             priority=COOLING_PRIORITY,

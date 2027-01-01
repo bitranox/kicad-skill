@@ -24,6 +24,7 @@ from itertools import combinations, pairwise
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.finding import Finding, Severity
+from kicad_skill.domain.ground_names import is_ground_net
 from kicad_skill.domain.schematic.geometry import Point, inside, key
 from kicad_skill.domain.schematic.project_settings import LABEL_OFFSET_RATIO
 from kicad_skill.domain.schematic.values import capacitance
@@ -57,6 +58,7 @@ __all__ = [
     "Stray",
     "box_gap",
     "cuts",
+    "drawn_text",
     "field_box",
     "field_strays",
     "label_box",
@@ -308,6 +310,16 @@ def _pos(p: Point) -> str:
 # --- text extents ---------------------------------------------------------------------------
 
 
+def drawn_text(text: str) -> str:
+    """The characters KiCad draws for ``text``: the markup of an overbar, superscript or subscript taken off.
+
+    Example:
+        >>> drawn_text("~{RST}_{2}")
+        'RST2'
+    """
+    return _MARKUP.sub(r"\1", text)
+
+
 def text_width(text: str) -> float:
     """The advance width in mm of ``text`` in KiCad's stroke font at 1.27 mm (markup braces not drawn).
 
@@ -315,8 +327,7 @@ def text_width(text: str) -> float:
         >>> round(text_width("10k"), 4)
         3.4471
     """
-    shown = _MARKUP.sub(r"\1", text)
-    return sum(_ADVANCE.get(c, _WIDEST) for c in shown) * _UNIT
+    return sum(_ADVANCE.get(c, _WIDEST) for c in drawn_text(text)) * _UNIT
 
 
 def _span(start: float, width: float) -> tuple[float, float]:
@@ -799,17 +810,12 @@ def _own_line(label: LabelView, a: Point, b: Point) -> bool:
     return abs(a[axis] - label.at[axis]) < _EPS and abs(b[axis] - label.at[axis]) < _EPS
 
 
-def _is_ground(name: str) -> bool:
-    bare = name.rsplit("/", 1)[-1].upper()
-    return "GND" in bare or bare.startswith("VSS")
-
-
 def _power_orientation(layout: SheetGeometry) -> list[Finding]:
     found: list[Finding] = []
     for power in layout.powers:
         if power.flag or power.rotation % 360 == 0:
             continue
-        ground = power.points_down or _is_ground(power.name)
+        ground = power.points_down or is_ground_net(power.name)
         kind, way = ("ground", "down") if ground else ("supply", "up")
         message = (
             f"{kind} symbol {power.name} at {_pos(power.at)} is turned {power.rotation}; "
@@ -866,7 +872,7 @@ def _supply_pins(layout: SheetGeometry) -> dict[str, list[PinView]]:
     """
     pins: dict[str, list[PinView]] = defaultdict(list)
     for pin in _all_pins(layout):
-        if pin.net is None or _is_ground(pin.net):
+        if pin.net is None or is_ground_net(pin.net):
             continue
         if (_IC.match(pin.ref) and pin.kind == "power_in") or pin.kind == "power_out":
             pins[pin.net].append(pin)
@@ -903,9 +909,9 @@ def _decoupling_side(part: PartView) -> PinView | None:
     if not _CAPACITOR.match(part.ref) or len(part.pins) != _TWO_PINS:
         return None
     nets = [pin.net for pin in part.pins]
-    if None in nets or sum(_is_ground(n or "") for n in nets) != 1:
+    if None in nets or sum(is_ground_net(n or "") for n in nets) != 1:
         return None
-    return next(pin for pin in part.pins if not _is_ground(pin.net or ""))
+    return next(pin for pin in part.pins if not is_ground_net(pin.net or ""))
 
 
 def _decoupling(layout: SheetGeometry, limit: float) -> list[Finding]:

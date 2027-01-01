@@ -10,6 +10,7 @@ it: a step reads the commands' verdicts from there, never from what the agent sa
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import sys
 import sysconfig
@@ -61,6 +62,7 @@ __all__ = [
     "Workspace",
     "agent_ready",
     "agent_workspace",
+    "board_argument",
     "ended_normally",
     "fence",
     "iter_journal",
@@ -136,6 +138,16 @@ class JournalEnvelope(BaseModel, frozen=True):
     answer: Answer | None = None
     data: object = None
     error: JournalError | None = None
+
+
+def board_argument(name: str) -> str:
+    """The board's file name as a brief writes it into a command: the user chose it, so it may hold a blank or a quote.
+
+    Example:
+        >>> board_argument("pump.kicad_pcb"), board_argument("my pump.kicad_pcb"), board_argument("-p.kicad_pcb")
+        ('pump.kicad_pcb', "'my pump.kicad_pcb'", './-p.kicad_pcb')
+    """
+    return shlex.quote(f"./{name}" if name.startswith("-") else name)
 
 
 def fence(rules: Sequence[str]) -> tuple[str, ...]:

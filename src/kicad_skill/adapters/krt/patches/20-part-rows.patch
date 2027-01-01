@@ -1,0 +1,2272 @@
+diff --git a/rust_router/src/lib.rs b/rust_router/src/lib.rs
+index 61908df..7c12312 100644
+--- a/rust_router/src/lib.rs
++++ b/rust_router/src/lib.rs
+@@ -12,6 +12,8 @@ use std::collections::HashMap;
+ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;  // v0.17.3: return freed pages to OS
+ 
+ mod types;
++mod part_rows;
++mod part_rows_py;
+ mod count_grid;
+ mod obstacle_map;
+ mod router;
+@@ -148,6 +150,7 @@ fn grid_router(m: &Bound<'_, PyModule>) -> PyResult<()> {
+     m.add_class::<GridObstacleMap>()?;
+     m.add_class::<GridRouter>()?;
+     m.add_class::<PoseRouter>()?;
++    part_rows_py::register(m)?;
+     m.add_function(wrap_pyfunction!(identify_blocking_obstacles, m)?)?;
+     m.add_function(wrap_pyfunction!(lane_search::lane_search, m)?)?;
+     m.add_function(wrap_pyfunction!(placement_kernels::crossing_pairs, m)?)?;
+diff --git a/rust_router/src/part_rows.rs b/rust_router/src/part_rows.rs
+new file mode 100644
+index 0000000..61b06ed
+--- /dev/null
++++ b/rust_router/src/part_rows.rs
+@@ -0,0 +1,2021 @@
++//! Puts the parts of a board into rows: who stands beside whom, in which order, how turned and where.
++//!
++//! A state that breaks a rule is passed through at a price that rises; only one that breaks none is an answer.
++//! Every movable part is in a unit: a row on one centre line with one gap, or a part alone. A row is
++//! in line by construction; an annealing search changes the units and keeps the best legal state.
++//! Nothing here reads a clock: the number of passes bounds the work, and the seed alone decides
++//! which changes are tried, so the same problem gives the same rows.
++//!
++//! Lengths are millimetres, y grows downwards, and an angle is a number of quarter turns from the start.
++
++/// A rectangle: left, top, right, bottom.
++pub type Rect = [f64; 4];
++/// A corner of an outline.
++pub type Point = [f64; 2];
++type Edge = [f64; 4];
++
++/// Boxes no further apart than this touch, mm.
++const TOUCHING: f64 = 1e-6;
++/// Ways between two outlines that differ by less count the same.
++const ALIKE: f64 = 1e-9;
++/// A part counts as clear of another when the room it lacks is less than this.
++const TOUCH: f64 = 1e-6;
++/// The room a courtyard keeps to the middle of a screw hole.
++const HOLE_ROOM: f64 = 4.5;
++/// The side of one cell of the map of free board.
++const CELL: f64 = 0.5;
++/// The most parts, nets and cells of the map one search takes.
++const MOST_PARTS: usize = 400;
++const MOST_NETS: usize = 4000;
++const MOST_CELLS: f64 = 4e6;
++/// The most the price of a broken rule is; a state is legal when it breaks none.
++const LEGAL: f64 = 1e-9;
++/// What a pair lacks of its plug room up to here is rounding.
++const LACKS: f64 = 1e-3;
++/// A pair that lacks more than this at the start can tempt a part to break a rule for good, mm.
++const MUCH: f64 = 1.5;
++/// The passes between two steps of the price of a broken rule.
++const PRICE_STEP: u64 = 1024;
++/// Two neighbours further apart than this along their row, or off its line by more, were no row before.
++const NEAR_GAP: f64 = 2.0;
++const NEAR_OFF: f64 = 2.5;
++
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub enum Role {
++    /// It does not move.
++    Stands,
++    /// It moves alone and joins no row: a small capacitor stays at its pin.
++    Alone,
++    /// It moves and may stand in a row.
++    Free,
++}
++
++/// How a part lies at the start: along its longer side, or neither when it is about square.
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub enum Long {
++    Square,
++    Upright,
++    Level,
++}
++
++#[derive(Clone, Debug)]
++pub struct Pad {
++    pub net: usize,
++    pub at: (f64, f64),
++}
++
++/// The room a plug needs beside its part, along x and along y as the part lies at the start.
++#[derive(Clone, Copy, Debug)]
++pub struct PlugRoom {
++    pub beside_tall: [f64; 2],
++    pub beside_low: [f64; 2],
++}
++
++#[derive(Clone, Debug)]
++pub struct Part {
++    pub role: Role,
++    /// Parts of one kind belong in one row; `None` for a part no row counts.
++    pub kind: Option<usize>,
++    /// Whether half a turn makes a difference to the eye.
++    pub polar: bool,
++    pub long: Long,
++    /// Quarter turns at the start.
++    pub turn: usize,
++    pub at: (f64, f64),
++    pub size: (f64, f64),
++    /// A pin header or jumper: all of them turn pin 1 to one side.
++    pub header: bool,
++    /// The room it wants to every part beside it, also where it stands and only the other one moves.
++    pub plug: Option<PlugRoom>,
++    /// A plug beside it passes over it.
++    pub low: bool,
++    /// Of a part with a polarity: its family, and the quarter its mark points to at the start.
++    /// Those of one family that share a row look one way, whatever their kind.
++    pub mark: Option<(usize, usize)>,
++    pub hole: bool,
++    /// An area that bars parts, given as one that stands: nothing in it needs room from a plug.
++    pub keep_out: bool,
++    /// It may stand over the board's edge.
++    pub overhang: bool,
++    /// The courtyard as rectangles from the part's middle.
++    pub courtyard: Vec<Rect>,
++    /// What a plug beside it meets: the level and upright pieces of the courtyard cut both ways, so that they stay the
++    /// same rectangles however the part is turned.
++    pub covers: Vec<Rect>,
++    /// And its pieces with a slanted or a round side, corner after corner; of a hole its rim.
++    pub outlines: Vec<Vec<Point>>,
++    pub pads: Vec<Pad>,
++    /// The boxes round its pads, grounds included.
++    pub copper: Vec<Rect>,
++    /// Of a part with two pads: each pad's net, grounds included, and the quarter it points to at the start.
++    pub faces: Vec<(usize, usize)>,
++    /// The box round its pads and the least distance it keeps to the edge.
++    pub pad_box: Option<(f64, Rect)>,
++}
++
++/// A supply pad of a capacitor and the pin it serves, each a box with round corners.
++#[derive(Clone, Debug)]
++pub struct Cap {
++    pub part: usize,
++    pub serves: usize,
++    pub limit: f64,
++    /// A bulk capacitor: the row and the turn of its kind count more.
++    pub bulk: bool,
++    pub pad: Rect,
++    pub pin: Rect,
++    /// The two corner radii together.
++    pub round: f64,
++}
++
++#[derive(Clone, Debug)]
++pub struct Heat {
++    pub part: usize,
++    pub hot: usize,
++    pub limit: f64,
++}
++
++#[derive(Clone, Debug)]
++pub struct Problem {
++    pub board: Rect,
++    pub parts: Vec<Part>,
++    pub caps: Vec<Cap>,
++    pub heats: Vec<Heat>,
++    /// The supply path from the connector on, in its order.
++    pub entry: Vec<usize>,
++    pub holes: Vec<(f64, f64)>,
++    /// Vias that stay: the middle, and how far from it every pad keeps.
++    pub vias: Vec<(f64, f64, f64)>,
++    /// The block of each part.
++    pub blocks: Vec<Option<usize>>,
++    /// Parts that belong to the border of another block: `(part, block)`.
++    pub borders: Vec<(usize, usize)>,
++    /// Rows the caller names: each keeps its parts and takes no other; the rest form rows as ever.
++    pub rows: Vec<Vec<usize>>,
++}
++
++#[derive(Clone, Debug)]
++pub struct Options {
++    pub passes: u64,
++    /// Whether the room round a part with a plug counts as filled when the empty rectangle is measured.
++    pub plug_fills: bool,
++    /// The gap between two courtyards, and the least gap in a row.
++    pub gap: f64,
++    pub row_gap: f64,
++    pub line: f64,
++    pub kind: f64,
++    pub turn: f64,
++    pub side: f64,
++    /// Two equal neighbours in a row with a net they share on opposite sides.
++    pub face: f64,
++    pub cross: f64,
++    pub link: f64,
++    /// How much a part's way from its start counts, per mm.
++    pub start: f64,
++    pub plug: f64,
++    pub block: f64,
++    pub spread: f64,
++    pub empty: f64,
++    pub empty_over: f64,
++    pub empty_share: f64,
++    pub link_share: f64,
++    pub link_over: f64,
++    /// How much more a bulk capacitor's kind and a header's turn count.
++    pub must: f64,
++    pub hot: f64,
++    pub cold: f64,
++}
++
++impl Default for Options {
++    fn default() -> Self {
++        Options {
++            passes: 5_000_000,
++            plug_fills: true,
++            gap: 0.3,
++            row_gap: 0.5,
++            line: 25.0,
++            kind: 12.0,
++            turn: 25.0,
++            side: 6.0,
++            face: 25.0,
++            cross: 2.0,
++            link: 1.0,
++            start: 0.6,
++            plug: 100.0,
++            block: 5.0,
++            spread: 40.0,
++            empty: 0.3,
++            empty_over: 4.0,
++            empty_share: 0.95,
++            link_share: 1.045,
++            link_over: 20.0,
++            must: 3.0,
++            hot: 40.0,
++            cold: 0.15,
++        }
++    }
++}
++
++/// Where a part goes: how far, and by how many quarter turns.
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub struct Move {
++    pub part: usize,
++    pub shift: (f64, f64),
++    pub turn: usize,
++}
++
++#[derive(Clone, PartialEq, Debug)]
++pub struct Row {
++    pub upright: bool,
++    pub line: f64,
++    pub gap: f64,
++    pub parts: Vec<usize>,
++}
++
++#[derive(Clone, PartialEq, Debug)]
++pub struct Answer {
++    /// Whether it breaks no rule; the moves of one that does are where the search ended.
++    pub legal: bool,
++    pub price: f64,
++    pub broken: f64,
++    pub link: f64,
++    pub crossings: usize,
++    pub empty: f64,
++    pub plug_short: f64,
++    pub moves: Vec<Move>,
++    pub rows: Vec<Row>,
++}
++
++struct Random(u64);
++
++impl Random {
++    fn new(seed: u64) -> Self {
++        let mut made = Random(
++            88_172_645_463_325_252 ^ seed.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15),
++        );
++        for _ in 0..20 {
++            made.next();
++        }
++        made
++    }
++    fn next(&mut self) -> u64 {
++        self.0 ^= self.0 << 13;
++        self.0 ^= self.0 >> 7;
++        self.0 ^= self.0 << 17;
++        self.0
++    }
++    fn below(&mut self, n: usize) -> usize {
++        ((self.next() >> 11) % n as u64) as usize
++    }
++    fn share(&mut self) -> f64 {
++        (self.next() >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0)
++    }
++}
++
++#[derive(Clone, Debug, Default)]
++struct Unit {
++    upright: bool,
++    x: f64,
++    y: f64,
++    gap: f64,
++    /// A row the caller named: no part leaves it and none joins.
++    named: bool,
++    parts: Vec<usize>,
++}
++
++#[derive(Debug, Default)]
++struct State {
++    units: Vec<Unit>,
++    turn: Vec<usize>,
++    x: Vec<f64>,
++    y: Vec<f64>,
++}
++
++impl Clone for State {
++    fn clone(&self) -> Self {
++        State {
++            units: self.units.clone(),
++            turn: self.turn.clone(),
++            x: self.x.clone(),
++            y: self.y.clone(),
++        }
++    }
++    fn clone_from(&mut self, from: &Self) {
++        // The rows' own memory is kept: this runs once a pass.
++        self.units.truncate(from.units.len());
++        let held = self.units.len();
++        for (unit, new) in self.units.iter_mut().zip(&from.units) {
++            unit.upright = new.upright;
++            unit.x = new.x;
++            unit.y = new.y;
++            unit.gap = new.gap;
++            unit.named = new.named;
++            unit.parts.clone_from(&new.parts);
++        }
++        self.units.extend_from_slice(&from.units[held..]);
++        self.turn.clone_from(&from.turn);
++        self.x.clone_from(&from.x);
++        self.y.clone_from(&from.y);
++    }
++}
++
++#[derive(Clone, Copy, Debug, Default)]
++struct Price {
++    all: f64,
++    broken: f64,
++    link: f64,
++    crossings: usize,
++    room: f64,
++}
++
++/// How a state looks, in counts.
++struct Look {
++    must: f64,
++    units: usize,
++    split: usize,
++    odd: usize,
++    sides: usize,
++    faces: f64,
++}
++
++/// An outline and the box round it.
++struct Outline {
++    frame: Rect,
++    corners: Vec<Point>,
++}
++
++/// A part's geometry at each of the four quarter turns.
++struct Turned {
++    courtyard: Vec<Rect>,
++    covers: Vec<Rect>,
++    outlines: Vec<Outline>,
++    pads: Vec<Pad>,
++    copper: Vec<Rect>,
++    pad_box: Rect,
++}
++
++struct Search<'a> {
++    given: &'a Problem,
++    want: &'a Options,
++    shape: Vec<[Turned; 4]>,
++    cap_shape: Vec<([Rect; 4], [Rect; 4])>,
++    /// The gap two parts keep: less than asked where they stood nearer at the start.
++    apart: Vec<Vec<f64>>,
++    /// What each part keeps to each via that stays, less than asked where it stood nearer.
++    via_room: Vec<Vec<f64>>,
++    kinds: usize,
++    nets: usize,
++    block_count: usize,
++    borders: Vec<Vec<bool>>,
++    header_turn: Vec<Option<usize>>,
++    kind_weight: Vec<f64>,
++    turn_weight: Vec<f64>,
++    near: Vec<(usize, usize)>,
++    near_price: f64,
++    inverted: Vec<bool>,
++    link_price: f64,
++    broken_price: f64,
++    start_link: f64,
++    start_empty: f64,
++    /// The pairs that lack more than `MUCH` of their plug room on the board as given, and how much.
++    lacks_much: Vec<(usize, usize, f64)>,
++    columns: usize,
++    lines: usize,
++    words: usize,
++    standing: Vec<u64>,
++    keep: Scratch,
++}
++
++#[derive(Default)]
++struct Scratch {
++    nets: Vec<Vec<(f64, f64)>>,
++    edges: Vec<(Edge, usize)>,
++    far: Vec<(f64, usize, bool)>,
++    unit_of: Vec<usize>,
++    /// The parts that break a rule in the state priced last.
++    breaks: Vec<bool>,
++    kind_units: Vec<usize>,
++    seen: Vec<bool>,
++    turns: Vec<[usize; 4]>,
++    marks: Vec<(usize, [usize; 4])>,
++    hulls: Vec<Vec<(f64, f64)>>,
++    points: Vec<(f64, f64)>,
++    map: Vec<u64>,
++    free_from: Vec<usize>,
++    stack: Vec<(usize, usize)>,
++}
++
++fn tenth(v: f64) -> f64 {
++    (v * 10.0).round() / 10.0
++}
++
++fn length(x: f64, y: f64) -> f64 {
++    (x * x + y * y).sqrt()
++}
++
++/// The natural logarithm of a positive number, from `+ - * /` alone: a system's own may round otherwise.
++fn ln(v: f64) -> f64 {
++    let bits = v.to_bits();
++    let mut power = (bits >> 52) as i64 - 1023;
++    let mut m = f64::from_bits(bits & 0x000F_FFFF_FFFF_FFFF | 0x3FF0_0000_0000_0000);
++    if m > std::f64::consts::SQRT_2 {
++        m /= 2.0;
++        power += 1;
++    }
++    let q = (m - 1.0) / (m + 1.0);
++    let (square, mut sum, mut term) = (q * q, 0.0, q);
++    for k in 0..12 {
++        sum += term / f64::from(2 * k + 1);
++        term *= square;
++    }
++    power as f64 * std::f64::consts::LN_2 + 2.0 * sum
++}
++
++/// The power of e, for exponents of -700 to 700, from `+ - * /` alone.
++fn exp(v: f64) -> f64 {
++    let power = (v / std::f64::consts::LN_2).round();
++    let rest = v - power * std::f64::consts::LN_2;
++    let (mut sum, mut term) = (1.0, 1.0);
++    for k in 1..18 {
++        term *= rest / f64::from(k);
++        sum += term;
++    }
++    sum * f64::from_bits(((power as i64 + 1023) as u64) << 52)
++}
++
++fn turned(r: Rect, times: usize) -> Rect {
++    (0..times).fold(r, |r, _| [r[1], -r[2], r[3], -r[0]])
++}
++
++fn outline(corners: &[Point], times: usize) -> Outline {
++    let swing = |p: &Point| (0..times).fold(*p, |[x, y], _| [y, -x]);
++    let corners: Vec<Point> = corners.iter().map(swing).collect();
++    let none = [
++        f64::INFINITY,
++        f64::INFINITY,
++        f64::NEG_INFINITY,
++        f64::NEG_INFINITY,
++    ];
++    let frame = corners.iter().fold(none, |r, p| {
++        [
++            r[0].min(p[0]),
++            r[1].min(p[1]),
++            r[2].max(p[0]),
++            r[3].max(p[1]),
++        ]
++    });
++    Outline { frame, corners }
++}
++
++/// How far two rectangles lie apart along x and along y; less than 0 where they overlap on that axis.
++fn apart(a: &Rect, b: &Rect, at: (f64, f64), to: (f64, f64)) -> (f64, f64) {
++    let x = ((b[0] + to.0) - (a[2] + at.0)).max((a[0] + at.0) - (b[2] + to.0));
++    let y = ((b[1] + to.1) - (a[3] + at.1)).max((a[1] + at.1) - (b[3] + to.1));
++    (x, y)
++}
++
++fn between(a: &Rect, b: &Rect, at: (f64, f64), to: (f64, f64)) -> f64 {
++    let (x, y) = apart(a, b, at, to);
++    length(0f64.max(x), 0f64.max(y))
++}
++
++fn corners(r: &Rect) -> [Point; 4] {
++    [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]]
++}
++
++fn sides(corners: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
++    let next = corners.iter().cycle().skip(1);
++    corners.iter().zip(next).map(|(a, b)| (*a, *b))
++}
++
++/// How far a part at `at` lies from the point `to`; 0 when it holds it.
++fn to_point(part: &Turned, at: (f64, f64), to: (f64, f64)) -> f64 {
++    let point = [[to.0 - at.0, to.1 - at.1]];
++    let boxed = part.covers.iter().map(|r| between(r, &[0.0; 4], at, to));
++    let slanted = part.outlines.iter().map(|o| {
++        if meet(&o.corners, &point) {
++            return 0.0;
++        }
++        let way = nearest(&o.corners, &point, [1.0; 2]);
++        length(way[0], way[1])
++    });
++    boxed.chain(slanted).fold(f64::INFINITY, f64::min)
++}
++
++/// Whether two outlines share a point; where they only touch, `nearest` tells it as well.
++fn meet(a: &[Point], b: &[Point]) -> bool {
++    let side = |p: Point, q: Point, r: Point| {
++        (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
++    };
++    let cross = |(p, q): (Point, Point), (r, s): (Point, Point)| {
++        side(p, q, r) * side(p, q, s) < 0.0 && side(r, s, p) * side(r, s, q) < 0.0
++    };
++    let inside = |p: Point, of: &[Point]| {
++        let left = |(q, r): &(Point, Point)| {
++            (q[1] > p[1]) != (r[1] > p[1])
++                && p[0] < q[0] + (p[1] - q[1]) * (r[0] - q[0]) / (r[1] - q[1])
++        };
++        sides(of).filter(left).count() % 2 == 1
++    };
++    sides(a).any(|one| sides(b).any(|other| cross(one, other)))
++        || inside(a[0], b)
++        || inside(b[0], a)
++}
++
++/// The way between two outlines that is shortest in the lengths given; of two as short the one longer in `units`.
++///
++/// Its twin is `nearest_vector` in the judge's `polygon.py`.
++fn nearest(a: &[Point], b: &[Point], units: [f64; 2]) -> Point {
++    let mut best = (f64::INFINITY, [0.0; 2]);
++    let real = |way: Point| length(way[0] * units[0], way[1] * units[1]);
++    for (one, other) in [(a, b), (b, a)] {
++        for p in one {
++            for (q, r) in sides(other) {
++                let (x, y) = (r[0] - q[0], r[1] - q[1]);
++                let all = x * x + y * y;
++                let along = if all <= ALIKE * ALIKE {
++                    0.0
++                } else {
++                    (((p[0] - q[0]) * x + (p[1] - q[1]) * y) / all).clamp(0.0, 1.0)
++                };
++                let way = [q[0] + along * x - p[0], q[1] + along * y - p[1]];
++                let far = length(way[0], way[1]);
++                if far < best.0 - ALIKE || far <= best.0 + ALIKE && real(way) > real(best.1) {
++                    best = (far, way);
++                }
++            }
++        }
++    }
++    best.1
++}
++
++/// How much of `room` is missing between two outlines, each given with the box round it; 0 when none.
++///
++/// The way between them that takes up the largest share of the room decides.
++fn outline_lack(
++    room: [f64; 2],
++    a: (&Rect, &[Point]),
++    b: (&Rect, &[Point]),
++    at: (f64, f64),
++    to: (f64, f64),
++) -> f64 {
++    let (x, y) = apart(a.0, b.0, at, to);
++    if length(0f64.max(x) / room[0], 0f64.max(y) / room[1]) >= 1.0 {
++        return 0.0;
++    }
++    let put = |corners: &[Point], (x, y): (f64, f64)| -> Vec<Point> {
++        let one = |p: &Point| [(p[0] + x) / room[0], (p[1] + y) / room[1]];
++        corners.iter().map(one).collect()
++    };
++    let (one, other) = (put(a.1, at), put(b.1, to));
++    if x > 0.0 || y > 0.0 || !meet(&one, &other) {
++        let way = nearest(&one, &other, room);
++        let far = length(way[0] * room[0], way[1] * room[1]);
++        if far > TOUCHING {
++            return far / length(way[0], way[1]) - far;
++        }
++    }
++    wanted_room(room, x, y)
++}
++
++fn left_turn(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> bool {
++    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0) > 0.0
++}
++
++fn wide(p: &Part, turn: usize) -> f64 {
++    if turn & 1 == 1 {
++        p.size.1
++    } else {
++        p.size.0
++    }
++}
++
++fn high(p: &Part, turn: usize) -> f64 {
++    if turn & 1 == 1 {
++        p.size.0
++    } else {
++        p.size.1
++    }
++}
++
++/// Lengths along x and y after `turn` quarter turns.
++fn swung(along: [f64; 2], turn: usize) -> [f64; 2] {
++    if turn & 1 == 1 {
++        [along[1], along[0]]
++    } else {
++        along
++    }
++}
++
++/// The room the plug of `p` needs beside `other` along x and y, `p` turned by `turn`.
++fn plug_room(p: &Part, turn: usize, other: &Part) -> [f64; 2] {
++    match p.plug {
++        Some(room) if other.low => swung(room.beside_low, turn),
++        Some(room) => swung(room.beside_tall, turn),
++        None => [0.0; 2],
++    }
++}
++
++/// The room that holds between two boxes `x` and `y` apart, less than 0 where they overlap along that axis.
++///
++/// Past a corner the room goes over from the one to the other as an ellipse does. For boxes that touch or overlap the
++/// axis on which they are further apart decides. Its twin is `wanted_room` in the judge's `plug_room.py`.
++fn wanted_room(room: [f64; 2], x: f64, y: f64) -> f64 {
++    if room[0] == room[1] {
++        room[0]
++    } else if x.min(y) > 0.0 && x.max(y) > TOUCHING {
++        length(x, y) / length(x / room[0], y / room[1])
++    } else if (x - y).abs() <= TOUCHING {
++        room[0].max(room[1])
++    } else if x > y {
++        room[0]
++    } else {
++        room[1]
++    }
++}
++
++/// Whether a part lies upright after `turn` quarter turns.
++fn upright(p: &Part, turn: usize) -> bool {
++    (p.long == Long::Upright) ^ (turn & 1 == 1)
++}
++
++impl<'a> Search<'a> {
++    fn new(given: &'a Problem, want: &'a Options) -> Self {
++        let n = given.parts.len();
++        let kinds = given
++            .parts
++            .iter()
++            .filter_map(|p| p.kind)
++            .max()
++            .map_or(0, |k| k + 1);
++        let nets = given
++            .parts
++            .iter()
++            .flat_map(|p| &p.pads)
++            .map(|p| p.net + 1)
++            .max()
++            .unwrap_or(0);
++        let block_count = given.blocks.iter().flatten().max().map_or(0, |b| b + 1);
++        let mut borders = vec![vec![false; block_count]; n];
++        for &(part, block) in &given.borders {
++            borders[part][block] = true;
++        }
++        let shape = given
++            .parts
++            .iter()
++            .map(|p| {
++                std::array::from_fn(|k| Turned {
++                    courtyard: p.courtyard.iter().map(|r| turned(*r, k)).collect(),
++                    covers: p.covers.iter().map(|r| turned(*r, k)).collect(),
++                    outlines: p.outlines.iter().map(|o| outline(o, k)).collect(),
++                    pads: p
++                        .pads
++                        .iter()
++                        .map(|q| {
++                            let at = (0..k).fold(q.at, |(x, y), _| (y, -x));
++                            Pad { net: q.net, at }
++                        })
++                        .collect(),
++                    copper: p.copper.iter().map(|r| turned(*r, k)).collect(),
++                    pad_box: turned(p.pad_box.map_or([0.0; 4], |b| b.1), k),
++                })
++            })
++            .collect();
++        let cap_shape = given
++            .caps
++            .iter()
++            .map(|c| {
++                (
++                    std::array::from_fn(|k| turned(c.pad, k)),
++                    std::array::from_fn(|k| turned(c.pin, k)),
++                )
++            })
++            .collect();
++        let columns = ((given.board[2] - given.board[0]) / CELL + 1e-6) as usize;
++        let lines = ((given.board[3] - given.board[1]) / CELL + 1e-6) as usize;
++        let words = columns.div_ceil(64);
++        let mut made = Search {
++            given,
++            want,
++            shape,
++            cap_shape,
++            apart: vec![vec![want.gap; n]; n],
++            via_room: Vec::new(),
++            kinds,
++            nets,
++            block_count,
++            borders,
++            header_turn: vec![None; kinds],
++            kind_weight: vec![1.0; kinds],
++            turn_weight: vec![1.0; kinds],
++            near: Vec::new(),
++            near_price: 5.0 * want.start,
++            inverted: Vec::new(),
++            link_price: 0.0,
++            broken_price: 1.0,
++            start_link: 1.0,
++            start_empty: 0.0,
++            lacks_much: Vec::new(),
++            columns,
++            lines,
++            words,
++            standing: vec![0; words * lines],
++            keep: Scratch::default(),
++        };
++        made.read_start();
++        made
++    }
++
++    /// What of the start the search keeps to.
++    fn read_start(&mut self) {
++        let parts = &self.given.parts;
++        for (i, a) in parts.iter().enumerate() {
++            for (j, b) in parts.iter().enumerate() {
++                if a.role == Role::Free && b.role == Role::Free {
++                    continue;
++                }
++                let mut g = 1e9f64;
++                for p in &a.courtyard {
++                    for q in &b.courtyard {
++                        let x = (q[0] + b.at.0 - p[2] - a.at.0).max(p[0] + a.at.0 - q[2] - b.at.0);
++                        let y = (q[1] + b.at.1 - p[3] - a.at.1).max(p[1] + a.at.1 - q[3] - b.at.1);
++                        g = g.min(x.max(y));
++                    }
++                }
++                self.apart[i][j] = 0f64.max(self.want.gap.min(0f64.max(g)));
++            }
++        }
++        self.via_room = parts
++            .iter()
++            .map(|p| {
++                given_vias(self.given)
++                    .map(|(at, room)| room.min(copper_gap(&p.copper, p.at, at)))
++                    .collect()
++            })
++            .collect();
++        let mut heads = vec![[0usize; 4]; self.kinds];
++        for p in parts {
++            if let (true, Some(k)) = (p.header, p.kind) {
++                heads[k][p.turn & 3] += 1;
++                self.turn_weight[k] = self.want.must;
++            }
++        }
++        for (k, h) in heads.iter().enumerate() {
++            for z in 0..4 {
++                if h[z] > 0 && self.header_turn[k].is_none_or(|w| h[z] > h[w]) {
++                    self.header_turn[k] = Some(z);
++                }
++            }
++        }
++        for c in &self.given.caps {
++            if let (true, Some(k)) = (c.bulk, parts[c.part].kind) {
++                self.kind_weight[k] = self.want.must;
++                self.turn_weight[k] = self.want.must;
++            }
++        }
++        for i in 0..parts.len() {
++            for j in i + 1..parts.len() {
++                if self.may_be_near(i) && self.may_be_near(j) && were_near(&parts[i], &parts[j]) {
++                    self.near.push((i, j));
++                }
++            }
++        }
++        let far = |q: usize| {
++            let (a, b) = (parts[self.given.entry[0]].at, parts[self.given.entry[q]].at);
++            length(b.0 - a.0, b.1 - a.1)
++        };
++        self.inverted = (0..self.given.entry.len())
++            .map(|i| i >= 2 && far(i - 1) > far(i))
++            .collect();
++    }
++
++    fn may_be_near(&self, i: usize) -> bool {
++        let p = &self.given.parts[i];
++        p.role == Role::Free && !p.header && p.kind.is_some_and(|k| self.kind_weight[k] == 1.0)
++    }
++
++    /// The gap of two neighbours in a row, `along` 0 for a level one and 1 for an upright one.
++    fn gap(&self, (i, j): (usize, usize), turn: &[usize], along: usize, gap: f64) -> f64 {
++        let (p, o) = (&self.given.parts[i], &self.given.parts[j]);
++        gap.max(plug_room(p, turn[i], o)[along])
++            .max(plug_room(o, turn[j], p)[along])
++    }
++
++    /// Puts the parts of a unit on its line, from its middle outwards.
++    fn lay(&self, s: &mut State, k: usize) {
++        let State { units, turn, x, y } = s;
++        let u = &units[k];
++        let parts = &self.given.parts;
++        let along = usize::from(u.upright);
++        let size = |i: usize| {
++            if u.upright {
++                high(&parts[i], turn[i])
++            } else {
++                wide(&parts[i], turn[i])
++            }
++        };
++        let mut all = 0.0;
++        for &i in &u.parts {
++            all += size(i);
++        }
++        for pair in u.parts.windows(2) {
++            all += self.gap((pair[0], pair[1]), turn, along, u.gap);
++        }
++        let mut c = (if u.upright { u.y } else { u.x }) - all / 2.0;
++        for (q, &i) in u.parts.iter().enumerate() {
++            let z = size(i);
++            if u.upright {
++                x[i] = u.x;
++                y[i] = c + z / 2.0;
++            } else {
++                y[i] = u.y;
++                x[i] = c + z / 2.0;
++            }
++            c += z + u
++                .parts
++                .get(q + 1)
++                .map_or(0.0, |&j| self.gap((i, j), turn, along, u.gap));
++        }
++    }
++
++    /// By how much the state breaks the rules no state may break; 0 when it breaks none.
++    ///
++    /// The parts that break one are marked in the scratch.
++    fn broken(&mut self, s: &State) -> f64 {
++        let mut breaks = std::mem::take(&mut self.keep.breaks);
++        breaks.clear();
++        breaks.resize(self.given.parts.len(), false);
++        let hard = self.broken_by(s, &mut breaks);
++        self.keep.breaks = breaks;
++        hard
++    }
++
++    fn broken_by(&self, s: &State, breaks: &mut [bool]) -> f64 {
++        let parts = &self.given.parts;
++        let board = &self.given.board;
++        let mut hard = 0.0;
++        for (i, p) in parts.iter().enumerate() {
++            if p.role == Role::Stands {
++                continue;
++            }
++            let (x, y, t) = (s.x[i], s.y[i], s.turn[i]);
++            let (w, h) = (wide(p, t) / 2.0, high(p, t) / 2.0);
++            let before = hard;
++            if !p.overhang {
++                let out = 0f64.max(board[0] - (x - w))
++                    + 0f64.max(x + w - board[2])
++                    + 0f64.max(board[1] - (y - h))
++                    + 0f64.max(y + h - board[3]);
++                if out > 1e-9 {
++                    hard += 5.0 + out;
++                }
++                let b = &self.shape[i][t].pad_box;
++                let room = p.pad_box.map_or(0.0, |b| b.0);
++                let side = (x + b[0] - board[0]).min(board[2] - x - b[2]);
++                let short = room - side.min((y + b[1] - board[1]).min(board[3] - y - b[3]));
++                if short > TOUCH {
++                    hard += 2.0 + short;
++                }
++            }
++            for q in &self.given.holes {
++                let g = length(0f64.max((q.0 - x).abs() - w), 0f64.max((q.1 - y).abs() - h));
++                if g < HOLE_ROOM {
++                    hard += 2.0 + HOLE_ROOM - g;
++                }
++            }
++            for ((at, _), room) in given_vias(self.given).zip(&self.via_room[i]) {
++                if (at.0 - x).abs() < w + room && (at.1 - y).abs() < h + room {
++                    let g = copper_gap(&self.shape[i][t].copper, (x, y), at);
++                    if g < room - TOUCH {
++                        hard += 2.0 + room - g;
++                    }
++                }
++            }
++            for (j, o) in parts.iter().enumerate() {
++                if j == i || (o.role != Role::Stands && j < i) || o.hole {
++                    continue;
++                }
++                let u = s.turn[j];
++                let m = self.apart[i][j] - TOUCH;
++                if (x - s.x[j]).abs() >= w + wide(o, u) / 2.0 + m
++                    || (y - s.y[j]).abs() >= h + high(o, u) / 2.0 + m
++                {
++                    continue;
++                }
++                for a in &self.shape[i][t].courtyard {
++                    for b in &self.shape[j][u].courtyard {
++                        let ox = (a[2] + x).min(b[2] + s.x[j]) - (a[0] + x).max(b[0] + s.x[j]) + m;
++                        let oy = (a[3] + y).min(b[3] + s.y[j]) - (a[1] + y).max(b[1] + s.y[j]) + m;
++                        if ox > 0.0 && oy > 0.0 {
++                            hard += 1.5 + 2.0 * ox.min(oy);
++                            breaks[j] = true;
++                        }
++                    }
++                }
++            }
++            breaks[i] |= hard > before;
++        }
++        let at = |i: usize| (s.x[i], s.y[i]);
++        for (c, (pad, pin)) in self.given.caps.iter().zip(&self.cap_shape) {
++            let g = between(
++                &pad[s.turn[c.part]],
++                &pin[s.turn[c.serves]],
++                at(c.part),
++                at(c.serves),
++            ) - c.round;
++            if g > c.limit + 1e-4 {
++                hard += 3.0 + 2.0 * (g - c.limit);
++                breaks[c.part] = true;
++            }
++        }
++        for h in &self.given.heats {
++            let g = self.courtyard_gap(s, h.part, h.hot);
++            if g < h.limit - 1e-3 {
++                hard += 2.0 + (h.limit - g);
++                breaks[h.part] = true;
++            }
++        }
++        let entry = &self.given.entry;
++        for i in 2..entry.len() {
++            let far = |q: usize| length(s.x[q] - s.x[entry[0]], s.y[q] - s.y[entry[0]]);
++            let v = far(entry[i - 1]) - far(entry[i]);
++            if v > 0.0 && !self.inverted[i] {
++                hard += 2.0 + v;
++                breaks[entry[i]] = true;
++            }
++        }
++        hard
++    }
++
++    fn courtyard_gap(&self, s: &State, i: usize, j: usize) -> f64 {
++        let mut g = 1e9f64;
++        for a in &self.shape[i][s.turn[i]].courtyard {
++            for b in &self.shape[j][s.turn[j]].courtyard {
++                g = g.min(between(a, b, (s.x[i], s.y[i]), (s.x[j], s.y[j])));
++            }
++        }
++        g
++    }
++
++    /// How much of the room its plug needs part `i` lacks beside part `j`, 0 or less when none.
++    fn plug_lack(&self, s: &State, i: usize, j: usize) -> f64 {
++        let (p, o) = (&self.given.parts[i], &self.given.parts[j]);
++        let (t, u) = (s.turn[i], s.turn[j]);
++        let room = plug_room(p, t, o);
++        let (x, y) = ((s.x[i] - s.x[j]).abs(), (s.y[i] - s.y[j]).abs());
++        if room == [0.0; 2]
++            || x >= wide(p, t) / 2.0 + wide(o, u) / 2.0 + room[0]
++            || y >= high(p, t) / 2.0 + high(o, u) / 2.0 + room[1]
++        {
++            return 0.0;
++        }
++        let (at, to) = ((s.x[i], s.y[i]), (s.x[j], s.y[j]));
++        let (mine, theirs) = (&self.shape[i][t], &self.shape[j][u]);
++        if o.hole && room[0] == room[1] {
++            // The same all round: the middle of the hole keeps the room and half its width.
++            let far = to_point(mine, at, to) - o.size.0.max(o.size.1) / 2.0;
++            return room[0] - 0f64.max(far);
++        }
++        let mut most = f64::NEG_INFINITY;
++        for a in &mine.covers {
++            for b in &theirs.covers {
++                let (x, y) = apart(a, b, at, to);
++                most = most.max(wanted_room(room, x, y) - length(0f64.max(x), 0f64.max(y)));
++            }
++            for b in &theirs.outlines {
++                let lack = outline_lack(room, (a, &corners(a)), (&b.frame, &b.corners), at, to);
++                most = most.max(lack);
++            }
++        }
++        for a in &mine.outlines {
++            for b in &theirs.covers {
++                let lack = outline_lack(room, (&a.frame, &a.corners), (b, &corners(b)), at, to);
++                most = most.max(lack);
++            }
++            for b in &theirs.outlines {
++                let other = (&b.frame, &b.corners[..]);
++                most = most.max(outline_lack(room, (&a.frame, &a.corners), other, at, to));
++            }
++        }
++        most
++    }
++
++    /// The pairs that lack plug room and by how much, the larger lack of the two where both have a plug.
++    ///
++    /// Two parts that stand are left out unless `standing` asks for them: no move mends what they lack.
++    fn plug_lacks<'s>(
++        &'s self,
++        s: &'s State,
++        standing: bool,
++    ) -> impl Iterator<Item = (usize, usize, f64)> + 's {
++        let parts = &self.given.parts;
++        let plugs = parts.iter().enumerate().filter(|(_, p)| p.plug.is_some());
++        let pairs = plugs.flat_map(move |(i, p)| {
++            let beside = parts.iter().enumerate().filter(move |&(j, o)| {
++                let still = p.role == Role::Stands && o.role == Role::Stands && !standing;
++                !(j == i || still || o.keep_out || (o.plug.is_some() && j < i))
++            });
++            beside.map(move |(j, _)| (i, j))
++        });
++        pairs.filter_map(|(i, j)| {
++            let lack = self.pair_lack(s, i, j);
++            (lack > LACKS).then_some((i, j, lack))
++        })
++    }
++
++    /// How much plug room the pairs lack one part of which moves, with 0.25 for each pair that lacks any.
++    ///
++    /// A part that breaks a rule gains nothing by it at a pair that lacked much at the start: that pair counts for no
++    /// less than it did then. Else a plug whose room is nowhere to be had would spend the search off the board, where
++    /// it lacks nothing, and no legal state but the start would be met.
++    fn plug_short(&self, s: &State) -> f64 {
++        let price = |lack: f64| if lack > LACKS { 0.25 + lack } else { 0.0 };
++        let lacks = self
++            .plug_lacks(s, false)
++            .fold(0.0, |all, (_, _, lack)| all + 0.25 + lack);
++        let gained = self
++            .lacks_much
++            .iter()
++            .filter(|(i, j, _)| self.keep.breaks[*i] || self.keep.breaks[*j])
++            .map(|&(i, j, was)| 0f64.max(price(was) - price(self.pair_lack(s, i, j))));
++        lacks + gained.sum::<f64>()
++    }
++
++    /// The larger lack of the two where both have a plug.
++    fn pair_lack(&self, s: &State, i: usize, j: usize) -> f64 {
++        self.plug_lack(s, i, j).max(self.plug_lack(s, j, i))
++    }
++
++    /// The length of the shortest tree over each net's pads; the trees go to the scratch.
++    fn links(&mut self, s: &State) -> f64 {
++        let keep = &mut self.keep;
++        keep.nets.resize_with(self.nets, Vec::new);
++        keep.nets.iter_mut().for_each(Vec::clear);
++        for (i, shape) in self.shape.iter().enumerate() {
++            for p in &shape[s.turn[i]].pads {
++                keep.nets[p.net].push((p.at.0 + s.x[i], p.at.1 + s.y[i]));
++            }
++        }
++        keep.edges.clear();
++        let mut all = 0.0;
++        for (net, q) in keep.nets.iter().enumerate() {
++            if q.len() < 2 {
++                continue;
++            }
++            keep.far.clear();
++            keep.far.resize(q.len(), (1e18, 0, false));
++            keep.far[0].2 = true;
++            let mut last = 0;
++            for _ in 1..q.len() {
++                let mut next: Option<usize> = None;
++                for i in 0..q.len() {
++                    if keep.far[i].2 {
++                        continue;
++                    }
++                    let (x, y) = (q[i].0 - q[last].0, q[i].1 - q[last].1);
++                    let v = x * x + y * y;
++                    if v < keep.far[i].0 {
++                        keep.far[i].0 = v;
++                        keep.far[i].1 = last;
++                    }
++                    if next.is_none_or(|b| keep.far[i].0 < keep.far[b].0) {
++                        next = Some(i);
++                    }
++                }
++                let Some(b) = next else { break };
++                let from = q[keep.far[b].1];
++                all += keep.far[b].0.sqrt();
++                keep.edges.push(([q[b].0, q[b].1, from.0, from.1], net));
++                keep.far[b].2 = true;
++                last = b;
++            }
++        }
++        all
++    }
++
++    fn crossings(&self) -> usize {
++        let edges = &self.keep.edges;
++        let mut count = 0;
++        for (i, (a, net)) in edges.iter().enumerate() {
++            let (x0, x1) = (a[0].min(a[2]), a[0].max(a[2]));
++            let (y0, y1) = (a[1].min(a[3]), a[1].max(a[3]));
++            let (p, q) = ((a[0], a[1]), (a[2], a[3]));
++            for (b, other) in &edges[i + 1..] {
++                if net == other
++                    || b[0].max(b[2]) < x0
++                    || b[0].min(b[2]) > x1
++                    || b[1].max(b[3]) < y0
++                    || b[1].min(b[3]) > y1
++                {
++                    continue;
++                }
++                let (r, t) = ((b[0], b[1]), (b[2], b[3]));
++                if left_turn(p, q, r) != left_turn(p, q, t)
++                    && left_turn(r, t, p) != left_turn(r, t, q)
++                {
++                    count += 1;
++                }
++            }
++        }
++        count
++    }
++
++    /// The price of what the eye sees: lines, kinds on more than one, parts turned otherwise, kinds mixed in a row.
++    fn look(&mut self, s: &State) -> Look {
++        let (parts, want, keep) = (&self.given.parts, self.want, &mut self.keep);
++        let mut must = 0.0;
++        if self.near_price > 0.0 {
++            keep.unit_of.clear();
++            keep.unit_of.resize(parts.len(), usize::MAX);
++            for (k, u) in s.units.iter().enumerate() {
++                for &i in &u.parts {
++                    keep.unit_of[i] = k;
++                }
++            }
++            let split = self
++                .near
++                .iter()
++                .filter(|(i, j)| keep.unit_of[*i] != keep.unit_of[*j])
++                .count();
++            must += self.near_price * split as f64;
++        }
++        keep.kind_units.clear();
++        keep.kind_units.resize(self.kinds, 0);
++        let (mut sides, mut odd, mut faces) = (0, 0, 0.0);
++        for u in &s.units {
++            keep.seen.clear();
++            keep.seen.resize(self.kinds, false);
++            let (mut last, mut stand, mut lie) = (usize::MAX, 0usize, 0usize);
++            for &i in &u.parts {
++                let Some(k) = parts[i].kind else { continue };
++                if !keep.seen[k] {
++                    keep.seen[k] = true;
++                    keep.kind_units[k] += 1;
++                } else if last != k {
++                    sides += 1;
++                    must += (self.kind_weight[k] - 1.0) * 12.0;
++                }
++                last = k;
++                if parts[i].long != Long::Square {
++                    if upright(&parts[i], s.turn[i]) {
++                        stand += 1
++                    } else {
++                        lie += 1
++                    }
++                }
++            }
++            odd += stand.min(lie);
++            keep.marks.clear();
++            for &i in &u.parts {
++                let Some((family, quarter)) = parts[i].mark else {
++                    continue;
++                };
++                let at = keep.marks.iter().position(|m| m.0 == family);
++                let at = at.unwrap_or_else(|| {
++                    keep.marks.push((family, [0; 4]));
++                    keep.marks.len() - 1
++                });
++                keep.marks[at].1[(quarter + s.turn[i]) & 3] += 1;
++            }
++            for (_, looks) in &keep.marks {
++                odd += looks.iter().sum::<usize>() - looks.iter().max().unwrap_or(&0);
++            }
++        }
++        for pair in s.units.iter().flat_map(|u| u.parts.windows(2)) {
++            let (a, b) = (&parts[pair[0]], &parts[pair[1]]);
++            let turn = (s.turn[pair[0]], s.turn[pair[1]]);
++            if let (Some(k), true) = (a.kind, a.kind == b.kind) {
++                if a.faces.iter().any(|p| {
++                    b.faces
++                        .iter()
++                        .any(|q| p.0 == q.0 && (p.1 + turn.0 + 2) & 3 == (q.1 + turn.1) & 3)
++                }) {
++                    faces += self.turn_weight[k];
++                }
++            }
++        }
++        let mut split = 0;
++        for k in 0..self.kinds {
++            if keep.kind_units[k] > 1 {
++                split += keep.kind_units[k] - 1;
++                must += (self.kind_weight[k] - 1.0) * want.kind * (keep.kind_units[k] - 1) as f64;
++            }
++        }
++        keep.turns.clear();
++        keep.turns.resize(self.kinds, [0; 4]);
++        for (i, p) in parts.iter().enumerate() {
++            if let Some(k) = p.kind {
++                let a = (p.turn + s.turn[i]) & 3;
++                keep.turns[k][if p.polar { a } else { a & 1 }] += 1;
++            }
++        }
++        for (k, t) in keep.turns.iter().enumerate() {
++            let all: usize = t.iter().sum();
++            let most = self.header_turn[k].map_or_else(|| *t.iter().max().unwrap_or(&0), |z| t[z]);
++            odd += all - most;
++            must += (self.turn_weight[k] - 1.0) * want.turn * (all - most) as f64;
++        }
++        Look {
++            must,
++            units: s.units.len(),
++            split,
++            odd,
++            sides,
++            faces,
++        }
++    }
++
++    /// Parts inside another block's outline, and by how much the wide blocks are too wide.
++    fn blocks(&mut self, s: &State) -> (usize, f64) {
++        let (given, keep) = (self.given, &mut self.keep);
++        keep.hulls.resize_with(self.block_count, Vec::new);
++        let mut spread = 0.0;
++        for (k, hull) in keep.hulls.iter_mut().enumerate() {
++            keep.points.clear();
++            hull.clear();
++            let (mut own, mut count) = (0.0, 0);
++            for i in (0..given.parts.len()).filter(|i| given.blocks[*i] == Some(k)) {
++                count += 1;
++                for a in &self.shape[i][s.turn[i]].courtyard {
++                    own += (a[2] - a[0]) * (a[3] - a[1]);
++                    for z in 0..4 {
++                        let x = if z & 1 == 1 { a[2] } else { a[0] };
++                        let y = if z & 2 == 2 { a[3] } else { a[1] };
++                        keep.points.push((s.x[i] + x, s.y[i] + y));
++                    }
++                }
++            }
++            if keep.points.is_empty() {
++                continue;
++            }
++            keep.points
++                .sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
++            half_hull(hull, keep.points.iter());
++            half_hull(hull, keep.points.iter().rev());
++            let mut area = 0.0;
++            for (z, a) in hull.iter().enumerate() {
++                let b = hull[(z + 1) % hull.len()];
++                area += a.0 * b.1 - b.0 * a.1;
++            }
++            let area = f64::abs(area) / 2.0;
++            if count >= 4 && area > 3.0 * own {
++                spread += area / own - 3.0;
++            }
++        }
++        let mut inside = 0;
++        for i in 0..given.parts.len() {
++            let Some(own) = given.blocks[i] else { continue };
++            for (k, hull) in keep.hulls.iter().enumerate() {
++                if k == own || self.borders[i][k] || hull.is_empty() {
++                    continue;
++                }
++                let held = hull.iter().enumerate().all(|(z, a)| {
++                    let b = hull[(z + 1) % hull.len()];
++                    (b.0 - a.0) * (s.y[i] - a.1) - (b.1 - a.1) * (s.x[i] - a.0) >= 0.0
++                });
++                inside += usize::from(held);
++            }
++        }
++        (inside, spread)
++    }
++
++    fn mark(&self, map: &mut [u64], at: (f64, f64), w: f64, h: f64) {
++        let first = |v: f64| 0f64.max((v / CELL - 0.5 - 1e-9).ceil()) as usize;
++        let last = |v: f64| (v / CELL - 0.5 + 1e-9).floor();
++        let (x, y) = (at.0, at.1);
++        let (a, b) = (
++            first(x - w / 2.0 - self.given.board[0]),
++            last(x + w / 2.0 - self.given.board[0]),
++        );
++        let (c, d) = (
++            first(y - h / 2.0 - self.given.board[1]),
++            last(y + h / 2.0 - self.given.board[1]),
++        );
++        if b < a as f64 || d < c as f64 {
++            return;
++        }
++        let (b, d) = (
++            (b as usize).min(self.columns - 1),
++            (d as usize).min(self.lines - 1),
++        );
++        for j in c..=d {
++            for i in a..=b {
++                map[j * self.words + (i >> 6)] |= 1 << (i & 63);
++            }
++        }
++    }
++
++    /// The width and height round a part that leave nothing empty: its box and the room its plug needs.
++    fn filled(&self, p: &Part, turn: usize) -> (f64, f64) {
++        let room = p.plug.filter(|_| self.want.plug_fills);
++        let [x, y] = room.map_or([0.0; 2], |room| swung(room.beside_tall, turn));
++        (wide(p, turn) + 2.0 * x, high(p, turn) + 2.0 * y)
++    }
++
++    /// The largest rectangle of the board that no part's box, nor the room its plug needs, reaches into, mm2.
++    fn empty(&mut self, s: &State) -> f64 {
++        let mut map = std::mem::take(&mut self.keep.map);
++        map.clone_from(&self.standing);
++        for (i, p) in self.given.parts.iter().enumerate() {
++            if p.role != Role::Stands {
++                let (w, h) = self.filled(p, s.turn[i]);
++                self.mark(&mut map, (s.x[i], s.y[i]), w, h);
++            }
++        }
++        let (free_from, stack) = (&mut self.keep.free_from, &mut self.keep.stack);
++        free_from.clear();
++        free_from.resize(self.columns, 0);
++        let mut most = 0;
++        for j in 0..self.lines {
++            let row = &map[j * self.words..(j + 1) * self.words];
++            if j > 0 {
++                let above = &map[(j - 1) * self.words..j * self.words];
++                for (word, (was, is)) in above.iter().zip(row).enumerate() {
++                    let mut freed = was & !is;
++                    while freed != 0 {
++                        free_from[word * 64 + freed.trailing_zeros() as usize] = j;
++                        freed &= freed - 1;
++                    }
++                }
++            }
++            // A rectangle that nothing below ends goes on into the next line, so only the others are measured.
++            if j + 1 < self.lines {
++                let below = &map[(j + 1) * self.words..(j + 2) * self.words];
++                if row.iter().zip(below).all(|(is, next)| next & !is == 0) {
++                    continue;
++                }
++            }
++            stack.clear();
++            for i in 0..=self.columns {
++                let free = i < self.columns && row[i >> 6] >> (i & 63) & 1 == 0;
++                let c = if free { j + 1 - free_from[i] } else { 0 };
++                let mut from = i;
++                while let Some(&(start, h)) = stack.last() {
++                    if h < c {
++                        break;
++                    }
++                    stack.pop();
++                    from = start;
++                    most = most.max(h * (i - from));
++                }
++                if c > 0 {
++                    stack.push((from, c));
++                }
++            }
++        }
++        self.keep.map = map;
++        most as f64 * CELL * CELL
++    }
++
++    /// The price of a state. One above `limit` is told as endless as soon as that is sure: no part of it is negative.
++    fn price(&mut self, s: &State, limit: f64) -> Price {
++        const ENDLESS: Price = Price {
++            all: f64::INFINITY,
++            broken: f64::INFINITY,
++            link: 0.0,
++            crossings: 0,
++            room: 0.0,
++        };
++        let want = self.want;
++        // What the sum below may lose to rounding, so that an early no is never one the whole sum would not say.
++        let sure = limit + 1e-6 * (1.0 + limit.abs());
++        let broken = self.broken(s);
++        let hard = self.broken_price * 30.0 * broken;
++        if hard > sure {
++            return ENDLESS;
++        }
++        let look = self.look(s);
++        let seen = look.must
++            + want.line * look.units as f64
++            + want.kind * look.split as f64
++            + want.turn * look.odd as f64
++            + want.side * look.sides as f64
++            + want.face * look.faces;
++        if hard + seen > sure {
++            return ENDLESS;
++        }
++        let link = self.links(s);
++        let long =
++            want.link * link + self.link_price * 0f64.max(link - want.link_share * self.start_link);
++        if hard + seen + long > sure {
++            return ENDLESS;
++        }
++        let room = self.plug_short(s);
++        let mut way = 0.0;
++        for (i, p) in self.given.parts.iter().enumerate() {
++            if p.role != Role::Stands {
++                way += (s.x[i] - p.at.0).abs() + (s.y[i] - p.at.1).abs();
++            }
++        }
++        if hard + seen + long + want.plug * room + want.start * way > sure {
++            return ENDLESS;
++        }
++        let (inside, spread) = if want.block > 0.0 && self.block_count > 0 {
++            self.blocks(s)
++        } else {
++            (0, 0.0)
++        };
++        let crossings = self.crossings();
++        let mut all = look.must
++            + want.plug * room
++            + want.block * inside as f64
++            + want.spread * spread
++            + want.line * look.units as f64
++            + want.kind * look.split as f64
++            + want.turn * look.odd as f64
++            + want.side * look.sides as f64
++            + want.face * look.faces
++            + want.cross * crossings as f64
++            + want.link * link
++            + want.start * way
++            + self.link_price * 0f64.max(link - want.link_share * self.start_link)
++            + self.broken_price * 30.0 * broken;
++        if want.empty > 0.0 && all <= limit {
++            let empty = self.empty(s);
++            all += want.empty * empty
++                + want.empty_over * 0f64.max(empty - want.empty_share * self.start_empty);
++        }
++        Price {
++            all,
++            broken,
++            link,
++            crossings,
++            room,
++        }
++    }
++
++    /// Changes `s` in one of the ways the search knows; `false` when this one came to nothing.
++    #[allow(clippy::too_many_lines)] // one branch per kind of change, each a few lines
++    fn change(&self, s: &mut State, heat: f64, r: &mut Random) -> bool {
++        let parts = &self.given.parts;
++        let n = s.units.len();
++        if n == 0 {
++            return false;
++        }
++        let a = r.below(n);
++        let what = r.share();
++        let far = 0.3f64.max(20f64.min(heat * 0.8));
++        let alone = |p: usize| parts[p].role == Role::Alone;
++        if what < 0.38 {
++            let f = if r.share() < 0.5 {
++                0.1 * (1 + r.below(5)) as f64
++            } else {
++                far
++            };
++            let u = &mut s.units[a];
++            u.x += tenth((r.share() * 2.0 - 1.0) * f);
++            u.y += tenth((r.share() * 2.0 - 1.0) * f);
++            if r.share() < 0.2 {
++                if r.below(2) == 1 {
++                    u.x = tenth(u.x)
++                } else {
++                    u.y = tenth(u.y)
++                }
++            }
++            self.lay(s, a);
++            return true;
++        }
++        if what < 0.5 {
++            let State { units, turn, .. } = s;
++            let held = &units[a].parts;
++            match r.below(3) {
++                0 => held.iter().for_each(|&i| turn[i] = (turn[i] + 2) & 3),
++                1 => {
++                    let z = 1 + 2 * r.below(2);
++                    held.iter().for_each(|&i| turn[i] = (turn[i] + z) & 3);
++                }
++                _ => {
++                    let i = held[r.below(held.len())];
++                    turn[i] = (turn[i] + 1 + r.below(3)) & 3;
++                }
++            }
++            self.lay(s, a);
++            return true;
++        }
++        if what < 0.64 {
++            let b = r.below(n);
++            let (i, j) = (
++                r.below(s.units[a].parts.len()),
++                r.below(s.units[b].parts.len()),
++            );
++            let (p, q) = (s.units[a].parts[i], s.units[b].parts[j]);
++            let named = s.units[a].named || s.units[b].named;
++            if p == q || alone(p) || alone(q) || named && a != b {
++                return false;
++            }
++            s.units[a].parts[i] = q;
++            s.units[b].parts[j] = p;
++            if a != b && r.share() < 0.7 {
++                s.turn.swap(p, q);
++            }
++            self.lay(s, a);
++            if a != b {
++                self.lay(s, b);
++            }
++            return true;
++        }
++        if what < 0.70 {
++            let u = &mut s.units[a];
++            if u.parts.len() < 2 {
++                return false;
++            }
++            u.gap = self
++                .want
++                .row_gap
++                .max(3f64.min(tenth(u.gap + (r.share() * 2.0 - 1.0) * 1.2)));
++            self.lay(s, a);
++            return true;
++        }
++        if what < 0.74 {
++            let u = &mut s.units[a];
++            if let [i] = u.parts[..] {
++                (u.x, u.y) = parts[i].at;
++                if r.below(2) == 1 {
++                    s.turn[i] = 0;
++                }
++                self.lay(s, a);
++                return true;
++            }
++            let (i, j) = (r.below(u.parts.len()), r.below(u.parts.len()));
++            let p = u.parts.remove(i);
++            u.parts.insert(j, p);
++            self.lay(s, a);
++            return i != j;
++        }
++        if what < 0.78 {
++            let State { units, turn, .. } = s;
++            let u = &mut units[a];
++            u.upright = !u.upright;
++            if r.below(2) == 1 {
++                u.parts.iter().for_each(|&i| turn[i] = (turn[i] + 1) & 3);
++            }
++            self.lay(s, a);
++            return true;
++        }
++        if s.units[a].named {
++            return false;
++        }
++        if what < 0.90 {
++            return self.join_row(s, a, heat, r);
++        }
++        if what < 0.95 {
++            let u = &mut s.units[a];
++            if u.parts.len() < 2 {
++                return false;
++            }
++            let i = r.below(u.parts.len());
++            let p = u.parts.remove(i);
++            let (x, y) = if r.below(2) == 1 {
++                parts[p].at
++            } else {
++                (tenth(s.x[p]), tenth(s.y[p]))
++            };
++            self.lay(s, a);
++            s.units.push(Unit {
++                upright: false,
++                x,
++                y,
++                gap: self.want.row_gap,
++                named: false,
++                parts: vec![p],
++            });
++            self.lay(s, s.units.len() - 1);
++            return true;
++        }
++        if what < 0.975 {
++            let b = r.below(n);
++            let taken = |k: usize| s.units[k].named || alone(s.units[k].parts[0]);
++            if a == b || taken(b) || alone(s.units[a].parts[0]) {
++                return false;
++            }
++            let moved = std::mem::take(&mut s.units[a].parts);
++            let v = &mut s.units[b].parts;
++            let at = if r.below(2) == 1 { 0 } else { v.len() };
++            v.splice(at..at, moved);
++            self.lay(s, b);
++            s.units.retain(|u| !u.parts.is_empty());
++            return true;
++        }
++        self.split(s, a, r)
++    }
++
++    /// Moves a part into another row, or makes a row of two parts that stand alone.
++    fn join_row(&self, s: &mut State, a: usize, heat: f64, r: &mut Random) -> bool {
++        let parts = &self.given.parts;
++        let b = r.below(s.units.len());
++        if a == b || s.units[b].named {
++            return false;
++        }
++        let i = r.below(s.units[a].parts.len());
++        let p = s.units[a].parts[i];
++        let first = s.units[b].parts[0];
++        if parts[p].role == Role::Alone || parts[first].role == Role::Alone {
++            return false;
++        }
++        let far = length(s.x[p] - s.units[b].x, s.y[p] - s.units[b].y);
++        if r.share() < 0.6 && far > 10.0 + heat {
++            return false;
++        }
++        s.units[a].parts.remove(i);
++        if s.units[b].parts.len() == 1 {
++            s.units[b].upright = r.below(2) == 1;
++        }
++        let v = &s.units[b];
++        let at = if r.share() < 0.7 {
++            let before = |q: &&usize| {
++                if v.upright {
++                    s.y[**q] < s.y[p]
++                } else {
++                    s.x[**q] < s.x[p]
++                }
++            };
++            v.parts.iter().take_while(before).count()
++        } else {
++            r.below(v.parts.len() + 1)
++        };
++        let v = &mut s.units[b];
++        v.parts.insert(at, p);
++        if parts[p].long != Long::Square {
++            let o = v.parts[usize::from(at == 0)];
++            if parts[o].long != Long::Square
++                && r.share() < 0.8
++                && upright(&parts[p], s.turn[p]) != upright(&parts[o], s.turn[o])
++            {
++                s.turn[p] = (s.turn[p] + 1 + 2 * r.below(2)) & 3;
++            }
++        }
++        if v.parts.len() == 2 {
++            v.gap = self.want.row_gap;
++        }
++        self.lay(s, b);
++        if s.units[a].parts.is_empty() {
++            s.units.remove(a);
++        } else {
++            self.lay(s, a);
++        }
++        true
++    }
++
++    /// Cuts a row in two, each on the line it had, about the middle of its own parts.
++    fn split(&self, s: &mut State, a: usize, r: &mut Random) -> bool {
++        let State { units, x, y, .. } = s;
++        let u = &mut units[a];
++        if u.parts.len() < 3 {
++            return false;
++        }
++        let k = 1 + r.below(u.parts.len() - 1);
++        let mut v = Unit {
++            parts: u.parts.split_off(k),
++            ..u.clone()
++        };
++        for z in [&mut *u, &mut v] {
++            let along = if z.upright { &*y } else { &*x };
++            let middle =
++                tenth(z.parts.iter().fold(0.0, |all, &i| all + along[i]) / z.parts.len() as f64);
++            if z.upright {
++                z.y = middle
++            } else {
++                z.x = middle
++            }
++        }
++        units.push(v);
++        self.lay(s, a);
++        self.lay(s, s.units.len() - 1);
++        true
++    }
++
++    fn first_state(&self) -> State {
++        let parts = &self.given.parts;
++        let (x, y) = parts.iter().map(|p| p.at).unzip();
++        let mut s = State {
++            units: Vec::new(),
++            turn: vec![0; parts.len()],
++            x,
++            y,
++        };
++        let mut placed = vec![false; parts.len()];
++        for row in &self.given.rows {
++            let (mut x, mut y) = (0.0, 0.0);
++            for &i in row {
++                placed[i] = true;
++                x += parts[i].at.0 / row.len() as f64;
++                y += parts[i].at.1 / row.len() as f64;
++            }
++            let (x, y) = (tenth(x), tenth(y));
++            s.units.push(Unit {
++                upright: false,
++                x,
++                y,
++                gap: self.want.row_gap,
++                named: true,
++                parts: row.clone(),
++            });
++        }
++        for (i, p) in parts.iter().enumerate() {
++            if p.role != Role::Stands && !placed[i] {
++                let (x, y) = p.at;
++                s.units.push(Unit {
++                    upright: false,
++                    x,
++                    y,
++                    gap: self.want.row_gap,
++                    named: false,
++                    parts: vec![i],
++                });
++            }
++        }
++        for k in 0..s.units.len() {
++            self.lay(&mut s, k);
++        }
++        s
++    }
++
++    /// Reads the figures of the board as given, which some prices are measured against.
++    fn measure_start(&mut self, s: &State) {
++        let mut z = s.clone();
++        for (i, p) in self.given.parts.iter().enumerate() {
++            (z.x[i], z.y[i]) = p.at;
++        }
++        let mut standing = std::mem::take(&mut self.standing);
++        for p in self.given.parts.iter().filter(|p| p.role == Role::Stands) {
++            let (w, h) = self.filled(p, 0);
++            self.mark(&mut standing, p.at, w, h);
++        }
++        self.standing = standing;
++        self.start_link = self.links(&z);
++        self.start_empty = self.empty(&z);
++        self.lacks_much = self
++            .plug_lacks(&z, false)
++            .filter(|(_, _, lack)| *lack > MUCH)
++            .collect();
++        self.link_price = self.want.link_over;
++    }
++
++    fn run(&mut self, seed: u64) -> Answer {
++        let mut r = Random::new(seed);
++        let mut now = self.first_state();
++        self.measure_start(&now);
++        let mut price = self.price(&now, f64::INFINITY);
++        let mut best: Option<(State, Price)> = None;
++        let mut next = now.clone();
++        let (hot, passes) = (self.want.hot, self.want.passes);
++        let cooling = ln(self.want.cold / hot);
++        for pass in 0..passes {
++            let done = pass as f64 / passes as f64;
++            let heat = hot * exp(done * cooling);
++            if pass % PRICE_STEP == 0 {
++                self.broken_price = 0.15 + 2.0 * done;
++                price = self.price(&now, f64::INFINITY);
++            }
++            next.clone_from(&now);
++            if !self.change(&mut next, heat, &mut r) {
++                continue;
++            }
++            let limit = price.all - heat * ln(r.share().max(1e-300));
++            let new = self.price(&next, limit);
++            if new.all > limit {
++                continue;
++            }
++            std::mem::swap(&mut now, &mut next);
++            price = new;
++            if new.broken <= LEGAL && best.as_ref().is_none_or(|b| new.all < b.1.all) {
++                match &mut best {
++                    Some(b) => {
++                        b.0.clone_from(&now);
++                        b.1 = new;
++                    }
++                    None => best = Some((now.clone(), new)),
++                }
++            }
++        }
++        let legal = best.is_some();
++        let (state, price) = best.unwrap_or((now, price));
++        self.answer(&state, price, legal)
++    }
++
++    fn answer(&mut self, s: &State, price: Price, legal: bool) -> Answer {
++        let parts = &self.given.parts;
++        let moves = (0..parts.len())
++            .filter(|&i| parts[i].role != Role::Stands)
++            .map(|i| Move {
++                part: i,
++                shift: (s.x[i] - parts[i].at.0, s.y[i] - parts[i].at.1),
++                turn: s.turn[i],
++            })
++            .collect();
++        let rows = s
++            .units
++            .iter()
++            .filter(|u| u.parts.len() > 1)
++            .map(|u| Row {
++                upright: u.upright,
++                line: if u.upright { u.x } else { u.y },
++                gap: u.gap,
++                parts: u.parts.clone(),
++            })
++            .collect();
++        Answer {
++            legal,
++            price: price.all,
++            broken: price.broken,
++            link: price.link,
++            crossings: price.crossings,
++            empty: self.empty(s),
++            plug_short: price.room,
++            moves,
++            rows,
++        }
++    }
++}
++
++fn given_vias(given: &Problem) -> impl Iterator<Item = ((f64, f64), f64)> + '_ {
++    given.vias.iter().map(|v| ((v.0, v.1), v.2))
++}
++
++/// How far the nearest of a part's pads at `at` stands from the point `to`.
++fn copper_gap(copper: &[Rect], at: (f64, f64), to: (f64, f64)) -> f64 {
++    let point = [0.0; 4];
++    copper
++        .iter()
++        .fold(1e9, |g, r| g.min(between(r, &point, at, to)))
++}
++
++/// Whether two parts stood about in line and close beside each other at the start.
++fn were_near(a: &Part, b: &Part) -> bool {
++    let (dx, dy) = ((a.at.0 - b.at.0).abs(), (a.at.1 - b.at.1).abs());
++    let (gx, gy) = (
++        dx - (a.size.0 + b.size.0) / 2.0,
++        dy - (a.size.1 + b.size.1) / 2.0,
++    );
++    gx <= NEAR_GAP && dy <= NEAR_OFF && dy < dx || gy <= NEAR_GAP && dx <= NEAR_OFF && dx < dy
++}
++
++/// Adds one side of the outline round sorted points, but for its last one, which the other side begins with.
++fn half_hull<'p>(hull: &mut Vec<(f64, f64)>, points: impl Iterator<Item = &'p (f64, f64)>) {
++    let first = hull.len();
++    for &q in points {
++        while hull.len() >= first + 2 {
++            let (a, b) = (hull[hull.len() - 2], hull[hull.len() - 1]);
++            if (b.0 - a.0) * (q.1 - a.1) - (b.1 - a.1) * (q.0 - a.0) > 0.0 {
++                break;
++            }
++            hull.pop();
++        }
++        hull.push(q);
++    }
++    hull.pop();
++}
++
++/// What of the problem or the options the search cannot work on.
++fn fault(given: &Problem, want: &Options) -> Option<String> {
++    let count = given.parts.len();
++    if count > MOST_PARTS {
++        return Some(format!(
++            "{count} parts, the search takes at most {MOST_PARTS}"
++        ));
++    }
++    let finite = |r: &[f64]| r.iter().all(|v| v.is_finite());
++    let ordered = |r: &Rect| finite(r) && r[0] <= r[2] && r[1] <= r[3];
++    let known = |i: usize| i < count;
++    let usual = 0.0..=100.0;
++    // Room along one axis alone would be none: from the side a part could come as near as it likes.
++    let room =
++        |[x, y]: [f64; 2]| usual.contains(&x) && usual.contains(&y) && (x > 0.0) == (y > 0.0);
++    let usable = |plug: &PlugRoom| room(plug.beside_tall) && room(plug.beside_low);
++    let wide = (given.board[2] - given.board[0]) / CELL;
++    let high = (given.board[3] - given.board[1]) / CELL;
++    if !ordered(&given.board) || wide < 1.0 || high < 1.0 {
++        return Some("the board has no area".into());
++    }
++    if wide * high > MOST_CELLS {
++        return Some(format!("the board has more than {MOST_CELLS} cells"));
++    }
++    if given.blocks.len() != count {
++        return Some(format!("{} blocks for {count} parts", given.blocks.len()));
++    }
++    for (i, p) in given.parts.iter().enumerate() {
++        let sound = finite(&[p.at.0, p.at.1, p.size.0, p.size.1])
++            && p.size.0 > 0.0
++            && p.size.1 > 0.0
++            && !p.courtyard.is_empty()
++            && !(p.covers.is_empty() && p.outlines.is_empty())
++            && p.covers.iter().all(ordered)
++            && p.outlines
++                .iter()
++                .all(|o| o.len() > 2 && o.iter().all(|corner| finite(corner)))
++            && p.courtyard.iter().all(ordered)
++            && p.copper.iter().all(ordered)
++            && p.pads.iter().all(|q| finite(&[q.at.0, q.at.1]))
++            && p.pad_box
++                .is_none_or(|(room, b)| room.is_finite() && ordered(&b));
++        // Kinds, blocks and nets number tables, so one that skips far ahead would fill the memory.
++        let named = p.kind.is_none_or(|k| k < count)
++            && given.blocks[i].is_none_or(|b| b < count)
++            && p.mark.is_none_or(|(family, _)| family < count)
++            && p.pads.iter().all(|q| q.net < MOST_NETS);
++        if !sound || !named {
++            return Some(format!(
++                "part {i} has no usable geometry or a number out of range"
++            ));
++        }
++        if p.plug.is_some_and(|room| !usable(&room)) {
++            return Some(format!("the plug room of part {i} is out of range"));
++        }
++    }
++    let cap = |c: &Cap| {
++        known(c.part)
++            && known(c.serves)
++            && finite(&[c.limit, c.round])
++            && ordered(&c.pad)
++            && ordered(&c.pin)
++    };
++    let heat = |h: &Heat| known(h.part) && known(h.hot) && h.limit.is_finite();
++    let blocks = given.blocks.iter().flatten().max().map_or(0, |b| b + 1);
++    if !given.caps.iter().all(cap)
++        || !given.heats.iter().all(heat)
++        || !given.entry.iter().copied().all(known)
++        || !given.borders.iter().all(|&(i, k)| known(i) && k < blocks)
++        || !given.holes.iter().all(|&(x, y)| finite(&[x, y]))
++        || !given.vias.iter().all(|&(x, y, room)| finite(&[x, y, room]))
++    {
++        return Some(
++            "a capacitor, a hot part, the entry, a border, a hole or a via names what is not there"
++                .into(),
++        );
++    }
++    let mut rowed = vec![false; count];
++    for &i in given.rows.iter().flatten() {
++        let free = known(i) && given.parts[i].role == Role::Free;
++        if !free || std::mem::replace(&mut rowed[i], true) {
++            return Some(
++                "a named row holds a part that is not free, unknown or in two rows".into(),
++            );
++        }
++    }
++    if given.rows.iter().any(Vec::is_empty) {
++        return Some("a named row is empty".into());
++    }
++    if given.parts.iter().all(|p| p.role == Role::Stands) {
++        return Some("no part may move".into());
++    }
++    let options = [want.start, want.row_gap];
++    if want.passes == 0 || !options.iter().all(|v| usual.contains(v)) {
++        return Some("the passes, the weight of the start or the row gap is out of range".into());
++    }
++    None
++}
++
++/// The best rows one seed finds.
++///
++/// # Errors
++/// What makes the problem or the options unusable.
++pub fn part_rows(given: &Problem, want: &Options, seed: u64) -> Result<Answer, String> {
++    match fault(given, want) {
++        Some(why) => Err(why),
++        None => Ok(Search::new(given, want).run(seed)),
++    }
++}
++
++/// The pairs that lack plug room and by how much, each part at the place and the quarter turns of its pose.
++///
++/// The search prices the same lacks; those of two parts that stand are told here too.
++///
++/// # Errors
++/// What makes the problem unusable, or poses that are not one for each part.
++pub fn plug_lacks(
++    given: &Problem,
++    poses: &[(f64, f64, usize)],
++) -> Result<Vec<(usize, usize, f64)>, String> {
++    let want = Options::default();
++    if let Some(why) = fault(given, &want) {
++        return Err(why);
++    }
++    let sound = |&(x, y, turn): &(f64, f64, usize)| x.is_finite() && y.is_finite() && turn < 4;
++    if poses.len() != given.parts.len() || !poses.iter().all(sound) {
++        return Err("not one usable pose for each part".into());
++    }
++    let state = State {
++        units: Vec::new(),
++        turn: poses.iter().map(|pose| pose.2).collect(),
++        x: poses.iter().map(|pose| pose.0).collect(),
++        y: poses.iter().map(|pose| pose.1).collect(),
++    };
++    Ok(Search::new(given, &want).plug_lacks(&state, true).collect())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_own_logarithm_and_power_agree_with_the_systems() {
++        let mut worst = 0f64;
++        for i in 1..200_000 {
++            let v = f64::from(i) * 7.3e-6;
++            worst = worst.max((ln(v) - v.ln()).abs() / v.ln().abs().max(1.0));
++            let e = -f64::from(i) * 1e-4;
++            worst = worst.max((exp(e) - e.exp()).abs() / e.exp());
++        }
++        assert!(worst < 1e-13, "{worst}");
++        assert!((ln(1e-300) - 1e-300f64.ln()).abs() < 1e-10);
++    }
++}
+diff --git a/rust_router/src/part_rows_py.rs b/rust_router/src/part_rows_py.rs
+new file mode 100644
+index 0000000..41fd711
+--- /dev/null
++++ b/rust_router/src/part_rows_py.rs
+@@ -0,0 +1,218 @@
++//! The Python face of `part_rows`: the board as named records in, moves and rows out.
++
++use crate::part_rows::{
++    part_rows as rows_of, plug_lacks as lacks_of, Cap, Heat, Long, Options, Pad, Part, PlugRoom,
++    Point, Problem, Rect, Role, Row,
++};
++use pyo3::exceptions::PyValueError;
++use pyo3::prelude::*;
++
++#[derive(FromPyObject)]
++#[pyo3(from_item_all)]
++struct PartRecord {
++    role: String,
++    kind: Option<usize>,
++    polar: bool,
++    long: String,
++    turn: usize,
++    at: [f64; 2],
++    size: [f64; 2],
++    header: bool,
++    plug: Option<([f64; 2], [f64; 2])>,
++    low: bool,
++    mark: Option<(usize, usize)>,
++    hole: bool,
++    keep_out: bool,
++    overhang: bool,
++    courtyard: Vec<Rect>,
++    covers: Vec<Rect>,
++    outlines: Vec<Vec<Point>>,
++    pads: Vec<(usize, f64, f64)>,
++    copper: Vec<Rect>,
++    faces: Vec<(usize, usize)>,
++    pad_box: Option<(f64, f64, f64, f64, f64)>,
++}
++
++#[derive(FromPyObject)]
++#[pyo3(from_item_all)]
++struct CapRecord {
++    part: usize,
++    serves: usize,
++    limit: f64,
++    bulk: bool,
++    pad: Rect,
++    pin: Rect,
++    round: f64,
++}
++
++#[derive(FromPyObject)]
++#[pyo3(from_item_all)]
++struct ProblemRecord {
++    board: Rect,
++    parts: Vec<PartRecord>,
++    caps: Vec<CapRecord>,
++    heats: Vec<(usize, usize, f64)>,
++    entry: Vec<usize>,
++    holes: Vec<(f64, f64)>,
++    vias: Vec<(f64, f64, f64)>,
++    blocks: Vec<Option<usize>>,
++    borders: Vec<(usize, usize)>,
++    rows: Vec<Vec<usize>>,
++}
++
++#[derive(FromPyObject)]
++#[pyo3(from_item_all)]
++struct OptionsRecord {
++    passes: u64,
++    plug_fills: bool,
++    start: f64,
++    row_gap: f64,
++}
++
++/// Part, x, y and quarter turns.
++type MoveRow = (usize, f64, f64, usize);
++/// Upright, line, gap and parts.
++type RowRow = (bool, f64, f64, Vec<usize>);
++/// Legal, broken, link, crossings, empty, moves, rows.
++type AnswerRow = (bool, f64, f64, usize, f64, Vec<MoveRow>, Vec<RowRow>);
++
++fn role(word: &str) -> PyResult<Role> {
++    match word {
++        "stands" => Ok(Role::Stands),
++        "alone" => Ok(Role::Alone),
++        "free" => Ok(Role::Free),
++        _ => Err(PyValueError::new_err(format!(
++            "a part stands, moves alone or is free, not {word:?}"
++        ))),
++    }
++}
++
++fn long(word: &str) -> PyResult<Long> {
++    match word {
++        "square" => Ok(Long::Square),
++        "upright" => Ok(Long::Upright),
++        "level" => Ok(Long::Level),
++        _ => Err(PyValueError::new_err(format!(
++            "a part lies square, upright or level, not {word:?}"
++        ))),
++    }
++}
++
++fn part(p: PartRecord) -> PyResult<Part> {
++    let pads = p.pads.into_iter();
++    Ok(Part {
++        role: role(&p.role)?,
++        kind: p.kind,
++        polar: p.polar,
++        long: long(&p.long)?,
++        turn: p.turn,
++        at: p.at.into(),
++        size: p.size.into(),
++        header: p.header,
++        plug: p.plug.map(|(beside_tall, beside_low)| PlugRoom {
++            beside_tall,
++            beside_low,
++        }),
++        low: p.low,
++        mark: p.mark,
++        hole: p.hole,
++        keep_out: p.keep_out,
++        overhang: p.overhang,
++        courtyard: p.courtyard,
++        covers: p.covers,
++        outlines: p.outlines,
++        pads: pads.map(|(net, x, y)| Pad { net, at: (x, y) }).collect(),
++        copper: p.copper,
++        faces: p.faces,
++        pad_box: p.pad_box.map(|(room, a, b, c, d)| (room, [a, b, c, d])),
++    })
++}
++
++fn problem(given: ProblemRecord) -> PyResult<Problem> {
++    let cap = |c: CapRecord| Cap {
++        part: c.part,
++        serves: c.serves,
++        limit: c.limit,
++        bulk: c.bulk,
++        pad: c.pad,
++        pin: c.pin,
++        round: c.round,
++    };
++    let heat = |(part, hot, limit)| Heat { part, hot, limit };
++    Ok(Problem {
++        board: given.board,
++        parts: given.parts.into_iter().map(part).collect::<PyResult<_>>()?,
++        caps: given.caps.into_iter().map(cap).collect(),
++        heats: given.heats.into_iter().map(heat).collect(),
++        entry: given.entry,
++        holes: given.holes,
++        vias: given.vias,
++        blocks: given.blocks,
++        borders: given.borders,
++        rows: given.rows,
++    })
++}
++
++/// A record as Rust has it. One that does not have its shape is a `ValueError` like every other unusable
++/// problem, with the names on the way to the spot: a list of the wrong length, a number below 0, a missing name.
++fn taken<'py, T: FromPyObject<'py>>(record: &Bound<'py, PyAny>) -> PyResult<T> {
++    record.extract().map_err(|error: PyErr| {
++        let py = record.py();
++        let mut told = error.value(py).to_string();
++        let mut cause = error.cause(py);
++        while let Some(inner) = cause {
++            told = format!("{told}: {}", inner.value(py));
++            cause = inner.cause(py);
++        }
++        PyValueError::new_err(told)
++    })
++}
++
++/// The best rows one seed finds; see `part_rows.rs`.
++#[pyfunction]
++fn part_rows(
++    py: Python<'_>,
++    given: &Bound<'_, PyAny>,
++    options: &Bound<'_, PyAny>,
++    seed: u64,
++) -> PyResult<AnswerRow> {
++    let given = problem(taken(given)?)?;
++    let options: OptionsRecord = taken(options)?;
++    let want = Options {
++        passes: options.passes,
++        plug_fills: options.plug_fills,
++        start: options.start,
++        row_gap: options.row_gap,
++        ..Options::default()
++    };
++    let found = py
++        .allow_threads(|| rows_of(&given, &want, seed))
++        .map_err(PyValueError::new_err)?;
++    let moves = found.moves.iter();
++    let row = |r: Row| (r.upright, r.line, r.gap, r.parts);
++    Ok((
++        found.legal,
++        found.broken,
++        found.link,
++        found.crossings,
++        found.empty,
++        moves
++            .map(|m| (m.part, m.shift.0, m.shift.1, m.turn))
++            .collect(),
++        found.rows.into_iter().map(row).collect(),
++    ))
++}
++
++/// The pairs that lack plug room with the parts at `poses` (x, y, quarter turns); see `part_rows.rs`.
++#[pyfunction]
++fn plug_lacks(
++    given: &Bound<'_, PyAny>,
++    poses: Vec<(f64, f64, usize)>,
++) -> PyResult<Vec<(usize, usize, f64)>> {
++    lacks_of(&problem(taken(given)?)?, &poses).map_err(PyValueError::new_err)
++}
++
++pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
++    m.add_function(wrap_pyfunction!(part_rows, m)?)?;
++    m.add_function(wrap_pyfunction!(plug_lacks, m)?)
++}

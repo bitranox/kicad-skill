@@ -16,12 +16,14 @@ closer than a gap to the other group's copper, not a wall.
 
 from __future__ import annotations
 
-import json
+import math
 import re
 from dataclasses import dataclass, replace
 from itertools import pairwise
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
+from kicad_skill.domain.json_values import json_at, json_number, json_objects
+from kicad_skill.domain.pcb.net_classes import assigned_classes, pattern_matches
 from kicad_skill.domain.pcb.polygon import (
     Box,
     Crossing,
@@ -32,7 +34,7 @@ from kicad_skill.domain.pcb.polygon import (
     segment_crossing,
 )
 from kicad_skill.domain.pcb.zones import cut_items
-from kicad_skill.domain.routing.rules import RouteRules, krt_name, krt_rule_args
+from kicad_skill.domain.routing.rules import ROUTER_WIDTH, RouteRules, krt_name, krt_rule_args
 from kicad_skill.domain.sexpr import spans
 
 if TYPE_CHECKING:
@@ -44,13 +46,17 @@ if TYPE_CHECKING:
 __all__ = [
     "KeepAway",
     "KeepOut",
+    "NetSizes",
     "SteerError",
     "SteerPass",
+    "class_sizes",
+    "default_class_width",
     "entered_nets",
     "free_user_layer",
     "keep_away_arg",
     "keepout_items",
     "keepout_margin",
+    "net_class_sizes",
     "steer_runs",
     "without_layer_graphics",
 ]
@@ -61,12 +67,14 @@ _USER_LAYERS = tuple(f"User.{n}" for n in range(1, 10))
 #: A User layer's declaration in ``(layers ...)``: its number, then its name.
 _DECLARED_USER = re.compile(r'\(\s*\d+\s+"(User\.[1-9])"')
 
-#: What KiCadRoutingTools routes with when the project names no Default class size (its own fallback), mm.
-_ROUTER_WIDTH = 0.3
+#: What KiCadRoutingTools routes with when the project names no Default class clearance (its own fallback), mm.
 _ROUTER_CLEARANCE = 0.2
 
 #: Characters ``--keep-away`` uses to separate names and sides; a net holding one cannot be named there.
 _KEEP_AWAY_SEPARATORS = ",:"
+
+#: The class every net has, after all its others.
+_DEFAULT = "Default"
 
 #: How far copper may reach into a keep-out before it counts as inside: the file's rounding, mm.
 _ROUNDING = 1e-3
@@ -190,35 +198,83 @@ def keepout_margin(project: str | None, passes: Sequence[SteerPass], rules: Rout
     widths += [one.width for one in passes if one.width is not None]
     widths += [rules.track_width] if rules.track_width is not None else []
     clearances += [rules.clearance] if rules.clearance is not None else []
-    return max(widths, default=_ROUTER_WIDTH) / 2 + max(clearances, default=_ROUTER_CLEARANCE)
+    return max(widths, default=ROUTER_WIDTH) / 2 + max(clearances, default=_ROUTER_CLEARANCE)
 
 
 def class_sizes(project: str | None) -> tuple[list[float], list[float]]:
     """Every net class's track width and clearance in a ``.kicad_pro`` text; none for no or unreadable text."""
-    if project is None:
-        return [], []
-    try:
-        loaded: object = json.loads(project)
-    except ValueError:
-        return [], []
-    classes = _entries(_field(_field(loaded, "net_settings"), "classes"))
+    classes = _classes(project)
     return _sizes(classes, "track_width"), _sizes(classes, "clearance")
 
 
-def _field(value: object, key: str) -> object:
-    """``value[key]`` when ``value`` is a JSON object, else ``None``."""
-    return cast("dict[str, object]", value).get(key) if isinstance(value, dict) else None
+def default_class_width(project: str | None) -> float | None:
+    """The track width of the net class named Default in a ``.kicad_pro`` text; ``None`` where none is set.
+
+    Example:
+        >>> default_class_width('{"net_settings": {"classes": [{"name": "Default", "track_width": 0.4}]}}')
+        0.4
+    """
+    named = [entry for entry in _classes(project) if entry.get("name") == "Default"]
+    return next(iter(_sizes(named, "track_width")), None)
 
 
-def _entries(value: object) -> list[object]:
-    """The items of a JSON array, none for anything else."""
-    return list(cast("list[object]", value)) if isinstance(value, list) else []
+@dataclass(frozen=True)
+class NetSizes:
+    """What the net classes give a net, mm: its track width, its via's diameter and drill; ``None`` for not set."""
+
+    track: float | None = None
+    via: float | None = None
+    drill: float | None = None
 
 
-def _sizes(classes: list[object], key: str) -> list[float]:
+def net_class_sizes(project: str | None, net: str) -> NetSizes:
+    """What the net classes of ``net`` in a ``.kicad_pro`` text give it, each size from the first class that sets it.
+
+    A net has the classes it is assigned to and those a pattern gives it, the one with the lowest priority number
+    first, and Default last. A pattern matches the whole name as a wildcard or as a regular expression.
+
+    Args:
+        project: the ``.kicad_pro`` text.
+        net: the net's name as the board file holds it (``PB0{slash}MOSI``), the name KiCad matches.
+
+    Example:
+        >>> classes = '{"name": "Default", "track_width": 0.4}, {"name": "Power", "priority": 0, "track_width": 1.0}'
+        >>> pattern = '{"netclass": "Power", "pattern": "V*"}'
+        >>> pro = f'{{"net_settings": {{"classes": [{classes}], "netclass_patterns": [{pattern}]}}}}'
+        >>> net_class_sizes(pro, "VIN").track, net_class_sizes(pro, "A").track
+        (1.0, 0.4)
+    """
+    names = _class_names(project, net)
+    own = [entry for entry in _classes(project) if entry.get("name") in names]
+    own.sort(key=lambda entry: (entry.get("name") == _DEFAULT, _priority(entry)))
+    track, via, drill = (
+        next((size for size in _sizes(own, key) if size > 0), None)
+        for key in ("track_width", "via_diameter", "via_drill")
+    )
+    return NetSizes(track, via, drill)
+
+
+def _class_names(project: str | None, net: str) -> set[object]:
+    assigned = json_at(project, "net_settings", "netclass_assignments", net)
+    patterns = json_objects(json_at(project, "net_settings", "netclass_patterns"))
+    matching = [one.get("netclass") for one in patterns if pattern_matches(one.get("pattern"), net)]
+    return {_DEFAULT, *assigned_classes(assigned), *(name for name in matching if isinstance(name, str))}
+
+
+def _priority(entry: dict[str, object]) -> float:
+    found = json_number(entry.get("priority"))
+    return math.inf if found is None else found
+
+
+def _classes(project: str | None) -> list[dict[str, object]]:
+    """The net classes of a ``.kicad_pro`` text; none for no or unreadable text."""
+    return json_objects(json_at(project, "net_settings", "classes"))
+
+
+def _sizes(classes: list[dict[str, object]], key: str) -> list[float]:
     """The ``key`` number of every class that has one (a JSON true or false is no size)."""
-    found = (_field(entry, key) for entry in classes)
-    return [float(v) for v in found if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    found = (json_number(entry.get(key)) for entry in classes)
+    return [size for size in found if size is not None]
 
 
 def free_user_layer(text: str) -> str | None:

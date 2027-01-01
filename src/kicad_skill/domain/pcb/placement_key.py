@@ -32,13 +32,13 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["REFUSING_RULES", "PlacementKey", "is_routed", "placement_key"]
+__all__ = ["LABEL_RULES", "REFUSING_RULES", "PlacementKey", "is_routed", "placement_key"]
 
 #: The lint rules whose findings make a placement one no board can be built from.
 REFUSING_RULES = frozenset({"courtyard-outside-board", "courtyard-overlap"})
 
-#: The prefix of the lint rules about where a reference label sits; a kept move has its labels placed again.
-_LABEL_RULES = "reference-"
+#: The prefixes of the lint rules about where a label or a text stands; after a kept move they are placed again.
+LABEL_RULES = ("reference-", "text-")
 
 
 @dataclass(frozen=True)
@@ -93,7 +93,7 @@ def placement_key(board: BoardGeometry, *, roles: Roles | None = None, overhang:
         >>> placement_key(board), placement_key(board, overhang={"R1"}).key()
         (PlacementKey(refused=1, lint_errors=0, lint_warnings=0, crossings=0, airwire_mm=0.0), (0, 0, 0, 0, 0.0))
     """
-    findings = [f for f in lint_board(board, overhang=overhang, roles=roles) if not f.rule.startswith(_LABEL_RULES)]
+    findings = [f for f in lint_board(board, overhang=overhang, roles=roles) if not f.rule.startswith(LABEL_RULES)]
     nest = ratsnest(board, exclude=ground_nets(board, roles))
     # Rounded so float noise never counts as better: the same airwires summed in another order, or a part moved
     # there and back, differ in the last bits. 0.01 mm is far below any length a placement choice turns on.

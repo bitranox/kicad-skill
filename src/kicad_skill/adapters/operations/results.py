@@ -85,6 +85,11 @@ class WriteData(BaseModel, frozen=True):
     lines_removed: int | None = None
     created: bool | None = None
 
+    @property
+    def written(self) -> bool:
+        """Whether the guard let the file be written; a refused write is reported in the same shape."""
+        return self.verdict in (Verdict.ALLOW, Verdict.ALLOW_WITH_BACKUP)
+
 
 def write_data(decision: Decision, summary: ChangeSummary | None = None) -> WriteData:
     """The guard's ``decision`` and the ``summary`` of the write it allowed, as reported data."""
@@ -117,7 +122,10 @@ def write_data(decision: Decision, summary: ChangeSummary | None = None) -> Writ
 
 
 class RefusedData(BaseModel, frozen=True):
-    """A write operation the guard refused before anything ran: the refused write and why."""
+    """A write the guard refused, when there is nothing else to report: before anything ran, or for a quick edit.
+
+    A command that ran the router, KiCad or the placer first keeps its report, the refused write beside it.
+    """
 
     write: WriteData
 
@@ -171,11 +179,16 @@ class ErcData(CheckData, frozen=True):
 
 
 class DrcData(CheckData, frozen=True):
-    """A DRC run: the summary, whether the schematic was compared, KiCad's report and a refill write."""
+    """A DRC run: the summary, whether the schematic was compared, KiCad's report and a refill write.
+
+    ``not_written`` says why a refilled board was not saved: what a routed block would have lost. The report is then
+    the board's as it is.
+    """
 
     parity: ParityStatus
     report: DrcReport
     refill: WriteData | None = None
+    not_written: str = ""
 
 
 def groups_out(groups: frozenset[PinGroup]) -> list[list[list[str]]]:

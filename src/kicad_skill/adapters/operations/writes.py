@@ -18,6 +18,7 @@ from kicad_skill.adapters.kicad_cli.checks import drc, schematic_netlist
 from kicad_skill.adapters.kicad_cli.fab_export import FabOptions, RenderQuality, export_fab
 from kicad_skill.adapters.kicad_cli.jlc_files import export_jlc_assembly
 from kicad_skill.adapters.kicad_cli.runner import run_kicad_cli
+from kicad_skill.adapters.kicad_files.board_as_read import BoardAsRead
 from kicad_skill.adapters.kicad_files.guarded_write import (
     WriteRefusedError,
     begin_write,
@@ -25,7 +26,9 @@ from kicad_skill.adapters.kicad_files.guarded_write import (
     guarded_write,
 )
 from kicad_skill.adapters.kicad_files.schematic_files import read_netlist
-from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.kicad_files.text_files import decoded_text, read_text
+from kicad_skill.adapters.operations.block_guard import blocks_not_whole, require_intact_groups
+from kicad_skill.adapters.operations.board_write import write_board
 from kicad_skill.adapters.operations.checks import drc_data
 from kicad_skill.adapters.operations.results import (
     Answer,
@@ -247,15 +250,16 @@ def run_jobset(
     return Outcome(command="jobset run", answer=Answer.YES if done.ok else Answer.NO, data=data)
 
 
-def _refilled_board(board: Path) -> bytes:
+def _refilled_board(read: BoardAsRead) -> bytes:
     """The board after kicad-cli refilled its zones and saved it, run on a copy in a temporary folder."""
     with tempfile.TemporaryDirectory(prefix="kicad_skill_refill_") as tmp:
         folder = Path(tmp)
-        for suffix in (".kicad_pcb", ".kicad_pro", ".kicad_dru"):
-            source = board.with_suffix(suffix)
+        for suffix in (".kicad_pro", ".kicad_dru"):
+            source = read.path.with_suffix(suffix)
             if source.is_file():
                 shutil.copyfile(source, folder / source.name)
-        copy = folder / board.name
+        copy = folder / read.path.name
+        copy.write_bytes(read.content)
         report = folder / "drc.json"
         args = ["pcb", "drc", "--refill-zones", "--save-board", "--format", "json", "-o", str(report), str(copy)]
         run_kicad_cli(args).checked()
@@ -268,10 +272,14 @@ def refill_zones(
     """Refill ``board``'s zones, save it through the guard, then run the DRC on the saved board.
 
     kicad-cli refills and saves a copy of the board (with its project and custom rules) in a
-    temporary folder; the result replaces the board atomically, after the guard allowed it.
+    temporary folder; the result replaces the board atomically, after the guard allowed it. KiCad drops a group
+    member that names nothing when it saves, and the group then looks whole, so a broken block group is refused
+    first. A refilled board on which a routed block lost something is not written: the answer is ``no``,
+    ``data.not_written`` says what it lost, and the DRC is the board's as it is.
 
     Raises:
-        InputError: ``board`` is not an existing ``.kicad_pcb``, or ``fail_on`` is not error or warning.
+        InputError: ``board`` is not an existing ``.kicad_pcb``, a block group of it is broken, or ``fail_on`` is
+            not error or warning.
         KicadCliError: kicad-cli is missing or failed.
         ReportError: kicad-cli's DRC report has an unknown shape.
     """
@@ -279,10 +287,18 @@ def refill_zones(
     decision = check_write(pcb, force=force)
     if not decision.allowed:
         return _refused("drc refill", WriteRefusedError(decision))
-    try:
-        done = guarded_write(pcb, _refilled_board(pcb), force=force)
-    except WriteRefusedError as refused:
-        return _refused("drc refill", refused)
+    read = BoardAsRead(pcb)
+    text = read.text
+    unchecked = require_intact_groups(text, None)
+    refilled = _refilled_board(read)
+    if lost := blocks_not_whole(text, decoded_text(refilled)):
+        data = drc_data(pcb, drc(pcb, schematic_parity=schematic_parity), fail_on=fail_on)
+        data = data.model_copy(update={"not_written": lost})
+        return Outcome(command="drc refill", answer=Answer.NO, data=data, skipped=unchecked)
+    done = write_board(read, refilled, force=force)
+    if not done.written:
+        return done.refusal("drc refill", unchecked)
     data = drc_data(pcb, drc(pcb, schematic_parity=schematic_parity), fail_on=fail_on)
-    data = data.model_copy(update={"refill": write_data(done.decision, done.summary)})
-    return Outcome(command="drc refill", answer=Answer.YES if data.failing == 0 else Answer.NO, data=data)
+    data = data.model_copy(update={"refill": done.data})
+    answer = Answer.YES if data.failing == 0 else Answer.NO
+    return Outcome(command="drc refill", answer=answer, data=data, skipped=(*unchecked, *done.skipped))

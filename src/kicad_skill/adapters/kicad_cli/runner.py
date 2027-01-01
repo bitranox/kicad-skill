@@ -1,4 +1,4 @@
-"""The package's one process runner: kicad-cli, git and the routing tools, run with an argument list and a timeout.
+"""The process runner for kicad-cli, git and the routing tools: an argument list, a timeout, the captured output.
 
 kicad-cli prints its messages in the user's KiCad language, so nothing reads them for meaning:
 the exit code says whether a run worked, and the files it writes carry the results. git is asked
@@ -11,6 +11,9 @@ cargo, which build KiCadRoutingTools from source, and the Python of the environm
 made. A tool that is not installed is a :class:`ToolMissingError` naming the tool and how to
 install it.
 
+Those three functions hand out no process, so nobody can end one from another thread. A
+:class:`ToolRunner` keeps the processes of its runs and ends them all when it is stopped.
+
 A caller may hand a run its own environment. On Windows, the variables a program needs to start
 at all (:data:`WINDOWS_REQUIRED_VARIABLES`) are taken from this process when that environment
 lacks them, so no caller can start a program that dies before its first line.
@@ -18,31 +21,41 @@ lacks them, so no caller can start a program that dies before its first line.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 
-# _run below is the package's only process start, for kicad-cli, git and the routing tools (bandit B404;
-# the reason sits here because bandit reads every word after "nosec" as a test id).
+# _run and _start_tool below start kicad-cli, git and the routing tools (bandit B404; the reason sits here because
+# bandit reads every word after "nosec" as a test id).
 import subprocess  # nosec B404
+import sys
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from types import TracebackType
 
 __all__ = [
     "DEFAULT_TIMEOUT",
     "GIT_TIMEOUT",
     "KICAD_CLI_ENV",
+    "STOP_GRACE",
     "WINDOWS_REQUIRED_VARIABLES",
     "CliResult",
     "EnvChange",
     "GitError",
     "KicadCliError",
     "ProcessError",
+    "StartsTool",
     "ToolError",
     "ToolMissingError",
+    "ToolRunner",
+    "ToolStoppedError",
+    "ToolTimeoutError",
     "child_environment",
     "find_git",
     "find_kicad_cli",
@@ -62,6 +75,9 @@ DEFAULT_TIMEOUT = 600.0
 
 #: Seconds a git query may take; it reads one file's state, so a hang means a stuck repository.
 GIT_TIMEOUT = 60.0
+
+#: Seconds a process has to end after it was asked to, before it is killed.
+STOP_GRACE = 5.0
 
 #: Variables a Windows program cannot start without. The subprocess documentation asks for
 #: SYSTEMROOT in an environment passed to a child; a Python 3.10 child on Windows exits 1 before
@@ -99,6 +115,18 @@ class ToolMissingError(ToolError):
         super().__init__(f"{tool} not found on PATH; {remedy}")
         self.tool = tool
         self.remedy = remedy
+
+
+class ToolTimeoutError(ToolError):
+    """A tool run by a :class:`ToolRunner` did not finish in time; its process is gone."""
+
+
+class ToolStoppedError(ProcessError):
+    """A :class:`ToolRunner` was stopped before or during the run.
+
+    No :class:`ToolError`: the tool did not fail, and a caller that takes a failed run for one of many and goes on
+    must not go on after a stop.
+    """
 
 
 @dataclass(frozen=True)
@@ -198,6 +226,14 @@ def child_environment(change: EnvChange | None, *, parent: Mapping[str, str] = o
     return {**kept, **change.values}
 
 
+def _late(argv: tuple[str, ...], timeout: float) -> str:
+    return f"{' '.join(argv[1:])} did not finish within {timeout:g} s"
+
+
+def _unstartable(argv: tuple[str, ...], why: OSError) -> str:
+    return f"cannot start {argv[0]}: {why}"
+
+
 def _run(
     argv: tuple[str, ...],
     *,
@@ -222,9 +258,9 @@ def _run(
             cwd=cwd,
         )
     except subprocess.TimeoutExpired:
-        raise error(f"{' '.join(argv[1:])} did not finish within {timeout:g} s") from None
+        raise error(_late(argv, timeout)) from None
     except OSError as exc:
-        raise error(f"cannot start {argv[0]}: {exc}") from None
+        raise error(_unstartable(argv, exc)) from None
     return CliResult(argv=argv, returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
 
 
@@ -321,3 +357,167 @@ def run_tool(argv: Sequence[str], *, cwd: Path, env: EnvChange | None, timeout: 
         ToolError: the program cannot be started or runs past ``timeout``.
     """
     return _run(tuple(argv), timeout=timeout, error=ToolError, env=env, cwd=cwd)
+
+
+class StartsTool(Protocol):
+    """Starts a program whose output is captured as text."""
+
+    def __call__(
+        self, argv: Sequence[str], *, cwd: Path, env: EnvChange | None, stdin: int
+    ) -> subprocess.Popen[str]: ...
+
+
+# Exists only on Windows; elsewhere Popen requires creationflags to be 0.
+_NEW_GROUP: int = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+def _start_tool(argv: Sequence[str], *, cwd: Path, env: EnvChange | None, stdin: int) -> subprocess.Popen[str]:
+    # Trust boundary: as in _run. The child is in a session or group of its own, so that Ctrl-C at the terminal reaches
+    # this process alone: it would end a child as if the tool had failed, before anybody has stopped the runner.
+    return subprocess.Popen(  # noqa: S603  # nosec B603
+        argv,
+        stdin=stdin,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=cwd,
+        env=child_environment(env),
+        start_new_session=sys.platform != "win32",
+        creationflags=_NEW_GROUP,
+    )
+
+
+@dataclass
+class _Running:
+    """A process a :class:`ToolRunner` keeps.
+
+    Attributes:
+        process: the process.
+        lifeline: the end of the pipe to its input that this process holds. The system closes it when this process ends,
+            killed or not, and the child can see that.
+        cut: a stop came while it ran.
+    """
+
+    process: subprocess.Popen[str]
+    lifeline: int
+    cut: bool = False
+
+
+class ToolRunner:
+    """Runs tools, several at once from as many threads, and ends them all when it is stopped.
+
+    A run is one of four things: its result, whatever the exit code; a :class:`ToolTimeoutError`; another
+    :class:`ToolError` when the program cannot start; or a :class:`ToolStoppedError` when :meth:`stop` came before it or
+    while its process ran. The result of a process that had ended by then stands.
+
+    As a context manager it is stopped at the end of the block, so an error of the caller leaves no process behind.
+    Leave the block before you wait for the threads: they wait for their runs.
+
+    Only the process of a run is ended, none that it started itself. A child reads an input that holds nothing and that
+    ends when this process does, which is how it can learn that this process was killed.
+
+    Args:
+        grace: seconds a process has to end before it is killed.
+        start: starts the process; a test hands in one that waits.
+    """
+
+    def __init__(self, *, grace: float = STOP_GRACE, start: StartsTool = _start_tool) -> None:
+        self._grace = grace
+        self._start = start
+        self._lock = threading.Lock()
+        self._running: list[_Running] = []
+        self._stopped = False
+
+    def __enter__(self) -> ToolRunner:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None
+    ) -> None:
+        self.stop()
+
+    def run(
+        self, argv: Sequence[str], *, cwd: Path, env: EnvChange | None, timeout: float = DEFAULT_TIMEOUT
+    ) -> CliResult:
+        """Run a tool as :func:`run_tool` does; from any thread.
+
+        Raises:
+            ToolTimeoutError: the program ran past ``timeout``.
+            ToolStoppedError: the runner was stopped, before the program started or while it ran.
+            ToolError: the program cannot be started.
+        """
+        command = tuple(argv)
+        running = self._begin(command, cwd=cwd, env=env)
+        try:
+            said = self._outcome(running, timeout)
+        finally:
+            os.close(running.lifeline)
+            with self._lock:
+                self._running.remove(running)
+        if running.cut:
+            raise ToolStoppedError(f"{command[0]} was stopped")
+        if said is None:
+            raise ToolTimeoutError(_late(command, timeout))
+        return CliResult(command, running.process.returncode, *said)
+
+    def stop(self) -> None:
+        """End every process and let no new one start; returns when all are gone.
+
+        From any thread, and as often as you like. A process that is just being started is waited for and ended. The
+        threads of the runs go on by themselves then: what they clean up may still be there when this returns.
+        """
+        with self._lock:
+            self._stopped = True
+            running = [*self._running]
+            for one in running:
+                one.cut = one.cut or one.process.poll() is None
+        self._end([one.process for one in running])
+
+    def _begin(self, command: tuple[str, ...], *, cwd: Path, env: EnvChange | None) -> _Running:
+        # The lock is held until the process is in the list: a stop finds it there, or it does not start.
+        with self._lock:
+            if self._stopped:
+                raise ToolStoppedError(f"{command[0]} was not started: its runner was stopped")
+            try:
+                child_end, lifeline = os.pipe()
+            except OSError as exc:
+                raise ToolError(_unstartable(command, exc)) from None
+            try:
+                process = self._start(command, cwd=cwd, env=env, stdin=child_end)
+            except BaseException as exc:
+                os.close(lifeline)
+                if isinstance(exc, OSError):
+                    raise ToolError(_unstartable(command, exc)) from None
+                raise
+            finally:
+                os.close(child_end)
+            running = _Running(process, lifeline)
+            self._running.append(running)
+            return running
+
+    def _outcome(self, running: _Running, timeout: float) -> tuple[str, str] | None:
+        """What the process wrote, ``None`` when it ran past ``timeout``; it is gone either way."""
+        with running.process as process:
+            try:
+                return process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return None
+            finally:
+                self._end([process])
+
+    def _end(self, processes: Sequence[subprocess.Popen[str]]) -> None:
+        """Ask ``processes`` to end and kill those that have not after the grace; each one that has ended is left be."""
+        try:
+            for process in processes:
+                process.terminate()
+            deadline = time.monotonic() + self._grace
+            for process in processes:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        finally:  # an interrupt in the wait too leaves none behind
+            for process in processes:
+                process.kill()
+            for process in processes:
+                process.wait()

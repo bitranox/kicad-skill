@@ -6,10 +6,17 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 import pytest
+from block_fixtures import ident
 from board_fixtures import copy_real_board, needs_cli_and_footprints, needs_real_board, ring_board
+from test_board_draw_kicad import NETS
 
+from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.operations.board_finish import FinishData, KeepPourError, finish_board_tracks
+from kicad_skill.domain.pcb.board_groups import BoardGroup, board_groups, render_group
+from kicad_skill.domain.pcb.copper_lock import copper_items, lock_copper
 from kicad_skill.domain.pcb.geometry import TrackView, read_board
+from kicad_skill.domain.pcb.kept_blocks import kept_blocks
+from kicad_skill.domain.pcb.zones import insert_items
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -125,6 +132,94 @@ class TestOnTheRealBoard:
         assert (bool(data.centred), data.centring_kept) == (True, False)
         assert "'s pour keeps " in data.centring_reason
         assert all(n.widened == 0 for n in data.nets)
+
+    def test_a_blocks_centred_and_widened_tracks_stay_in_its_group_and_locked(self, tmp_path: Path) -> None:
+        board = copy_real_board(tmp_path / "b")
+        text = board.read_text(encoding="utf-8")
+        held = [item.uuid for item in copper_items(text) if item.net in ("+5V", "SRC_V", "LED_MOSI")]
+        group = render_group(BoardGroup("block:mcu", ident("group"), tuple(held)))
+        before = insert_items(lock_copper(text, held), [group])
+        board.write_text(before, encoding="utf-8")
+        outcome = finish_board_tracks(board)
+        data = _data(outcome)
+        after = board.read_text(encoding="utf-8")
+        assert (outcome.answer.value, data.centring_kept, data.not_written) == ("yes", True, "")
+        assert {n.net for n in data.nets if n.kept} >= {"+5V"}
+        assert kept_blocks(before, after, ()) == ()
+        assert set(board_groups(after)[-1].members) == set(held)
+        assert {item.uuid for item in copper_items(after) if item.locked} >= set(held)
+        assert [entry.what for entry in outcome.skipped] == ["block groups"]
+
+
+def _grouped_ring(path: Path, *members: str) -> Path:
+    """The ring board with net S routed 0.3 mm wide, a stray track of net A, and ``members`` in block ``mcu``."""
+    board = ring_board(path, nets=NETS)
+    ends = (("in", 35.16, 22, 40, 22, "S"), ("down", 40, 22, 40, 40, "S"), ("not-a-uuid", 10, 45, 15, 45, "A"))
+    copper = (
+        f'\t(segment (start {a} {b}) (end {c} {d}) (width 0.3) (locked yes) (layer "F.Cu") (net "{net}")'
+        f' (uuid "{name if "-" in name else ident(name)}"))\n'
+        for name, a, b, c, d, net in ends
+    )
+    group = render_group(BoardGroup("block:mcu", ident("group"), members))
+    board.write_text(insert_items(board.read_text(encoding="utf-8"), [*copper, group]), encoding="utf-8")
+    return board
+
+
+class TestBlockGroups:
+    pytestmark = needs_cli_and_footprints
+
+    def test_a_block_kicads_save_takes_copper_from_is_not_written_and_the_answer_is_no(self, tmp_path: Path) -> None:
+        # KiCad gives an item whose id is no UUID a new one, and the group then lists it no longer
+        board = _grouped_ring(tmp_path / "p.kicad_pcb", ident("in"), ident("down"), "not-a-uuid")
+        before = board.read_bytes()
+        outcome = finish_board_tracks(board, nets=["S"])
+        data = _data(outcome)
+        assert {n.net: n.kept for n in data.nets} == {"S": False}, "it was as good, but no board holds it"
+        assert "the board was not written" in data.nets[0].reason
+        assert data.after is not None
+        assert data.not_written == (
+            "a routed block would not stay whole: block mcu: the track or via not-a-uuid of net A is gone"
+        )
+        assert (outcome.answer.value, data.write, board.read_bytes()) == ("no", None, before)
+        assert [entry.what for entry in outcome.skipped] == ["block groups"]
+
+    @pytest.mark.parametrize(
+        ("rule", "kept"),
+        [
+            ("(rule thin (constraint track_width (min 0.31mm)) (condition \"A.NetName == 'S'\"))\n", False),
+            ("", True),
+        ],
+        ids=["another-type", "same-type"],
+    )
+    def test_a_wide_track_may_break_a_rule_only_as_often_as_the_board_did(
+        self, tmp_path: Path, rule: str, kept: bool
+    ) -> None:
+        board = _grouped_ring(tmp_path / "p.kicad_pcb", ident("in"), ident("down"))
+        wide = "0.31" if rule else "0.1"
+        shape = "disallow track" if rule else "track_width (max 0.1mm)"
+        condition = f"A.NetName == 'S' && A.Width > {wide}mm"
+        board.with_suffix(".kicad_dru").write_text(
+            f'(version 1)\n{rule}(rule wide (constraint {shape}) (condition "{condition}"))\n', encoding="utf-8"
+        )
+        outcome = finish_board_tracks(board, nets=["S"])
+        data = _data(outcome)
+        (net,) = data.nets
+        assert net.widened and net.kept is kept, net
+        assert (outcome.answer.value, len(data.new_errors)) == (("yes", data.before.errors) if kept else ("no", 0))
+        if not kept:
+            assert "items_not_allowed errors, the board had 0)" in net.reason
+
+    def test_a_board_with_nothing_to_finish_still_says_what_was_not_checked(self, tmp_path: Path) -> None:
+        outcome = finish_board_tracks(_grouped_ring(tmp_path / "p.kicad_pcb", ident("in"), ident("down")))
+        assert (outcome.answer.value, _data(outcome).write) == ("yes", None)
+        assert [entry.what for entry in outcome.skipped] == ["block groups"]
+
+    def test_a_broken_block_group_is_refused_before_anything_runs(self, tmp_path: Path) -> None:
+        board = _grouped_ring(tmp_path / "p.kicad_pcb", ident("in"), ident("nothing"))
+        before = board.read_bytes()
+        with pytest.raises(InputError, match="broken block groups"):
+            finish_board_tracks(board, nets=["S"])
+        assert board.read_bytes() == before
 
 
 class TestWithoutSupplyNets:

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
 from board_fixtures import needs_cli_and_footprints, ring_board
 
 from kicad_skill.adapters.kicad_cli.checks import drc
-from kicad_skill.adapters.operations.pour_check import PourCheckData, check_pours
+from kicad_skill.adapters.operations.pour_check import PourCheckData, ZoneHoleData, check_pours
 from kicad_skill.adapters.operations.results import Answer
 from kicad_skill.domain.pcb.polygon import Box
 from kicad_skill.domain.pcb.zones import ZoneShape, insert_items, zone_item
@@ -90,6 +91,33 @@ def test_two_pours_only_a_track_joins_are_a_split_and_a_pad_reached_by_track_is_
     assert split.read_bytes() == before  # read-only: the check works on a copy
 
 
+def _ignore(board: Path, rule: str) -> Path:
+    """Give ``board`` a project whose DRC leaves ``rule`` out of every report."""
+    project = board.with_suffix(".kicad_pro")
+    severities = {"board": {"design_settings": {"rule_severities": {rule: "ignore"}}}}
+    project.write_text(json.dumps(severities), encoding="utf-8")
+    return project
+
+
+def test_a_split_ground_is_told_where_the_project_ignores_open_links(split: Path) -> None:
+    project = _ignore(split, "unconnected_items")
+    board_before, project_before = split.read_bytes(), project.read_bytes()
+    assert drc(split, schematic_parity=False, refill_zones=True).unconnected_items == ()
+    outcome = check_pours(split)
+    data = outcome.data
+    assert isinstance(data, PourCheckData)
+    assert (outcome.answer, len(data.splits)) == (Answer.NO, 1)
+    assert data.nets[0].outside_pour == ["R3.1"]
+    assert (split.read_bytes(), project.read_bytes()) == (board_before, project_before)
+
+
+def test_a_ground_in_one_piece_stays_a_yes_where_the_project_ignores_open_links(joined: Path) -> None:
+    _ignore(joined, "unconnected_items")
+    outcome = check_pours(joined)
+    assert isinstance(outcome.data, PourCheckData)
+    assert (outcome.answer, outcome.data.splits) == (Answer.YES, [])
+
+
 def test_overlapping_pours_are_one_piece(joined: Path) -> None:
     outcome = check_pours(joined)
     data = outcome.data
@@ -97,3 +125,24 @@ def test_overlapping_pours_are_one_piece(joined: Path) -> None:
     assert outcome.answer is Answer.YES
     assert data.splits == []
     assert data.nets[0].outside_pour == ["R3.1"]
+    assert data.unfilled_holes == []
+
+
+def test_a_ground_whose_name_holds_a_slash_is_judged_as_one_without(split: Path) -> None:
+    split.write_text(split.read_text(encoding="utf-8").replace('"GND"', '"PWR{slash}GND"'), encoding="utf-8")
+    outcome = check_pours(split)
+    data = outcome.data
+    assert isinstance(data, PourCheckData)
+    assert (outcome.answer, len(data.splits), data.tracks_removed) == (Answer.NO, 1, len(TRACKS) - 1)
+    assert [(net.net, net.outside_pour) for net in data.nets] == [("PWR/GND", ["R3.1"])]
+
+
+def test_a_hole_in_the_ground_changes_no_answer(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "p.kicad_pcb", nets={("R1", "1"): "GND", ("R4", "2"): "GND"})
+    inside = Box(26, 28, 36, 34)
+    pour = zone_item("GND", "F.Cu", ZoneShape(Box(1, 1, 59, 49).polygon(), (inside.polygon(),)), name="pour GND")
+    board.write_text(insert_items(board.read_text(encoding="utf-8"), [pour]), encoding="utf-8")
+    outcome = check_pours(board, nets=("GND",))
+    assert isinstance(outcome.data, PourCheckData)
+    assert (outcome.answer.value, outcome.data.splits) == ("yes", [])
+    assert outcome.data.unfilled_holes == [ZoneHoleData(net="GND", layer="F.Cu", box=(26, 28, 36, 34), area=60)]

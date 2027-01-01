@@ -8,11 +8,24 @@ smaller than its via, a move that moves something) apply to both.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import os
+from collections.abc import Mapping, Sequence
 from enum import Enum
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from pydantic import AfterValidator, BaseModel, Discriminator, Field, StringConstraints, Tag, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Discriminator,
+    Field,
+    StringConstraints,
+    Tag,
+    ValidationError,
+    WrapValidator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from kicad_skill.adapters.operations.llm_config import DEFAULT_LLM_MODEL
 from kicad_skill.domain.placement import FootprintMove, Pivot, PlacementError
@@ -27,8 +40,12 @@ from kicad_skill.domain.routing.rules import (
     ScopeKind,
 )
 
+if TYPE_CHECKING:
+    from pydantic import ValidatorFunctionWrapHandler
+
 __all__ = [
     "MAX_MOVED_PARTS",
+    "AlignPartsInput",
     "BlockMoveInput",
     "DrawInput",
     "DrawLegInput",
@@ -45,15 +62,31 @@ __all__ = [
     "RepairSearch",
     "ReviewPlacementInput",
     "RoleFilesInput",
+    "RouteAgainInput",
+    "RouteBlocksInput",
     "RouteRequestInput",
     "RouteRulesInput",
     "SteerInput",
     "SteerPassInput",
     "footprint_move",
+    "or_say",
+    "usual_jobs",
 ]
 
 #: Room for any reference designator or net pattern a board holds; a longer value is refused.
 _NAME = 256
+
+
+def or_say(takes: str) -> WrapValidator:
+    """The one message for every number a field does not take, with the option and the whole range in it."""
+
+    def checked(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        try:
+            return handler(value)
+        except ValidationError:
+            raise PydanticCustomError("out_of_range", "{takes}", {"takes": takes}) from None
+
+    return WrapValidator(checked)
 
 
 class RepairSearch(str, Enum):
@@ -137,7 +170,47 @@ class RouteRequestInput(BaseModel, frozen=True, extra="forbid"):
         return RouteRequest(action=action, scope=scope, rules=self.rules.to_rules())
 
 
-class FootprintMoveInput(BaseModel, frozen=True, extra="forbid"):
+class Keep(str, Enum):
+    """Which result is written: only one judged better, or any (to look at)."""
+
+    BETTER = "better"
+    ALWAYS = "always"
+
+
+class RoleFilesInput(BaseModel, frozen=True, extra="forbid"):
+    """The files a board command reads part roles from beside the board.
+
+    Attributes:
+        roles: a ``roles.toml`` naming the blocks, heat parts and connectors the board alone does not show; a ground
+            is told by its net's name alone.
+        netlist: the board's ``.net``, whose sheet paths name each part's block.
+    """
+
+    roles: str | None = Field(default=None, max_length=4096)
+    netlist: str | None = Field(default=None, max_length=4096)
+
+
+class RouteAgainInput(RoleFilesInput, frozen=True, extra="forbid"):
+    """How a moved part of a routed block is routed again and judged; for any other part none of it applies.
+
+    Attributes:
+        keep: write only a better result, or any.
+    """
+
+    keep: Keep = Keep.BETTER
+
+    def given(self) -> tuple[str, ...]:
+        """Which of these the caller named.
+
+        Example:
+            >>> RouteAgainInput().given(), RouteAgainInput(keep=Keep.BETTER, netlist="b.net").given()
+            ((), ('netlist', 'keep'))
+        """
+        named = {name for name in self.model_fields_set if getattr(self, name) is not None}
+        return tuple(name for name in RouteAgainInput.model_fields if name in named)
+
+
+class FootprintMoveInput(RouteAgainInput, frozen=True, extra="forbid"):
     """Turn a footprint, then put its origin somewhere.
 
     Attributes:
@@ -231,13 +304,6 @@ class PlaceAutoInput(BaseModel, frozen=True, extra="forbid"):
         return tuple(name for name, changed in differs.items() if changed)
 
 
-class Keep(str, Enum):
-    """Which result of a set of moves is written: only one better than the board as it was, or any (to look at)."""
-
-    BETTER = "better"
-    ALWAYS = "always"
-
-
 #: The largest shift a move may ask for, in mm, either way: beyond any board this skill is meant for.
 _MAX_SHIFT = 1000.0
 
@@ -250,6 +316,87 @@ _Reference = Annotated[str, StringConstraints(min_length=1, max_length=_NAME)]
 #: as a list counts its parts. With a list of at least two parts, no entry costs more JSON values per part named than
 #: a part move, so a review's longest change list stays under the JSON value cap a part-move list is sized for.
 MAX_MOVED_PARTS = 256
+
+
+def usual_jobs(cores: int | None) -> int:
+    """How many seeds ``board align-parts`` runs at once unless told: four, or one for each core where there are fewer.
+
+    Example:
+        >>> usual_jobs(2), usual_jobs(16), usual_jobs(None)
+        (2, 4, 1)
+    """
+    return min(4, cores or 1)
+
+
+#: A search keeps one core busy, so more at once than there are cores would only wait for each other.
+_CORES = os.cpu_count() or 1
+
+
+def _whole_row(value: Any) -> Any:
+    """``value`` unless it is a list of parts that makes no row; what a list may hold is asked after this."""
+    if not isinstance(value, list | tuple):
+        return value
+    named = [str(one) for one in cast("Sequence[object]", value)]
+    if not any(one.strip() for one in named):
+        wrong = "it names no part"
+    elif not all(one.strip() for one in named):
+        wrong = f"number {next(n for n, one in enumerate(named, 1) if not one.strip())} has no name"
+    elif len(named) == 1:
+        wrong = "it names one part only"
+    else:
+        return named
+    takes = f"--row (MCP request.rows) takes two parts or more, as R1,R2,R3: {wrong}"
+    raise PydanticCustomError("no_row", "{takes}", {"takes": takes})
+
+
+_Row = Annotated[tuple[_Reference, ...], Field(max_length=MAX_MOVED_PARTS), BeforeValidator(_whole_row)]
+_Seeds = Annotated[int, Field(ge=1, le=64), or_say("--seeds (MCP request.seeds) takes a whole number from 1 to 64")]
+_Jobs = Annotated[
+    int,
+    Field(ge=1, le=_CORES),
+    or_say(f"--jobs (MCP request.jobs) takes a whole number from 1 to {_CORES}, the cores of this computer"),
+]
+_FinishAtMost = Annotated[
+    int,
+    Field(ge=1, le=12),
+    or_say("--finish-at-most (MCP request.finish_at_most) takes a whole number from 1 to 12"),
+]
+_PlugRoom = Annotated[
+    float, Field(ge=0, le=10), or_say("--plug-room (MCP request.plug_room) takes a number of mm from 0 to 10")
+]
+_RowGap = Annotated[
+    float, Field(ge=0, le=10), or_say("--row-gap (MCP request.row_gap) takes a number of mm from 0 to 10")
+]
+_KeepStart = Annotated[
+    float, Field(ge=0, le=100), or_say("--keep-start (MCP request.keep_start) takes a number from 0 to 100")
+]
+
+
+class AlignPartsInput(RoleFilesInput, frozen=True, extra="forbid", allow_inf_nan=False):
+    """How the parts of a placed board are put in line, as the CLI and the MCP tool take it.
+
+    Attributes:
+        fixed: references that stay where they are, beside those that stay anyway.
+        rows: parts to hold in one row each, two or more; all others are free to form rows of their own.
+        plug_room: mm to keep free at each side of what something is plugged into, one number for every type and beside
+            every neighbour; ``None`` takes the room the table asks for by the type of the connector.
+        row_gap: the least gap between two courtyards of a row, mm.
+        keep_start: what a mm away from where a part stands now costs, in mm of airwire: more keeps the parts nearer.
+        seeds: how many searches are made, numbered from 0; the same number finds the same placement again.
+        jobs: how many of them run at once, each on a core of its own. Finishing is not made faster by it.
+        finish_at_most: how many of the placements found are routed and checked at most, the best first.
+        place_only: write the best placement without its tracks, and route nothing.
+    """
+
+    fixed: tuple[_Reference, ...] = Field(default=(), max_length=1024)
+    rows: tuple[_Row, ...] = Field(default=(), max_length=64)
+    plug_room: _PlugRoom | None = None
+    row_gap: _RowGap = 0.5
+    keep_start: _KeepStart = 0.6
+    seeds: _Seeds = 12
+    jobs: _Jobs = usual_jobs(_CORES)
+    finish_at_most: _FinishAtMost = 4
+    place_only: bool = False
 
 
 class PartMoveInput(BaseModel, frozen=True, extra="forbid"):
@@ -344,16 +491,26 @@ def _named_at_most(moves: tuple[MoveEntryInput, ...]) -> tuple[MoveEntryInput, .
 MoveEntries = Annotated[tuple[MoveEntryInput, ...], AfterValidator(_named_at_most)]
 
 
-class RoleFilesInput(BaseModel, frozen=True, extra="forbid"):
-    """The files a board command reads part roles from beside the board.
+class RouteBlocksInput(RoleFilesInput, frozen=True, extra="forbid"):
+    """Which blocks ``board route-blocks`` routes or takes away, beside the files that name each part's block.
 
     Attributes:
-        roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
-        netlist: the board's ``.net``, whose sheet paths name each part's block.
+        blocks: the blocks to route; empty for every block not routed yet.
+        margin: how far a block's area reaches past its parts' courtyards, mm; ``None`` for the board's floor (its
+            copper edge clearance plus one track width).
+        remove: blocks to take away instead, each with its group and its own copper; nothing is routed then.
+        clear_loose: delete the tracks and vias outside every block group instead, ground copper left out; nothing is
+            routed then.
     """
 
-    roles: str | None = Field(default=None, max_length=4096)
-    netlist: str | None = Field(default=None, max_length=4096)
+    blocks: tuple[Annotated[str, StringConstraints(min_length=1, max_length=_NAME)], ...] = Field(
+        default=(), max_length=1024
+    )
+    margin: float | None = Field(default=None, gt=0, le=100, allow_inf_nan=False)
+    remove: tuple[Annotated[str, StringConstraints(min_length=1, max_length=_NAME)], ...] = Field(
+        default=(), max_length=1024
+    )
+    clear_loose: bool = False
 
 
 class MovesInput(BaseModel, frozen=True, extra="forbid"):
@@ -361,7 +518,8 @@ class MovesInput(BaseModel, frozen=True, extra="forbid"):
 
     Attributes:
         moves: the moves, applied in order; the fit is judged after all of them.
-        roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        roles: a ``roles.toml`` naming the blocks, heat parts and connectors the board alone does not show; a ground
+            is told by its net's name alone.
         netlist: the board's ``.net``, whose sheet paths name each part's block.
         keep: write only a better result, or any.
     """
@@ -376,7 +534,8 @@ class ReviewPlacementInput(BaseModel, frozen=True, extra="forbid"):
     """A placement review by Claude Code, as the CLI and the MCP tool take it.
 
     Attributes:
-        roles: a ``roles.toml`` naming the grounds, heat parts and blocks the board alone does not show.
+        roles: a ``roles.toml`` naming the blocks, heat parts and connectors the board alone does not show; a ground
+            is told by its net's name alone.
         netlist: the board's ``.net``, whose sheet paths name each part's block; the agent's board problems, board area
             and board judge-moves read it (board nearest-fit takes none).
         llm_model: the model the agent runs on.
@@ -430,7 +589,8 @@ class DrawInput(BaseModel, frozen=True, extra="forbid"):
 
     Attributes:
         routes: the routes, one net each.
-        roles: a ``roles.toml`` naming the grounds the copper cost leaves out.
+        roles: the ``roles.toml`` the board's other commands take. It has to fit the board and changes nothing here: the
+            copper cost leaves out the grounds, told by their nets' names alone.
         keep: write only a better result, or any.
     """
 
@@ -482,7 +642,8 @@ class SteerInput(BaseModel, frozen=True, extra="forbid"):
         passes: the router runs, in order.
         keepouts: rectangles no routed copper of these passes may reach.
         keep_away: net groups the router keeps apart where it can.
-        roles: a ``roles.toml`` naming the grounds the copper cost leaves out.
+        roles: the ``roles.toml`` the board's other commands take. It has to fit the board and changes nothing here: the
+            copper cost leaves out the grounds, told by their nets' names alone.
         keep: write only a better result, or any.
     """
 

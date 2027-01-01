@@ -100,3 +100,12 @@ def test_pads_are_found_by_name_on_their_net_every_pad_of_a_repeated_number_incl
     items = copper_items(twice)
     assert pad_uuids(items, "GND", {"R2.1"}) == frozenset({"p3", "p4"})
     assert pad_uuids(items, "A", {"R2.1"}) == frozenset()
+
+
+def test_an_items_net_is_the_name_kicad_shows() -> None:
+    board = (
+        '(kicad_pcb (via (net "PWR{slash}GND") (uuid "v")) (segment (net "PWR{slash}GND") (uuid "s"))'
+        ' (zone (net "PWR{slash}GND") (name "z") (uuid "z"))'
+        ' (footprint "x" (property "Reference" "R1") (pad "1" smd rect (net "PWR{slash}GND") (uuid "p"))))'
+    )
+    assert {uuid: item.net for uuid, item in copper_items(board).items()} == dict.fromkeys("vszp", "PWR/GND")

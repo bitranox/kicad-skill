@@ -5,6 +5,9 @@ copied into a temporary folder; every run of a request edits that copy in place
 (``--overwrite``), one after the other, so a re-route's undo and route see each other's result.
 The real board is never touched here: the caller writes the result through the write guard,
 and a run that fails leaves no result at all.
+
+Callers name nets as KiCad shows them; each run gets the names its copy holds
+(:mod:`~kicad_skill.domain.routing.raw_names`).
 """
 
 from __future__ import annotations
@@ -17,9 +20,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from kicad_skill.adapters.kicad_cli.runner import EnvChange, run_tool
+from kicad_skill.domain.routing.raw_names import with_raw_names
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from kicad_skill.adapters.krt.provision import KrtInstallation
 
@@ -55,7 +59,10 @@ _NO_SELF_GRANTED_RIP = {"KICAD_RECONCILE_RIP_ESCALATION": "0"}
 
 @dataclass(frozen=True)
 class KrtRun:
-    """One finished ``route.py`` run: its arguments after the board, exit code and last output lines."""
+    """One finished ``route.py`` run: its arguments after the board, exit code and last output lines.
+
+    The arguments name the nets as KiCad shows them, as the caller gave them; the router got the file's names.
+    """
 
     args: tuple[str, ...]
     returncode: int
@@ -115,8 +122,9 @@ def _stage(board: Path, folder: Path) -> Path:
 
 
 def _run(installation: KrtInstallation, copy: Path, args: Sequence[str], *, timeout: float) -> KrtRun:
-    argv = [str(installation.python), str(installation.route_script), str(copy), "--overwrite", *args]
     before = copy.read_bytes()
+    named = with_raw_names(args, before.decode("utf-8", errors="replace"))
+    argv = [str(installation.python), str(installation.route_script), str(copy), "--overwrite", *named]
     done = run_tool(argv, cwd=copy.parent, env=krt_environment(), timeout=timeout)
     if done.returncode != 0:
         # route.py writes the board in place, so one that dies inside the write (a full disk) leaves half a file
@@ -130,7 +138,8 @@ def route_copy(
     board: Path,
     runs: Sequence[Sequence[str]],
     *,
-    timeout: float = ROUTE_TIMEOUT,
+    content: bytes | None = None,
+    after_run: Callable[[str], str] | None = None,
 ) -> RoutedBoard:
     """Run ``route.py`` with each of ``runs`` on a copy of ``board``, in order, stopping at the first failure.
 
@@ -139,17 +148,24 @@ def route_copy(
         board: the ``.kicad_pcb``; its ``.kicad_pro`` and ``.kicad_dru`` are copied along.
         runs: the argument lists after ``<board> --overwrite``, from
             :func:`kicad_skill.domain.routing.rules.krt_runs`.
-        timeout: seconds each run may take.
+        content: what the copy holds before the first run; ``None`` for what the board holds now.
+        after_run: what the copy becomes after each run, from its text; ``None`` leaves it as the router wrote it.
 
     Raises:
-        ToolError: the router's Python cannot start or a run passes ``timeout``.
+        ToolError: the router's Python cannot start or a run passes :data:`ROUTE_TIMEOUT`.
     """
     started = time.monotonic()
     done: list[KrtRun] = []
     with tempfile.TemporaryDirectory(prefix="kicad_skill_route_") as tmp:
         copy = _stage(board, Path(tmp))
+        if content is not None:
+            copy.write_bytes(content)
         for args in runs:
-            done.append(_run(installation, copy, args, timeout=timeout))
+            done.append(_run(installation, copy, args, timeout=ROUTE_TIMEOUT))
             if done[-1].returncode != 0:
                 return RoutedBoard(runs=tuple(done), board=None, seconds=round(time.monotonic() - started, 2))
+            if after_run is not None:
+                text = copy.read_bytes().decode("utf-8")
+                if (kept := after_run(text)) != text:
+                    copy.write_bytes(kept.encode("utf-8"))
         return RoutedBoard(runs=tuple(done), board=copy.read_bytes(), seconds=round(time.monotonic() - started, 2))

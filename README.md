@@ -32,11 +32,14 @@ You can use it in three ways:
 - It places a board with KiCadRoutingTools' placer (`board place-auto`), and Claude Code, run
   headless, can review a placement and propose part moves in a folder beside the board
   (`board review-placement`); `board apply-review` writes them once you have looked.
+- It puts the parts of a placed board into straight rows, turned alike, and draws the tracks of a two-layer board anew,
+  calm and with round bends (`board align-parts`, `board redraw-tracks`).
 - For a schematic your own script draws with `kicad_skill`, Claude Code can review how readable it is
   and propose moves and turns of its symbols, labels and blocks, and moves of part texts and power flags
   (`schematic review`), each judged against the board's netlist, ERC and the readability lint. `schematic apply-review` writes them into
   `sheet-changes.json` beside the root, a list the script applies on every run.
-- It never writes a file that KiCad has open. A tracked file with uncommitted
+- It never writes a file that KiCad has open, nor a board that changed on disk while the command
+  ran: that board keeps the change, and you run the command again. A tracked file with uncommitted
   changes is written only with `--force`, and a `.bak` keeps the old content. Each write reports
   what it changed.
 - From Python you can draw a readable schematic from a netlist (`kicad_skill.schematic`): one
@@ -110,7 +113,14 @@ kicad-skill route component board.kicad_pcb R2 --reroute --track-width 0.5 --jso
 
 `route component ... --reroute` deletes the copper of R2's nets and routes them again at 0.5 mm.
 The router leaves power nets such as GND out of a part's nets; add `--power-net 'GND=0.6'` to
-re-route a matching one too, as a whole net. Nothing else changes. On a small test board the result looks like this (shortened):
+re-route a matching one too, as a whole net. Nothing else changes.
+
+A part of a block that `board route-blocks` routed needs no second command: `board move` routes its block and
+the nets that leave it again, and writes the board only when it came out better. `--keep always` writes a place that
+is no better, but never one where the part does not fit, or a block that could not be routed again. The part's
+capacitors stay where they are; `board apply-moves` takes them along.
+
+On a small test board the result looks like this (shortened):
 
 ```json
 {
@@ -138,9 +148,11 @@ unless you pass `--force`.
 `kicad-skill mcp` serves these tools over stdin and stdout: `version`, `erc`, `drc`,
 `netlist_same`, `schematic_check`, `netlist_export`, `bom`, `fab_export`, `jlc`, `jobset_run`,
 `drc_refill`, `route_setup`, `route`, `route_undo`, `footprint_move`, `net_rename`,
-`board_place_auto`, `board_review_placement`, `board_apply_review`, `board_problems`, `board_area`,
+`board_place_auto`, `board_align_parts`, `board_review_placement`, `board_apply_review`, `board_problems`, `board_area`,
 `board_area_render`, `board_nearest_fit`, `board_pour_check`, `board_apply_moves`,
-`board_draw_routes`, `board_finish_tracks`, `board_round_bends`, `board_place_labels`, `board_steer_routes`,
+`board_draw_routes`, `board_redraw_tracks`, `board_finish_tracks`, `board_round_bends`, `board_ground_vias`, `board_place_texts`,
+`board_place_labels`,
+`board_steer_routes`, `board_route_blocks`,
 `schematic_review` and `schematic_apply_review`. Each
 one runs the same operation as its CLI command and returns the same envelope. Writes go through the same guard. The
 read-only tools say so in their annotations. `schematic_review` and `schematic_apply_review` take no generator: they

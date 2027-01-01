@@ -13,12 +13,13 @@ import tracemalloc
 from typing import TYPE_CHECKING
 
 import pytest
+from read_count import reads
 from role_fixtures import board, pad, part
 
 from kicad_skill.adapters.operations.routing_inputs import MAX_MOVED_PARTS as MAX_MOVED
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.moves import BlockMove, PartMove, apply_moves, labels_to_place, nearest_fit
-from kicad_skill.domain.placement import PlacementError, turn_block
+from kicad_skill.domain.placement import PlacementError, shift_group, turn_block
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -328,6 +329,11 @@ def _extra_calls(board_parts: int, few: list[str], every: list[str]) -> int:
     return _turn_calls(text, every) - _turn_calls(text, few)
 
 
+def _shift_reads(text: str, parts: int) -> int:
+    """How often a shift of the first ``parts`` parts reads the board."""
+    return reads(lambda: shift_group(text, [f"R{i}" for i in range(parts)], (1, 0)))
+
+
 def test_a_block_turn_reads_the_board_once_whatever_the_number_of_its_parts() -> None:
     """Turning 8 times as many parts adds work that does not grow with the board: the board is read and its footprints
     indexed once, whatever the number of parts, and its text held once, so memory does not follow the part count.
@@ -337,7 +343,7 @@ def test_a_block_turn_reads_the_board_once_whatever_the_number_of_its_parts() ->
     3.9 times), and while ``make test-all`` ran every interpreter's suite at once the same code read 2.1 by wall clock
     and 2.4 by thread CPU time (measured 2026-12-14). Call counts do not move with load: the extra calls were 68,768 on
     boards of 256, 512 and 1,024 parts alike, and with a scan per part they grew with the board (356,384, 643,104,
-    1,216,544).
+    1,216,544). A shift is held to the same by how often it reads the board: 4 parts or 40, once.
     """
     few, every = [f"R{i}" for i in range(MAX_MOVED // 8)], [f"R{i}" for i in range(MAX_MOVED)]
     text = _grid(MAX_MOVED)
@@ -345,3 +351,4 @@ def test_a_block_turn_reads_the_board_once_whatever_the_number_of_its_parts() ->
     assert all_peak < few_peak * 1.25, (few_peak, all_peak)
     small, large = _extra_calls(MAX_MOVED, few, every), _extra_calls(2 * MAX_MOVED, few, every)
     assert large < small * 1.05, (small, large)
+    assert [_shift_reads(text, parts) for parts in (4, 40)] == [1, 1]

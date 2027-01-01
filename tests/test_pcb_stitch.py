@@ -119,3 +119,11 @@ def test_the_via_keeps_clear_of_a_pad_the_fill_covers() -> None:
     (point,) = stitch_points(board(FRONT, BACK, JOINED, covered), "GND")
     rules = StitchRules()
     assert point.y >= 16 + rules.via_size / 2 + rules.clearance - 1e-9
+
+
+def test_a_stitch_via_keeps_out_of_an_area_it_was_told_to_avoid() -> None:
+    text = board(FRONT, BACK, JOINED)
+    (usual,) = stitch_points(text, "GND")
+    area = Box(usual.x - 0.5, usual.y - 0.5, usual.x + 0.5, usual.y + 0.5)
+    (moved,) = stitch_points(text, "GND", avoid=[area.polygon()])
+    assert not area.contains(moved, margin=0.29)

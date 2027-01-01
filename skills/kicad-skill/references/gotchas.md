@@ -98,6 +98,47 @@ ground pours `board place-auto` writes have priority 1, the other ground's pour 
 - Do: to look at a sheet, export a PDF (`kicad-cli sch export pdf`) and rasterise that (`pdftoppm -png`). The hidden
   `<text>` elements are useful as data: they carry each field's text, rotation and centre.
 
+## Board files: groups, locks and nets
+
+What KiCad does to a board file another program wrote, when it loads and saves it (`kicad-cli pcb upgrade --force`,
+`pcb drc --save-board`, or the editor). It exits 0 and prints nothing about any of these.
+
+### A group member that names nothing is dropped
+
+- Trap: a `(group ...)` whose `(members ...)` lists the UUID of an item that is not on the board loses that member
+  when KiCad saves; a group with no member left goes too.
+- Symptom: a script deleted tracks by UUID, and the group looks whole afterwards although its copper is gone.
+- Do: take a deleted item's UUID out of every group in the same write, and check the groups before KiCad saves the
+  board. kicad-skill does both and refuses a routed block's group with such a member.
+
+### An item in two groups stays only in the one written later
+
+- Trap: when two groups list one UUID, KiCad keeps it in the group that stands later in the file and takes it out of
+  the other.
+- Symptom: one group silently lost a part or a track; the same two groups in the other order lose it from the other
+  one.
+- Do: put an item into one group only, and look through the groups that stand already before you add it to a new one.
+
+### A via's lock sits after its layers, a track's before its layer
+
+- Trap: KiCad writes `(locked yes)` of a via after `(layers ...)`, that of a track or an arc between `(width ...)` and
+  `(layer ...)`. It reads the lock in another place too, and writes it back in its own.
+- Symptom: a search pattern made from a locked track finds no locked via; a board written with the lock elsewhere
+  differs from what KiCad saves.
+- Do: read `(locked yes)` as a child of the item, wherever it stands, and write it where KiCad does.
+
+### A ground via under a foreign pad takes that pad's net
+
+- Trap: KiCad gives a via whose copper touches the pad or track of another net that net when it loads the board. No
+  short is reported and no DRC error, at most a `via_dangling` warning.
+- Symptom: after a part moved onto a ground via, DRC shows no error, but the via belongs to the signal now, the pours
+  keep clear of it, and the ground has one via less.
+- Do: look for such vias by geometry before the board is written, or compare the net of every via before and after
+  KiCad saved it. `board apply-moves` and `board route-blocks` delete the loose ones in the way
+  (`data.deleted_ground`); `board apply-moves` refuses a move onto a locked one or a heat part's thermal via.
+  `board move` of a part in no routed block leaves them and names them in `skipped`, with the ring of a screw hole that
+  stays at the old place; run `board ground-vias` then.
+
 ## Schematic generation
 
 ### SKiDL keeps an unstable name when two named nets are merged
@@ -136,6 +177,14 @@ ground pours `board place-auto` writes have priority 1, the other ground's pour 
 - Symptom: a regulator laid flat "for cooling" rests on bare FR4 and gets no heat spreading.
 - Do: use a heatsink variant: the screw hole as a plated pad on the tab's net, exposed copper under and around the tab,
   and a field of plated thermal vias in that pad.
+
+### The "K" of a stock diode can stand outside its courtyard
+
+Some footprints of KiCad's `Diode_THT` library print a "K" at the cathode outside their own courtyard, those of a DO-41
+or DO-35 lying flat among them. Two parts whose courtyards keep clear of each other can then print on each other's pads.
+DRC reports `silk_over_copper` or `silk_overlap`, as warnings unless the project rates them as errors. With errors,
+`board align-parts` drops each placement that brings a new one, and may write none. Leave more room beside such diodes
+(`--row-gap`), take the "K" off or move it in the footprint, or rate the two as warnings.
 
 ## pcbnew (KiCad 10 and earlier, pcbnew SWIG)
 
@@ -176,7 +225,8 @@ These apply to scripts that import `pcbnew`, which is removed in KiCad 11 (`kica
 - Symptom: a test fixture of padless tracks reports both tracks on one net and no short; the code under test looks
   broken.
 - Do: in fixtures, end every track on a pad of its own net (a one-pad footprint), and make an obstacle a pad, not a
-  floating track. Real boards end tracks on pads and are not affected.
+  floating track. On a real board the tracks end on pads; a via can still lie on foreign copper ("A ground via under a
+  foreign pad takes that pad's net" above).
 
 ### Keep-outs live in board.Zones() and in every footprint's Zones()
 

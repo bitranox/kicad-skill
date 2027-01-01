@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
     from kicad_skill.domain.sexpr import Span
 
@@ -29,7 +29,9 @@ __all__ = [
     "FootprintFrame",
     "FrameError",
     "child",
+    "finite_numbers",
     "floats",
+    "footprint_frame",
     "is_locked",
     "layer",
     "local_centre",
@@ -37,6 +39,7 @@ __all__ = [
     "reference",
     "shape_points",
     "turn",
+    "turning_point",
     "wrap180",
     "wrap360",
     "xy",
@@ -99,7 +102,7 @@ def floats(span: Span | None) -> list[float]:
     """The unquoted atoms after the head of ``span`` as numbers; empty for ``None``.
 
     Raises:
-        FrameError: one of them is not a number.
+        FrameError: one of them is not a number, or not a finite one: KiCad writes none.
 
     Example:
         >>> from kicad_skill.domain.sexpr import spans
@@ -108,10 +111,22 @@ def floats(span: Span | None) -> list[float]:
     """
     if span is None:
         return []
+    return finite_numbers(span.head, (item.text for item in span.items[1:] if not item.is_list and not item.quoted))
+
+
+def finite_numbers(head: str, words: Iterable[str]) -> list[float]:
+    """The ``words`` of the list ``head`` as numbers.
+
+    Raises:
+        FrameError: one of them is not a number, or not a finite one (``nan``, ``inf``, ``1e999``).
+    """
     try:
-        return [float(item.text) for item in span.items[1:] if not item.is_list and not item.quoted]
+        found = [float(word) for word in words]
     except ValueError:
-        raise FrameError(f"({span.head} ...) holds something that is not a number") from None
+        raise FrameError(f"({head} ...) holds something that is not a number") from None
+    if not all(map(math.isfinite, found)):
+        raise FrameError(f"({head} ...) holds a number that is not finite")
+    return found
 
 
 def reference(footprint: Span) -> str:
@@ -213,3 +228,33 @@ class FootprintFrame:
             [1.0, 0.0]
         """
         return turn((board[0] - self.origin[0], board[1] - self.origin[1]), -self.angle)
+
+
+def footprint_frame(footprint: Span) -> FootprintFrame:
+    """The frame of the part ``footprint``, from its own position.
+
+    Raises:
+        FrameError: it has no position, or one that is not made of numbers.
+    """
+    match floats(child(footprint, "at")):
+        case [x, y, angle, *_]:
+            return FootprintFrame(origin=(x, y), angle=angle)
+        case [x, y]:
+            return FootprintFrame(origin=(x, y), angle=0.0)
+        case _:
+            raise FrameError(f"footprint {reference(footprint) or '(no reference)'} has no (at x y) position")
+
+
+def turning_point(footprint: Span, place: FootprintFrame) -> XY:
+    """The board point a move turns ``footprint``, lying at ``place``, about: its :func:`local_centre`.
+
+    Its origin when it has no outline to take a centre of.
+
+    Example:
+        >>> from kicad_skill.domain.sexpr import spans
+        >>> part = spans('(footprint "R" (at 10 20 90) (fp_rect (start 0 -1) (end 4 1) (layer "F.CrtYd")))')
+        >>> turning_point(part, footprint_frame(part))
+        (10.0, 18.0)
+    """
+    local = local_centre(footprint)
+    return place.origin if local is None else place.to_board(local)

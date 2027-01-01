@@ -10,7 +10,13 @@ from role_fixtures import board, pad, via
 
 from kicad_skill.domain.pcb.geometry import TrackView, read_board
 from kicad_skill.domain.pcb.keep_clear import TrackGaps
-from kicad_skill.domain.pcb.polygon import Point, point_polygon_distance, point_segment_distance
+from kicad_skill.domain.pcb.polygon import (
+    Point,
+    first_crossing,
+    flatten_arc,
+    point_polygon_distance,
+    point_segment_distance,
+)
 from kicad_skill.domain.pcb.round_bends import RoundedBends, round_bends
 
 GAPS = TrackGaps(copper=0.2, hole=0.25, edge=0.5)
@@ -70,6 +76,13 @@ def test_a_chamfered_corner_becomes_one_arc_close_to_the_chamfer() -> None:
     assert (done.rounded, done.merged, done.left) == (1, 1, ())
     assert arc.mid is not None
     assert point_segment_distance(arc.mid, Point(19, 10), Point(20, 11)) < 0.01
+    assert joined(tracks_of(done), (10, 10), (20, 20))
+
+
+def test_a_chamfer_wider_than_the_caller_allows_keeps_its_straight_between_two_arcs() -> None:
+    line = track((10, 10), (19, 10), (20, 11), (20, 20))  # one arc along it has a radius of 4.3 track widths
+    done = round_bends(board(line), gaps=GAPS, widest=3.2)
+    assert (done.rounded, done.merged, done.left) == (2, 0, ())
     assert joined(tracks_of(done), (10, 10), (20, 20))
 
 
@@ -136,6 +149,93 @@ def test_a_bend_inside_its_own_pad_or_via_is_covered_and_left_alone() -> None:
     assert (rounded(*with_via).rounded, rounded(*with_via).left) == (0, ())
 
 
+def slant_at_pad(done: RoundedBends, ref: str = "R1") -> float:
+    """The steepest angle to the x axis, degrees, a track crosses the edge of the pad ``ref`` at."""
+    outline = read_board(done.text).footprint(ref).pads[0].outline
+    crossing = [
+        math.degrees(math.atan2(abs(b.y - a.y), abs(b.x - a.x)))
+        for t in tracks_of(done)
+        for a, b in pairwise(flatten_arc(t.start, t.mid, t.end, sagitta=1e-6) if t.mid else t.points)
+        if first_crossing(a, b, outline) is not None
+    ]
+    assert crossing
+    return max(crossing)
+
+
+def arcs_of(done: RoundedBends) -> list[TrackView]:
+    return [t for t in tracks_of(done) if t.is_arc]
+
+
+@pytest.mark.parametrize("room", [0.4, 0.9, 1.3])
+def test_an_arc_starts_outside_the_pad_its_path_ends_in(room: float) -> None:
+    corner = 10.5 + room  # the pad reaches to 10.5
+    done = rounded(track((10, 10), (corner, 10), (corner, 20)), part("R1", 10, 10, "A"))
+    (arc,) = arcs_of(done)
+    assert min(arc.start.x, arc.end.x) >= 10.5 - 1e-6
+    assert slant_at_pad(done) == pytest.approx(0, abs=0.3)
+    assert joined(tracks_of(done), (10, 10), (corner, 20))
+
+
+def test_an_arc_leaves_a_straight_piece_at_the_pad_where_a_radius_of_a_track_width_stays() -> None:
+    done = rounded(track((10, 10), (11.3, 10), (11.3, 20)), part("R1", 10, 10, "A"))
+    (arc,) = arcs_of(done)
+    assert min(arc.start.x, arc.end.x) == pytest.approx(10.7)  # half a width of the 0.8 there are
+    near = rounded(track((10, 10), (11.0, 10), (11.0, 20)), part("R1", 10, 10, "A"))
+    assert radius_of(arcs_of(near)[0]) == pytest.approx(0.4, abs=0.001)
+
+
+def test_an_arc_starts_outside_a_pad_its_path_runs_through() -> None:
+    done = rounded(track((5, 10), (11.2, 10), (11.2, 20)), part("R1", 10, 10, "A"))
+    (arc,) = arcs_of(done)
+    assert min(arc.start.x, arc.end.x) >= 10.5 - 1e-6
+    assert slant_at_pad(done) == pytest.approx(0, abs=0.3)
+
+
+def test_an_arc_may_start_inside_a_via() -> None:
+    line = track((10, 10), (11.2, 10), (11.2, 20))
+    assert radius_of(arcs_of(rounded(line, via(10, 10, "A")))[0]) == pytest.approx(1.2, abs=0.001)
+
+
+@pytest.mark.parametrize(("ahead", "slant"), [((10.55, 20), 48.6), ((19.55, 19), 9.4)])
+def test_a_corner_right_at_a_pad_gets_the_tightest_arc_for_it_slants_least_there(
+    ahead: tuple[float, float], slant: float
+) -> None:
+    done = rounded(track((10, 10), (10.55, 10), ahead), part("R1", 10, 10, "A"))
+    (arc,) = arcs_of(done)
+    assert done.left == ()
+    assert radius_of(arc) == pytest.approx(0.2, abs=0.002)
+    assert slant_at_pad(done) == pytest.approx(slant, abs=0.5)
+
+
+def test_the_one_arc_along_a_chamfer_right_at_a_pad_starts_outside_it() -> None:
+    line = track((10, 10), (10.6, 10), (11.3, 10.7), (11.3, 20))
+    done = rounded(line, part("R1", 10, 10, "A"))
+    assert (done.merged, done.rounded, done.left) == (1, 1, ())
+    assert slant_at_pad(done) == pytest.approx(0, abs=0.3)
+
+
+@pytest.mark.parametrize("corner", [10.55, 10.8, 11.4])
+def test_rounding_twice_at_a_pad_changes_nothing_more(corner: float) -> None:
+    once = rounded(track((10, 10), (corner, 10), (corner, 20)), part("R1", 10, 10, "A"))
+    again = round_bends(once.text, gaps=GAPS)
+    assert (again.rounded, again.left, again.text) == (0, (), once.text)
+
+
+def test_the_one_arc_along_a_chamfer_has_the_straight_from_the_pad_to_the_corner_it_replaces() -> None:
+    line = track((10, 10), (11.2, 10), (11.7, 10.5), (11.7, 20))
+    (arc,) = arcs_of(rounded(line, part("R1", 10, 10, "A")))
+    assert radius_of(arc) == pytest.approx(1.0, abs=0.002)  # 1.2 to the pad's edge, half a track width left straight
+
+
+def test_rounding_twice_leaves_the_corner_a_first_run_had_no_room_for() -> None:
+    # two chamfers 0.7 apart between two pads have room for one arc, which leaves a short straight before it
+    stairs = track((10, 11), (11.52, 11), (11.64, 10.88), (11.64, 10.18), (11.74, 10.08), (12.85, 10.08), width=1.2)
+    once = rounded(stairs, part("R1", 10, 11, "A", 1.8), part("R2", 12.85, 10.08, "A", 1.125))
+    assert (once.merged, once.rounded, len(once.left)) == (1, 1, 2)
+    again = round_bends(once.text, gaps=GAPS)
+    assert (again.rounded, again.text) == (0, once.text)
+
+
 def test_two_widths_meeting_at_a_corner_are_named() -> None:
     done = rounded(track((10, 10), (20, 10)), track((20, 10), (20, 20), width=0.8))
     (left,) = done.left
@@ -157,3 +257,9 @@ def test_rounding_twice_changes_nothing_more() -> None:
     once = rounded(track((10, 10), (19, 10), (20, 11), (20, 20)))
     again = round_bends(once.text, gaps=GAPS)
     assert (again.rounded, again.left, again.text) == (0, (), once.text)
+
+
+def test_two_corners_far_apart_keep_the_straight_between_them() -> None:
+    done = rounded(track((10, 10), (14, 14), (22, 14), (26, 10)))
+    assert (done.rounded, done.merged, done.left) == (2, 0, ())
+    assert all(radius_of(arc) <= 1.2 + 1e-3 for arc in tracks_of(done) if arc.is_arc)

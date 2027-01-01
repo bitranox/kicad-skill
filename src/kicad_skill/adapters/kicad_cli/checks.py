@@ -69,16 +69,22 @@ def drc(board: Path, *, schematic_parity: bool = True, refill_zones: bool = Fals
         return parse_drc_report(read_text(out), parity=parity)
 
 
-def refill_and_check(board: Path) -> DrcReport:
+def refill_and_check(board: Path, *, all_track_errors: bool = False) -> DrcReport:
     """Refill ``board``'s zones with KiCad's filler, save it so, and return the DRC of the filled board.
 
     Only for a staged copy: the board file is rewritten by kicad-cli.
+
+    Args:
+        board: the ``.kicad_pcb``.
+        all_track_errors: name everything a track is too close to; KiCad stops at the first one otherwise.
 
     Raises:
         KicadCliError: kicad-cli is missing or could not check the board.
         ReportError: the report is not the JSON shape KiCad 10 writes.
     """
     args = ["pcb", "drc", "--format", "json", "--severity-all", "--refill-zones", "--save-board"]
+    if all_track_errors:
+        args.append("--all-track-errors")
     with tempfile.TemporaryDirectory(prefix="kicad_skill_drc_") as tmp:
         out = Path(tmp) / "drc.json"
         run_kicad_cli([*args, "-o", str(out), str(board)]).checked()

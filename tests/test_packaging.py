@@ -18,6 +18,8 @@ import pytest
 from hatchling.builders.sdist import SdistBuilder
 from hatchling.builders.wheel import WheelBuilder
 
+from kicad_skill.domain.routing.krt import DRAW_PATCH, ROWS_PATCH
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = "kicad_skill"
 
@@ -55,6 +57,11 @@ REQUIRED_WHEEL_DATA = (
     f"{PACKAGE}/adapters/config/defaultconfig.d/50-krt.toml",
     f"{PACKAGE}/adapters/config/defaultconfig.d/55-llm.toml",
     f"{PACKAGE}/adapters/config/defaultconfig.d/90-logging.toml",
+    # scripts the router's own Python runs: nothing imports them, so only this says that they are there
+    f"{PACKAGE}/adapters/krt/calm_draw_child.py",
+    f"{PACKAGE}/adapters/krt/part_rows_child.py",
+    f"{PACKAGE}/adapters/krt/patches/{DRAW_PATCH}",
+    f"{PACKAGE}/adapters/krt/patches/{ROWS_PATCH}",
     f"{PACKAGE}/rules/pcb-placement.md",
     f"{PACKAGE}/rules/schematic-readability.md",
 )
@@ -104,8 +111,12 @@ def built_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def sdist_members(built_tree: Path, tmp_path_factory: pytest.TempPathFactory) -> list[str]:
-    sdist = _build_sdist(built_tree, tmp_path_factory.mktemp("sdist"))
+def sdist(built_tree: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _build_sdist(built_tree, tmp_path_factory.mktemp("sdist"))
+
+
+@pytest.fixture(scope="module")
+def sdist_members(sdist: Path) -> list[str]:
     with tarfile.open(sdist, "r:gz") as archive:
         members = _strip_root(archive.getnames())
     assert members, "the sdist is empty, so nothing below would be judged"
@@ -113,12 +124,17 @@ def sdist_members(built_tree: Path, tmp_path_factory: pytest.TempPathFactory) ->
 
 
 @pytest.fixture(scope="module")
-def wheel_members(built_tree: Path, tmp_path_factory: pytest.TempPathFactory) -> list[str]:
+def wheel(built_tree: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     built = list(
         WheelBuilder(str(built_tree)).build(directory=str(tmp_path_factory.mktemp("wheel")), versions=["standard"])
     )
     assert len(built) == 1, f"expected one wheel, got {built}"
-    with zipfile.ZipFile(built[0]) as archive:
+    return Path(built[0])
+
+
+@pytest.fixture(scope="module")
+def wheel_members(wheel: Path) -> list[str]:
+    with zipfile.ZipFile(wheel) as archive:
         members = archive.namelist()
     assert members, "the wheel is empty, so nothing below would be judged"
     return members
@@ -164,6 +180,25 @@ def test_the_sdist_and_the_wheel_carry_the_third_party_notices(
 ) -> None:
     assert "THIRD_PARTY_NOTICES.md" in sdist_members
     assert [name for name in wheel_members if name.endswith(".dist-info/licenses/THIRD_PARTY_NOTICES.md")]
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize("patch", [DRAW_PATCH, ROWS_PATCH])
+def test_the_wheel_and_the_sdist_carry_the_routers_patch_with_lf_line_ends(
+    sdist: Path, wheel: Path, patch: str
+) -> None:
+    """git apply refuses a patch with CRLF on the router's LF source, and the build would be without it."""
+    name = f"{PACKAGE}/adapters/krt/patches/{patch}"
+    with zipfile.ZipFile(wheel) as zipped:
+        in_wheel = zipped.read(name)
+    with tarfile.open(sdist, "r:gz") as tarred:
+        member = next(entry for entry in tarred.getmembers() if entry.name.endswith(f"/src/{name}"))
+        unpacked = tarred.extractfile(member)
+        assert unpacked is not None
+        in_sdist = unpacked.read()
+    assert in_wheel.startswith(b"diff --git ")
+    assert in_wheel == in_sdist
+    assert b"\r" not in in_wheel
 
 
 def test_the_sdist_carries_of_the_skill_only_the_rules_pages_the_wheel_ships(sdist_members: list[str]) -> None:

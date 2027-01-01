@@ -15,6 +15,7 @@ moves or removes a module, a CLI option or a public name.
 - `src/kicad_skill/domain/sexpr.py`  -  The one KiCad s-expression tokenizer: `parse` (analysis view, brace escapes decoded, problems reported), `loads` (editing view: `Symbol`, numbers, quoted text as written), `dumps` (tab-indented writer)
 - `src/kicad_skill/domain/schematic/`  -  Schematic sheets drawn by code, without file access: `geometry.py` (grid, symbol transforms), `netlist.py` (parse a `.net`), `symbols.py` (library symbols from a `SymbolSource`), `connectivity.py` (what the wires connect, checked against the netlist), `sheet.py` (place, wire, render `.kicad_sch` text)
 - `src/kicad_skill/domain/footprint/`  -  Footprints derived in code, without file access: `footprint.py` (a `.kicad_mod` as an editable tree, reproducible text), `heatsink.py` (screw hole to plated heatsink pad with thermal vias), `library.py` (`fp-lib-table` text)
+- `src/kicad_skill/domain/pcb/`  -  What `board align-parts` reads and judges, among the other modules of a board: `part_kinds.py` (a part's kind, whether it stands), `plug_families.py` (the types of connectors and the room each needs), `plug_room.py` (that room round a part as it lies, and the pairs that lack it), `alignment.py` (how calm a placement looks), `empty_rectangle.py` (the largest empty area), `row_problem.py` (the board as the row engine takes it), `row_judge.py` (what a placement must keep, which is best, and whether it is worth writing), `edge_gaps.py` (gaps in the vias along the edge)
 
 ### Application Layer
 - `src/kicad_skill/application/ports.py`  -  Callable Protocol definitions for adapter functions
@@ -39,6 +40,9 @@ moves or removes a module, a CLI option or a public name.
   - `commands/config.py`  -  config, config-deploy, config-generate-examples commands
 
 - `src/kicad_skill/adapters/kicad_files/`  -  KiCad files on disk: `text_files.py` (write only when the text changes), `symbol_dirs.py` (KiCad's symbol library directories, `SymbolLibrary` reading them), `schematic_files.py` (`read_netlist`, `Sheet.write`), `footprint_files.py` (`Footprint.load`, `write_footprint`, `write_fp_lib_table`)
+- `src/kicad_skill/adapters/operations/`  -  `board align-parts`, among the other commands: `align_parts.py` (the command and its one write), `align_checks.py` (what it refuses before it searches), `align_search.py` (the seeds, judged and ranked), `align_finish.py` (one placement routed, drawn anew, printed and checked), `align_report.py` (its answer)
+- `src/kicad_skill/adapters/krt/`  -  `part_rows.py` and `part_rows_child.py` ask the row engine, which `patches/20-part-rows.patch` adds to the router, in the router's own Python
+- `src/kicad_skill/adapters/cli/align_output.py`  -  The text output of `board align-parts`
 
 ### Adapters Layer (In-Memory / Testing)
 - `src/kicad_skill/adapters/memory/__init__.py`  -  Public facade + Protocol conformance assertions
@@ -110,6 +114,12 @@ moves or removes a module, a CLI option or a public name.
 | `adapters/memory/`             | Adapters    | In-memory implementations for testing                 |
 | `adapters/kicad_files/`        | Adapters    | KiCad libraries, netlists, sheets, footprints on disk |
 | `composition/`                 | Composition | Wires adapters to ports                               |
+
+### Key decision: `board align-parts` judges before it routes
+
+The search over the seeds costs minutes, and so does routing each placement it finds. So every placement is judged on
+its parts alone first, the best one is routed only when it is worth it, and the board is written once, at the end. The
+trade-off: a placement that looks good can still fail while it is routed, and then the next one is tried.
 
 ### Import Enforcement
 

@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
+from time_limits import HANG_GUARD
 
 from kicad_skill.adapters.claude_code.headless import (
     AgentCall,
@@ -102,7 +103,7 @@ def test_a_stream_cut_off_before_its_result_is_not_finished_and_has_no_totals() 
     assert parsed.calls == (first,)
 
 
-def _request(tmp_path: Path, *, max_usd: float | None = None, timeout: float = 60.0) -> AgentRequest:
+def _request(tmp_path: Path, *, max_usd: float | None = None, timeout: float = HANG_GUARD) -> AgentRequest:
     return AgentRequest(
         prompt="repair it",
         workdir=tmp_path,

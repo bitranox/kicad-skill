@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from enum import Enum
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -26,10 +27,15 @@ __all__ = [
     "Crossing",
     "Point",
     "Polygon",
+    "arc_direction",
     "boundary_distance",
     "convex_hull",
+    "covering_boxes",
+    "first_crossing",
     "flatten_arc",
     "flatten_circle",
+    "is_level",
+    "nearest_vector",
     "point_polygon_distance",
     "point_segment_distance",
     "polygon_distance",
@@ -40,6 +46,7 @@ __all__ = [
     "rounded_box",
     "segment_crossing",
     "segment_distance",
+    "upright_boxes",
 ]
 
 #: Lengths below this (mm, a thousandth of a nanometre) count as zero, so float rounding never decides.
@@ -48,6 +55,8 @@ EPSILON = 1e-9
 MAX_SAGITTA = 0.05
 
 _MIN_POLYGON = 3
+_STRAIGHT = 1e-6  # mm a side may lean and still be level or upright
+_CORNER_PLACES = 4  # decimals within which two corners of one shape lie on one upright line
 _SIDE = 2  # points that make one side of a hull
 
 
@@ -217,6 +226,29 @@ def point_segment_distance(point: Point, a: Point, b: Point) -> float:
     return math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy))
 
 
+def first_crossing(a: Point, b: Point, polygon: Polygon) -> float | None:
+    """How far from ``a`` the segment a-b first meets the edge of ``polygon``; ``None`` where it does not.
+
+    A side it runs along is not one it crosses.
+
+    Example:
+        >>> first_crossing(Point(0, 1), Point(9, 1), Polygon((Point(3, 0), Point(5, 0), Point(5, 2), Point(3, 2))))
+        3.0
+    """
+    dx, dy = b.x - a.x, b.y - a.y
+    met: list[float] = []
+    for c, d in polygon.edges():
+        ex, ey = d.x - c.x, d.y - c.y
+        cross = dx * ey - dy * ex
+        if abs(cross) < EPSILON:
+            continue
+        along = ((c.x - a.x) * ey - (c.y - a.y) * ex) / cross
+        beside = ((c.x - a.x) * dy - (c.y - a.y) * dx) / cross
+        if -EPSILON <= along <= 1 + EPSILON and -EPSILON <= beside <= 1 + EPSILON:
+            met.append(max(0.0, min(along, 1.0)))
+    return min(met) * math.hypot(dx, dy) if met else None
+
+
 def segment_distance(a: Point, b: Point, c: Point, d: Point) -> float:
     """The shortest distance between segment a-b and segment c-d; 0 where they meet.
 
@@ -259,6 +291,44 @@ def polygon_distance(first: Polygon, second: Polygon) -> float:
     if polygons_intersect(first, second):
         return 0.0
     return min(segment_distance(a, b, c, d) for a, b in first.edges() for c, d in second.edges())
+
+
+def nearest_vector(first: Polygon, second: Polygon, *, along: tuple[float, float]) -> Point | None:
+    """The shortest way from ``first`` to ``second`` where a mm along x and one along y count unlike.
+
+    A way counts by its length in units of ``along``: how often that much fits into it along x and along y. Of two ways
+    that count the same the longer one is told.
+
+    Returns:
+        The way in mm, from either of the two to the other; ``None`` when they intersect or touch.
+
+    Example:
+        >>> left, right = Box(0, 0, 1, 1).polygon(), Polygon((Point(2, 5), Point(6, 1), Point(6, 5)))
+        >>> nearest_vector(left, right, along=(1, 1)), nearest_vector(left, right, along=(1, 10))
+        (Point(x=2.5, y=2.5), Point(x=1.0, y=4.0))
+        >>> nearest_vector(left, left, along=(1, 1)) is None
+        True
+    """
+    if polygons_intersect(first, second):
+        return None
+    one, other = _in_units(first, along), _in_units(second, along)
+    ways = [_way(p, a, b) for shape, to in ((one, other), (other, one)) for p in shape.points for a, b in to.edges()]
+    least = min(math.hypot(way.x, way.y) for way in ways)
+    alike = (Point(way.x * along[0], way.y * along[1]) for way in ways if math.hypot(way.x, way.y) <= least + EPSILON)
+    return max(alike, key=lambda way: math.hypot(way.x, way.y))
+
+
+def _in_units(outline: Polygon, along: tuple[float, float]) -> Polygon:
+    return Polygon(tuple(Point(point.x / along[0], point.y / along[1]) for point in outline.points))
+
+
+def _way(point: Point, a: Point, b: Point) -> Point:
+    """From ``point`` to the nearest place of segment a-b."""
+    dx, dy = b.x - a.x, b.y - a.y
+    length2 = dx * dx + dy * dy
+    t = 0.0 if length2 <= EPSILON * EPSILON else ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2
+    t = max(0.0, min(1.0, t))
+    return Point(a.x + t * dx - point.x, a.y + t * dy - point.y)
 
 
 def point_polygon_distance(point: Point, polygon: Polygon) -> float:
@@ -335,6 +405,52 @@ def polygon_inside(inner: Polygon, outer: Polygon) -> bool:
         return False
     edges = list(outer.edges())
     return not any(segment_crossing(a, b, c, d) is Crossing.PROPER for a, b in inner.edges() for c, d in edges)
+
+
+def is_level(outline: Polygon) -> bool:
+    """Every side runs level or upright, so boxes alone make the shape.
+
+    Example:
+        >>> is_level(Box(0, 0, 2, 1).polygon()), is_level(Polygon((Point(0, 0), Point(2, 0), Point(2, 1))))
+        (True, False)
+    """
+    return not any(abs(a.x - b.x) > _STRAIGHT and abs(a.y - b.y) > _STRAIGHT for a, b in outline.edges())
+
+
+def upright_boxes(outline: Polygon) -> list[Box]:
+    """A shape of level and upright sides, cut upright at each of its corners; any other by its box.
+
+    Round corners make a shape one of the others: cut at every point of an arc it would be many slivers.
+
+    Example:
+        >>> corner = [(0, 0), (4, 0), (4, 1), (1, 1), (1, 3), (0, 3)]
+        >>> upright_boxes(Polygon(tuple(Point(x, y) for x, y in corner)))
+        [Box(x0=0, y0=0, x1=1, y1=3), Box(x0=1, y0=0, x1=4, y1=1)]
+    """
+    sides = list(outline.edges())
+    if not is_level(outline):
+        return [outline.box]
+    found: list[Box] = []
+    for left, right in pairwise(sorted({round(point.x, _CORNER_PLACES) for point in outline.points})):
+        middle = (left + right) / 2
+        crossed = sorted(a.y for a, b in sides if min(a.x, b.x) < middle < max(a.x, b.x))
+        found += [Box(left, top, right, bottom) for top, bottom in zip(crossed[::2], crossed[1::2], strict=True)]
+    return found
+
+
+def covering_boxes(outline: Polygon) -> list[Box]:
+    """The boxes of :func:`upright_boxes`, and those of a cut level at each corner: they overlap.
+
+    A shape turned by a quarter gives the same boxes turned, which the one cut alone does not.
+
+    Example:
+        >>> corner = [(0, 0), (4, 0), (4, 1), (1, 1), (1, 3), (0, 3)]
+        >>> covering_boxes(Polygon(tuple(Point(x, y) for x, y in corner)))[2:]
+        [Box(x0=0, y0=0, x1=4, y1=1), Box(x0=0, y0=1, x1=1, y1=3)]
+    """
+    mirrored = Polygon(tuple(Point(point.y, point.x) for point in outline.points))
+    level = [Box(box.y0, box.x0, box.y1, box.x1) for box in upright_boxes(mirrored)]
+    return list(dict.fromkeys((*upright_boxes(outline), *level)))
 
 
 def convex_hull(points: Iterable[Point]) -> Polygon:
@@ -426,6 +542,21 @@ def _circumcentre(a: Point, b: Point, c: Point) -> Point | None:
         (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d,
         (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d,
     )
+
+
+def arc_direction(start: Point, mid: Point, end: Point, at: Point) -> float:
+    """Which way the arc from ``start`` through ``mid`` to ``end`` runs at ``at``, degrees, 0 to 180.
+
+    ``at`` lies on the arc. Three points on one line have the direction of their chord.
+
+    Example:
+        >>> round(arc_direction(Point(1.0, 0.0), Point(0.0, -1.0), Point(-1.0, 0.0), Point(0.0, -1.0)), 3)
+        0.0
+    """
+    centre = _circumcentre(start, mid, end)
+    if centre is None:
+        return math.degrees(math.atan2(end.y - start.y, end.x - start.x)) % 180
+    return math.degrees(math.atan2(at.x - centre.x, centre.y - at.y)) % 180
 
 
 def flatten_arc(start: Point, mid: Point, end: Point, *, sagitta: float = MAX_SAGITTA) -> tuple[Point, ...]:

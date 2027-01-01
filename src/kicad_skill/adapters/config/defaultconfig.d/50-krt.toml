@@ -3,10 +3,13 @@
 # ==============================================================================
 #
 # KiCadRoutingTools is built from source on first use (`kicad-skill route setup`): its repository
-# is fetched at one commit, local patches are applied, uv makes its Python environment from its
+# is fetched at one commit, kicad-skill's own patches (one engine that draws a board's tracks, one that
+# puts its parts into rows) and then your patches are applied, uv makes its Python environment from its
 # requirements.txt, and cargo builds its Rust core. That needs git, uv and a Rust toolchain
-# (https://rustup.rs). One build is kept per commit and patch set and reused while its manifest
-# still matches.
+# (https://rustup.rs). One build is kept per commit and patch set and reused while its manifest still
+# matches. When a patch of kicad-skill does not fit your fork or commit, or the source does not compile
+# with it, the router is built without that one and keeps the other: routing works, only what the
+# missing engine does is not there.
 #
 # Environment variables: KICAD_SKILL___KRT__<KEY>=value (for example KICAD_SKILL___KRT__COMMIT=...).
 # .env: KRT__<KEY>=value
@@ -22,7 +25,8 @@ repository = "https://github.com/drandyhaas/KiCadRoutingTools"
 commit = "ecf659cb2ef255bb6d93e079eac89224492da40b"
 
 # Purpose: A folder of *.patch / *.diff files applied with `git apply`, in name order, after
-#          checkout; empty for none. The patches' SHA-256 are part of the build's identity.
+#          checkout and after kicad-skill's own patches; empty for none. The patches' SHA-256 are part
+#          of the build's identity.
 # Type: string (a folder path)
 patches = ""
 

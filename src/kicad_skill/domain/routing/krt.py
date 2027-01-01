@@ -1,8 +1,8 @@
 """Which KiCadRoutingTools build a pinned source asks for, and whether a cached build is that build.
 
 KiCadRoutingTools (KRT) is built from source (design decision D9): a git repository and a commit
-sha, optionally with local patches. The sha is the content check, so only a full commit sha is
-accepted as a pin; a tag or a branch could move. A finished build records a
+sha, with the package's own patches and optionally the user's. The sha is the content check, so
+only a full commit sha is accepted as a pin; a tag or a branch could move. A finished build records a
 :class:`KrtManifest`; a later run reuses the build only when the manifest still describes the
 pin, the patches and the compiled module on disk.
 
@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from enum import Enum
 
 from pydantic import BaseModel
 
@@ -24,16 +25,21 @@ __all__ = [
     "DEFAULT_COMMIT",
     "DEFAULT_PYTHON",
     "DEFAULT_REPOSITORY",
+    "DRAW_PATCH",
     "MANIFEST_SCHEMA",
+    "ROWS_PATCH",
     "BuiltModule",
     "KrtManifest",
     "KrtSource",
     "KrtSourceError",
+    "LeftOutCause",
+    "LeftOutPatch",
     "PatchFile",
     "cargo_package_version",
     "install_key",
     "module_files",
     "reuse_problem",
+    "source_error",
 ]
 
 #: KiCadRoutingTools upstream.
@@ -46,10 +52,24 @@ DEFAULT_COMMIT = "ecf659cb2ef255bb6d93e079eac89224492da40b"
 #: and numpy, scipy, shapely and ortools publish wheels for these versions.
 DEFAULT_PYTHON = ">=3.10,<3.15"
 
+#: The package's own patch that adds the track drawing engine to the router's Rust core.
+DRAW_PATCH = "10-calm-draw.patch"
+
+#: The package's own patch that adds the engine that puts the parts of a board into rows.
+ROWS_PATCH = "20-part-rows.patch"
+
 #: The manifest layout this package writes; a manifest of another layout is rebuilt.
 MANIFEST_SCHEMA = 1
 
 _SHA1 = re.compile(r"[0-9a-f]{40}")
+
+#: An error rustc places in a file of the crate itself: its headline (a longer one goes on in indented lines) and the
+#: arrow to a relative path. A crate cargo downloaded has an absolute path; a full disk, a killed compiler or a
+#: failed download has no arrow. A warning has an arrow too, so the arrow alone says nothing.
+_SOURCE_ERROR = re.compile(
+    r"^(?P<says>error(?:\[\w+\])?: .*)\n(?:[ \t]+(?!-->)\S.*\n)*[ \t]*--> (?P<place>(?!/|\\|[A-Za-z]:[\\/]).+)$",
+    re.MULTILINE,
+)
 
 
 class KrtSourceError(ValueError):
@@ -78,10 +98,30 @@ class KrtSource:
 
 
 class PatchFile(BaseModel, frozen=True):
-    """One local patch applied with ``git apply`` after checkout: its file name and SHA-256."""
+    """One patch for ``git apply`` after checkout, the package's or the user's: its file name and SHA-256."""
 
     name: str
     sha256: str
+
+
+class LeftOutCause(str, Enum):
+    """Why a build is without a patch of the package: git could not apply it, or the source with it did not compile."""
+
+    DOES_NOT_FIT = "does_not_fit"
+    DOES_NOT_COMPILE = "does_not_compile"
+
+    @property
+    def words(self) -> str:
+        """What is wrong between the patch and the source, for a sentence that goes on with the source."""
+        return "does not fit" if self is LeftOutCause.DOES_NOT_FIT else "does not compile with"
+
+
+class LeftOutPatch(BaseModel, frozen=True):
+    """A patch of the package the build is without, and why; ``reason`` is git's or cargo's own."""
+
+    patch: PatchFile
+    cause: LeftOutCause
+    reason: str
 
 
 class BuiltModule(BaseModel, frozen=True):
@@ -99,7 +139,8 @@ class KrtManifest(BaseModel, frozen=True):
         schema_version: the manifest layout, :data:`MANIFEST_SCHEMA`.
         repository: where the source was fetched from.
         commit: the commit checked out, as ``git rev-parse HEAD`` reported it.
-        patches: the patches applied, in order.
+        patches: the patches asked for, in order: the package's own, then the user's.
+        left_out: those of them the build is without, each with the reason; only ever the package's own.
         python_request: the Python version uv was asked for.
         python_version: the Python the environment runs.
         packages: every package in the environment and its version.
@@ -114,6 +155,7 @@ class KrtManifest(BaseModel, frozen=True):
     repository: str
     commit: str
     patches: tuple[PatchFile, ...]
+    left_out: tuple[LeftOutPatch, ...] = ()
     python_request: str
     python_version: str
     packages: dict[str, str]
@@ -122,6 +164,46 @@ class KrtManifest(BaseModel, frozen=True):
     module: BuiltModule
     built_at: str
     build_seconds: float
+
+    @property
+    def applied(self) -> tuple[PatchFile, ...]:
+        """The patches the source was built with, in order."""
+        left_out = {left.patch for left in self.left_out}
+        return tuple(patch for patch in self.patches if patch not in left_out)
+
+    @property
+    def drawing_problem(self) -> str | None:
+        """Why the build has no track drawing engine, or ``None`` when it has it."""
+        return self._problem(DRAW_PATCH)
+
+    @property
+    def rows_problem(self) -> str | None:
+        """Why the build has no engine that puts parts into rows, or ``None`` when it has it."""
+        return self._problem(ROWS_PATCH)
+
+    def _problem(self, engine: str) -> str | None:
+        """Why the build is without the package's own patch named ``engine``, or ``None`` when it has it."""
+        for left in self.left_out:
+            if left.patch.name == engine:
+                return f"{engine} {left.cause.words} the router's source ({left.reason})"
+        if all(patch.name != engine for patch in self.patches):
+            return f"the router was built without {engine}"
+        return None
+
+
+def source_error(output: str) -> str | None:
+    """The first error in the router's own source that cargo's ``output`` names, with its place, or ``None``.
+
+    ``None`` says that the build failed for a reason no other source would change.
+
+    Example:
+        >>> source_error("error[E0425]: cannot find `nope`\\n --> src/lib.rs:2:39\\n")
+        'error[E0425]: cannot find `nope`, src/lib.rs:2:39'
+        >>> source_error("error: failed to write lib.rmeta: No space left on device (os error 28)\\n") is None
+        True
+    """
+    found = _SOURCE_ERROR.search(output)
+    return None if found is None else f"{found['says'].strip()}, {found['place'].strip()}"
 
 
 def install_key(commit: str, patches: tuple[PatchFile, ...]) -> str:
@@ -145,7 +227,7 @@ def reuse_problem(
     Args:
         manifest: the cached build's manifest.
         commit: the pinned commit.
-        patches: the patches that should have been applied.
+        patches: the patches asked for, in order.
         module_sha256: the SHA-256 of the compiled module on disk now, ``None`` when it is missing.
     """
     if manifest.schema_version != MANIFEST_SCHEMA:
@@ -153,7 +235,7 @@ def reuse_problem(
     if manifest.commit != commit:
         return f"built from commit {manifest.commit}, pinned {commit}"
     if manifest.patches != patches:
-        return "the patches differ from the ones the build applied"
+        return "the patches differ from the ones the build was asked for"
     if module_sha256 is None:
         return "the built module is missing"
     if module_sha256 != manifest.module.sha256:

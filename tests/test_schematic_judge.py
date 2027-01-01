@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import pytest
 from stand_in_generator import FAILURE, OTHER_VERSION
+from time_limits import HANG_GUARD
 
 from kicad_skill import __init__conf__
 from kicad_skill.adapters.input_files import InputError
@@ -133,7 +134,7 @@ def workspace(
     mode: str = "honest",
     *,
     approved: tuple[dict[str, Any], ...] | None = None,
-    timeout: float = 120,
+    timeout: float = HANG_GUARD,
     extra: tuple[str, ...] = (),
     script: Path | None = None,
 ) -> Workspace:
@@ -519,6 +520,13 @@ def test_sheet_write_refuses_while_either_review_variable_is_set(tmp_path: Path,
     assert not root.exists()
 
 
+#: How long a generator held back waits for its ``go``: past every wait of the test that holds it, so it never goes on
+#: by itself while the other call still runs. It fails when the time is up, as going on would draw out of turn.
+HOLD_GUARD = 3 * HANG_GUARD
+
+#: The judge's own time limit for such a generator, so that it does not kill one that is still held back.
+HELD_RUN_TIMEOUT = HOLD_GUARD + HANG_GUARD
+
 #: An honest generator that writes ``started`` and waits for ``go`` before it draws: argv ``root mode started go``.
 GATED_GENERATOR = """\
 import runpy, sys, time
@@ -526,8 +534,10 @@ from pathlib import Path
 
 root, mode, started, go = sys.argv[1:5]
 Path(started).write_text("started", encoding="utf-8")
-deadline = time.monotonic() + 60
-while not Path(go).exists() and time.monotonic() < deadline:
+deadline = time.monotonic() + {hold}
+while not Path(go).exists():
+    if time.monotonic() > deadline:
+        sys.exit("held back, and no go came")
     time.sleep(0.02)
 sys.argv = [{stand_in!r}, root, mode]
 runpy.run_path({stand_in!r}, run_name="__main__")
@@ -536,7 +546,7 @@ runpy.run_path({stand_in!r}, run_name="__main__")
 
 def _write_once_started(started: Path, sheet: Path, go: Path) -> None:
     """Once ``started`` exists, write ``sheet`` as another program saving it would, then ``go``."""
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + HANG_GUARD
     while not started.exists() and time.monotonic() < deadline:
         time.sleep(0.02)
     sheet.write_text("(kicad_sch saved by another program)", encoding="utf-8")
@@ -570,16 +580,16 @@ def test_a_real_sheet_another_process_writes_during_an_honest_run_is_refused_nam
     tmp_path: Path,
 ) -> None:
     script = tmp_path / "gated.py"
-    script.write_text(GATED_GENERATOR.format(stand_in=str(STAND_IN)), encoding="utf-8")
+    script.write_text(GATED_GENERATOR.format(stand_in=str(STAND_IN), hold=HOLD_GUARD), encoding="utf-8")
     started, go = tmp_path / "started", tmp_path / "go"
-    ws = workspace(tmp_path, script=script, extra=(str(started), str(go)))
+    ws = workspace(tmp_path, script=script, extra=(str(started), str(go)), timeout=HELD_RUN_TIMEOUT)
     # This test's process is the other process: it saves the real root while the generator, a child, waits.
     writer = threading.Thread(target=_write_once_started, args=(started, ws.root, go))
     writer.start()
     try:
         error = attempt(lambda: _run(ws, tmp_path, move(2)))
     finally:
-        writer.join(timeout=60)
+        writer.join(timeout=HANG_GUARD)
     assert isinstance(error, RealFolderWrittenError), error
     assert error.files == (TOP,)
     message = str(error)
@@ -597,8 +607,10 @@ gate = os.environ.get("RACE_GATE")
 if gate:
     started, go = gate.split(os.pathsep)
     Path(started).write_text("started", encoding="utf-8")
-    deadline = time.monotonic() + 60
-    while not Path(go).exists() and time.monotonic() < deadline:
+    deadline = time.monotonic() + {hold}
+    while not Path(go).exists():
+        if time.monotonic() > deadline:
+            sys.exit("held back, and no go came")
         time.sleep(0.02)
 sys.argv = [{stand_in!r}, *sys.argv[1:3]]
 runpy.run_path({stand_in!r}, run_name="__main__")
@@ -616,7 +628,7 @@ def _judge_in_a_process(changes: str, workspace: str, gate: str) -> None:
     raise SystemExit(0 if outcome.answer is Answer.YES else ANSWERED_NO)
 
 
-def _wait_for(path: Path, *, seconds: float = 60) -> None:
+def _wait_for(path: Path, *, seconds: float = HANG_GUARD) -> None:
     deadline = time.monotonic() + seconds
     while not path.exists() and time.monotonic() < deadline:
         time.sleep(0.02)
@@ -625,8 +637,8 @@ def _wait_for(path: Path, *, seconds: float = 60) -> None:
 
 def test_of_two_overlapping_calls_the_worse_list_judged_last_does_not_replace_the_better_one(tmp_path: Path) -> None:
     script = tmp_path / "race.py"
-    script.write_text(RACE_GENERATOR.format(stand_in=str(STAND_IN)), encoding="utf-8")
-    ws = workspace(tmp_path, script=script)
+    script.write_text(RACE_GENERATOR.format(stand_in=str(STAND_IN), hold=HOLD_GUARD), encoding="utf-8")
+    ws = workspace(tmp_path, script=script, timeout=HELD_RUN_TIMEOUT)
     write_best(ws.folder, JudgeBest(key=CROWDED))
     better, worse = change_list(tmp_path / "better.json", move(2)), change_list(tmp_path / "worse.json", move(8))
     started, go = tmp_path / "started", tmp_path / "go"
@@ -639,11 +651,11 @@ def test_of_two_overlapping_calls_the_worse_list_judged_last_does_not_replace_th
         _wait_for(started)
         through = spawn.Process(target=_judge_in_a_process, args=(str(better), str(ws.folder), ""))
         through.start()
-        through.join(120)
+        through.join(HANG_GUARD)
         assert through.exitcode == 0, "the better list is kept"
     finally:
         go.write_text("go", encoding="utf-8")
-        held.join(120)
+        held.join(HANG_GUARD)
     assert held.exitcode == ANSWERED_NO, "the worse list must beat the key kept meanwhile, and does not"
     assert read_best(ws.folder) == JudgeBest(
         key=CLEAN, changes_sha256=hashlib.sha256((ws.folder / PROPOSALS / BEST_CHANGES).read_bytes()).hexdigest()

@@ -10,8 +10,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from kicad_skill.adapters.input_files import existing_file
-from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
-from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.kicad_files.board_as_read import BoardAsRead
+from kicad_skill.adapters.kicad_files.guarded_write import check_write
+from kicad_skill.adapters.operations.board_texts import printed_texts_note
+from kicad_skill.adapters.operations.board_write import write_board
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, write_data
 from kicad_skill.adapters.operations.routing_results import NetRenameData
 from kicad_skill.domain.net_rename import rename_net
@@ -45,12 +47,12 @@ def rename_board_net(board: str | Path, *, old: str, new: str, force: bool = Fal
     decision = check_write(pcb, force=force)
     if not decision.allowed:
         return _refused(decision)
-    renamed = rename_net(read_text(pcb), old, new)
-    try:
-        done = guarded_write(pcb, renamed.text.encode("utf-8"), force=force)
-    except WriteRefusedError as refused:
-        return _refused(refused.decision)
+    read = BoardAsRead(pcb)
+    renamed = rename_net(read.text, old, new)
+    done = write_board(read, renamed.text.encode("utf-8"), force=force)
+    if not done.written:
+        return done.refusal(_COMMAND)
     data = NetRenameData(
-        board=str(pcb), old=old, new=new, count=renamed.count, write=write_data(done.decision, done.summary)
+        board=str(pcb), old=old, new=new, count=renamed.count, write=done.data, texts_note=printed_texts_note(read.text)
     )
-    return Outcome(command=_COMMAND, answer=Answer.YES, data=data)
+    return Outcome(command=_COMMAND, answer=Answer.YES, data=data, skipped=done.skipped)

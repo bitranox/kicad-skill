@@ -6,6 +6,484 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.14.0] - 2027-01-01
+
+### Added
+
+- `board align-parts` (MCP: `board_align_parts`) puts the parts of a placed board into straight rows and columns, turned
+  alike and evenly apart, near where they stood, and routes the board anew. It is a tidying step for a placement that is
+  good already; `board place-auto` places a board that has none. `figure` in `data.before` and `data.after` counts what
+  the eye meets: lines, parts turned otherwise, uneven steps. Lower is calmer.
+    - It is written only when it is worth it: the figure is at least 10% lower, or plugs get room the board lacked at a
+      figure no higher (`data.worth`). Otherwise the answer is `no`, "already as calm", and nothing is routed.
+    - A placement counts only when it is calmer and loses nothing the board had: no new finding of the placement lint, no
+      capacitor too far from its pin, no longer airwires, no less copper for cooling, and no plug that lacks
+      more room in all than it did, though another part may stand near it now. The best is
+      routed, drawn anew, given its ground vias and names and checked by KiCad's DRC and `board pour-check`; when one
+      leaves a connection open or a new error, the next is tried (`--finish-at-most`, default 4). Print is asked before
+      the routing: one with a new silk finding that the project rates as an error ends there.
+    - A net keeps the width its tracks had where that width has a way; `skipped` names one that came out narrower, with
+      both widths. An error of a part, the print or the outline that the board had before ends no placement while it is
+      between the same two items; one with a track, a via or a pour always does.
+    - A screw ring on a net not known as a ground by its name (`MASSE`) could not be laid again, so the run ends before
+      its search and says so. `skipped` names a net like that when it had ten vias or more and lost over half of them.
+    - The supply pins `--netlist` names go onto the board's pads as pin types, as `board place-auto` writes them.
+    - The board is written once, at the end, and only when it, its project and its rules file are as they were read.
+      An interrupt leaves the folder as it was.
+    - Parts that are locked, named by `--fixed`, on or over the edge, on the back, hot, an IC or a mounting hole stay:
+      `data.standing` says which and why. `--row R1,R2,R3` asks for a row.
+    - Every loose track goes. Routed blocks, locked tracks and tracks in a group of your own are refused before anything
+      runs, and so are a board of more than two copper layers and an outline that is no rectangle.
+    - A connector or switch keeps the room its type needs, at its long sides and at its short ends: a ribbon cable
+      header with latches needs much at its ends, a JST VH at its sides, a screw terminal little anywhere. The table, with
+      what is sourced in it and what is an estimate, is in the skill's `design-rules.md`. Beside a low chip part less is
+      enough where the plug passes over it. A round or slanted neighbour counts by its outline, a mounting hole as round.
+      `--plug-room N` asks for one figure everywhere instead. Each pair that lacks
+      room is named with the type it was judged by, the room wanted and what is missing.
+    - `--place-only` writes the best placement without its tracks and routes nothing.
+    - It takes long: 5 to 20 minutes for the search on boards of about 45 to 65 parts on a busy computer, and 2.5 to 10
+      minutes for each placement that is finished (measured with `--jobs` 2 and 4).
+    - `data.edge_gap` names a gap in the row of ground vias along the edge that grew, and `data.texts_note` tells of
+      printed texts that stayed where they were.
+    - When nothing is written, `data.not_written` says whether no calmer placement was found, what the best ones missed,
+      or at which step and why each one ended that was routed.
+- The skill has a page of standing design rules, `references/design-rules.md`: schematic, parts and connectors,
+  placement, tracks, vias, ground and heat, silk print, gate and pin swaps, showing a result, which rule wins when two
+  collide, and a checklist. SKILL.md sends the reader there before anything is drawn, placed or routed. The other pages
+  agree with it: one common ground instead of a split one, all connectors on one side, rows in line before a slightly
+  shorter route, DIP switches instead of jumpers, round bends, and the function printed at
+  every connector pin, switch, pot and LED.
+- `board route-blocks` (MCP: `board_route_blocks`) routes each schematic block of a placed board alone, on a cut-out of
+  its own area, and copies its tracks and vias back locked, in one KiCad group with its parts (`block:NAME`). Each block
+  is judged on its cut-out and on the board, and once more on a throwaway copy finished as `route all` does. A block
+  with a fault is reported and left off; `--keep-partial` writes it all the same. Ground nets stay with the pours.
+    - `held_back` lists what belongs to no block of the run and keeps the board from being written without
+      `--keep-partial`: a ground fault on a part of no routed block, a DRC error the ground repair causes, a net of a
+      block routed before that connects only without the new copper, and a connection that only the trial opens beside
+      several new blocks. When a block came off for a fault of its own, this
+      is judged on the board without it.
+    - A ground fault the board had before is held against nobody only when a second trial, without the new copper,
+      leaves it too; `skipped` names the pad.
+    - A connection the board had that a block's copper opens, such as a supply pour its track cuts or a pad it walls
+      in, is a fault of the block when the trial does not join it again and does not lose it without the new copper
+      too. Connections are compared, not how many are open.
+    - A ground pad a block cuts off a pour on an inner layer is its fault too; every copper layer is read. A ground net
+      that stays open while its zones hold no copper is named in `skipped`: its pads cannot be judged.
+    - Open connections are judged although the board's project sets `unconnected_items` to ignore; the project file
+      is not changed.
+    - A closed outline a part draws on `Edge.Cuts` (a slot) is a hole of the cut-out, and tracks keep clear of it. An
+      open line there is refused, the part named.
+    - `left_for_route_all` and `nets_left_for_route_all` list what stays open on the written board until `route all`
+      runs: the ground pads; and the heat parts' tab nets and the nets whose pour a block cut.
+    - `--remove NAME` takes a block's group and copper away, so it can be routed again. Copper that the group of a
+      block you did not name lists too is not deleted: it stays that block's, and `skipped` names it.
+    - Old ground vias give way to a block. An unlocked one outside every block group is no obstacle, and those that
+      touch a written block's copper or lie closer to it than the board's rules allow are deleted; `deleted_ground`
+      counts them per net. Every other ground item stays: tracks, arcs and locked vias are obstacles. A block left off
+      deletes nothing, and `--remove` does not bring a deleted via back.
+    - `--clear-loose` deletes every track, arc and via outside the block groups, locked ones too, ground copper left
+      out, and names what it deleted per net. A group of your own that held some of it keeps its name and its other
+      members.
+    - A board that was opened in KiCad or edited since the command read it is not written, `--force` or not; `refused`
+      holds the reason beside what the run found.
+    - A `block:` group that holds another group is refused, both named.
+    - A roles file that names the block of some parts only, given without a netlist, does not make a whole routed block
+      look broken: whether its group holds exactly its parts is then not checked, and `skipped` says so.
+    - `board round-bends` and `board finish-tracks` keep routed blocks whole. They refuse a board with a broken block
+      group, and do not write a result on which a block lost copper, a lock or a part (`not_written` names it). No arc
+      joins tracks of two KiCad groups, or of a group and none: that corner stays angular, named in `left`. `skipped`
+      says when the parts of the block groups were not checked.
+    - `route`, `route undo`, `--reroute`, `board steer-routes` and `board draw-routes` keep routed blocks whole. They
+      refuse a board with a broken block group before the router is built, lock all of a block's copper before the
+      router starts, and do not write a result on which a block lost something, `--keep-partial` or `--keep always`
+      or not.
+    - `route undo` leaves a net a block holds copper of as it is and names it in `skipped`, with the block and the way
+      out; an undo of such nets alone is refused. `--reroute` deletes nothing of such a net either, but routes it with
+      the others, so a part moved outside the blocks is joined again; outside the blocks the router may trim loose ends.
+      `skipped` names the net, and any old track or via of it outside the blocks that still ends on nothing, as KiCad's
+      DRC says. `board steer-routes` refuses a pass that would reroute such a net, `board draw-routes` a `replace` on
+      it. New tracks beside a block's join no block group.
+    - `board apply-moves`, `board judge-moves` and `board apply-review` move a routed block with its copper. A move that
+      takes every part of the block, named by the block or by its parts, takes its tracks and vias along, turned and
+      shifted with it; only the nets that leave the block are routed again. A list whose moved copper would lie on other
+      copper, or off the board, is refused before any routing, and `copper_misfits` says on what. So is one that puts
+      moved copper on a thermal via of a heat part that stays, or a pad of a part moved without its block on a locked
+      ground via, or nearer to it than the clearance of the two nets: the message names the heat part.
+      `apply-review` shows its keys all the same, `after` measured with the moves applied and the moved parts' nets left
+      unrouted. A text, drawing or zone in the block's group stays behind, and `skipped` says so.
+    - A move that takes only some parts of a routed block, a capacitor carried along included, has the whole block
+      routed again on its cut-out, then the nets that leave it. `blocks` reports each such block as `route-blocks` does.
+      One that could not be routed again keeps the board from being written; one that comes out with a fault does too,
+      except with `apply-moves --keep always`. A text, drawing or zone in its group is in no group afterwards, and
+      `skipped` says so. `apply-review` does this once, after the last call of an edited list.
+    - `deleted_ground` counts the unlocked ground vias outside every block that gave way to the copper of a moved block
+      or to a pad or hole of any moved part, per net, in all three commands. A hole asks for the distances to holes the
+      board's rules set, whatever its net. With an edited review list only those in the way where its last call left the
+      block or the part go. They are not laid again, and neither is the ring round a screw hole that moved, which
+      `skipped` names: `board ground-vias` lays the lattice and the rings. A thermal via of a heat part that stays never
+      gives way, locked or not, also not to a block that is routed again.
+    - The three commands refuse a board with a broken block group and never write a result on which a block lost
+      something, a review proposal judged earlier included (step `block-not-whole`).
+    - `board move` (MCP: `footprint_move`) of a part of a routed block does what `board apply-moves` does for a list
+      with that one move: the block is routed again, then the nets that leave it, and the board is written only when
+      it came out better. `not_written` gives the scores otherwise, and `--keep always` (MCP: `move.keep`) writes the
+      place all the same, but not one where the part does not fit, nor a block that could not be routed again.
+      `--roles` and `--netlist` are read for the judgement as there. `data` then holds `moves`, `kept` and
+      `not_written` beside the placement. Only the named part moves; its capacitors stay. That took one to two and a
+      half minutes on a board of 46 parts. A part in no routed block moves as before, at once and without the router;
+      `skipped` says so when one of the three options was given for it.
+    - `board move` of a part in no routed block names in `skipped` what it leaves: the ring of a screw hole at its old
+      place, and the ground vias the part lies on now or too near, by the clearances and by the distances between holes.
+      `board ground-vias` mends both. A hole turned about itself, or put back into its ring, leaves none.
+    - `board review-placement` refuses a broken block group before its paid run, and tells the agent how a routed block
+      moves.
+    - `board place-auto` refuses a board with a block group before it does anything.
+    - `drc --refill-zones --save-board` refuses a broken block group before KiCad saves the board, which drops a group
+      member that names nothing without a word, and does not write a board on which a block lost something.
+    - A command to run that names several blocks repeats `--remove` for each, and a name with a blank or a quote is
+      quoted. A name with a line break or another character that does not print is written with the escapes of bash and
+      zsh (`--remove $'a\x0ab'`), and every message shows it on one line.
+- `board redraw-tracks BOARD` (MCP `board_redraw_tracks`) takes the tracks of a routed board of two copper layers away
+  and draws them anew, all nets together: at 0 and 90 degrees with short 45 degree pieces and round bends, few signal
+  vias, room between the tracks, one width per net, the supply nets as wide as there is room for. It takes the place of
+  `board finish-tracks` and `board round-bends`, which stay for a board that is not redrawn. On a board with routed
+  blocks run `board round-bends` after it: the redraw leaves their tracks, and so their angular corners, as they are.
+    - A track bends at least its own width away from its pads where that costs little, so that it leaves them straight.
+      In a tight place the bend stays near the pad, and the track leaves it in a bow.
+    - Between copper of two nets it keeps the larger of the clearances their own net classes ask for, never less than the
+      board's minimum; copper of no net counts as `Default`.
+    - It takes minutes: up to five drawings of a few minutes each.
+    - Every loose track goes, and the vias with them, ground tracks too, since the pours join the ground pads. Locked
+      and grouped copper, routed blocks and the grounds that are not poured on both sides stay; `kept` names them.
+    - Fewer vias, calmer bends and wider gaps have a price: the tracks can get longer (`length`), those on the back too
+      (`length_back`), and a pour smaller (`pour_areas`). So compare `before` and `after`.
+    - All ground pours together keep 95 % of their area. A single one that keeps less, as a small one beside a large one
+      can, does not stop the write: `shrunk_pours` names it with both areas and the share it keeps, and the command ends
+      with a warning line about it.
+    - The loose ground vias are laid again in the lattice the board had (`ground_lattice`, its step). A lattice fills an
+      area; a row of vias along an edge or a track and a ring are none. A board without one gets only the vias that
+      join its pours, and rings round screw holes are not laid: `board ground-vias` is the step for both. `skipped`
+      names a ground that had ten loose vias or more and got less than half as many back.
+    - A result with a net without a way, more errors of any one type, open connections, holes too near each other or
+      pieces of a ground pour, or on which a routed block lost something, is not written. A second run on its own result draws the same
+      tracks and vias, but not where `ground_ways` names a ground poured on one side: there it draws others, or is
+      refused.
+    - No track is drawn narrower than the board's least track width; a net without a way at it is in `without_way`.
+      `roomy_pads` names the pads the other nets were kept further off, those a ground poured on one side did not
+      reach among them.
+    - `--net` draws only the nets named, `--width NET=MM` gives a net a width, `--via-price` says how long a way round
+      saves a via.
+    - It moves no part, matches no lengths and knows no differential pairs. Detours, small steps and slanted branches
+      can be left; `narrow_gaps`, `slanted_pads` and `slanted_branches` name places to look at.
+- `board ground-vias BOARD` (MCP `board_ground_vias`) lays a routed board's ground vias anew: a row along the edge, an
+  even lattice inside, and a ring of 12 with bare copper round each screw hole. Run it after
+  `board redraw-tracks` or `board round-bends` and before `board place-texts`.
+    - The old ground vias go first, except those that are locked, in a routed block or another KiCad group, in a cooling
+      zone, in a pad of their own net or at the end of a ground track. One kept for its pad alone goes when it lies in
+      a hole or nearer to it than the board allows, as when a screw hole was moved onto it; any other stays there too,
+      and `standing` counts it. `board redraw-tracks` does the same.
+    - Every new via lies in the pours of its own net on both sides; one the filled pour does not hold goes again and is
+      named in `dropped`. A piece of a pour that nothing joins gets a via into the rest of it.
+    - A point of a signal track further than 3 mm from every ground via gets one more via where there is room;
+      `way_after` names the worst point left.
+    - Unplated holes of 2.5 mm or more get a ring, any other with `--hole REF`, which later runs need not be told
+      again: a hole with a ring keeps it until `--no-rings` or `--remove`, and `--no-rings` lays none. Ground tracks
+      under a ring go when the pour joins their ends. A plated hole whose own pad fills the place gets no ring;
+      `rings_left_out` names that pad as the cause.
+    - A result with more errors of any one type, open connections, holes too near each other or pieces of a ground pour
+      is not written, nor one on which a routed block lost copper, a lock or a part. A board with a broken block group is refused.
+      A second run changes nothing.
+    - `--spacing` sets the step, `--via` the size, `--net` the ground nets: the vias and the rings of every other ground
+      stay as they are, and `rings_left_out` names a hole of theirs as `other-ground`. `--remove` takes the free vias
+      and the rings off, so ground can be routed again.
+- `board place-texts BOARD --texts FILE` (MCP `board_place_texts`) prints pin names beside their pads, texts beside
+  parts and a table on the silkscreen, front or back. You give the words and the side, it finds places, angles and one
+  size, the smallest the board's rules allow. No text is shortened: one without room is named in `not_placed` with the
+  reason and whether the other side has room, the answer is `no` and the others are printed.
+    - The names of one part stand in line where they fit. Texts keep clear of pads, open vias, other silkscreen and
+      other parts, and each stands nearer to its own pin or part than to any other part on that side, parts without
+      texts included.
+    - No text, no name of a connector's own pin and no table stands under a part: not on its courtyard, nor on its body
+      where the fabrication layer shows it reaching past the courtyard. When only such places are free, the name goes to
+      the other side (`any`) or `not_placed` says so and names the part. A place between a connector and the board's
+      edge, where a plug hides it, is taken only when no other is free; `at_plug` marks the text.
+    - No text ends up on a reference label or runs together with one: 0.6 of the letter height stays between them. A
+      label in the way moves to another spot at its part (`moved_labels`); when it has none the text takes another
+      place. When neither has one, the name of a pin wins: the label is hidden and named with the pin in
+      `labels_hidden_for_names` and `skipped`, and the answer stays `yes`. As few labels go as possible, those of
+      connectors, jumpers, switches and other parts with a named pin last, that of the named part never. The text of a
+      part or the table stays off that side instead, and `skipped` names it with the label. A second run changes
+      nothing. The hidden label stays hidden until you show it in KiCad; once its name is not printed any more, every
+      run names it in `labels_left_hidden` and `skipped` (the part has a hidden field `kicad_skill:label_hidden_for`
+      for that). Nothing crosses in either order with `board place-labels`; the labels may stand elsewhere.
+    - Places are tried every 0.1 mm, and the one with the fewest drilled holes under the letters wins, for the table as
+      a whole too (then the free area nearest the middle of the board). Each text says how many are left (`holes`). A
+      hole in the middle of a minus, a dot, a plus or a slash is taken only when no other place is free; `cut_signs`
+      names those texts.
+    - Everything printed is one KiCad group, `kicad_skill:texts`. The next run replaces it as a whole and leaves what
+      else you put in it on the board, ungrouped and named in `left_group`. Texts outside the group are never touched.
+      `removed` lists each text of the last run that the file does not name any more, and `skipped` counts them.
+    - `hide` in the file hides reference labels.
+    - `pins` in the answer gives the net of every pin named. `board move`, `board apply-moves`, `board apply-review`,
+      `board place-auto` and `board rename-net` say in the new `texts_note` when the board they wrote holds printed
+      texts, since a moved part or a renamed net can make one false. All but `board rename-net` also say there how many
+      silkscreen texts of its own the board has, and quote the first three: one that names a part's function stays
+      where it is and may stand at the wrong part. No text is moved. `board move` shows the note
+      with `--json` only.
+- `guarded_write` takes `expected`, the bytes the caller read: a file that no longer holds them is refused with the
+  new verdict `refuse_changed`. Of two writers that both pass it one writes and the other is refused; a write that does
+  not get its turn within 30 s is refused with the new verdict `refuse_busy`.
+
+- `board place-labels` (MCP `board_place_labels`) says which of the names it left where they were read as another
+  part's: `nearer_other` lists each with the part it stands nearer to, `{"name": "C1", "nearer_to": "C2"}`, by the
+  measure of the lint rule `reference-nearer-other`. The list is empty when there is none; the answer does not change.
+
+- `board pour-check` (MCP `board_pour_check`) names in `unfilled_holes` each hole in the outline of a pour that no other
+  zone fills and no keep-out for pours explains, such as one left behind when the zone it was cut for was deleted:
+  `{"net": "GND", "layer": "F.Cu", "box": [26.0, 28.0, 36.0, 34.0], "area": 60.0}`. Pours of every net are looked at;
+  the 0.5 mm that stay open between two pours are no hole, and one under 1 mm2 is not told. The list is empty when there
+  is none. A cut-out can be meant, so the answer does not change.
+
+### Changed
+
+- A board file with a coordinate that is no finite number (`nan`, `inf`, `1e999`) is refused where it is read, naming
+  the list that holds it. KiCad writes none and cannot load one.
+- A net called `0V` (the last part of its name: `/psu/0V` too, not `10V` or `+0V9`) is a ground for every command that
+  asks: the routing order, the pours, `board ground-vias`, `board pour-check`, the placement and the schematic lint.
+  Before, it could count as a supply. `--help` no longer says that a roles file can name grounds: a ground is told by
+  its net's name alone.
+- `board round-bends` and `board finish-tracks` count DRC errors by their type: a result with more errors of any one
+  type than the board had is refused, though it has fewer of another. They, `board redraw-tracks` and
+  `board ground-vias` name in `new_errors` each error between items that had none before, with both items: a board that
+  had errors can still be written when it has as many of a type or fewer.
+- One rule says what a connector is, for `board place-auto`, `board problems`, `board place-labels`,
+  `board finish-tracks`, `board align-parts`, the placement review and the MCP tools: `J` and `CN` are
+  connectors whatever the footprint; `P`, `S`, `CON` and `X` with a connector's footprint; any other reference (`TB1`)
+  with a terminal block or a cable connector, unless it names another kind of part (`U1`, `R1`, `JP1`, `SW1`). Before,
+  only `J` or `P` and a number counted.
+    - A terminal block `CN1`, `X1` or `TB1` now belongs at the edge: `board place-auto` puts it there, `connector-edge`
+      reports it inside the board, `pad-edge-distance` lets its pads come near the edge, `board place-labels` tries its
+      label towards the middle of the board first, and `board finish-tracks` widens the way from it to a supply.
+    - `P1` with a footprint of your own that no connector's name or library tells is no connector any more, and `CON1`
+      and `S1` with such a footprint are none either. Name it under `edge_connectors` in a roles file, or call it `J1`.
+    - A pin header of KiCad's old libraries (`Pin_Header_Straight_...`) stands inside the board like the new ones.
+    - A crystal `X1`, a pin header, a test point and a solder jumper are told as before.
+- After the update the router is built once more, by `route setup` or by the first command that needs it, since it got
+  two new parts: one for `board redraw-tracks`, and one for `board align-parts`.
+  As for the first build, git, uv and cargo have to be there, and it takes a minute or more. On a fork that one of the
+  two does not fit, or does not compile with, the router is built without that one only; `route setup` says why.
+- The skill gives the way from the netlist to the order in one table, at the head of "Placement workflow" in
+  `references/pcb-placement.md`, with routed blocks, how to take them off again and what to do about a broken block
+  group. The MCP tools and their fields have a page of their own, `references/mcp-tools.md`. `references/gotchas.md`
+  says what KiCad does to groups, locked vias and ground vias when it saves a board.
+- `route all` puts more thermal vias at a heat part: beside the tab pad, and clear of every pad on its net, a second
+  raster stands between the places of the first. In the pad the raster stays 1.2 mm, because an open hole there draws
+  the solder away. No thermal via's hole comes nearer than the board's `min_hole_to_hole` to a hole of a pad, of another
+  thermal via or of a via that stands on the board already; a larger rule gives fewer vias. A heat part that moved gets
+  its thermal vias by the same rule. Before, a via that stood where no earlier `route all` had laid cooling copper was
+  not looked at.
+- `board place-labels`, `board place-auto`, `board apply-moves` and the placement review keep labels clear of what the
+  board itself draws on the silkscreen (texts, a hidden one included, text boxes, lines, shapes, tables, dimensions,
+  zones) and of every opening of the solder mask. An outline blocks along its line, a filled shape over its area.
+    - A via blocks a label only on a side where the mask leaves it open. Over a covered via a label goes when no other
+      spot is as near its part, so a board with many ground vias gets more labels placed.
+    - From a text `board place-texts` printed a label keeps 0.6 of the letter height, and it never stands in its table.
+    - The answer has two new lists: `across` names the labels without a spot that lie across another text, line or
+      label, `not_read` the silkscreen that cannot be read, such as a barcode.
+- `board place-labels`, `board place-auto`, `board apply-moves`, `board review-placement` and `board apply-review` place
+  labels by the board's own silkscreen rules: `min_text_height`, `min_text_thickness` and `min_silk_clearance` of the
+  `.kicad_pro` beside the board, each where it is larger than the fab's minimum (1.0, 0.15 and 0.15 mm). A silk
+  clearance above 0.3 mm holds at the board edge too. A label is shrunk no further than that; one already smaller or
+  thinner is not enlarged, so KiCad still reports it. `0`, which KiCad writes for a silk clearance nobody set, and a
+  missing key mean the fab's minimum. A project file that is no JSON, or a rule in it that is no number of 0 or more, is
+  refused before anything is placed or routed; the message names the file and the key.
+- `board place-labels`, `board place-auto`, `board apply-moves` and the placement review keep labels off a part's body
+  where it reaches past its courtyard on the fabrication layer. Before, only the courtyard counted.
+- `board problems`: `reference-over-courtyard` is a warning instead of an info and also looks at the body past the
+  courtyard. The new warning `text-under-part` names a silkscreen text of the board that a part hides; print inside a
+  footprint, such as a pin 1 mark, is not looked at.
+- `place_references`: relaxed limits give only their `own_margin` and `offsets`. The smallest height and stroke are those
+  of `limits` under every one of them; before, each relaxed limit brought its own.
+- `board apply-moves`, `board judge-moves` and `board apply-review` judge moves on a routed board beside the same board
+  without the moves, routed again the same way: the same parts and blocks, in the same order, on a copy. The moves must
+  beat that board and the board as it was; a tie with either is not written. Before, a move got credit for what the new
+  routing alone gains: on a board with open nets nearly every move counted as better, and on a finished one a move that
+  made it worse could. `unmoved` holds the score of that board, and `not_written` names all three when they decide. When
+  that board cannot be routed or checked, the moves are not judged and not written, and `not_written` says why. The run
+  takes about as long as routing the moved board, so a judged move takes about twice the time. Moves no better than the
+  board as it was, moves refused for something else, and `--keep always` cost no such run.
+- Every command that writes a board refuses to when the board on disk changed while it ran: `route`, `route undo`,
+  `--reroute`, `drc --refill-zones --save-board`, `board move`, `rename-net`, `apply-moves`, `judge-moves`,
+  `draw-routes`, `steer-routes`, `redraw-tracks`, `finish-tracks`, `round-bends`, `ground-vias`, `place-texts`,
+  `place-labels`, `place-auto` and `apply-review`, and their MCP tools. The change stays, the answer is `no` (exit 1),
+  `data.write.verdict` is `refuse_changed`, and `--force` does not override it: run the command again. Before, the
+  result was written over the change with `--force`, on a board git does not track, and when the change was committed
+  during the run; otherwise the refusal was `refuse_dirty`. Two commands that write one board at the same moment take
+  turns through a lock file in the user's cache folder; one that gets no turn within 30 s, or cannot make the file, is
+  refused with `refuse_busy`. `jobset run` is the exception: there kicad-cli itself saves the board.
+- A write refused after the run (the board was opened in KiCad, edited or committed over meanwhile) no longer costs the
+  report. `route` and its variants, `board draw-routes`, `steer-routes`, `redraw-tracks`, `finish-tracks`,
+  `round-bends`, `ground-vias`, `apply-moves`, `judge-moves` and `place-auto` answer `no` with everything the run
+  found: the router's runs and logs, the DRC, the changed nets, the scores, the placed seeds and the LLM repair.
+  `not_written` holds the reason and `data.write` is the refused write as before. `kept` is false in the commands that
+  report it: `draw-routes`, `steer-routes`, `apply-moves` and `judge-moves`, and in `finish-tracks` for each net and for
+  the centring (`centring_kept`); in `redraw-tracks` it lists the copper that stayed. `route`, `round-bends`
+  and `ground-vias` have no such field. In `place-auto`, `chosen` is null then; the `kept` of a ground repair and of
+  `data.llm` only says that its result was the one to go on with, not that the board was written. Before, `data` held
+  that write alone. `board place-auto` whose LLM repair failed too answers `no` with the failure in `data.llm.failed`.
+  A refusal before
+  the run still has `data.write` only, and so has every refusal of `rename-net`, `place-texts`, `place-labels`,
+  `apply-review`, `drc --refill-zones --save-board` and `board move` of a part in no routed block.
+- Every command that writes a board names in `skipped` each KiCad group of your own that lost tracks, vias or other
+  members to it, with how many, and whether the group is empty or gone. New copper is not put into the group, except by
+  `board round-bends`, whose new tracks take the place of the old. A member that names nothing on the board is taken out
+  of your groups in the same write. `route-blocks --clear-loose` names the groups in `groups` instead, and
+  `jobset run`, where kicad-cli saves the board, names none. `board ground-vias` and `board place-texts` do not name
+  the groups of rings and texts they draw anew themselves. Before, a group lost its tracks without a word
+  or kept listing deleted ones.
+- `route undo`, `--reroute`, a rerouting pass of `board steer-routes` and the commands that route a moved part again
+  (`board apply-moves`, `judge-moves`, `apply-review` and `review-placement`) name in `skipped` each net they would undo
+  that has a locked track or via. The router undoes no part of such a net; before, only its log said so, for the first
+  eight nets.
+- `board steer-routes`, `board draw-routes`, `board apply-moves`, `board judge-moves` and `board apply-review` say in
+  `not_written` why a result was not written; `board apply-moves` names `--keep always` there when that writes it.
+- `board place-auto` on a board with tracks or vias, which the placer refuses, names in `not_placed` the commands that
+  delete them. A net name with a line break or another character that does not print is written there on one line, with
+  the escapes of bash and zsh.
+- `board apply-moves` and the other commands that route a moved part again keep ground tracks and vias that are locked
+  or in a block group, and name in `skipped` each net of which a locked one stays. Before, a ground track that touched
+  the moved part at its new place was deleted, locked or not.
+- One arc replaces two corners only up to a radius of 6 track widths. Before, two corners far apart became one wide
+  bow; now the straight between them stays and each gets its own arc.
+- A failed router build step (`route setup`, and every command that builds the router first) names the tool's last
+  output line on the error's first line: `cargo build failed (exit 101): <last line>`. Before, that line ended at
+  `failed (exit 101):`, so a view showing only the first line (a log line, pytest's short summary) gave no reason.
+  A last line over 200 characters keeps its end, where cargo puts the signal that killed a compile; a step with no
+  output says so. The output's last 40 lines still follow.
+
+### Fixed
+
+- `board pour-check` tells a ground in pieces also where the board's project ignores open links
+  (`unconnected_items`). Before, it answered `yes` there, whatever the pours looked like. The project itself is not
+  changed.
+- `board place-auto` no longer ends in a bare `StopIteration` when mounting holes share the reference `REF**` with each
+  other or with a part, on a board with a net tie. Holes, logos and fiducials may share a reference: each stays
+  where it is. Before, only the first of them was held; the others were moved with the parts, or the run ended without a
+  placement. A part to place that shares its reference with another footprint is refused before anything is built or
+  placed; the message names the reference, its footprints and what to do.
+- `board place-labels` no longer spoils a board on which several parts have one reference (two `C10`, `REF**`), or
+  none. It wrote every such part's label into the last of them, one text over the other, and KiCad could not load the
+  file; `board apply-moves`, `board apply-review`, `board place-auto` and `Placer.place_references` place labels the
+  same way. Now each part gets its own label placed, beside itself and not beside its twin. The answer names such a
+  part with its place, as `C1 at (25, 20)`, and one without a reference as `part without a name at (25, 20)`;
+  `board place-labels --ref` takes that name for the one part, and the reference for all that have it. After a move the
+  label of each part the moved one covers is found, whichever of the parts of its reference it belongs to.
+- A connector or module whose footprint name speaks of its mounting holes (`DSUB-9_..._MountingHolesOffset11.32mm`,
+  `Adafruit_Feather_WithMountingHoles`) is no longer taken for a mounting hole. The placement lint, whose findings
+  `board problems`, `board area`, `board judge-moves`, `board review-placement`, `board apply-review` and
+  `board place-auto` show or count, asked for a washer's room at each of its pins and left out its own distance to
+  real holes and to the edge; `board place-auto` kept every
+  part 4.5 mm off its pins; `plan_blocks`, `Placer.untangle` and the placer's packing took it for a hole too. A
+  mounting hole is a part `H1` or `MH1`, a footprint whose name begins with `MountingHole`, or one with the word
+  elsewhere in its library id whose pads carry one number or none.
+- `board round-bends` starts an arc outside the pad the track comes from or runs through, so the track leaves the pad
+  straight. Before, the arc often began inside the pad and the track left it aslant. A corner too near the pad for that
+  gets the smallest arc, which slants least there. A via may still hold the start of an arc.
+- `board round-bends` does not lead a diagonal into a pad when it takes out a jog, nor take the last short piece into a
+  pad for one: a wide track could enter its pad at 45 degrees. Stairs between two pads become one diagonal midway.
+- `board round-bends` keeps a short straight that goes on from an arc. It was taken for a jog, so a second run could turn
+  the track away from the arc.
+- `board round-bends` leaves a straight track straight when it takes out a jog shorter than half the track width.
+  Before, it joined the two ends of the jog in the middle, and a whole track beside it came out slightly tilted (10 mm
+  of a supply track by 2.7 degrees, short pieces by up to 16). Now the tracks on both sides run on to where they meet,
+  or one of them moves over by the jog. A jog that neither side can close, because pads, vias, branches or other copper
+  hold both, stays; its corners get small arcs where there is room and are named in `left` where there is not. Two nets
+  no longer both move into the same gap. A short end piece on a track that gets no arc is named in `left` too; before,
+  it stayed on the board without a word, so a finished board with nothing but such pieces left now gets the answer `no`
+  where it got `yes`.
+- A reference label that reaches above or below its capitals (`(J2)`, `gjy`, `0/4`, `A,B`, `J_2`, an overbar) is placed
+  with its whole ink clear of copper, silkscreen, courtyards and the board edge, and labels keep clear of such texts of
+  other parts. Before, the room for it was measured one capital high, up to 0.38 mm short on a 1 mm text, and KiCad
+  reported `silk_overlap` or `silk_over_copper`. The lint judges as before, and the room for a label of
+  capitals and digits is what it was.
+- Labels keep 0.5 micrometres more than the clearance from other silkscreen: at exactly the clearance KiCad reported
+  about half of them.
+- A router run that fails after the moves is no longer passed over. `board apply-moves`, `board judge-moves` and
+  `board apply-review` do not write or store such a result, and `not_written` names the run and its last line; with
+  `apply-moves --keep always` it is written and `skipped` names the run. Before, the board was scored and compared
+  as if it had been routed whole, and nothing told of the failed run.
+- `board apply-moves`, `board judge-moves` and `board apply-review` delete a moved part's ground tracks at the place it
+  left, and the ones a decoupling capacitor carried along leaves. Before, only those that touched the part at its new
+  place went, and the old ones stayed on the board. Locked ones stay, and so do those at a place an edited review list
+  only moves the part past. This holds without routed blocks too.
+- The cooling copper `route all` gave a heat part (its zones, keep-out and thermal vias) follows the part when one of
+  these three or `board move` of a part in a routed block moves it on a routed board, also when no `--roles` name it
+  as a heat part: its zones on the board do, as for `route component REF --reroute`. Before, it stayed at the old
+  place and the part had none at the new one.
+- A net a move routes again comes out no narrower than its tracks were: `board apply-moves`, `judge-moves` and
+  `apply-review`, and `board move` of a part in a routed block. Before, its width came from the roles, the net class
+  and the supply width alone, so a supply net came out as narrow as a signal when no `--roles` named the power entry,
+  and any net drawn wider than the command's own supply width lost that. A net's width is the one at least half the
+  length of its tracks has or exceeds; short necks at pads do not count. A net that stays open at that width is routed
+  narrower, and `skipped` names it with both widths.
+- A move keeps the thermal vias of every heat part that stays: `board apply-moves`, `judge-moves` and `apply-review`,
+  and `board move` of a part in a routed block. Before, when another part on the net of its tab moved and that net is
+  no ground, they went with the net's tracks when no `--roles` named the part. A via you deleted stays deleted, and
+  one without room beside a track the router drew is left out and named in `skipped`. A move that would put a pad or a
+  block's copper on one, or too near it, is refused.
+- Every command that compares two boards counts their open links, also where the project ignores `unconnected_items`:
+  `board apply-moves`, `judge-moves`, `move`, `apply-review`, `draw-routes`, `steer-routes`, `round-bends`,
+  `finish-tracks`, `redraw-tracks`, `ground-vias` and `place-auto`, its `--repair-llm` included. Before, KiCad left
+  them out there, both boards counted 0, and a result that opened links could be written as better. Your project file
+  stays as it is; `route` and `drc` still report by the project's own severities.
+- `route all` keeps every thermal via it lays for a heat part. Before, the router deleted those outside the tab pad
+  when the board had no zone on the tab's net yet, and KiCad put those lying on the old fill of a ground pour on that
+  ground when the tab is on another net; `data.order.cooling` reported them all the same. Its `vias` counts the ones on
+  the finished board, and `skipped` names a heat part that has fewer than were laid out for it, with both numbers.
+- `route all`, `route component REF --reroute` and a move with `board apply-moves` take the thermal vias of a heat part
+  off where its cooling copper lay before, also when `board move` moved the part in between. Before, 15 to 21 of 21
+  stayed at the old place and ended on nothing. Its cooling zones, or its keep-out alone, tell the old place; on a board
+  you deleted both from, the vias stay. A locked via there stays, and `skipped` names its net.
+- A move written with `--keep always` although a router run failed keeps the cooling copper of the heat part it moved,
+  laid and filled where the part stands now. Before, the zones, the keep-out and every thermal via were gone without a
+  word, and `route component REF --reroute` did not bring them back.
+- Cooling copper is not laid on copper that stays. Where a track, arc or via of another net lies in the box of a heat
+  part (the part was moved there, or the net is not routed again), `route all`, `route component REF --reroute` and the
+  commands that route a moved part again leave out the thermal vias that would come too close to it, by the clearances
+  of the two nets' classes, and leave the keep-out off the layer a track lies in it on. `skipped` gives the number of
+  vias and the layer. Before, they were laid on it: a short and `items_not_allowed` in KiCad's DRC. The rules of a
+  `.kicad_dru` file are not read for this.
+- A `--reroute`, and a pass of `board steer-routes` with `reroute`, that undoes the net of a heat part's tab keeps the
+  thermal vias `route all` laid for the part; before, they went with the net. `route component REF --reroute` lays the
+  cooling copper of the heat part REF anew where the part stands now, when `board move` moved it or some of its thermal
+  vias are missing; before, it stayed at the old place. KiCad fills the zones of the written board then.
+- `board move` (MCP: `footprint_move`) refuses a position or an angle that is not a finite number (`--x nan`,
+  `--rotate inf`) before it reads the board, and `board nearest-fit` such a target. Before, `board move` wrote
+  `(at nan 9)`, and both answered `yes`.
+- `board round-bends` puts its new tracks and arcs into the KiCad group of the tracks they replace and locks them when
+  one of those was locked, in a group of your own and outside every group too. Before, they were unlocked and in no
+  group, so rounding emptied a group and unlocked tracks you had locked.
+- `board round-bends` writes its new tracks on the net name the board file holds (`/PB0{slash}MOSI`), not on the one
+  KiCad shows. KiCad read that as a second net wherever the tracks touched no pad.
+- `board review-placement` and `board place-auto --repair-llm` give the agent commands that work on a board whose file
+  name holds a blank or a quote.
+- `board place-auto` draws its ground outlines on the net name the board file holds, for a ground such as `PWR/GND`.
+- `route` over MCP with `reroute` and scope `all` failed at once: the router was given an undo without a scope. It gets
+  every net now.
+- `board draw-routes` writes its tracks on the net name the board file holds (`/PB0{slash}MOSI`) and its `replace` finds
+  the old ones; `board pour-check` and the keep-away rules of `board steer-routes` find such a net too. Before,
+  `replace` left the old tracks in place and a keep-away rule on such a net did nothing.
+- `route all` on a board an earlier `route all` gave a heat part's cooling copper failed with `zones_intersect`: the
+  part's own earlier cooling zones and keep-out are now replaced, and no thermal via is drilled where one stands.
+- `route` and `route all` route a net whose label holds a slash or another character KiCad escapes in the board file
+  (`/PB0{slash}MOSI`, shown as `/PB0/MOSI`). The router got the shown name, found no such net and stopped.
+- The zones of such a net are found: `route all` stitches the ground `PWR/GND`, `board problems` and
+  `board finish-tracks` see its pour, and the vias, pours and cooling copper written for it are on the net the board
+  file holds, not on a second one KiCad shows by the same name.
+- A net whose name holds brackets (`D[0]`) is read whole from KiCad's DRC descriptions, by the ground repair too.
+- In the output lines a failed router build step prints, a tool's standard output no longer runs into the first line
+  of its error output when it did not end with a newline.
+
 ## [0.13.1] - 2026-12-22
 
 ### Changed

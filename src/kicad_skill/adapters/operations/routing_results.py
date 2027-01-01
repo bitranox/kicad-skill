@@ -6,9 +6,10 @@ verdict in a :class:`~.results.WriteData`.
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from kicad_skill.adapters.operations.results import WriteData
+from kicad_skill.domain.routing.krt import LeftOutCause
 from kicad_skill.domain.routing.rules import Escalation, RouteAction, ScopeKind
 
 __all__ = [
@@ -16,6 +17,7 @@ __all__ = [
     "DrcSummary",
     "KrtBuildData",
     "KrtRunData",
+    "LeftOutData",
     "MoveData",
     "NetChange",
     "NetRenameData",
@@ -28,6 +30,14 @@ __all__ = [
 ]
 
 
+class LeftOutData(BaseModel, frozen=True):
+    """A patch of kicad-skill the router build is without, and why."""
+
+    name: str
+    cause: LeftOutCause
+    reason: str
+
+
 class KrtBuildData(BaseModel, frozen=True):
     """The router build in use: source, toolchain, module, and whether this call built it.
 
@@ -35,7 +45,9 @@ class KrtBuildData(BaseModel, frozen=True):
         root: the build folder.
         repository: where the source came from.
         commit: the commit built (equal to the pin).
-        patches: the patch files applied, in order.
+        patches: the patch files applied, in order: kicad-skill's own, then the user's.
+        left_out: kicad-skill's own patches that do not fit this source or do not compile with it, so the build is
+            without them.
         python_version: the Python of the router's environment.
         module_version: the version the compiled module reports.
         module_sha256: the compiled module's SHA-256.
@@ -48,6 +60,7 @@ class KrtBuildData(BaseModel, frozen=True):
     repository: str
     commit: str
     patches: list[str]
+    left_out: list[LeftOutData] = []
     python_version: str
     module_version: str
     module_sha256: str
@@ -128,7 +141,7 @@ class CoolingData(BaseModel, frozen=True):
         net: its tab's net.
         tab_pad: the tab pad.
         box: the cooling box, ``[x0, y0, x1, y1]`` in mm.
-        vias: the thermal vias added (none when the footprint brings its own).
+        vias: the thermal vias of its layout that stand on the finished board (none when the footprint brings its own).
         area_mm2: the filled copper of its cooling zones, both layers together.
         joined_mm2: all the filled copper of the tab's net joined to the tab (its cooling zones and any pour
             that abuts them), both layers together.
@@ -157,6 +170,8 @@ class OrderData(BaseModel, frozen=True):
         ground_necked: the ground nets routed once more with a neck allowed, because the ground pass left them open.
         ground_tracks: track segments of ground nets on the result.
         cooling: each heat part's cooling copper.
+        narrower: the nets drawn narrower than they stood before a move, since that width did not pass; for the move
+            command, which names them in ``skipped``, and not part of a report.
     """
 
     passes: list[PassData]
@@ -167,6 +182,7 @@ class OrderData(BaseModel, frozen=True):
     ground_necked: list[str]
     ground_tracks: int
     cooling: list[CoolingData]
+    narrower: list[str] = Field(default_factory=list[str], exclude=True)
 
 
 class RouteData(BaseModel, frozen=True):
@@ -184,9 +200,10 @@ class RouteData(BaseModel, frozen=True):
             held back, the nets that would have changed.
         unchanged_nets: how many nets with copper kept it byte for byte.
         drc: the DRC of the routed result, before it was written or held back; ``None`` when a run failed.
-        write: the board write; ``None`` when nothing was written.
-        not_written: why the board was not written (a failed run, or a route that left items
-            unconnected or DRC errors and was not asked to keep the partial result); empty when it was.
+        write: the board write, or the one the guard refused after the run; ``None`` when none was tried.
+        not_written: why the board was not written (a failed run, a route that left items
+            unconnected or DRC errors and was not asked to keep the partial result, or the guard's refusal); empty
+            when it was.
         seconds: wall time of the routing runs.
         order: the passes, pours and cooling copper of an ordered ``route all``; ``None`` otherwise.
     """
@@ -226,6 +243,8 @@ class MoveData(BaseModel, frozen=True):
         pivot: the point it was turned about, in mm.
         about: ``centre`` (its courtyard's, or its outline's, centre) or ``origin`` (KiCad's own choice).
         write: the board write.
+        texts_note: what to do about the texts ``board place-texts`` printed and about those of the board itself, which
+            stay where they are and may be false now; empty when the board holds none.
     """
 
     board: str
@@ -235,6 +254,7 @@ class MoveData(BaseModel, frozen=True):
     pivot: list[float]
     about: str
     write: WriteData
+    texts_note: str = ""
 
 
 class NetRenameData(BaseModel, frozen=True):
@@ -246,6 +266,8 @@ class NetRenameData(BaseModel, frozen=True):
         new: its name now, as KiCad shows it.
         count: how many ``(net ...)`` lists named it (pads, tracks, vias, zones, a net table entry).
         write: the board write.
+        texts_note: what to do about the texts ``board place-texts`` printed, which may be false now; empty when
+            the board holds none.
     """
 
     board: str
@@ -253,3 +275,4 @@ class NetRenameData(BaseModel, frozen=True):
     new: str
     count: int
     write: WriteData
+    texts_note: str = ""

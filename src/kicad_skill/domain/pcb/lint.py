@@ -19,7 +19,7 @@ Rule numbers in the messages are those of ``references/pcb-placement.md``.
   on the edge, rule 23 governs holes, and an overhanging part sits at the edge on purpose.
 * ``connector-edge`` (info, rule 21): a connector that belongs at an edge whose courtyard keeps more
   than 3 mm from every edge. Which connectors belong there comes from the roles when given, else from
-  :func:`~kicad_skill.domain.pcb.roles.is_edge_connector` (terminal blocks and cable connectors yes,
+  :func:`~kicad_skill.domain.pcb.connectors.is_edge_connector` (terminal blocks and cable connectors yes,
   pin headers and sockets no).
 * ``hole-keepout`` (warning, rule 23): a courtyard nearer a mounting hole's centre than 4.5 mm, on
   either side (the screw head is on one, the nut or standoff on the other).
@@ -29,11 +29,15 @@ Rule numbers in the messages are those of ``references/pcb-placement.md``.
   capacitors) on one footprint and side, not all at one angle.
 * ``reference-over-pad`` (warning, rule 30): a shown silkscreen reference over a pad's copper on its
   side.
-* ``reference-over-courtyard`` (info, rule 30): a shown silkscreen reference over a courtyard on its
-  side, its own (under the part) or another part's.
+* ``reference-over-courtyard`` (warning, rule 30): a shown silkscreen reference under a part, its own or another:
+  over what the part covers on that side (:meth:`~kicad_skill.domain.pcb.geometry.FootprintView.covers`: its
+  courtyard, and its body where that reaches past it).
 * ``reference-nearer-other`` (info, rule 30): a shown silkscreen reference whose middle stands nearer another
   part's courtyard than its own part's, so it reads as that part's.
 * ``reference-outside-board`` (warning, rule 30): a shown silkscreen reference not wholly on the board.
+* ``text-under-part`` (warning, rule 30): a silkscreen text of the board itself under a part, in the same sense. The
+  print of a footprint is not looked at: a pin 1 mark or a ``K`` is for the assembly. Nor is the ``JLCJLCJLCJLC``
+  JLCPCB replaces by its order number, which is put under a part on purpose.
 * ``airwire-crossings`` (info, plan 5b): how many pairs of airwires of different nets cross
   (:mod:`kicad_skill.domain.pcb.ratsnest`), ground nets left out (the roles' grounds, else nets named
   as ground); one finding with the count, none at zero. ``Placer.untangle`` lowers it.
@@ -48,11 +52,14 @@ Given :class:`~kicad_skill.domain.pcb.roles.Roles`, the role rules of
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from itertools import combinations
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.finding import Finding, Severity
+from kicad_skill.domain.pcb.connectors import is_connector, is_edge_connector
 from kicad_skill.domain.pcb.frame import wrap360
 from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView, PadView, Side, TextView
 from kicad_skill.domain.pcb.lint_support import (
@@ -65,7 +72,6 @@ from kicad_skill.domain.pcb.lint_support import (
     on_board,
 )
 from kicad_skill.domain.pcb.lint_support import at as _at
-from kicad_skill.domain.pcb.lint_support import is_connector as _is_connector
 from kicad_skill.domain.pcb.lint_support import is_hole as _is_hole
 from kicad_skill.domain.pcb.lint_support import names as _names
 from kicad_skill.domain.pcb.lint_support import pad_sides as _pad_sides
@@ -83,7 +89,6 @@ from kicad_skill.domain.pcb.polygon import (
 )
 from kicad_skill.domain.pcb.ratsnest import ratsnest
 from kicad_skill.domain.pcb.role_lint import ROLE_RULES, role_findings
-from kicad_skill.domain.pcb.roles import is_edge_connector
 from kicad_skill.domain.pcb.untangle import ground_nets
 
 if TYPE_CHECKING:
@@ -100,7 +105,9 @@ __all__ = [
     "RULES",
     "BoardLintLimits",
     "Finding",
+    "LabelNearerOther",
     "Severity",
+    "labels_nearer_others",
     "lint_board",
 ]
 
@@ -117,9 +124,12 @@ GEOMETRY_RULES = (
     "reference-over-courtyard",
     "reference-nearer-other",
     "reference-outside-board",
+    "text-under-part",
     "airwire-crossings",
 )
 RULES = GEOMETRY_RULES + ROLE_RULES
+#: The text JLCPCB replaces by its order number.
+_ORDER_NUMBER = re.compile(r"(JLC)+")
 
 
 # --- what a part, pad and text are -----------------------------------------------------------
@@ -225,7 +235,7 @@ def _pad_edge(board: BoardGeometry, overhang: frozenset[str], limit: float) -> I
     if board.outline is None:
         return
     for fp in board.footprints:
-        if _is_connector(fp) or _is_hole(fp) or fp.reference in overhang:
+        if is_connector(fp) or _is_hole(fp) or fp.reference in overhang:
             continue
         nearest = _nearest_pad(fp, board)
         if nearest is None or nearest[0] >= limit:
@@ -356,28 +366,74 @@ def _reference_over_pad(board: BoardGeometry) -> Iterator[Finding]:
             )
 
 
-def _reference_nearer_other(board: BoardGeometry) -> Iterator[Finding]:
-    for fp in board.footprints:
+@dataclass(frozen=True)
+class LabelNearerOther:
+    """A shown reference label whose middle stands nearer another part's courtyard than its own part's.
+
+    Attributes:
+        reference: the part the label names.
+        other: the nearest part on the label's side.
+        gap: how far the label's middle stands from ``other``'s courtyard box, mm; 0 inside it.
+        own: how far it stands from its own part's, mm.
+        position: where the label stands.
+        part: which of the board's footprints the label's part is, counted from 0; a reference may stand for several.
+        nearer_to: which of them ``other`` is.
+    """
+
+    reference: str
+    other: str
+    gap: float
+    own: float
+    position: Point
+    part: int
+    nearer_to: int
+
+
+def labels_nearer_others(board: BoardGeometry) -> tuple[LabelNearerOther, ...]:
+    """Every shown silkscreen reference that stands nearer another part than its own, in the board's order.
+
+    What ``reference-nearer-other`` reports. Distances are to the courtyard's box, on the label's side; a part
+    without a courtyard is left out on both ends.
+
+    Example:
+        >>> from kicad_skill.domain.pcb.geometry import read_board
+        >>> part = '''(footprint "R" (layer "F.Cu") (at {x} 5)
+        ...   (property "Reference" "{ref}" (at {dx} 0) (layer "F.SilkS"))
+        ...   (fp_rect (start -2 -1) (end 2 1) (layer "F.CrtYd")))'''
+        >>> parts = part.format(ref="C1", x=5, dx=6) + part.format(ref="C2", x=11, dx=0)
+        >>> (label,) = labels_nearer_others(read_board(f"(kicad_pcb {parts})"))
+        >>> label.reference, label.other, label.gap, label.own
+        ('C1', 'C2', 0.0, 4.0)
+    """
+    found: list[LabelNearerOther] = []
+    for index, fp in enumerate(board.footprints):
         if (text := _shown_reference(fp)) is None or not fp.courtyards:
             continue
         centre, side = text.outline.box.centre, _text_side(text)
         own = _reach(centre, fp.courtyard_box)
         nearer = [
-            (gap, other.reference)
-            for other in board.footprints
+            (gap, other.reference, which)
+            for which, other in enumerate(board.footprints)
             if other is not fp and other.side is side and other.courtyards
             if (gap := _reach(centre, other.courtyard_box)) < own
         ]
         if nearer:
-            gap, name = min(nearer)
-            yield Finding(
-                "reference-nearer-other",
-                "info",
-                f"{fp.reference}'s reference text at {_pos(text.position)} stands {gap:.2f} mm from {name} and "
-                f"{own:.2f} mm from {fp.reference}, so it reads as {name}'s; move it beside its own part (rule 30)",
-                _at(text.position),
-                (fp.reference, name),
-            )
+            gap, name, which = min(nearer)
+            found.append(LabelNearerOther(fp.reference, name, gap, own, text.position, index, which))
+    return tuple(found)
+
+
+def _reference_nearer_other(board: BoardGeometry) -> Iterator[Finding]:
+    for label in labels_nearer_others(board):
+        own, other = label.reference, label.other
+        yield Finding(
+            "reference-nearer-other",
+            "info",
+            f"{own}'s reference text at {_pos(label.position)} stands {label.gap:.2f} mm from {other} and "
+            f"{label.own:.2f} mm from {own}, so it reads as {other}'s; move it beside its own part (rule 30)",
+            _at(label.position),
+            (own, other),
+        )
 
 
 def _reach(point: Point, box: Box) -> float:
@@ -389,17 +445,11 @@ def _reference_over_courtyard(board: BoardGeometry) -> Iterator[Finding]:
     for fp in board.footprints:
         if (text := _shown_reference(fp)) is None:
             continue
-        side = _text_side(text)
-        under = [
-            other.reference
-            for other in board.footprints
-            if other.side is side and any(polygons_overlap(text.outline, piece) for piece in other.courtyards)
-        ]
-        if under:
-            where = "its own body" if under == [fp.reference] else f"the courtyard of {_names(under)}"
+        if under := _parts_over(text, board):
+            where = "its own body" if under == [fp.reference] else f"the body or courtyard of {_names(under)}"
             yield Finding(
                 "reference-over-courtyard",
-                "info",
+                "warning",
                 f"{fp.reference}'s reference text at {_pos(text.position)} lies over {where}; after assembly a "
                 "part hides it, so put it next to the part (rule 30)",
                 _at(text.position),
@@ -420,6 +470,30 @@ def _reference_outside(board: BoardGeometry) -> Iterator[Finding]:
             "the fab cannot print past the edge (rule 30)",
             _at(text.position),
             (fp.reference,),
+        )
+
+
+def _parts_over(text: TextView, board: BoardGeometry) -> list[str]:
+    """The parts that hide some of ``text`` once they are fitted."""
+    side = _text_side(text)
+    return [
+        fp.reference
+        for fp in board.footprints
+        if any(polygons_overlap(text.outline, outline) for outline in fp.covers(side))
+    ]
+
+
+def _text_under_part(board: BoardGeometry) -> Iterator[Finding]:
+    for text in board.texts:
+        if _ORDER_NUMBER.fullmatch(text.text) or not (under := _parts_over(text, board)):
+            continue
+        yield Finding(
+            "text-under-part",
+            "warning",
+            f'the text "{" ".join(text.text.split())}" at {_pos(text.position)} lies under {_names(under)}; after '
+            "assembly nobody can read it, so put it beside the part or on the other side (rule 30)",
+            _at(text.position),
+            tuple(under),
         )
 
 
@@ -486,6 +560,7 @@ def lint_board(
         *_reference_over_courtyard(board),
         *_reference_nearer_other(board),
         *_reference_outside(board),
+        *_text_under_part(board),
         *_airwire_crossings(board, roles),
         *(role_findings(board, roles, chosen) if roles is not None else ()),
     ]

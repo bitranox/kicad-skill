@@ -5,9 +5,13 @@ them and an edge connector (fuse, diode, inductor: :mod:`kicad_skill.domain.pcb.
 pattern names are widened one at a time, the widest-routed first (:mod:`kicad_skill.domain.pcb.widen_tracks`). Signal
 and ground tracks keep their width: signals carry too little current to gain from copper, and the ground is the pour.
 After each net KiCad refills the zones and checks the board beside its project and rules. The net's widening is kept
-only when the board has no more unconnected items or errors than before, and every ground pour has no more pieces than
-before and keeps its share of its area (95% unless asked otherwise); otherwise that net stays as routed, named with the
-reason, and the next one is tried. The board is written once, with every net that was kept.
+only when the board has no more unconnected items and no more errors of any type than before, and every ground pour has
+no more pieces than before and keeps its share of its area (95% unless asked otherwise); otherwise that net stays as
+routed, named with the reason, and the next one is tried. The board is written once, with every net that was kept.
+
+A track changes in place, so it keeps its UUID, its group and its lock. A board whose block groups are broken is refused
+before anything runs, and a result on which a routed block lost copper, a lock or a part is not written
+(:mod:`~kicad_skill.adapters.operations.block_guard`).
 """
 
 from __future__ import annotations
@@ -23,10 +27,14 @@ from pydantic import BaseModel
 
 from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_cli.checks import refill_and_check
-from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
+from kicad_skill.adapters.kicad_files.board_as_read import BoardAsRead
+from kicad_skill.adapters.kicad_files.guarded_write import check_write
 from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.operations.block_guard import blocks_not_whole, require_intact_groups
+from kicad_skill.adapters.operations.board_errors import CheckedBoard, drc_loss, other_errors
+from kicad_skill.adapters.operations.board_write import write_board
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
-from kicad_skill.adapters.operations.routing import drc_summary, stage_board
+from kicad_skill.adapters.operations.routing import drc_summary, stage_to_compare
 from kicad_skill.adapters.operations.routing_results import DrcSummary
 from kicad_skill.domain.pcb.centre_tracks import CentredPiece, centre_tracks
 from kicad_skill.domain.pcb.entry_chain import EntryChain, entry_chains
@@ -46,6 +54,7 @@ from kicad_skill.domain.pcb.widen_tracks import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from kicad_skill.adapters.operations.results import Skipped
     from kicad_skill.domain.pcb.widen_tracks import Widening
 
 __all__ = ["CentredTrack", "FinishData", "GroundPour", "KeepPourError", "NetWidening", "finish_board_tracks"]
@@ -54,6 +63,9 @@ _COMMAND = "board finish-tracks"
 
 #: Centring moves each piece once per pass and leaves a piece near a moved one for the next pass.
 _CENTRE_PASSES = 3
+
+#: Why a change that was as good is not on the board.
+_NOT_ON_BOARD = "it was as good, but the board was not written; not_written says why"
 
 
 class KeepPourError(ValueError):
@@ -117,12 +129,14 @@ class FinishData(BaseModel, frozen=True):
         centring_reason: why it is not; ``""`` when it is or nothing moved.
         nets: every net tried, the widest-routed first.
         entry_nets: the power entry chain's nets tried as supply although no pin of them is typed as power, sorted.
-        grounds: each poured ground net before and after the kept changes.
+        grounds: each poured ground net before and after, on the board made, written or not.
         before: KiCad's DRC of the board as it was, zones refilled.
-        after: the same of the result; ``None`` when no net was kept.
+        after: the same of the board made, written or not; ``None`` when no change was as good.
+        new_errors: its errors that the board had not between the same items, each with its items. They are of types it
+            had as many of before; a track moved or widened is another item.
         notes: what the supply nets were guessed or walked from, for the caller to check.
         not_written: why the board was not written; ``""`` when it was.
-        write: the write's details; ``None`` when nothing was written.
+        write: the write, or the one the guard refused after the run; ``None`` when none was tried.
         seconds: how long it took.
     """
 
@@ -136,6 +150,7 @@ class FinishData(BaseModel, frozen=True):
     grounds: list[GroundPour]
     before: DrcSummary
     after: DrcSummary | None
+    new_errors: list[str]
     notes: list[str]
     not_written: str
     write: WriteData | None
@@ -155,8 +170,12 @@ class _Judged:
     """A board text as KiCad filled and checked it."""
 
     drc: DrcSummary
-    filled: str
+    checked: CheckedBoard
     pours: dict[str, PourState]
+
+    @property
+    def filled(self) -> str:
+        return self.checked.text
 
 
 @dataclass(frozen=True)
@@ -191,14 +210,16 @@ def finish_board_tracks(
         max_width: ``(pattern, mm)`` ceilings, the first match winning; 3.0 mm for a net none matches.
         nets: patterns of more nets to widen, beside the supply nets the pin types name.
         keep_pour: the least share of each ground pour's area that must stay, 0 to 1.
-        force: write over uncommitted changes (a ``.bak`` keeps them); never past a KiCad lock.
+        force: write over uncommitted changes (a ``.bak`` keeps them); never past a KiCad lock or a
+            change made during the run.
 
     The answer is ``yes`` when the board was written, or when it had nothing to centre or widen; ``no`` when every
-    change was refused or the write was. Read ``nets`` and ``centring_reason`` with either answer.
+    change was refused, the write was, or a routed block would not stay whole. Read ``nets`` and ``centring_reason``
+    with either answer.
 
     Raises:
         KeepPourError: ``keep_pour`` is not between 0 and 1.
-        InputError: ``board`` is missing or no ``.kicad_pcb``.
+        InputError: ``board`` is missing or no ``.kicad_pcb``, or a block group of it is broken.
         BoardFileError, BoardGeometryError: the file is not a whole board.
         KicadCliError, ReportError: the refill or the DRC could not run or be read.
     """
@@ -209,7 +230,9 @@ def finish_board_tracks(
     decision = check_write(pcb, force=force)
     if not decision.allowed:
         return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(decision)))
-    text = read_text(pcb)
+    read = BoardAsRead(pcb)
+    text = read.text
+    skipped = require_intact_groups(text, None)
     geometry = read_board(text)
     roles = derive_roles(geometry)
     caps = WidthCaps(patterns=tuple(max_width))
@@ -235,19 +258,30 @@ def finish_board_tracks(
         grounds=_grounds(base, current),
         before=base.drc,
         after=current.drc if current is not base else None,
+        new_errors=other_errors(base.checked, current.checked),
         notes=[*roles.notes, *_chain_notes(chains)],
         not_written="",
         write=None,
         seconds=0.0,
     )
     if current is base:
-        return _answer(data, started, not_written=_nothing_kept(data))
-    try:
-        wrote = guarded_write(pcb, current.filled.encode("utf-8"), force=force)
-    except WriteRefusedError as refused:
-        return Outcome(command=_COMMAND, answer=Answer.NO, data=RefusedData(write=write_data(refused.decision)))
-    data = data.model_copy(update={"write": write_data(wrote.decision, wrote.summary)})
-    return _answer(data, started, not_written="")
+        return _answer(_unless_refused(data), data, started, skipped, not_written=_nothing_kept(data))
+    if why := blocks_not_whole(text, current.filled):
+        return _answer(Answer.NO, _none_kept(data), started, skipped, not_written=why)
+    wrote = write_board(read, current.filled.encode("utf-8"), force=force)
+    data = data.model_copy(update={"write": wrote.data})
+    if not wrote.written:
+        return _answer(Answer.NO, _none_kept(data), started, skipped, not_written=wrote.not_written)
+    return _answer(Answer.YES, data, started, (*skipped, *wrote.skipped), not_written="")
+
+
+def _none_kept(data: FinishData) -> FinishData:
+    """``data`` of a board that is not written after all: what was kept on the way is on no board."""
+    nets = [net.model_copy(update={"kept": False, "reason": _NOT_ON_BOARD}) if net.kept else net for net in data.nets]
+    update: dict[str, object] = {"nets": nets}
+    if data.centring_kept:
+        update |= {"centring_kept": False, "centring_reason": _NOT_ON_BOARD}
+    return data.model_copy(update=update)
 
 
 def _centre_all(run: _Board, base: _Judged, text: str, *, keep: float) -> tuple[list[CentredTrack], str, _Kept]:
@@ -299,20 +333,19 @@ def _widen_each(
 def _judge(run: _Board, text: str) -> _Judged:
     """KiCad's fill and DRC of ``text`` beside the board's project, with the ground pours it filled."""
     with tempfile.TemporaryDirectory(prefix="kicad_skill_finish_") as tmp:
-        staged = stage_board(run.pcb, Path(tmp), text)
-        drc = drc_summary(refill_and_check(staged))
+        staged = stage_to_compare(run.pcb, Path(tmp), text)
+        report = refill_and_check(staged)
         filled = staged.read_text(encoding="utf-8")
     pours = {net: pour_state(filled, net) for net in run.grounds}
-    return _Judged(drc, filled, {net: state for net, state in pours.items() if state.pieces})
+    return _Judged(
+        drc_summary(report), CheckedBoard(filled, report), {net: state for net, state in pours.items() if state.pieces}
+    )
 
 
 def _worse(base: _Judged, now: _Judged, *, keep: float) -> str:
     """Why ``now`` is not as good as the board was: ``""`` when it is."""
-    if now.drc.unconnected > base.drc.unconnected or now.drc.errors > base.drc.errors:
-        return (
-            f"it leaves {now.drc.unconnected} unconnected and {now.drc.errors} errors, "
-            f"the board had {base.drc.unconnected} and {base.drc.errors}"
-        )
+    if loss := drc_loss(base.drc, now.drc):
+        return f"it leaves {loss}"
     return pour_loss(base.pours, now.pours, keep=keep)
 
 
@@ -352,8 +385,14 @@ def _nothing_kept(data: FinishData) -> str:
     return "no track to centre, and no track can grow: no room, or at its ceiling already"
 
 
-def _answer(data: FinishData, started: float, *, not_written: str) -> Outcome:
+def _unless_refused(data: FinishData) -> Answer:
+    """The answer when nothing was kept: ``no`` when a change was refused, ``yes`` when there was none to make."""
     refused = bool(data.centring_reason) or any(net.widened and not net.kept for net in data.nets)
-    answer = Answer.NO if not_written and refused else Answer.YES
+    return Answer.NO if refused else Answer.YES
+
+
+def _answer(
+    answer: Answer, data: FinishData, started: float, skipped: tuple[Skipped, ...], *, not_written: str
+) -> Outcome:
     update = {"not_written": not_written, "seconds": seconds_since(started)}
-    return Outcome(command=_COMMAND, answer=answer, data=data.model_copy(update=update))
+    return Outcome(command=_COMMAND, answer=answer, data=data.model_copy(update=update), skipped=skipped)

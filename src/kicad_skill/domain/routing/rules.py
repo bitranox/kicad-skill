@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.schematic.netlist import Netlist
 
 __all__ = [
+    "ROUTER_WIDTH",
     "Escalation",
     "PowerNet",
     "RouteAction",
@@ -55,7 +56,11 @@ __all__ = [
     "krt_runs",
     "parse_power_net",
     "power_net_pattern",
+    "reference_matches",
 ]
+
+#: The track width KiCadRoutingTools routes with when neither its arguments nor the project name one, mm.
+ROUTER_WIDTH = 0.3
 
 
 class RouteRequestError(ValueError):
@@ -256,7 +261,7 @@ def krt_rule_args(rules: RouteRules) -> tuple[str, ...]:
     return (*args, "--escalation", rules.escalation.value, "--no-fix-drc-settings")
 
 
-def _reference_matches(reference: str, pattern: str) -> bool:
+def reference_matches(reference: str, pattern: str) -> bool:
     """KRT's ``--component`` matching: any case; a pattern with ``*?[`` globs, a bare one is exact."""
     if any(c in pattern for c in "*?["):
         return fnmatchcase(reference.upper(), pattern.upper())
@@ -278,7 +283,7 @@ def component_power_nets(netlist: Netlist, references: Sequence[str], patterns: 
     nets = {
         net
         for reference, part in netlist.parts.items()
-        if any(_reference_matches(reference, wanted) for wanted in references)
+        if any(reference_matches(reference, wanted) for wanted in references)
         for net in part.pins.values()
     }
     return tuple(sorted(net for net in nets if any(fnmatchcase(net, pattern) for pattern in patterns)))
@@ -303,7 +308,8 @@ def krt_runs(
     scopes = [_scope_args(scope)]
     if power_nets and scope.kind is ScopeKind.COMPONENTS:
         scopes.append((*_scope_args(scope), "--nets", *(krt_name(net) for net in power_nets)))
-    undo = tuple((*args, "--undo") for args in scopes)
+    # an undo without a scope is refused by the router: it has to be told that every net is meant
+    undo = tuple((*(args or ("--nets", "*")), "--undo") for args in scopes)
     route = tuple((*args, *krt_rule_args(rules)) for args in scopes)
     if action is RouteAction.UNDO:
         return undo

@@ -109,15 +109,20 @@ def test_no_guess_for_a_part_whose_pins_are_typed_but_not_as_power_nor_for_a_non
     assert roles(part("R1", 20, 20, pad("1", -1, 0, "+5V"), pad("2", 1, 0, "X"))).supply_pins == ()
 
 
-def test_ground_nets_are_named_gnd_or_vss() -> None:
-    assert [is_ground_net(n) for n in ("GND", "GNDA", "/x/AGND", "VSS", "+5V", "SIG")] == [
-        True,
-        True,
-        True,
-        True,
-        False,
-        False,
-    ]
+@pytest.mark.parametrize("name", ["GND", "GNDA", "/x/AGND", "VSS", "VSSA", "0V", "0v", "/psu/0V", "PWR/0V"])
+def test_a_ground_is_named_gnd_vss_or_0v(name: str) -> None:
+    assert is_ground_net(name)
+
+
+@pytest.mark.parametrize("name", ["+5V", "SIG", "10V", "+0V9", "0V9", "+0V", "0V_REF", "0V/SIG", "COM", "Earth", ""])
+def test_control_no_other_name_is_taken_for_a_ground(name: str) -> None:
+    assert not is_ground_net(name)
+
+
+def test_a_0v_pin_of_an_ic_is_its_ground_and_no_supply_pin() -> None:
+    derived = roles(part("U1", 20, 20, pad("1", -1, 0, "0V"), pad("2", 1, 0, "10V")))
+    assert derived.grounds == {"0V"}
+    assert [(pin.pad, pin.net) for pin in derived.supply_pins] == [("2", "10V")]
 
 
 # --- decoupling ------------------------------------------------------------------------------

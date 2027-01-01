@@ -37,7 +37,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from kicad_skill.domain.pcb.lint_support import (
     HOLE_KEEPOUT,
@@ -45,6 +45,7 @@ from kicad_skill.domain.pcb.lint_support import (
     THERMAL_DISTANCE,
     hole_centres,
     is_hole,
+    is_net_tie,
     natural,
     polarised_kind,
 )
@@ -74,6 +75,7 @@ __all__ = [
     "POWER_CHAIN_HOLD",
     "BlockPlan",
     "FloorplanError",
+    "NetTiePin",
     "net_tie_anchor",
     "plan_blocks",
 ]
@@ -224,8 +226,16 @@ def _quiet(roles: Roles) -> frozenset[str]:
     return roles.grounds | {pin.net for pin in roles.supply_pins}
 
 
-def net_tie_anchor(fp: FootprintView, board: BoardGeometry, roles: Roles) -> tuple[str, str] | None:
-    """The IC pin a net tie goes to (rule 8), as (reference, pad number); ``None`` for no net tie or no such pin.
+class NetTiePin(NamedTuple):
+    """The IC pin a net tie goes to: the IC's reference, the number of its pad and the net the two share."""
+
+    reference: str
+    number: str
+    net: str
+
+
+def net_tie_anchor(fp: FootprintView, board: BoardGeometry, roles: Roles) -> NetTiePin | None:
+    """The IC pin a net tie goes to (rule 8); ``None`` for no net tie or no such pin.
 
     It is the IC pin of the net tie's own schematic block on one of its nets, lowest reference and pad first: the
     mixed-signal part's ground pin, where the two grounds meet.
@@ -238,20 +248,22 @@ def net_tie_anchor(fp: FootprintView, board: BoardGeometry, roles: Roles) -> tup
     Returns:
         The pin, or ``None``.
     """
-    if "NetTie" not in fp.fp_id:
+    if not is_net_tie(fp):
         return None
     block = roles.blocks.get(fp.reference, "")
     nets = _nets(fp)
     pins = sorted(
-        ((other.reference, pad.number) for other in board.footprints for pad in other.pads),
-        key=lambda item: (natural(item[0]), item[1]),
+        # from the footprints themselves: two may share a reference, and a look-up by it finds the first only
+        (
+            NetTiePin(other.reference, pad.number, pad.net)
+            for other in board.footprints
+            if is_ic(other.reference) and roles.blocks.get(other.reference, "") == block
+            for pad in other.pads
+            if pad.net in nets
+        ),
+        key=lambda pin: (natural(pin.reference), pin.number),
     )
-    for ref, number in pins:
-        other = board.footprint(ref)
-        pad = next(p for p in other.pads if p.number == number)
-        if is_ic(ref) and pad.net in nets and roles.blocks.get(ref, "") == block:
-            return ref, number
-    return None
+    return pins[0] if pins else None
 
 
 def _cells(board: BoardGeometry, roles: Roles, movable: frozenset[str]) -> dict[str, tuple[str, float]]:
@@ -263,7 +275,7 @@ def _cells(board: BoardGeometry, roles: Roles, movable: frozenset[str]) -> dict[
     }
     for fp in board.footprints:
         if fp.reference in movable and (anchor := net_tie_anchor(fp, board, roles)):
-            cells[fp.reference] = (f"{anchor[0]}.{anchor[1]}", NET_TIE_GAP)
+            cells[fp.reference] = (f"{anchor.reference}.{anchor.number}", NET_TIE_GAP)
     return cells
 
 

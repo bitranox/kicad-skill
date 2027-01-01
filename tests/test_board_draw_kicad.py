@@ -13,8 +13,10 @@ from board_fixtures import needs_cli_and_footprints, ring_board
 
 from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.operations.board_draw import DrawData, draw_board_routes
-from kicad_skill.adapters.operations.routing_inputs import DrawInput, DrawLegInput, DrawRouteInput
+from kicad_skill.adapters.operations.routing_inputs import DrawInput, DrawLegInput, DrawRouteInput, Keep
+from kicad_skill.domain.pcb.copper_lock import copper_items
 from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.zones import insert_items
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -82,3 +84,33 @@ def test_a_shorter_route_replacing_the_net_is_kept_and_the_old_tracks_are_gone(t
     assert outcome.data.after.cost < outcome.data.before.cost
     tracks = [t for t in read_board(board.read_text(encoding="utf-8")).tracks if t.net == "S"]
     assert not [t for t in tracks if abs(t.start.x - 30) < 1e-6 or abs(t.end.x - 30) < 1e-6]
+
+
+#: The nets of :data:`NETS` with S as KiCad saves a label that holds a slash.
+_SLASHED = {pin: "/x/S{slash}1" if net == "S" else net for pin, net in NETS.items()}
+
+
+def _on(net: str, points: tuple[tuple[float, float], ...], *, replace: bool = False) -> DrawInput:
+    legs = (DrawLegInput(layer="F.Cu", points=points),)
+    return DrawInput(routes=(DrawRouteInput(net=net, width=0.3, legs=legs, replace=replace),), keep=Keep.ALWAYS)
+
+
+def _s_tracks(board: Path) -> list[str]:
+    """The net of each track on neither A, B nor D, as KiCad saved it."""
+    return [item.net for item in copper_items(board.read_text(encoding="utf-8")) if item.net not in "ABD"]
+
+
+def test_a_track_on_a_net_with_a_slash_is_on_the_net_the_board_holds(tmp_path: Path) -> None:
+    """The track touches no pad: KiCad puts copper that does on the pad's net, whatever name it was written with."""
+    board = ring_board(tmp_path / "p.kicad_pcb", nets=_SLASHED)
+    outcome = draw_board_routes(board, _on("/x/S/1", ((50, 45), (55, 45))))
+    assert outcome.answer.value == "yes"
+    assert _s_tracks(board) == ["/x/S{slash}1"]
+
+
+def test_replacing_a_net_with_a_slash_takes_its_old_tracks_off(tmp_path: Path) -> None:
+    board = ring_board(tmp_path / "p.kicad_pcb", nets=_SLASHED)
+    old = '\t(segment (start 50 46) (end 55 46) (width 0.3) (layer "F.Cu") (net "/x/S{slash}1"))\n'
+    board.write_text(insert_items(board.read_text(encoding="utf-8"), [old, old.replace("46", "47")]), encoding="utf-8")
+    draw_board_routes(board, _on("/x/S/1", ((50, 45), (55, 45)), replace=True))
+    assert _s_tracks(board) == ["/x/S{slash}1"]

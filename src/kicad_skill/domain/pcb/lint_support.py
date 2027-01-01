@@ -8,6 +8,7 @@ imports the other's rules.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -35,13 +36,15 @@ __all__ = [
     "at",
     "courtyards_overlap",
     "hole_centres",
-    "is_connector",
     "is_hole",
+    "is_net_tie",
     "names",
     "natural",
     "on_board",
     "pad_sides",
     "part_fits",
+    "part_names",
+    "pin_numbers",
     "polarised_kind",
     "pos",
 ]
@@ -69,7 +72,7 @@ THERMAL_VIA_REACH = 1.0
 #: A block whose parts' hull covers more than this many times their courtyards' area is spread out.
 GROUP_SPREAD = 3.0
 
-_CONNECTOR = re.compile(r"[JP]\d+")
+_HOLE_NAME = "MountingHole"
 _HOLE_REFERENCE = re.compile(r"M?H\d+")
 _DIODE = re.compile(r"(D|LED)\d+")
 _CAPACITOR = re.compile(r"C\d+")
@@ -103,6 +106,41 @@ def at(point: Point) -> tuple[float, float]:
     return (point.x, point.y)
 
 
+def part_names(board: BoardGeometry) -> tuple[str, ...]:
+    """A name for each part of the board that no other part has, in the board's order.
+
+    The reference, where one part alone has it. KiCad allows several parts of one reference (``REF**``) and parts
+    without one: these are told by their place too, and by a number where even that is the same.
+
+    Example:
+        >>> from kicad_skill.domain.pcb.geometry import read_board
+        >>> part = '(footprint "C" (layer "F.Cu") (at {x} 5) (property "Reference" "{ref}"))'
+        >>> parts = [part.format(ref=ref, x=x) for ref, x in (("C1", 2), ("C1", 6.5), ("R1", 9), ("", 12))]
+        >>> part_names(read_board(f"(kicad_pcb {' '.join(parts)})"))
+        ('C1 at (2, 5)', 'C1 at (6.5, 5)', 'R1', 'part without a name at (12, 5)')
+    """
+    parts = Counter(fp.reference for fp in board.footprints)
+    given = {ref for ref, count in parts.items() if count == 1 and ref}
+    names: list[str] = []
+    for fp in board.footprints:
+        name = fp.reference
+        if name not in given:
+            place = f"({_plain(fp.position.x)}, {_plain(fp.position.y)})"
+            name = _untaken(f"{name or 'part without a name'} at {place}", given)
+            given.add(name)
+        names.append(name)
+    return tuple(names)
+
+
+def _plain(value: float) -> str:
+    return f"{round(value, 6) + 0.0:.6f}".rstrip("0").rstrip(".")
+
+
+def _untaken(name: str, given: Collection[str]) -> str:
+    """``name``, or it with the first number from 2 on that nothing ``given`` has."""
+    return next(one for one in (name, *(f"{name} #{n}" for n in range(2, len(given) + 3))) if one not in given)
+
+
 def natural(name: str) -> tuple[str, int]:
     """R2 before R10: the name without its trailing number, then the number."""
     prefix = name.rstrip("0123456789")
@@ -119,8 +157,27 @@ def names(listed: Iterable[str]) -> str:
 
 
 def is_hole(fp: FootprintView) -> bool:
-    """A mounting hole: reference ``H`` or ``MH`` and a number, or a ``MountingHole`` footprint."""
-    return bool(_HOLE_REFERENCE.fullmatch(fp.reference)) or "MountingHole" in fp.fp_id
+    """A mounting hole: reference ``H`` or ``MH`` and a number, or a ``MountingHole`` footprint.
+
+    A connector or a module names the holes it brings along the same way (``DSUB-9_..._MountingHolesOffset11.32mm``).
+    So the word tells by itself only where the footprint's name begins with it. Further on, or in the library's name,
+    it tells of a hole when the pads and vias all carry one number, or none.
+    """
+    if _HOLE_REFERENCE.fullmatch(fp.reference):
+        return True
+    if fp.fp_id.rpartition(":")[2].startswith(_HOLE_NAME):
+        return True
+    return _HOLE_NAME in fp.fp_id and len(pin_numbers(fp)) <= 1
+
+
+def is_net_tie(fp: FootprintView) -> bool:
+    """A net tie, copper that joins two nets: a footprint whose library id names a ``NetTie``."""
+    return "NetTie" in fp.fp_id
+
+
+def pin_numbers(fp: FootprintView) -> frozenset[str]:
+    """The numbers its pads carry: pads of one number are one pin, and one without a number is none."""
+    return frozenset(pad.number for pad in fp.pads if pad.number)
 
 
 def hole_centres(fp: FootprintView) -> list[Point]:
@@ -128,11 +185,6 @@ def hole_centres(fp: FootprintView) -> list[Point]:
     without a pad)."""
     drilled = [pad.centre for pad in fp.pads if pad.drill is not None]
     return drilled or [fp.position]
-
-
-def is_connector(fp: FootprintView) -> bool:
-    """A connector by reference: ``J`` or ``P`` and a number (``JP1`` is a jumper)."""
-    return bool(_CONNECTOR.fullmatch(fp.reference))
 
 
 def pad_sides(pad: PadView) -> frozenset[Side]:

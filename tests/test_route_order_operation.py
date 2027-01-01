@@ -14,6 +14,10 @@ from kicad_skill.adapters.operations.results import Answer, RefusedData
 from kicad_skill.adapters.operations.route_order import route_board_ordered
 from kicad_skill.adapters.operations.routing import run_failure
 from kicad_skill.adapters.operations.routing_results import RouteData
+from kicad_skill.domain.pcb.cooling import cooling_layout, cooling_zones
+from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.roles import GivenRoles
+from kicad_skill.domain.pcb.zones import insert_items
 from kicad_skill.domain.routing.order import OrderRequest
 from kicad_skill.domain.write_guard import Verdict
 
@@ -39,6 +43,17 @@ def test_two_ground_nets_without_a_zone_are_refused_before_the_router_is_built(t
             _two_grounds(tmp_path / "p"), order=OrderRequest(), settings=KrtSettings(cache_dir=str(cache))
         )
     assert not cache.exists()
+
+
+def test_cooling_copper_an_earlier_run_laid_on_a_ground_is_not_its_zone(tmp_path: Path) -> None:
+    path = _two_grounds(tmp_path / "p")
+    tab = path.read_text(encoding="utf-8").replace(pad("1", -1, 0, "GNDA"), pad("1", -1, 0, "GNDA", w=1.2))
+    (cooling,) = cooling_layout(read_board(tab), ("R1",))
+    assert cooling.net == "GNDA"
+    path.write_text(insert_items(tab, cooling_zones([cooling])), encoding="utf-8")
+    order = OrderRequest(given=GivenRoles(heat_sources=frozenset({"R1"})))
+    with pytest.raises(InputError, match="GNDA, GNDD have no zone"):
+        route_board_ordered(path, order=order, settings=KrtSettings(cache_dir=str(tmp_path / "cache")))
 
 
 def test_a_board_open_in_kicad_is_refused_before_anything_else(tmp_path: Path) -> None:

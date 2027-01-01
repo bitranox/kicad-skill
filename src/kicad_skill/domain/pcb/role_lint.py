@@ -45,10 +45,10 @@ from math import dist
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.finding import Finding
+from kicad_skill.domain.pcb.connectors import is_connector
 from kicad_skill.domain.pcb.lint_support import (
     BoardLintLimits,
     at,
-    is_connector,
     names,
     natural,
     polarised_kind,
@@ -57,12 +57,12 @@ from kicad_skill.domain.pcb.lint_support import (
 from kicad_skill.domain.pcb.polygon import Point, Polygon, convex_hull, point_polygon_distance, polygon_distance
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping, Sequence
 
     from kicad_skill.domain.pcb.geometry import BoardGeometry, FootprintView, PadView
     from kicad_skill.domain.pcb.roles import Decoupling, Roles, SupplyPin
 
-__all__ = ["ROLE_RULES", "role_findings"]
+__all__ = ["ROLE_RULES", "bordered_blocks", "grouped_parts", "role_findings"]
 
 ROLE_RULES = (
     "decoupling-distance",
@@ -268,13 +268,14 @@ def _hull(members: list[FootprintView]) -> Polygon:
     return convex_hull(point for fp in members for piece in fp.courtyards for point in piece.points)
 
 
-def _block_members(roles: Roles, pads: _Pads) -> dict[str, list[FootprintView]]:
+def grouped_parts(roles: Roles, board: BoardGeometry) -> dict[str, list[FootprintView]]:
     """Each block's parts that its grouping places: connectors and overhanging parts sit where the outside puts them."""
+    footprints = {fp.reference: fp for fp in board.footprints}
     fixed = roles.edge_connectors | roles.overhang
     found: dict[str, list[FootprintView]] = {}
     for ref, block in roles.blocks.items():
-        if block and ref not in fixed and not is_connector(pads.footprints[ref]):
-            found.setdefault(block, []).append(pads.footprints[ref])
+        if block and ref not in fixed and not is_connector(footprints[ref]):
+            found.setdefault(block, []).append(footprints[ref])
     return found
 
 
@@ -283,10 +284,14 @@ def _signal_nets(fp: FootprintView, roles: Roles) -> frozenset[str]:
     return frozenset(pad.net for pad in fp.pads if pad.net and pad.net not in quiet)
 
 
-def _borders(roles: Roles, members: dict[str, list[FootprintView]]) -> set[tuple[str, str]]:
+def bordered_blocks(roles: Roles, members: Mapping[str, Sequence[FootprintView]]) -> set[tuple[str, str]]:
     """(part, block) pairs where the part may sit at that block's border: it shares a signal net with the block.
 
     A decoupling capacitor goes with the IC it serves (rule 11), so it borders wherever that IC does.
+
+    Args:
+        roles: the board's roles.
+        members: the parts of each block, as :func:`grouped_parts` tells them.
     """
     reach: dict[str, frozenset[str]] = {
         block: frozenset(net for fp in parts for net in _signal_nets(fp, roles)) for block, parts in members.items()
@@ -304,10 +309,10 @@ def _borders(roles: Roles, members: dict[str, list[FootprintView]]) -> set[tuple
     return found
 
 
-def _group_intrusion(roles: Roles, pads: _Pads) -> Iterator[Finding]:
-    members = _block_members(roles, pads)
+def _group_intrusion(roles: Roles, board: BoardGeometry) -> Iterator[Finding]:
+    members = grouped_parts(roles, board)
     hulls = {block: _hull(parts) for block, parts in members.items()}
-    borders = _borders(roles, members)
+    borders = bordered_blocks(roles, members)
     for block, parts in sorted(members.items()):
         for fp in parts:
             centre = fp.courtyard_box.centre
@@ -325,8 +330,8 @@ def _group_intrusion(roles: Roles, pads: _Pads) -> Iterator[Finding]:
                 )
 
 
-def _group_spread(roles: Roles, pads: _Pads, limits: BoardLintLimits) -> Iterator[Finding]:
-    for block, parts in sorted(_block_members(roles, pads).items()):
+def _group_spread(roles: Roles, board: BoardGeometry, limits: BoardLintLimits) -> Iterator[Finding]:
+    for block, parts in sorted(grouped_parts(roles, board).items()):
         if len(parts) < _MIN_SPREAD_MEMBERS:
             continue
         hull = _hull(parts)
@@ -381,7 +386,7 @@ def role_findings(board: BoardGeometry, roles: Roles, limits: BoardLintLimits) -
         *_decoupling_order(roles, pads),
         *_thermal_distance(roles, pads, limits),
         *_thermal_vias(roles, board, pads, limits),
-        *_group_intrusion(roles, pads),
-        *_group_spread(roles, pads, limits),
+        *_group_intrusion(roles, board),
+        *_group_spread(roles, board, limits),
         *_power_entry_order(roles, pads),
     ]

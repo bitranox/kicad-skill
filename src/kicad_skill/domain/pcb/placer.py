@@ -41,13 +41,13 @@ from math import ceil, dist, floor
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.pcb import frame
+from kicad_skill.domain.pcb.connectors import is_connector
 from kicad_skill.domain.pcb.geometry import FootprintView, read_board
 from kicad_skill.domain.pcb.label_room import Label, label_boxes, label_clear, label_gap, label_ink, label_on_board
 from kicad_skill.domain.pcb.lint_support import (
     DECOUPLING_WARNING,
     HOLE_KEEPOUT,
     PAD_EDGE_DISTANCE,
-    is_connector,
     is_hole,
 )
 from kicad_skill.domain.pcb.polygon import Box, Point, boundary_distance, polygon_inside, polygons_overlap

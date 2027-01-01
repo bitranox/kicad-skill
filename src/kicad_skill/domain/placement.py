@@ -26,6 +26,7 @@ mm, y pointing down, a positive angle counter-clockwise on screen.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -42,7 +43,11 @@ __all__ = [
     "Pivot",
     "Placement",
     "PlacementError",
+    "RigidMotion",
+    "joint_centre",
     "move_footprint",
+    "point_text",
+    "require_finite",
     "shift_group",
     "turn_block",
     "turn_group",
@@ -76,12 +81,35 @@ class Placement:
     angle: float
 
 
+def require_finite(what: str, *numbers: float) -> None:
+    """Refuse a move by a number that is none or has no end: written to a board, no program can read it.
+
+    Args:
+        what: what is moved, as the message names it.
+        numbers: the position or shift, and the angle, of the move.
+
+    Raises:
+        PlacementError: one of ``numbers`` is ``nan`` or infinite.
+
+    Example:
+        >>> require_finite("R5", 1.0, 2.5)
+        >>> require_finite("R5", float("nan"), 9)
+        Traceback (most recent call last):
+        ...
+        kicad_skill.domain.placement.PlacementError: the numbers of the move of R5 are not all finite numbers: nan, 9
+    """
+    if not all(math.isfinite(number) for number in numbers):
+        given = ", ".join(f"{number:g}" for number in numbers)
+        raise PlacementError(f"the numbers of the move of {what} are not all finite numbers: {given}")
+
+
 @dataclass(frozen=True)
 class FootprintMove:
     """One request to move a part: turn ``reference`` by ``rotate`` degrees about ``about``, then put it at ``to``.
 
     Raises:
-        PlacementError: neither a position nor a turn was given, or the reference is empty.
+        PlacementError: neither a position nor a turn was given, a number of them is not finite, or the reference is
+            empty.
     """
 
     reference: str
@@ -92,6 +120,7 @@ class FootprintMove:
     def __post_init__(self) -> None:
         if not self.reference.strip():
             raise PlacementError("name the footprint to move by its reference, such as R8")
+        require_finite(self.reference, *(self.to or ()), self.rotate)
         if self.to is None and self.rotate == 0:
             raise PlacementError("neither a position nor an angle was given; nothing to move")
 
@@ -151,11 +180,10 @@ def _check_movable(footprint: Span, reference: str) -> None:
 
 
 def _pivot(footprint: Span, placed: Placement, about: Pivot) -> _Point:
-    local = frame.local_centre(footprint)
-    if about is Pivot.ORIGIN or local is None:
-        return (placed.x, placed.y)
-    turned = frame.turn(local, placed.angle)
-    return (round(placed.x + turned[0], 6), round(placed.y + turned[1], 6))
+    origin = (placed.x, placed.y)
+    if about is Pivot.ORIGIN:
+        return origin
+    return frame.turning_point(footprint, frame.FootprintFrame(origin, placed.angle))
 
 
 def _placement(footprint: Span, reference: str) -> tuple[Placement, Span]:
@@ -177,6 +205,11 @@ def _at_text(at: Span, values: list[float]) -> str:
 _Edit = tuple[int, int, str]
 
 
+def point_text(at: Span, point: _Point) -> str:
+    """The list ``at`` (``(at ...)``, ``(start ...)``, ``(xy ...)``) with ``point`` in place of its numbers."""
+    return _at_text(at, list(point))
+
+
 def _child_angle(at: Span, turn: float) -> _Edit | None:
     """The new ``(at x y angle)`` of a pad, property or text: its angle turned, its position kept."""
     match frame.floats(at):
@@ -190,8 +223,8 @@ def _child_angle(at: Span, turn: float) -> _Edit | None:
 
 
 @dataclass(frozen=True)
-class _Motion:
-    """A turn by ``angle`` about ``pivot``, then a shift by ``shift``: how every board point of the part moves."""
+class RigidMotion:
+    """A turn by ``angle`` about ``pivot``, then a shift by ``shift``: how every board point of a moved piece moves."""
 
     angle: float
     pivot: _Point
@@ -202,7 +235,7 @@ class _Motion:
         return (turned[0] + self.shift[0], turned[1] + self.shift[1])
 
 
-def _zone_edits(footprint: Span, motion: _Motion) -> Iterator[_Edit]:
+def _zone_edits(footprint: Span, motion: RigidMotion) -> Iterator[_Edit]:
     """Zones inside a footprint hold board coordinates: every corner moves with the part."""
     for zone in (item for item in footprint.items if item.head == "zone"):
         for outline in (item for item in zone.items if item.head in ("polygon", "filled_polygon")):
@@ -227,10 +260,12 @@ def _apply(text: str, edits: list[_Edit]) -> str:
     return text
 
 
-def _new_placement(placed: Placement, *, pivot: _Point, to: _Point | None, rotate: float) -> tuple[Placement, _Motion]:
+def _new_placement(
+    placed: Placement, *, pivot: _Point, to: _Point | None, rotate: float
+) -> tuple[Placement, RigidMotion]:
     turned = frame.turn((placed.x, placed.y), rotate, pivot)
     origin = to if to is not None else turned
-    motion = _Motion(angle=rotate, pivot=pivot, shift=(origin[0] - turned[0], origin[1] - turned[1]))
+    motion = RigidMotion(angle=rotate, pivot=pivot, shift=(origin[0] - turned[0], origin[1] - turned[1]))
     after = Placement(x=round(origin[0], 6), y=round(origin[1], 6), angle=frame.wrap180(placed.angle + rotate))
     return after, motion
 
@@ -292,7 +327,7 @@ def _move(text: str, footprint: Span, request: FootprintMove, centre: _Point | N
     )
 
 
-def _edits(footprint: Span, at: Span, after: Placement, motion: _Motion) -> list[_Edit]:
+def _edits(footprint: Span, at: Span, after: Placement, motion: RigidMotion) -> list[_Edit]:
     """The edits that put ``footprint`` at ``after``: its ``(at ...)``, its children's angles, its zones' corners."""
     origin = (at.start, at.end, _at_text(at, [after.x, after.y, after.angle] if after.angle else [after.x, after.y]))
     return [origin, *_child_edits(footprint, motion.angle), *_zone_edits(footprint, motion)]
@@ -362,6 +397,19 @@ def turn_block(text: str, references: Sequence[str], rotate: float) -> str:
     return _apply(text, edits)
 
 
+def joint_centre(text: str, references: Sequence[str]) -> _Point:
+    """The point :func:`turn_block` turns ``references`` about: the centre of the box around their courtyards.
+
+    Raises:
+        PlacementError: a part is missing or ambiguous, or the text is not a whole board.
+    """
+    index = _footprints(_root(text))
+    try:
+        return _joint_centre({reference: _pick(index, reference) for reference in references})
+    except frame.FrameError as error:
+        raise PlacementError(str(error)) from None
+
+
 def _joint_centre(footprints: Mapping[str, Span]) -> _Point:
     """The centre of the box around the courtyards of ``footprints`` as they lie on the board, rounded to 1 nm."""
     points: list[_Point] = []
@@ -386,7 +434,8 @@ def _turn(footprint: Span, reference: str, rotate: float, centre: _Point) -> lis
 
 
 def shift_group(text: str, references: Sequence[str], by: _Point) -> str:
-    """Shift each part of ``references`` by ``by`` mm, its turn kept: the group moves as one piece.
+    """Shift each part of ``references`` by ``by`` mm, its turn kept: the group moves as one piece, a part named twice
+    once.
 
     Raises:
         PlacementError: ``by`` is no shift, or one of the parts cannot be moved; nothing is shifted then.
@@ -398,10 +447,24 @@ def shift_group(text: str, references: Sequence[str], by: _Point) -> str:
     """
     if by == (0, 0):
         raise PlacementError("a shift of (0, 0) mm moves nothing")
-    for reference in references:
-        try:
-            placed, _ = _placement(_find(spans(text), reference), reference)
-        except SexprError as error:
-            raise PlacementError(f"the board file does not parse whole: {error}") from None
-        text = _moved(text, FootprintMove(reference=reference, to=(placed.x + by[0], placed.y + by[1]))).text
-    return text
+    # one parse for the whole group, as in turn_block
+    index = _footprints(_root(text))
+    try:
+        found = {reference: _pick(index, reference) for reference in references}
+        return _apply(text, [edit for reference, part in found.items() for edit in _shift(part, reference, by)])
+    except frame.FrameError as error:
+        raise PlacementError(str(error)) from None
+
+
+def _shift(footprint: Span, reference: str, by: _Point) -> list[_Edit]:
+    """The edits shifting ``footprint`` by ``by`` mm.
+
+    Raises:
+        PlacementError: the footprint is locked or holds an item this edit cannot place.
+    """
+    _check_movable(footprint, reference)
+    before, at = _placement(footprint, reference)
+    after, motion = _new_placement(
+        before, pivot=(before.x, before.y), to=(before.x + by[0], before.y + by[1]), rotate=0
+    )
+    return _edits(footprint, at, after, motion)

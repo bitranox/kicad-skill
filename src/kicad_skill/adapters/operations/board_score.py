@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from kicad_skill.domain.pcb.placement_key import PlacementKey
     from kicad_skill.domain.pcb.roles import Roles
 
-__all__ = ["BoardKey", "KeyTrail", "MoveScore", "PlacementKeyData", "board_score"]
+__all__ = ["BoardKey", "KeyTrail", "MoveScore", "PlacementKeyData", "board_score", "not_better"]
 
 
 class MoveScore(BaseModel, frozen=True, extra="forbid"):
@@ -59,6 +59,15 @@ class MoveScore(BaseModel, frozen=True, extra="forbid"):
     def rank(self) -> tuple[float, ...]:
         """The order keys are compared by, lower better, whatever their kind: :meth:`key`."""
         return self.key()
+
+    def told(self) -> str:
+        """The score in words.
+
+        Example:
+            >>> MoveScore(unconnected=1, drc_errors=0, ground_necked=[], cost=80.0).told()
+            '1 unconnected, 0 errors, cost 80.0'
+        """
+        return f"{self.unconnected} unconnected, {self.drc_errors} errors, cost {self.cost}"
 
 
 class PlacementKeyData(BaseModel, frozen=True, extra="forbid"):
@@ -156,4 +165,22 @@ def board_score(
         outside_pour=outside,
         ground_necked=necked,
         cost=round(cost.cost, 1),
+    )
+
+
+def not_better(before: MoveScore, after: MoveScore) -> str:
+    """Why a result is not written that is no better than the board it came from; ``""`` when it is better.
+
+    Example:
+        >>> was = MoveScore(unconnected=1, drc_errors=0, ground_necked=[], cost=80.0)
+        >>> not_better(was, was.model_copy(update={"cost": 92.5}))
+        'not better than the board as it was: 1 unconnected, 0 errors, cost 92.5; it had 1, 0 and 80.0'
+        >>> not_better(was, was.model_copy(update={"unconnected": 0}))
+        ''
+    """
+    if after.key() < before.key():
+        return ""
+    return (
+        f"not better than the board as it was: {after.unconnected} unconnected, {after.drc_errors} errors, "
+        f"cost {after.cost}; it had {before.unconnected}, {before.drc_errors} and {before.cost}"
     )

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from time_limits import HANG_GUARD
 
 from kicad_skill import __init__conf__, entry
 from kicad_skill.adapters import cli as cli_mod
@@ -89,7 +90,7 @@ def test_module_entry_subprocess_help() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "kicad_skill", "--help"],
         capture_output=True,
-        timeout=30,
+        timeout=HANG_GUARD,
         check=False,
         encoding="utf-8",
         errors="replace",
@@ -106,7 +107,7 @@ def test_module_entry_subprocess_version() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "kicad_skill", "--version"],
         capture_output=True,
-        timeout=30,
+        timeout=HANG_GUARD,
         check=False,
         encoding="utf-8",
         errors="replace",

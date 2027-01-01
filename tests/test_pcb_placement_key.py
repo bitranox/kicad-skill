@@ -71,7 +71,12 @@ def test_the_label_warnings_are_left_out_and_every_other_warning_counts() -> Non
         )
     )
     warned = sorted(f.rule for f in lint_board(geo) if f.severity == "warning")
-    assert warned == ["pad-edge-distance", "reference-outside-board", "reference-over-pad"]
+    assert warned == [
+        "pad-edge-distance",
+        "reference-outside-board",
+        "reference-over-courtyard",
+        "reference-over-pad",
+    ]
     assert placement_key(geo).lint_warnings == 1
 
 

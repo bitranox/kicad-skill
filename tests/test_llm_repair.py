@@ -6,7 +6,10 @@ What the step keeps or refuses on a real board is in ``test_llm_repair_kicad.py`
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from pathlib import Path
+
+import pytest
+from brief_helpers import board_arguments
 
 from kicad_skill.adapters.operations.llm_repair import (
     WRITING_COMMANDS,
@@ -17,9 +20,6 @@ from kicad_skill.adapters.operations.llm_repair import (
 )
 from kicad_skill.adapters.operations.llm_runner import AGENT_TIMEOUT, AgentSettings, read_journal
 from kicad_skill.adapters.operations.results import Answer
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def test_the_brief_names_the_copy_the_roles_the_rules_the_budget_and_where_proposals_go() -> None:
@@ -34,6 +34,12 @@ def test_the_brief_names_the_copy_the_roles_the_rules_the_budget_and_where_propo
     ):
         assert part in brief, part
     assert "kicad-skill board problems b.kicad_pcb --roles roles.toml --json" in brief
+
+
+@pytest.mark.parametrize("name", ["my board.kicad_pcb", "it's; rm x.kicad_pcb", "-x.kicad_pcb"])
+def test_each_command_of_the_brief_gives_the_boards_file_name_back_as_one_argument(name: str) -> None:
+    brief = repair_brief(name, roles=None, netlist=None, rules="r.md")
+    assert board_arguments(brief) == {verb: Path(name) for verb in ("problems", "area")}
 
 
 def test_without_a_roles_file_the_brief_names_none() -> None:

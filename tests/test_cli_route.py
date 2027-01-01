@@ -17,6 +17,7 @@ from test_route_operation import routed_board_file
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.composition import build_testing
+from kicad_skill.domain.routing.krt import DRAW_PATCH, ROWS_PATCH, LeftOutCause
 from kicad_skill.domain.routing.rules import PowerNet, RouteRequestError, parse_power_net
 
 if TYPE_CHECKING:
@@ -44,6 +45,32 @@ def test_setup_reports_the_configured_build(tmp_path: Path) -> None:
     assert code == 0
     assert envelope["command"] == "route setup"
     assert envelope["data"]["reused"] is True
+
+
+@pytest.mark.os_posix
+@pytest.mark.parametrize(
+    ("cause", "words"),
+    [
+        (LeftOutCause.DOES_NOT_FIT, "does not fit this source"),
+        (LeftOutCause.DOES_NOT_COMPILE, "does not compile with this source"),
+    ],
+)
+def test_setup_says_in_words_what_a_build_without_an_own_patch_cannot_do(
+    tmp_path: Path, cause: LeftOutCause, words: str
+) -> None:
+    cache = tmp_path / "cache"
+    fake_build(cache, left_out="lib.rs: no match", cause=cause)
+    code, text = _invoke(["route", "setup"], cache=cache)
+    assert code == 0
+    assert " (reused): " in text
+    for patch, lost in (
+        (DRAW_PATCH, "drawing a board's tracks anew"),
+        (ROWS_PATCH, "putting a board's parts into rows"),
+    ):
+        assert (
+            f"left out: {patch} {words} (lib.rs: no match). Routing works; {lost} does not."
+            " For that, use the default krt.repository and krt.commit.\n"
+        ) in text
 
 
 @pytest.mark.os_posix

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from role_fixtures import board
+from role_fixtures import board, filled
 
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.polygon import Box, Point, Polygon
@@ -16,8 +16,10 @@ from kicad_skill.domain.pcb.zones import (
     grow,
     insert_items,
     keepout_item,
+    net_fills,
     pour_shapes,
     remove_named,
+    with_islands_kept,
     zone_item,
 )
 
@@ -100,3 +102,43 @@ def test_filled_areas_sums_the_fill_per_layer_of_the_named_zones() -> None:
 def test_insert_items_refuses_a_text_that_is_not_a_board() -> None:
     with pytest.raises(ZoneError):
         insert_items("not a board", [])
+
+
+@pytest.mark.parametrize(
+    "held", ['(net "/a/PWR{slash}GND")', '(net 3) (net_name "/a/PWR{slash}GND")', '(net "/a/PWR/GND")']
+)
+def test_a_nets_fills_are_found_by_the_name_kicad_shows_however_the_file_writes_it(held: str) -> None:
+    """KiCad writes the slash of a label as ``{slash}`` and the slash between sheets as it is."""
+    zone = filled("F.Cu", (0, 0, 10, 10)).replace('(net "GND") (net_name "GND")', held)
+    other = filled("B.Cu", (0, 0, 10, 10), net="/a/PWR{slash}5V")
+    ((index, layer, piece),) = net_fills(board(other, zone), "/a/PWR/GND")
+    assert (index, layer, piece.box) == (1, "F.Cu", Box(0, 0, 10, 10))
+
+
+def _pour(net: str, fill: str, more: str = "") -> str:
+    return f'(zone (net "{net}") (layer "F.Cu") {more} {fill} (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9))))'
+
+
+@pytest.mark.parametrize(
+    ("fill", "kept"),
+    [
+        (
+            "(fill yes (thermal_gap 0.3) (island_removal_mode 0))",
+            "(fill yes (thermal_gap 0.3) (island_removal_mode 1))",
+        ),
+        (
+            "(fill yes (island_removal_mode 2) (island_area_min 10))",
+            "(fill yes (island_removal_mode 1) (island_area_min 10))",
+        ),
+        ("(fill yes)", "(fill yes (island_removal_mode 1))"),
+    ],
+    ids=["always", "below an area", "not told"],
+)
+def test_the_islands_of_a_pour_are_kept_whatever_its_fill_said(fill: str, kept: str) -> None:
+    text = f"(kicad_pcb {_pour('GND', fill)})"
+    assert with_islands_kept(text, ("GND",)) == text.replace(fill, kept)
+
+
+def test_the_islands_of_other_nets_and_a_zone_without_a_fill_are_left_alone() -> None:
+    text = f"(kicad_pcb {_pour('SIG', '(fill yes (island_removal_mode 0))')} {_pour('GND', '')})"
+    assert with_islands_kept(text, ("GND",)) == text

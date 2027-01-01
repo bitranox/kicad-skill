@@ -47,11 +47,11 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from kicad_skill.adapters.input_files import InputError, existing_file
-from kicad_skill.adapters.kicad_files.guarded_write import WriteRefusedError, check_write, guarded_write
-from kicad_skill.adapters.kicad_files.text_files import read_text
+from kicad_skill.adapters.kicad_files.board_as_read import BoardAsRead
+from kicad_skill.adapters.kicad_files.guarded_write import check_write
 from kicad_skill.adapters.krt.placer import (
     HoleKeepout,
     NearPin,
@@ -63,6 +63,8 @@ from kicad_skill.adapters.krt.placer import (
 )
 from kicad_skill.adapters.krt.provision import provision
 from kicad_skill.adapters.operations.board_score import PlacementKeyData
+from kicad_skill.adapters.operations.board_texts import texts_note
+from kicad_skill.adapters.operations.board_write import write_board
 from kicad_skill.adapters.operations.llm_repair import (
     GivenBoard,
     LlmRepairData,
@@ -71,11 +73,13 @@ from kicad_skill.adapters.operations.llm_repair import (
     repair_with_llm,
 )
 from kicad_skill.adapters.operations.llm_runner import AgentRunError, AgentSettings
+from kicad_skill.adapters.operations.place_guard import refuse_block_groups, refuse_shared_references, tracks_in_the_way
 from kicad_skill.adapters.operations.results import Answer, Outcome, RefusedData, WriteData, seconds_since, write_data
 from kicad_skill.adapters.operations.route_order import PartReroute, order_request, reroute_part, route_board_ordered
-from kicad_skill.adapters.operations.routing import run_failure, stage_board
+from kicad_skill.adapters.operations.routing import run_failure, stage_to_compare
 from kicad_skill.adapters.operations.routing_inputs import PlaceAutoInput, RepairSearch
 from kicad_skill.adapters.operations.routing_results import RouteData
+from kicad_skill.adapters.silk_rules import board_silk_limits
 from kicad_skill.domain.pcb.floorplan import NET_TIE_HOLD, POWER_CHAIN_HOLD, net_tie_anchor, plan_blocks
 from kicad_skill.domain.pcb.geometry import read_board
 from kicad_skill.domain.pcb.ground_reach import ReachArea, reach_areas
@@ -94,6 +98,7 @@ from kicad_skill.domain.pcb.net_islands import cut_off_pads
 from kicad_skill.domain.pcb.pintypes import with_pin_types
 from kicad_skill.domain.pcb.placement_key import placement_key
 from kicad_skill.domain.pcb.roles import decoupling_of, derive_roles
+from kicad_skill.domain.pcb.shared_references import lock_footprints, shared_references
 from kicad_skill.domain.pcb.silk import RELAXED_LIMITS, place_references
 from kicad_skill.domain.pcb.thermal_window import CoolResult, keep_electrolytics_cool
 from kicad_skill.domain.pcb.zones import (
@@ -106,6 +111,7 @@ from kicad_skill.domain.pcb.zones import (
 )
 from kicad_skill.domain.placement import PlacementError, turn_group
 from kicad_skill.domain.routing.judge import PlacementGrade, SeedKey, copper_cost, seed_key, traced_grounds
+from kicad_skill.domain.routing.raw_names import with_raw_nets
 from kicad_skill.domain.routing.rules import RouteRules
 
 if TYPE_CHECKING:
@@ -116,6 +122,7 @@ if TYPE_CHECKING:
     from kicad_skill.adapters.operations.llm_config import LlmSettings
     from kicad_skill.domain.pcb.geometry import BoardGeometry
     from kicad_skill.domain.pcb.roles import Roles
+    from kicad_skill.domain.pcb.silk import SilkLimits
     from kicad_skill.domain.routing.order import OrderRequest
     from kicad_skill.domain.write_guard import Decision
 
@@ -237,12 +244,18 @@ class LabelData(BaseModel, frozen=True):
     Attributes:
         placed: labels placed.
         total: labels looked at (a hidden one is not).
-        unchanged: references with no spot that reads as their own part's; their labels stayed where they were.
+        unchanged: references with no spot that reads as their own part's; their labels stayed where they were. One that
+            several parts have, or a part without one, is told with the part's place (``C1 at (25, 20)``).
+        across: those of ``unchanged`` whose label lies across another text, line or label of the silkscreen.
+        not_read: silkscreen and mask items whose ink cannot be told, one entry per kind and layer; a label may lie on
+            one.
     """
 
     placed: int
     total: int
     unchanged: list[str]
+    across: list[str] = Field(default_factory=list[str])
+    not_read: list[str] = Field(default_factory=list[str])
 
 
 @dataclass(frozen=True)
@@ -258,14 +271,20 @@ class LabelledBoard:
     text: str
 
 
-def label_run(text: str, *, refs: Sequence[str] | None = None) -> LabelledBoard:
+def label_run(text: str, *, limits: SilkLimits, refs: Sequence[str] | None = None) -> LabelledBoard:
     """The reference labels of the board ``text`` placed: those of ``refs``, or every one when ``None``.
 
     The strict limits first; a packed board then falls back on :data:`~kicad_skill.domain.pcb.silk.RELAXED_LIMITS`.
+    ``limits`` are the board's own (:func:`~kicad_skill.adapters.silk_rules.board_silk_limits`).
     """
-    run = place_references(text, relaxed=RELAXED_LIMITS, refs=refs)
-    unchanged = [finding.items[0] for finding in run.findings]
-    labels = LabelData(placed=len(run.moved), total=len(run.moved) + len(unchanged), unchanged=unchanged)
+    run = place_references(text, limits=limits, relaxed=RELAXED_LIMITS, refs=refs)
+    labels = LabelData(
+        placed=len(run.moved),
+        total=len(run.moved) + len(run.left),
+        unchanged=list(run.left),
+        across=list(run.across),
+        not_read=list(run.not_read),
+    )
     return LabelledBoard(labels, run.text)
 
 
@@ -377,12 +396,17 @@ class PlaceData(BaseModel, frozen=True):
         traced_grounds: the grounds whose pour outline was traced from their parts.
         steps: the placer chain's tool runs.
         seeds: every placed seed, routed (or with ``place_only`` keyed) and judged, best first.
-        chosen: the seed written; ``None`` when none was placed legally.
+        chosen: the seed written; ``None`` when none was placed legally or the guard refused the write.
         labels: the label step on the written board; ``None`` when nothing was written.
         llm: the LLM repair step on the chosen seed; ``None`` when it was not asked for (never with ``place_only``)
             or no seed was routed.
-        write: the board write; ``None`` when nothing was written.
+        write: the board write, or the one the guard refused after the run; ``None`` when none was tried.
         seconds: wall time of the whole run.
+        texts_note: what to do about the texts ``board place-texts`` printed and about those of the board itself, which
+            stay where they are and may be false now; empty when the board holds none or nothing was written.
+        not_placed: when the placer placed nothing and the board has tracks or vias, which it takes no board with: what
+            deletes them; else empty. The placer's own refusal is the log of the last of ``steps``.
+        not_written: why the guard refused to write the best seed, which ``seeds`` lists first; else empty.
     """
 
     board: str
@@ -396,6 +420,9 @@ class PlaceData(BaseModel, frozen=True):
     llm: LlmRepairData | None = None
     write: WriteData | None
     seconds: float
+    not_placed: str = ""
+    not_written: str = ""
+    texts_note: str = ""
 
 
 def _roles(text: str, request: PlaceRequest) -> tuple[BoardGeometry, Roles]:
@@ -470,10 +497,8 @@ def net_tie_ties(board: BoardGeometry, roles: Roles, *, fixed: tuple[str, ...] =
         anchor = net_tie_anchor(fp, board, roles)
         if anchor is None or fp.reference in fixed:
             continue
-        ic, number = anchor
-        net = next(pad.net for pad in board.footprint(ic).pads if pad.number == number)
-        pad = next(pad.number for pad in fp.pads if pad.net == net)
-        ties.append(NearPin(fp.reference, pad, ic, number, NET_TIE_HOLD))
+        pad = next(pad.number for pad in fp.pads if pad.net == anchor.net)
+        ties.append(NearPin(fp.reference, pad, anchor.reference, anchor.number, NET_TIE_HOLD))
     return tuple(sorted(ties, key=lambda tie: tie.ref))
 
 
@@ -529,7 +554,7 @@ def with_ground_outlines(text: str, traced: tuple[str, ...], grounds: frozenset[
         split=any(outline.split for _, outline in outlines),
         joined=sum(outline.joined for _, outline in outlines),
     )
-    return (insert_items(text, items) if items else text), summary
+    return (insert_items(text, with_raw_nets(items, text)) if items else text), summary
 
 
 @dataclass(frozen=True)
@@ -551,7 +576,7 @@ class _SeedRouter:
         order = replace(self.request.order, ground_neck=neck)
         with tempfile.TemporaryDirectory(prefix="kicad_skill_seed_") as tmp:
             poured, outline = with_ground_outlines(placed.text, self.traced, self.grounds)
-            staged = stage_board(self.pcb, Path(tmp), poured)
+            staged = stage_to_compare(self.pcb, Path(tmp), poured)
             outcome = route_board_ordered(staged, order=order, settings=self.settings, force=True, keep_partial=True)
             routed = staged.read_bytes()
         return self._judged(_Routed(seed, placed, outline, outcome, routed, started))
@@ -570,7 +595,7 @@ class _SeedRouter:
         again = PartReroute(turn.reference, self.request.order, force=True, keep_partial=True, along=turn.along)
         with tempfile.TemporaryDirectory(prefix="kicad_skill_turn_") as tmp:
             poured, outline = with_ground_outlines(moved, self.traced, self.grounds)
-            staged = stage_board(self.pcb, Path(tmp), poured)
+            staged = stage_to_compare(self.pcb, Path(tmp), poured)
             outcome = reroute_part(staged, again, settings=self.settings)
             text = staged.read_bytes()
         result, written = self._judged(_Routed(seed, placed, outline, outcome, text, started))
@@ -604,7 +629,7 @@ class _SeedRouter:
             ground_necked=list(data.order.ground_necked) if isinstance(data, RouteData) and data.order else [],
             ground_repairs=[],
         )
-        written = isinstance(data, RouteData) and data.write is not None
+        written = isinstance(data, RouteData) and data.write is not None and data.write.written
         return result, run.routed if drc is not None and written else None
 
 
@@ -1102,34 +1127,43 @@ def place_board_auto(
     at it).
 
     Raises:
-        InputError: ``board`` or the netlist is missing, or a fixed part is not on the board.
+        InputError: ``board`` or the netlist is missing, a fixed part is not on the board, the board has a routed
+            block, a part to place shares its reference with another footprint, or a silkscreen rule in the board's
+            project file cannot be read.
         KrtSourceError, ToolMissingError, KrtBuildError: KRT could not be built.
         ToolError: a placer or router step could not start or ran past its timeout.
         KicadCliError, ReportError: a refill or the DRC could not run or be read.
         AgentRunError: the LLM repair's agent never worked (see :func:`repair_failure`); the chosen seed was
-            written all the same.
+            written all the same. When the guard refused that write the answer is ``no`` instead, and ``data.llm``
+            says what failed.
     """
     started = time.monotonic()
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
     decision = check_write(pcb, force=force)
     if not decision.allowed:
         return _refused(decision)
+    limits = board_silk_limits(pcb)
+    read = BoardAsRead(pcb)
+    text = read.text
+    refuse_block_groups(text)
     if request.llm is not None:
         llm_ready(request.llm)
-    text = read_text(pcb)
     geo, roles = _roles(text, request)
     fixed = _fixed(geo, roles, request.fixed)
+    refuse_shared_references(geo, roles)
     groups = placement_groups(geo, roles, order=plan_blocks(geo, roles, fixed=fixed).order)
     grounds = traced_grounds(geo, roles)
     options = placer_options(request, fixed, board=geo, roles=roles)
     router = _SeedRouter(pcb, request, settings, grounds, frozenset(roles.grounds))
     installation = provision(settings).installation
-    typed = with_pin_types(text, roles.supply_pins)
+    # the footprints left with a shared reference all stand, and the placer's lock takes a reference: the first of them
+    standing = lock_footprints(with_pin_types(text, roles.supply_pins), shared_references(geo))
     document = groups_document(groups, pcb.name)
     judge = _SeedJudge(router, _Replacer(installation, pcb, document, request, fixed))
-    with placed_seeds(installation, pcb, document, options, text=typed) as run:
+    with placed_seeds(installation, pcb, document, options, text=standing) as run:
         steps = [PlacerStepData(tool=s.tool, returncode=s.returncode, log=s.log) for s in run.steps]
         judged, best = judged_seeds(run.seeds, judge)
+        not_placed = "" if run.seeds else tracks_in_the_way(text)
     data = PlaceData(
         board=str(pcb),
         groups={g.name: list(g.refs) for g in groups},
@@ -1141,6 +1175,7 @@ def place_board_auto(
         labels=None,
         write=None,
         seconds=0.0,
+        not_placed=not_placed,
     )
     if best is None:
         return Outcome(
@@ -1153,23 +1188,19 @@ def place_board_auto(
         necked = next(seed.ground_necked for seed in judged if seed.seed == best.seed)
         given = GivenBoard(board_text, frozenset(roles.grounds), necked)
         llm, board_text, clean = llm_step(pcb, given, request=request.llm, clean=clean)
-    labelled = label_run(board_text)
-    try:
-        done = guarded_write(pcb, labelled.text.encode("utf-8"), force=force)
-    except WriteRefusedError as refused:
-        return _refused(refused.decision)
+    labelled = label_run(board_text, limits=limits)
+    done = write_board(read, labelled.text.encode("utf-8"), force=force)
+    data = data.model_copy(update={"llm": llm, "write": done.data, "seconds": seconds_since(started)})
+    if not done.written:
+        # the LLM repair's failure stays in ``llm``: raised, it would say that the seed was written
+        refused = data.model_copy(update={"not_written": done.not_written})
+        return Outcome(command=_COMMAND, answer=Answer.NO, data=refused)
     if (failed := repair_failure(llm, seed=best.seed, pcb=pcb)) is not None:
         raise failed
-    data = data.model_copy(
-        update={
-            "chosen": best.seed,
-            "labels": labelled.labels,
-            "llm": llm,
-            "write": write_data(done.decision, done.summary),
-            "seconds": seconds_since(started),
-        }
-    )
-    return Outcome(command=_COMMAND, answer=Answer.YES if clean else Answer.NO, data=data)
+    update = {"chosen": best.seed, "labels": labelled.labels, "texts_note": texts_note(text)}
+    data = data.model_copy(update=update)
+    answer = Answer.YES if clean else Answer.NO
+    return Outcome(command=_COMMAND, answer=answer, data=data, skipped=done.skipped)
 
 
 def llm_step(

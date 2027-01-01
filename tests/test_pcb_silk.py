@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from role_fixtures import board, pad, via
 
 from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.lint import lint_board
 from kicad_skill.domain.pcb.polygon import polygon_inside, polygons_overlap
 from kicad_skill.domain.pcb.silk import RELAXED_LIMITS, SilkLimits, place_references
+from kicad_skill.domain.pcb.texts import INK_SLACK
 
 if TYPE_CHECKING:
     from kicad_skill.domain.pcb.texts import TextView
@@ -31,6 +34,11 @@ def wall(ref: str, x0: float, y0: float, x1: float, y1: float) -> str:
         f'\t(footprint "Lib:W" (layer "F.Cu") (at {cx} {cy}) (property "Reference" "{ref}" (at 0 0) (layer "F.Fab"))'
         f' (attr smd) (fp_rect (start -{w} -{h}) (end {w} {h}) (layer "F.CrtYd")))'
     )
+
+
+def open_via(x: float, y: float) -> str:
+    """A through via the solder mask leaves open on both sides."""
+    return via(x, y, "A").replace("(net", "(tenting (front no) (back no)) (net")
 
 
 def ring(gap: float) -> tuple[str, ...]:
@@ -131,10 +139,10 @@ def test_the_new_position_is_written_relative_to_a_turned_part() -> None:
     assert abs(text.outline.box.centre.x - 25) < 0.01
 
 
-def test_a_reference_keeps_clear_of_a_via_outside_every_courtyard() -> None:
+def test_a_reference_keeps_clear_of_an_open_via_outside_every_courtyard() -> None:
     alone = reference_of(place_references(board(silk_part("R1", 25, 20))).text, "R1")
     spot = alone.outline.box.centre
-    placed = place_references(board(silk_part("R1", 25, 20), via(spot.x, spot.y, "A")))
+    placed = place_references(board(silk_part("R1", 25, 20), open_via(spot.x, spot.y)))
     text = reference_of(placed.text, "R1")
     reach = 0.3 + SilkLimits().clearance
     box = text.outline.box
@@ -285,3 +293,315 @@ def test_only_the_named_references_move_and_the_others_are_kept_clear_of() -> No
     assert reference_of(placed.text, "R2").outline.box == before
     assert not polygons_overlap(reference_of(placed.text, "R1").outline, reference_of(placed.text, "R2").outline)
     assert all(f.items != ("R2",) for f in placed.findings)
+
+
+def _silk_line(y: float, *, x: float = 25) -> str:
+    """Another part's silk line 6 mm long and 0.12 mm wide, its middle at (x, y), its courtyard far off."""
+    return (
+        f'\t(footprint "Lib:L" (layer "F.Cu") (at {x} {y}) (property "Reference" "L1" (at 0 0) (layer "F.Fab"))'
+        ' (attr smd) (fp_line (start -3 0) (end 3 0) (stroke (width 0.12)) (layer "F.SilkS"))'
+        f' (fp_rect (start -23 {36 - y}) (end -22 {37 - y}) (layer "F.CrtYd")))'
+    )
+
+
+def test_a_reference_with_a_descender_keeps_its_whole_ink_off_the_silk_below_it() -> None:
+    # The only spots are above the part; the line runs 0.2 mm below the capitals of a label at the first one.
+    capital = reference_of(place_references(board(silk_part("R1", 25, 20))).text, "R1").outline.box
+    line = capital.y1 + 0.2 + 0.06
+    plain = reference_of(place_references(board(silk_part("R1", 25, 20), _silk_line(line))).text, "R1")
+    assert plain.outline.box.y1 == pytest.approx(capital.y1), "a plain reference stands 0.2 mm above the line"
+    deep = reference_of(place_references(board(silk_part("(R1)", 25, 20), _silk_line(line))).text, "(R1)")
+    clearance = SilkLimits().clearance
+    assert deep.ink.box.y1 <= line - 0.06 - clearance or deep.ink.box.y0 >= line + 0.06 + clearance
+
+
+def test_a_reference_keeps_clear_of_the_whole_ink_of_another_parts_text() -> None:
+    # A part's "(K)" stands above R1's first spot, its capitals 0.2 mm clear of the label, its brackets not.
+    spot = reference_of(place_references(board(silk_part("R1", 25, 20))).text, "R1").outline.box
+
+    def marked(word: str) -> str:
+        mark = (
+            f'(fp_text user "{word}" (at 0 0 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))'
+            f' (fp_rect (start -23 -8) (end -22 -7) (layer "F.CrtYd"))'
+        )
+        return (
+            f'\t(footprint "Lib:M" (layer "F.Cu") (at 25 {spot.y0 - 0.2 - 0.5298}) (property "Reference" "D1" (at 0 0)'
+            f' (layer "F.Fab")) (attr smd) {mark})'
+        )
+
+    beside_k = reference_of(place_references(board(silk_part("R1", 25, 20), marked("K"))).text, "R1")
+    assert beside_k.outline.box.y0 == pytest.approx(spot.y0)
+    beside_brackets = reference_of(place_references(board(silk_part("R1", 25, 20), marked("(K)"))).text, "R1")
+    assert beside_brackets.outline.box.centre != spot.centre
+
+
+def test_a_reference_keeps_clear_of_the_whole_ink_of_a_label_that_stays() -> None:
+    # "(R2)" stays above R1's first spot, a third of a text height and a little more over it by its capitals.
+    spot = reference_of(place_references(board(silk_part("R1", 25, 20))).text, "R1").outline.box
+
+    def staying(ref: str) -> str:
+        y = spot.y0 - 0.45 - 0.5298
+        return silk_part(ref, 10, 10).replace(f'"{ref}" (at 0 0 0)', f'"{ref}" (at 15 {y - 10} 0)')
+
+    clear = place_references(board(silk_part("R1", 25, 20), staying("R2")), refs=("R1",))
+    assert reference_of(clear.text, "R1").outline.box.y0 == pytest.approx(spot.y0)
+    pushed = place_references(board(silk_part("R1", 25, 20), staying("(R2)")), refs=("R1",))
+    assert reference_of(pushed.text, "R1").outline.box.centre != spot.centre
+
+
+def test_whose_label_a_spot_reads_as_is_told_by_its_capitals() -> None:
+    # The walls stand 2.3 mm off. Above the part the middle of the whole ink is nearer R1 (1.09 mm) than the wall, the
+    # middle of the capitals, which the brackets lift off the part, is not (1.21 mm). Below, both are nearer R1.
+    text = board(silk_part("(R1)", 25, 20), *ring(2.3))
+    placed = place_references(text, limits=SilkLimits(own_margin=0.05, offsets=(0.25,)))
+    assert placed.moved == ("(R1)",)
+    assert [f for f in lint_board(read_board(placed.text)) if f.rule == "reference-nearer-other"] == []
+
+
+def test_the_board_minimums_hold_under_the_relaxed_limits_too() -> None:
+    # Only the relaxed limits give R1 a spot, and only for a text under 1.3 mm.
+    text = board(silk_part("R1", 25, 20, size=1.6), *ring(1.7))
+    placed = place_references(text, relaxed=RELAXED_LIMITS)
+    assert placed.shrunk == ("R1",)
+    small = reference_of(placed.text, "R1").size[0]
+    kept = place_references(text, limits=SilkLimits(min_height=round(small + 0.1, 1)), relaxed=RELAXED_LIMITS)
+    assert [f.items for f in kept.findings] == [("R1",)]
+    assert f"{small + 0.1:g} mm high" in kept.findings[0].message
+
+
+def test_the_thinnest_stroke_of_the_board_holds_under_the_relaxed_limits_too() -> None:
+    thick = silk_part("R1", 25, 20, size=1.6).replace("(thickness 0.15)", "(thickness 0.24)")
+    placed = place_references(board(thick, *ring(1.7)), limits=SilkLimits(min_pen=0.22), relaxed=RELAXED_LIMITS)
+    assert placed.shrunk == ("R1",)
+    assert reference_of(placed.text, "R1").pen >= 0.22
+
+
+@pytest.mark.parametrize(("short", "stays"), [(0.0, False), (INK_SLACK, True)])
+def test_a_label_stands_far_enough_from_silk_for_the_rounding_of_its_strokes(short: float, *, stays: bool) -> None:
+    # KiCad reports half of the texts whose ink box stands at exactly the clearance, and none half a micrometre on.
+    first = reference_of(place_references(board(silk_part("R1", 25, 20))).text, "R1").outline.box
+    line = first.y0 - SilkLimits().clearance - short - 0.06
+    placed = reference_of(place_references(board(silk_part("R1", 25, 20), _silk_line(line))).text, "R1").outline.box
+    assert (placed.centre == first.centre) is stays
+
+
+@pytest.mark.parametrize("copper", ["via", "pad"])
+def test_a_label_may_stand_at_exactly_the_clearance_from_copper(copper: str) -> None:
+    # Parts and vias on one grid put many labels there, and KiCad reports silk only where it lies on copper.
+    first = reference_of(place_references(board(silk_part("R1", 25, 20))).text, "R1").outline.box
+    far = '(fp_rect (start -23 -8) (end -22 -7) (layer "F.CrtYd"))'  # so that the label still reads as R1's
+    at = (first.centre.x, first.y0 - SilkLimits().clearance - 0.3)  # either is 0.6 mm across
+    padded = f'\t(footprint "Lib:P" (layer "F.Cu") (at {at[0]} {at[1]}) {pad("1", 0, 0, "A", w=0.6, h=0.6)}{far})'
+    beside = open_via(*at) if copper == "via" else padded
+    placed = reference_of(place_references(board(silk_part("R1", 25, 20), beside)).text, "R1").outline.box
+    assert placed.centre == first.centre
+
+
+@pytest.mark.parametrize(("short", "stays"), [(0.0, False), (INK_SLACK, True)])
+def test_a_label_keeps_a_wide_silk_clearance_from_another_label_for_that_rounding_too(
+    short: float, *, stays: bool
+) -> None:
+    # 0.4 mm is more than the third of a text height two lines of labels keep apart anyway.
+    limits = SilkLimits(clearance=0.4, edge=0.4)
+    first = reference_of(place_references(board(silk_part("R1", 25, 20)), limits=limits).text, "R1").outline.box
+    bottom = first.y0 - 0.4 - short
+    probe = reference_of(board(silk_part("R2", 25, 20)), "R2").outline.box  # its anchor stands at y = 20
+    other = silk_part("R2", 10, 10).replace('"R2" (at 0 0 0)', f'"R2" (at 15 {bottom - (probe.y1 - 20) - 10} 0)')
+    text = board(silk_part("R1", 25, 20), other)
+    placed = reference_of(place_references(text, limits=limits, refs=("R1",)).text, "R1").outline.box
+    assert (placed.centre == first.centre) is stays
+
+
+# R1 at (25, 20) takes the spot above it first; its 1.15 mm high ink then has its middle at y = 17.175.
+SPOT = (25.0, 17.175)
+STROKE = "(stroke (width 0.12) (type solid))"
+SILK = '(layer "F.SilkS")'
+MASK = '(layer "F.Mask")'
+EFFECTS = "(effects (font (size 1 1) (thickness 0.15)))"
+
+
+def _first_spot() -> tuple[float, float]:
+    box = reference_of(place_references(board(silk_part("R1", 25, 20))).text, "R1").outline.box
+    return (round(box.centre.x, 6), round(box.centre.y, 6))
+
+
+def _spot_with(*items: str, setup: str = "") -> tuple[float, float]:
+    """Where the middle of R1's label goes on a board that also holds ``items``."""
+    text = board(silk_part("R1", 25, 20), *items).replace("(version 20260206)", f"(version 20260206) {setup}")
+    placed = place_references(text)
+    assert placed.findings == ()
+    box = reference_of(placed.text, "R1").outline.box
+    return (round(box.centre.x, 6), round(box.centre.y, 6))
+
+
+def _corners(x0: float, y0: float, x1: float, y1: float) -> str:
+    return f"(pts (xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1}))"
+
+
+#: An L whose lines all run at least 2 mm off the first spot, which its upright holds, and off the spot below.
+L_SHAPE = "(pts (xy 5 5) (xy 30 5) (xy 30 19) (xy 22 19) (xy 22 8) (xy 5 8))"
+
+#: One drawing of each kind the board itself can hold, on the spot R1's label takes first.
+ON_THE_SPOT = {
+    "text": f'(gr_text "GND" (at 25 17.2 0) {SILK} {EFFECTS})',
+    "hidden text": f'(gr_text "GND" (at 25 17.2 0) {SILK} (effects (font (size 1 1) (thickness 0.15)) (hide yes)))',
+    "second line of a text": f'(gr_text "A\\nGND" (at 25 15.85 0) {SILK} {EFFECTS})',
+    "line": f"(gr_line (start 20 17.2) (end 30 17.2) {STROKE} {SILK})",
+    "diagonal": f"(gr_line (start 5 1) (end 45 33.4) {STROKE} {SILK})",
+    "rectangle": f"(gr_rect (start 10 17.2) (end 40 39) {STROKE} (fill no) {SILK})",
+    "circle": f"(gr_circle (center 25 10) (end 25 17.2) {STROKE} (fill no) {SILK})",
+    "arc": f"(gr_arc (start 18 10) (mid 25 17.2) (end 32 10) {STROKE} {SILK})",
+    "polygon": f"(gr_poly {_corners(10, 17.2, 40, 39)} {STROKE} (fill no) {SILK})",
+    "curve": f"(gr_curve (pts (xy 20 14) (xy 20 18.2) (xy 30 18.2) (xy 30 14)) {STROKE} {SILK})",
+    "text box": f'(gr_text_box "A" (start 20 10) (end 30 19) (margins 1 1 1 1) {SILK} {EFFECTS} (border no) {STROKE})',
+    "table": f'(table (column_count 1) {SILK} (cells (table_cell "A" (start 20 10) (end 30 19) {SILK} {EFFECTS})))',
+    "dimension": f"(dimension (type orthogonal) {SILK} (pts (xy 15 10) (xy 35 10)) (height 7.2) (orientation 0)"
+    " (style (thickness 0.1) (arrow_length 1.27) (extension_height 0.5) (extension_offset 0)))",
+    "zone": f"(zone {SILK} (polygon {_corners(20, 10, 30, 19)}))",
+    "filled L": f"(gr_poly {L_SHAPE} {STROKE} (fill yes) {SILK})",
+    "L that names no fill": f"(gr_poly {L_SHAPE} {STROKE} {SILK})",
+    "mask circle": f"(gr_circle (center 25 17.2) (end 25.6 17.2) (stroke (width 0) (type solid)) (fill yes) {MASK})",
+    "mask line": f"(gr_line (start 20 17.2) (end 30 17.2) {STROKE} {MASK})",
+    "filled mask L": f"(gr_poly {L_SHAPE} {STROKE} (fill yes) {MASK})",
+    "mask zone": f"(zone {MASK} (polygon {_corners(20, 10, 30, 19)}))",
+    "zone on both masks": f'(zone (layers "*.Mask") (polygon {_corners(20, 10, 30, 19)}))',
+    "copper with its mask": f'(gr_rect (start 20 10) (end 30 19) {STROKE} (fill yes) (layers "F.Cu" "F.Mask"))',
+    "track with its mask": '(segment (start 20 17.2) (end 30 17.2) (width 0.5) (layers "F.Cu" "F.Mask") (net "A"))',
+}
+
+
+@pytest.mark.parametrize("kind", ON_THE_SPOT)
+def test_what_the_board_itself_draws_on_the_first_spot_moves_the_label_to_the_next(kind: str) -> None:
+    assert _first_spot() == SPOT
+    assert _spot_with(ON_THE_SPOT[kind]) != SPOT
+
+
+@pytest.mark.parametrize("kind", ["text", "line", "text box", "zone", "filled L", "mask circle", "mask zone"])
+def test_what_is_drawn_on_the_back_does_not_block_the_front(kind: str) -> None:
+    assert _spot_with(ON_THE_SPOT[kind].replace('"F.', '"B.')) == SPOT
+
+
+#: Drawings that leave the first spot free: they run round it, past it, or are not printed.
+OFF_THE_SPOT = {
+    "inside a large outline": f"(gr_rect (start 5 5) (end 45 35) {STROKE} (fill no) {SILK})",
+    "inside a mask ring": f"(gr_circle (center 25 20) (end 40 20) {STROKE} (fill no) {MASK})",
+    "beside a long diagonal": f"(gr_line (start 1 39) (end 49 1) {STROKE} {SILK})",
+    "in the notch of an L": f"(gr_poly (pts (xy 5 5) (xy 40 5) (xy 40 8) (xy 8 8) (xy 8 35) (xy 5 35)) {STROKE}"
+    f" (fill yes) {SILK})",
+    "on copper": f'(gr_line (start 20 17.2) (end 30 17.2) {STROKE} (layer "F.Cu"))',
+    "rule area": f"(zone {MASK} (keepout (tracks allowed)) (polygon {_corners(20, 10, 30, 19)}))",
+    "picture": f'(image (at 25 17.2) {SILK} (data "AA=="))',
+}
+
+
+@pytest.mark.parametrize("kind", OFF_THE_SPOT)
+def test_a_drawing_that_does_not_touch_the_first_spot_leaves_it_to_the_label(kind: str) -> None:
+    assert _spot_with(OFF_THE_SPOT[kind]) == SPOT
+
+
+@pytest.mark.parametrize(("short", "stays"), [(0.0, False), (INK_SLACK, True)])
+def test_a_label_keeps_the_silk_clearance_and_its_rounding_from_a_line_of_the_board(
+    short: float, *, stays: bool
+) -> None:
+    line = SPOT[1] - 1.15 / 2 - SilkLimits().clearance - short - 0.06
+    assert (_spot_with(f"(gr_line (start 20 {line}) (end 30 {line}) {STROKE} {SILK})") == SPOT) is stays
+
+
+def test_the_distance_to_a_slanted_line_is_measured_to_the_line() -> None:
+    # The line passes the ink's upper right corner (25.8369, 16.6) at 0.2 mm, and at 0.1 mm.
+    def slanted(gap: float) -> str:
+        reach = (gap + 0.06) * 2**0.5
+        x, y = 25.8369 + reach, 16.6
+        return f"(gr_line (start {x - 10} {y - 10}) (end {x + 10} {y + 10}) {STROKE} {SILK})"
+
+    assert _spot_with(slanted(0.2)) == SPOT
+    assert _spot_with(slanted(0.1)) != SPOT
+
+
+def _walled_but_above(*items: str, setup: str = "", back: bool = False) -> str:
+    """R1 with room for its label only above it, where a via of ``items`` lies under every spot."""
+    walls = (wall("W2", 10, 22.1, 40, 38), wall("W3", 10, 17.9, 22.9, 22.1), wall("W4", 27.1, 17.9, 40, 22.1))
+    parts = (silk_part("R1", 25, 20), *walls)
+    sided = (part.replace('"F.', '"B.') for part in parts) if back else parts
+    return board(*sided, *items).replace("(version 20260206)", f"(version 20260206) (setup {setup})")
+
+
+FRONT_ONLY = "(tenting (front yes) (back no))"
+BOTH, NEITHER = "(tenting (front yes) (back yes))", "(tenting (front no) (back no))"
+#: Board setup, the via's own tenting, and the sides KiCad 10.0.8 reports text over the via on.
+VIA_TABLE = [
+    ("", "", ""),
+    (BOTH, "", ""),
+    (NEITHER, "", "FB"),
+    ("(tenting none)", "", "FB"),
+    (FRONT_ONLY, "", "B"),
+    ("(tenting front)", "", "B"),
+    ("(tenting front back)", "", ""),
+    ("(tenting (front no))", "", "FB"),
+    (NEITHER, BOTH, ""),
+    (BOTH, NEITHER, "FB"),
+    (BOTH, "(tenting (front no))", "F"),
+    (NEITHER, "(tenting (front yes))", "B"),
+    (FRONT_ONLY, "(tenting none)", "B"),
+    (BOTH, "(tenting (front none) (back no))", "B"),
+    ("(pcbplotparams (viasonmask yes))", "", "FB"),
+    ("(pcbplotparams (viasonmask no))", "", ""),
+    (f"{BOTH} (pcbplotparams (viasonmask yes))", "", "FB"),
+]
+
+
+@pytest.mark.parametrize("side", ["F", "B"])
+@pytest.mark.parametrize(("setup", "own", "reported"), VIA_TABLE)
+def test_a_via_blocks_a_label_only_where_the_mask_leaves_it_open(
+    setup: str, own: str, reported: str, side: str
+) -> None:
+    under = via(*SPOT, "A").replace("(net", f"{own} (net")
+    placed = place_references(_walled_but_above(under, setup=setup, back=side == "B"))
+    assert (placed.moved == ()) is (side in reported)
+
+
+@pytest.mark.parametrize(("layers", "reported"), [('"F.Cu" "In1.Cu"', "F"), ('"In1.Cu" "B.Cu"', "B"), ('"*.Cu"', "FB")])
+def test_a_via_blocks_only_on_the_outer_layers_it_reaches(layers: str, reported: str) -> None:
+    under = open_via(*SPOT).replace('"F.Cu" "B.Cu"', layers)
+    blocked = [s for s in "FB" if place_references(_walled_but_above(under, back=s == "B")).moved == ()]
+    assert blocked == list(reported)
+
+
+def test_a_spot_without_a_via_comes_before_one_over_a_tented_via_at_the_same_distance() -> None:
+    x, y = _spot_with(via(*SPOT, "A"))
+    assert (x, y) == (25.0, 22.825), "below the part, as near to it as the spot above"
+
+
+def test_a_near_spot_over_a_tented_via_comes_before_a_farther_one_without() -> None:
+    # The via covers the lower half of the two nearest offsets' spots above, and not the farthest one's.
+    placed = place_references(_walled_but_above(via(25, 17.7, "A").replace("(size 0.6)", "(size 0.5)")))
+    box = reference_of(placed.text, "R1").outline.box
+    assert box.y1 == pytest.approx(17.75, abs=0.001)
+
+
+def test_a_label_without_a_spot_that_lies_across_silk_is_named_apart_from_the_rest() -> None:
+    def full(*items: str) -> str:
+        return board(silk_part("R1", 25, 20, w=24.8, h=19.8), *items)
+
+    assert place_references(full()).across == ()
+    away = f"(gr_line (start 20 22) (end 30 22) {STROKE} {SILK})"
+    assert place_references(full(away)).across == ()
+    through = f"(gr_line (start 20 20) (end 30 20) {STROKE} {SILK})"
+    crossed = place_references(full(through))
+    assert ([f.items for f in crossed.findings], crossed.across) == ([("R1",)], ("R1",))
+    assert place_references(full(through.replace("F.SilkS", "B.SilkS"))).across == ()
+    assert place_references(full(through.replace("F.SilkS", "F.Mask"))).across == ()
+
+
+def test_a_label_without_a_spot_across_another_label_is_named_too() -> None:
+    # Neither has a spot; R2's label stands on R1's.
+    over = silk_part("R2", 25, 20, w=24.8, h=19.8)
+    placed = place_references(board(silk_part("R1", 25, 20, w=24.8, h=19.8), over))
+    assert placed.across == ("R1", "R2")
+
+
+def test_silk_that_cannot_be_read_is_named_once_for_each_kind() -> None:
+    code = f'(barcode (at 10 30 0) {SILK} (size 6 6) (text "AB"))'
+    placed = place_references(board(silk_part("R1", 25, 20), code, code, ON_THE_SPOT["line"]))
+    assert placed.not_read == ("2 x barcode on F.SilkS",)
+    assert place_references(board(silk_part("R1", 25, 20), code.replace("F.SilkS", "F.Fab"))).not_read == ()

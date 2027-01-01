@@ -108,6 +108,9 @@ def leg_pieces(points: Sequence[XY], *, width: float, radius: float | None = Non
 def route_items(route: DrawnRoute) -> list[str]:
     """The board item lines of ``route``: its tracks and arcs, and a through via where two legs meet.
 
+    They name the net as ``route`` does, as KiCad shows it; a board that writes it otherwise takes them through
+    :func:`~kicad_skill.domain.routing.raw_names.with_raw_nets`.
+
     Raises:
         DrawError: a leg as :func:`leg_pieces` refuses it, or two legs that do not meet or share a layer.
     """

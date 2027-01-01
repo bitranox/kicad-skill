@@ -9,6 +9,7 @@ Centralizes test infrastructure following clean architecture principles:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sys
 from dataclasses import fields, replace
@@ -21,8 +22,10 @@ import pytest
 import rich_click.rich_click
 from click.testing import CliRunner
 from kicad_fixtures import SMALL, divider_netlist
+from krt_fixtures import setup_router
 from lib_layered_config import Config
 
+from kicad_skill.adapters.krt.settings import KrtSettings
 from kicad_skill.footprint import Footprint
 from kicad_skill.schematic import Netlist, SymbolLibrary
 
@@ -689,3 +692,20 @@ def divider() -> Netlist:
 def small() -> Footprint:
     """A cut-down stock footprint with two leads and an unplated screw hole."""
     return Footprint.parse(SMALL)
+
+
+@pytest.fixture(scope="session")
+def krt(tmp_path_factory: pytest.TempPathFactory) -> KrtSettings:
+    """The default pinned KiCadRoutingTools commit, built into a cache that is fresh for each test run.
+
+    Every xdist worker runs this fixture; they share one cache in the run's base folder (a worker's
+    own base folder sits inside it), so provisioning's build lock lets one worker build and the
+    others reuse that build, instead of each cloning and compiling the same commit. A worker whose
+    build fails appends the error to ``BUILD_FAILURE_LOG`` (see ``krt_fixtures``) before the
+    tests needing it error.
+    """
+    base = tmp_path_factory.getbasetemp()
+    shared = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    settings = KrtSettings(cache_dir=str(shared / "krt-cache"))
+    setup_router(settings)
+    return settings

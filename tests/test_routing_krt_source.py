@@ -6,10 +6,14 @@ import pytest
 
 from kicad_skill.domain.routing.krt import (
     DEFAULT_COMMIT,
+    DRAW_PATCH,
+    ROWS_PATCH,
     BuiltModule,
     KrtManifest,
     KrtSource,
     KrtSourceError,
+    LeftOutCause,
+    LeftOutPatch,
     PatchFile,
     cargo_package_version,
     install_key,
@@ -80,6 +84,39 @@ def test_a_manifest_that_does_not_match_says_why(
     problem = reuse_problem(manifest, commit=COMMIT, patches=patches, module_sha256=module_sha256)
     assert problem is not None
     assert expected in problem
+
+
+DRAW = PatchFile(name=DRAW_PATCH, sha256="1" * 64)
+ROWS = PatchFile(name=ROWS_PATCH, sha256="2" * 64)
+
+
+def test_a_build_that_never_had_an_engine_says_so_for_that_engine_only() -> None:
+    drawing = f"the router was built without {DRAW_PATCH}"
+    rows = f"the router was built without {ROWS_PATCH}"
+    found = [(one.drawing_problem, one.rows_problem) for one in (_manifest(), _manifest(patches=(DRAW,)))]
+    assert found == [(drawing, rows), (None, rows)]
+    assert _manifest(patches=(ROWS,)).drawing_problem == drawing
+    both = _manifest(patches=(DRAW, ROWS))
+    assert (both.drawing_problem, both.rows_problem) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("cause", "words"),
+    [
+        (LeftOutCause.DOES_NOT_FIT, "does not fit the router's source"),
+        (LeftOutCause.DOES_NOT_COMPILE, "does not compile with the router's source"),
+    ],
+)
+def test_a_build_without_an_engine_says_why_and_has_the_other(cause: LeftOutCause, words: str) -> None:
+    def without(patch: PatchFile) -> KrtManifest:
+        return _manifest(
+            patches=(DRAW, ROWS), left_out=(LeftOutPatch(patch=patch, cause=cause, reason="the tool's words"),)
+        )
+
+    no_drawing, no_rows = without(DRAW), without(ROWS)
+    assert (no_drawing.applied, no_rows.applied) == ((ROWS,), (DRAW,))
+    assert (no_drawing.drawing_problem, no_drawing.rows_problem) == (f"{DRAW_PATCH} {words} (the tool's words)", None)
+    assert (no_rows.drawing_problem, no_rows.rows_problem) == (None, f"{ROWS_PATCH} {words} (the tool's words)")
 
 
 @pytest.mark.parametrize(

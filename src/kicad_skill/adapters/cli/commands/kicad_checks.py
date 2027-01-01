@@ -52,7 +52,8 @@ __all__ = ["cli_drc", "cli_erc", "cli_netlist", "cli_schematic", "cli_version"]
 _FAIL_ON = click.Choice([Severity.ERROR.value, Severity.WARNING.value])
 _FAIL_ON_HELP = "Which violations make the answer no: errors only, or errors and warnings."
 _FORCE_HELP = (
-    "Overwrite a tracked design file with uncommitted changes (a .bak keeps them); never overrides a KiCad lock."
+    "Overwrite a tracked design file with uncommitted changes (a .bak keeps them); never one that KiCad has open, "
+    "nor a board that changed on disk during the run."
 )
 #: schematic review's help, its bound formatted from the constant that sets it.
 _REVIEW_HELP = (
@@ -136,6 +137,9 @@ def cli_drc(
     json_bare: bool,
 ) -> None:
     """Run KiCad's design rules check on BOARD; with --refill-zones --save-board the board is written.
+
+    With --save-board a board with a broken block group (block:NAME) is refused before KiCad saves it, and a refilled
+    board on which a routed block lost something is not written: the answer is no and not_written says what it lost.
 
     \f
     Example:

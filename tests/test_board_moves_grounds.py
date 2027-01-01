@@ -12,6 +12,7 @@ import pytest
 from board_fixtures import needs_cli_and_footprints
 from krt_fixtures import fake_build
 from role_fixtures import board, pad, part, walled_grounds_board
+from text_fixtures import with_printed_texts
 
 from kicad_skill.adapters.operations.board_moves import MovesData, MovesRequest, apply_board_moves
 from kicad_skill.adapters.operations.place_auto import with_ground_outlines
@@ -31,6 +32,18 @@ pytestmark = [
 ]
 
 _PLACE = '"kicad_skill:place '
+
+
+@pytest.mark.parametrize("written", ["/a{slash}GND", "/a/GND"])
+def test_a_traced_outline_is_on_the_net_as_the_file_names_it(written: str) -> None:
+    """KiCad writes ``/a/GND`` as ``/a{slash}GND``; a zone on the shown name would be on a net of its own."""
+    text = board(
+        part("R1", 10, 10, pad("1", -1, 0, written), pad("2", 1, 0, "A")),
+        part("R2", 30, 10, pad("1", -1, 0, "GNDD"), pad("2", 1, 0, "A")),
+    )
+    placed, _ = with_ground_outlines(text, ("/a/GND",), frozenset({"/a/GND", "GNDD"}))
+    zones = [line for line in placed.splitlines() if "(zone" in line]
+    assert len(zones) == 2 and all(f'(net "{written}")' in zone for zone in zones), placed
 
 
 def _placed(tmp_path: Path) -> tuple[Path, str]:
@@ -64,6 +77,18 @@ def test_a_move_on_a_board_with_a_traced_ground_is_routed_with_the_outline_drawn
     moved = next(fp for fp in after.footprints if fp.reference == mover)
     ground_pad = next(p for p in moved.pads if p.net == traced)
     assert all(any(piece.contains(ground_pad.centre) for piece in zone.polygons) for zone in outline)
+
+
+@pytest.mark.parametrize("printed", [True, False])
+def test_written_moves_say_that_the_printed_texts_need_another_run(tmp_path: Path, printed: bool) -> None:
+    pcb, _ = _placed(tmp_path)
+    if printed:
+        pcb.write_text(with_printed_texts(pcb.read_text(encoding="utf-8")), encoding="utf-8")
+    request = MovesRequest(moves=(PartMove("R1", shift=(0, 3)),), order=OrderRequest(), keep=Keep.ALWAYS)
+    data = apply_board_moves(pcb, request, settings=fake_build(tmp_path / "cache")).data
+    assert isinstance(data, MovesData), data
+    assert data.write is not None
+    assert ("board place-texts" in data.texts_note, bool(data.texts_note)) == (printed, printed)
 
 
 def test_both_scores_of_a_move_name_the_parts_their_ground_leaves_off_its_pour(tmp_path: Path) -> None:

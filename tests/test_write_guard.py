@@ -134,3 +134,24 @@ def test_a_new_file_summary_counts_every_line_as_added() -> None:
     summary = change_summary(BOARD, before=None, after=b"x\ny\n")
     assert summary.created
     assert (summary.bytes_before, summary.lines_added, summary.lines_removed) == (0, 2, 0)
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("git", list(GitState))
+@pytest.mark.parametrize("exists", [False, True])
+def test_a_file_that_is_no_longer_what_was_read_is_refused_whatever_force_and_git_say(
+    git: GitState, exists: bool, force: bool
+) -> None:
+    decision = decide(GuardInput(target=BOARD, exists=exists, git=git, changed=True), force=force)
+    assert (decision.verdict, decision.allowed, decision.backup) == (Verdict.REFUSE_CHANGED, False, None)
+    assert "since it was read" in decision.reason and "run the command again" in decision.reason
+
+
+def test_a_lock_is_named_before_the_change_the_open_editor_made() -> None:
+    state = GuardInput(target=BOARD, exists=True, git=GitState.DIRTY, locks=(OWNED,), changed=True)
+    assert decide(state, force=True).verdict is Verdict.REFUSE_LOCKED
+
+
+def test_generated_output_that_changed_since_it_was_read_is_refused_too() -> None:
+    state = GuardInput(target=PurePath("board.net"), exists=True, git=GitState.CLEAN, locks=(OWNED,), changed=True)
+    assert decide(state, force=False).verdict is Verdict.REFUSE_CHANGED

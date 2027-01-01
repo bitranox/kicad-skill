@@ -112,7 +112,8 @@ def centre_tracks(text: str, *, gaps: TrackGaps | None = None) -> Centring:
     """
     board = read_board(text)
     spans = [item for item in board_span(text).items if item.is_list and item.head in ("segment", "arc")]
-    mover = _Mover(board, KeepClear(board, gaps or TrackGaps()), pour_reach(text))
+    gaps = gaps or TrackGaps()
+    mover = _Mover(board, KeepClear(board, gaps), pour_reach(text), gaps.copper)
     for index in range(len(board.tracks)):
         mover.try_piece(index)
     edits = [(spans[index], end, point) for index, end, point in mover.edits]
@@ -200,7 +201,8 @@ def _near(shapes: Iterable[Shape], box: Box) -> list[Shape]:
 class _Mover:
     """Works out and records the moves of one call, piece by piece."""
 
-    def __init__(self, board: BoardGeometry, keep: KeepClear, reach: dict[str, float]) -> None:
+    def __init__(self, board: BoardGeometry, keep: KeepClear, reach: dict[str, float], gap: float) -> None:
+        self._gap = gap
         self._board = board
         self._keep = keep
         self._reach = reach
@@ -258,7 +260,7 @@ class _Mover:
             return _margin(a, b, piece.width, shapes) >= 0
 
         # A side is part of the gap only when its free room, the room plus the clearance kept, is under ``limit``.
-        most = limit - self._keep.gaps.copper
+        most = limit - self._gap
         if most <= 0 or not clear(0.0):
             return None
         good = 0.0

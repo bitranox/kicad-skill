@@ -180,20 +180,23 @@ def ring_board(path: Path, *, nets: dict[tuple[str, str], str] | None = None, ex
     """
     names = RING_NETS if nets is None else nets
     ring = [Placed("R1", 10, 10), Placed("R2", 25, 22), Placed("R3", 10, 34), Placed("R4", 40, 40)]
-    netless = {part.ref for part in extra}
-    text = board_text([*ring, *extra])
-    footprints = [item for item in spans(text).items if item.head == "footprint"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(with_nets(board_text([*ring, *extra]), names), encoding="utf-8")
+    return path
+
+
+def with_nets(text: str, nets: dict[tuple[str, str], str]) -> str:
+    """The board text with each pad on the net ``nets`` names by (reference, pad number), the others on none."""
     inserts = [
-        (pad.end - 1, f' (net "{names[_reference(footprint), pad.items[1].text]}")')
-        for footprint in footprints
+        (pad.end - 1, f' (net "{nets[key]}")')
+        for footprint in spans(text).items
+        if footprint.head == "footprint"
         for pad in footprint.items
-        if pad.head == "pad" and _reference(footprint) not in netless
+        if pad.head == "pad" and (key := (_reference(footprint), pad.items[1].text)) in nets
     ]
     for at, insert in sorted(inserts, reverse=True):
         text = text[:at] + insert + text[at:]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
+    return text
 
 
 def move_pin(netlist_text: str, ref: str, pin: str) -> str:

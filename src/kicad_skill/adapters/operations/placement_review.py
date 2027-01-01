@@ -55,9 +55,11 @@ from kicad_skill.adapters.input_files import existing_file
 from kicad_skill.adapters.kicad_cli.runner import find_kicad_cli
 from kicad_skill.adapters.kicad_files.text_files import read_text
 from kicad_skill.adapters.krt.provision import provision
+from kicad_skill.adapters.operations.block_guard import require_intact_groups
 from kicad_skill.adapters.operations.board_judge import JudgeData, judge_board_moves
 from kicad_skill.adapters.operations.board_moves import moves_request
 from kicad_skill.adapters.operations.board_score import BoardKey, KeyTrail
+from kicad_skill.adapters.operations.board_write import without_group_entries
 from kicad_skill.adapters.operations.judge_journal import FirstKept, JudgeCalls, read_judge_calls, require_judged
 from kicad_skill.adapters.operations.llm_runner import (
     PROPOSALS,
@@ -67,6 +69,7 @@ from kicad_skill.adapters.operations.llm_runner import (
     JournalEnvelope,
     agent_ready,
     agent_workspace,
+    board_argument,
     fence,
     iter_journal,
     review_with_llm,
@@ -84,9 +87,10 @@ from kicad_skill.adapters.operations.proposal import (
     write_proposal,
 )
 from kicad_skill.adapters.operations.proposal_files import InputFile, file_sha256, input_name, proposal_folder
-from kicad_skill.adapters.operations.results import Answer, Outcome, seconds_since
+from kicad_skill.adapters.operations.results import Answer, Outcome, Skipped, seconds_since
 from kicad_skill.adapters.operations.routing import stage_board
 from kicad_skill.adapters.operations.routing_inputs import MovesInput, RoleFilesInput
+from kicad_skill.adapters.silk_rules import board_silk_limits
 from kicad_skill.domain.pcb.geometry import BoardGeometry, read_board
 from kicad_skill.domain.pcb.moves import labels_to_place
 from kicad_skill.domain.pcb.placement_key import is_routed
@@ -102,6 +106,7 @@ if TYPE_CHECKING:
     from kicad_skill.adapters.krt.settings import KrtSettings
     from kicad_skill.adapters.operations.llm_config import LlmSettings
     from kicad_skill.adapters.operations.routing_inputs import ReviewPlacementInput
+    from kicad_skill.domain.pcb.silk import SilkLimits
 
 __all__ = [
     "JUDGE_COMMAND",
@@ -135,16 +140,20 @@ READING_VERBS = ("problems", "area", "nearest-fit")
 _BRIEF = """You review the placement of a KiCad board with the `kicad-skill` command line. You work in the current \
 folder, which holds everything you need; shell commands other than `kicad-skill board ...` and `--help` are blocked. \
 The board is `{board}`, a copy made for you{roles_clause}. First read the placement rules in `{rules}`, in this \
-folder. Then run `kicad-skill board problems {board}{roles} --json`. Look at a place with `kicad-skill board area \
-{board} --x X --y Y{roles} --render PNG --json` and read the PNG; find free spots with `kicad-skill board \
-nearest-fit`. To try a change, write a JSON list of part moves (`[{{"reference": "R1", "rotate": 90, "shift": [0, \
--4]}}]`) to a new file in `{proposals}/` and judge it with `kicad-skill board judge-moves {board} --moves \
+folder. Then run `kicad-skill board problems {board_argument}{roles} --json`. Look at a place with `kicad-skill board \
+area {board_argument} --x X --y Y{roles} --render PNG --json` and read the PNG; find free spots with `kicad-skill \
+board nearest-fit`. To try a change, write a JSON list of part moves (`[{{"reference": "R1", "rotate": 90, "shift": \
+[0, -4]}}]`) to a new file in `{proposals}/` and judge it with `kicad-skill board judge-moves {board_argument} --moves \
 {proposals}/<file>.json{roles} --json`. To move a group as one piece, an entry names a block by the name `board \
 area` gives each part's `block` (`{{"block": "mcu", "rotate": 90}}`) or lists its parts (`{{"parts": ["U1", "R3"], \
 "shift": [0, -4]}}`): it turns about the centre of the box around all their courtyards, then shifts, each part's \
-decoupling caps along; make room for it with moves of the parts in its way in the same list. The copy is written \
+decoupling caps along; make room for it with moves of the parts in its way in the same list. \
+A routed block moves with its tracks when an entry names it (`block`) or lists all its parts. A move of one part of a \
+routed block routes that whole block again, which takes longer. The copy is written \
 only when the moves make the placement better \
-(`data.kept`, with `data.before` and `data.after`), and the kept calls, in order, are what you propose. Keep going \
+(`data.kept`, with `data.before` and `data.after`; on a routed board they must also beat the copy \
+without them, routed again the same way: `data.moves.unmoved`), and the kept calls, in order, are what you \
+propose. Keep going \
 while you find moves that make it better; stop when you find none. The copy changes only through \
 `kicad-skill board judge-moves`: change no file in any other way. Report every judged call (the file you sent and \
 whether it was kept) and why you made it.
@@ -156,7 +165,7 @@ class ReviewRequest:
     """How the review runs.
 
     Attributes:
-        roles_file: a ``roles.toml`` naming grounds, heat parts and blocks the board alone does not show.
+        roles_file: a ``roles.toml`` naming the blocks, heat parts and connectors the board alone does not show.
         settings: how the agent runs: model, cost cap, timeout and agent program.
         netlist_file: the board's ``.net``, whose sheet paths name each part's block; passed to the board commands
             the agent runs that take one (problems, area, judge-moves; not nearest-fit) and to the judge here.
@@ -227,6 +236,7 @@ def review_brief(board: str, *, roles: str | None, netlist: str | None, rules: s
     options = ("" if roles is None else f" --roles {roles}") + ("" if netlist is None else f" --netlist {netlist}")
     return _BRIEF.format(
         board=board,
+        board_argument=board_argument(board),
         roles=options,
         roles_clause=f", with {' and '.join(named)}" if named else "",
         rules=rules,
@@ -245,10 +255,11 @@ def journal_calls(envelopes: Iterable[JournalEnvelope], copy: Path) -> JudgeCall
 
     Read by the reviews' shared reader (:func:`~kicad_skill.adapters.operations.judge_journal.read_judge_calls`). A
     kept call answered yes with :class:`~kicad_skill.adapters.operations.board_judge.JudgeData` saying so. A refused
-    call (its data a ``RefusedData``), one that could not run and one whose data does not read as ``JudgeData`` are
-    judged but not kept. A call whose data names another file, such as a board the agent wrote under
-    ``proposals/``, is not counted at all. The first :data:`~kicad_skill.adapters.operations.proposal.MAX_CHANGE_CALLS`
-    kept calls are held, each with the moves it judged, and every kept call is counted.
+    call (its data a ``RefusedData``, or the report with ``kept`` false when the write was refused after the run), one
+    that could not run and one whose data does not read as ``JudgeData`` are judged but not kept. A call
+    whose data names another file, such as a board the agent wrote under ``proposals/``, is not counted at all. The
+    first :data:`~kicad_skill.adapters.operations.proposal.MAX_CHANGE_CALLS` kept calls are held,
+    each with the moves it judged, and every kept call is counted.
     """
     return read_judge_calls(
         envelopes,
@@ -270,6 +281,7 @@ class ReviewInputs:
         roles: the roles file as read, its bytes with its name and sha256; ``None`` when none was given.
         order: the roles the judge reads, from the roles file and the netlist.
         inputs: the board, its project files that exist, the roles file and the netlist, each with its sha256.
+        silk: the limits the board's labels are placed by, from its project file.
         netlist: the netlist as read, its bytes with its name and sha256; ``None`` when none was given.
     """
 
@@ -279,6 +291,7 @@ class ReviewInputs:
     roles: SideFile | None
     order: OrderRequest
     inputs: tuple[InputFile, ...]
+    silk: SilkLimits
     netlist: SideFile | None = None
 
     @property
@@ -306,12 +319,14 @@ class JudgedCalls:
         trail: the key before the first call and after each call judged better; ``None`` when none was.
         moved: every part those calls moved, each once.
         text: the board after them.
+        skipped: what judging the calls, the one not judged better included, did not check or left as it was.
     """
 
     calls: tuple[ChangeCall, ...] = ()
     trail: KeyTrail | None = None
     moved: tuple[str, ...] = ()
     text: str = ""
+    skipped: tuple[Skipped, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -350,7 +365,8 @@ def review_placement(
 
     Raises:
         InputError: ``board``, the roles file or the netlist is missing or of the wrong kind, ``board``'s file name
-            is one a report cannot hold, or the proposal folder exists already or cannot be created.
+            is one a report cannot hold, a block group of it is broken, or the proposal folder exists already or
+            cannot be created.
         RolesFileError: the roles file is not TOML or names a role that does not exist.
         ToolMissingError: ``claude``, or ``kicad-skill`` beside this interpreter or in its scripts folder, is
             missing; or, for a routed board, a tool the router build needs.
@@ -363,6 +379,7 @@ def review_placement(
     started = time.monotonic()
     given = read_inputs(board, request.files)
     check_board_name(given.pcb)
+    unchecked = require_intact_groups(given.text, given.order.block_reading(given.board))
     agent_ready(request.settings)
     find_kicad_cli()
     if given.routed:
@@ -372,9 +389,11 @@ def review_placement(
     try:
         review = _review(given, request, settings=settings)
         trail = review.judged.trail
+        skipped = tuple(dict.fromkeys((*unchecked, *review.judged.skipped)))
         if not review.judged.calls or trail is None:
             shutil.rmtree(folder)
-            return Outcome(command=_COMMAND, answer=Answer.NO, data=_data(given, request, review, started=started))
+            data = _data(given, request, review, started=started)
+            return Outcome(command=_COMMAND, answer=Answer.NO, data=data, skipped=skipped)
         written = _Written(folder, trail, tuple(_stale_outlines(review)))
         report = _report(given, review, written, model=request.settings.model, created=created)
         reviewed = ReviewedBoard(path=given.pcb, before=given.text, judged=review.stored)
@@ -383,7 +402,7 @@ def review_placement(
         shutil.rmtree(folder, ignore_errors=True)
         raise
     data = _data(given, request, review, written=written, started=started)
-    return Outcome(command=_COMMAND, answer=Answer.YES, data=data)
+    return Outcome(command=_COMMAND, answer=Answer.YES, data=data, skipped=skipped)
 
 
 @dataclass(frozen=True)
@@ -426,10 +445,12 @@ def read_inputs(board: str | Path, files: RoleFilesInput = _NO_FILES) -> ReviewI
         files: its roles file and its netlist; none by default.
 
     Raises:
-        InputError: the board, the roles file or the netlist is missing or of the wrong kind.
+        InputError: the board, the roles file or the netlist is missing or of the wrong kind, or a silkscreen rule in
+            the board's project file cannot be read.
         RolesFileError: the roles file does not read as roles.
     """
     pcb = existing_file(board, suffixes=(".kicad_pcb",), role="board")
+    silk = board_silk_limits(pcb)
     content = pcb.read_bytes()
     inputs = [InputFile(name=pcb.name, sha256=hashlib.sha256(content).hexdigest())]
     inputs += [InputFile(name=p.name, sha256=file_sha256(p)) for p in project_files(pcb)]
@@ -441,7 +462,7 @@ def read_inputs(board: str | Path, files: RoleFilesInput = _NO_FILES) -> ReviewI
     )
     inputs += [side.input for side in (roles, netlist) if side is not None]
     text = _decoded(content)
-    return ReviewInputs(pcb, text, read_board(text), roles, order, tuple(inputs), netlist=netlist)
+    return ReviewInputs(pcb, text, read_board(text), roles, order, tuple(inputs), silk=silk, netlist=netlist)
 
 
 @dataclass(frozen=True)
@@ -480,7 +501,7 @@ def _review(given: ReviewInputs, request: ReviewRequest, *, settings: KrtSetting
     run, calls = _run_agent(given, request)
     require_judged(run, calls, command=JUDGE_COMMAND)
     judged = judge_again(given, calls.kept, settings=settings)
-    stored = labelled_board(judged, routed=given.routed)
+    stored = labelled_board(judged, routed=given.routed, limits=given.silk)
     return _Review(run=run, calls=calls, judged=judged, routed=given.routed, labels=stored.labels, stored=stored.text)
 
 
@@ -511,8 +532,8 @@ def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: K
     """Judge ``calls`` again in order on a fresh copy of the board as given, up to the first not judged better.
 
     Each call is judged by :func:`~kicad_skill.adapters.operations.board_judge.judge_board_moves` on the copy the
-    call before left, with the roles ``given`` read; so every call returned made the board better than the call
-    before it did, and fewer calls than ``calls`` means one was not judged better.
+    call before left, with the roles ``given`` read; so every call returned was judged better than the board the
+    call before it left, and fewer calls than ``calls`` means one was not judged better.
 
     Args:
         given: the board and the roles as read.
@@ -530,11 +551,14 @@ def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: K
     keys: list[BoardKey] = []
     before: BoardKey | None = None
     moved: dict[str, None] = {}
+    told: dict[Skipped, None] = {}
     with agent_workspace() as workspace:
         staged = stage_board(given.pcb, workspace.folder, given.text)
         for call in calls:
             request = replace(moves_request(MovesInput(moves=call.moves)), order=given.order)
-            data = judge_board_moves(staged, request, settings=settings).data
+            judged = judge_board_moves(staged, request, settings=settings)
+            data = judged.data
+            told.update(dict.fromkeys(without_group_entries(judged.skipped)))
             if not isinstance(data, JudgeData) or not data.kept:
                 break
             call_keys = _keys(data)
@@ -544,7 +568,7 @@ def judge_again(given: ReviewInputs, calls: Sequence[ChangeCall], *, settings: K
             moved.update(dict.fromkeys(data.moved))
         text = read_text(staged)
     trail = None if before is None else KeyTrail(before, tuple(keys))
-    return JudgedCalls(calls=tuple(kept), trail=trail, moved=tuple(moved), text=text)
+    return JudgedCalls(calls=tuple(kept), trail=trail, moved=tuple(moved), text=text, skipped=tuple(told))
 
 
 def _keys(data: JudgeData) -> KeyTrail:
@@ -556,7 +580,7 @@ def _keys(data: JudgeData) -> KeyTrail:
     return KeyTrail(data.before, (data.after,))
 
 
-def labelled_board(judged: JudgedCalls, *, routed: bool) -> LabelledBoard:
+def labelled_board(judged: JudgedCalls, *, routed: bool, limits: SilkLimits) -> LabelledBoard:
     """The judged board as it is stored, an unrouted one with its moved parts' labels placed again, and the label run.
 
     A routed board's labels were placed by each judged call (``board apply-moves`` places them), so it is stored as
@@ -565,10 +589,11 @@ def labelled_board(judged: JudgedCalls, *, routed: bool) -> LabelledBoard:
     Args:
         judged: the calls judged again and the board they left.
         routed: whether the board held a track or a via.
+        limits: the limits the labels are placed by (the board's).
     """
     if routed or not judged.calls:
         return LabelledBoard(None, judged.text)
-    return label_run(judged.text, refs=labels_to_place(judged.text, judged.moved))
+    return label_run(judged.text, limits=limits, refs=labels_to_place(judged.text, judged.moved))
 
 
 def _stale_outlines(review: _Review) -> list[str]:

@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from board_fixtures import HAVE_STOCK_AXIAL, Placed, write_board
 from kicad_fixtures import run_tool
+from time_limits import HANG_GUARD
 
 from kicad_skill.guard import Verdict, WriteRefusedError, check_write, guarded_write
 
@@ -80,5 +81,5 @@ def test_a_board_open_in_pcbnew_is_refused_even_with_force(tmp_path: Path, monke
     finally:
         for pid in _pcbnew_pids(board):
             os.kill(pid, signal.SIGTERM)
-        editor.join(timeout=60)
+        editor.join(timeout=HANG_GUARD)
     assert not editor.is_alive()

@@ -18,25 +18,29 @@ import pytest
 from click.testing import CliRunner
 from kicad_fixtures import HAVE_KICAD_CLI
 from krt_fixtures import fake_build
-from proposal_fixtures import NOW, R2_IN, R2_OUT, R4_IN, R4_OUT, RUN, four_board, proposal_beside, render_stub
+from proposal_fixtures import (
+    R2_IN,
+    R2_OUT,
+    R4_IN,
+    R4_OUT,
+    four_board,
+    proposal_beside,
+    proposal_of,
+)
 from role_fixtures import board, netlist_file, pad, part
 
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.kicad_cli.runner import run_git
 from kicad_skill.adapters.krt.settings import KrtSettings
-from kicad_skill.adapters.operations.board_score import BoardKey, MoveScore, PlacementKeyData
+from kicad_skill.adapters.operations.board_score import BoardKey, PlacementKeyData
 from kicad_skill.adapters.operations.placement_review import judge_again, read_inputs
 from kicad_skill.adapters.operations.proposal import (
     ChangeCall,
     Proposal,
-    ProposalReport,
     RejudgedRecord,
-    ReviewedBoard,
-    changes_digest,
     encode_changes,
     read_rejudged,
-    write_proposal,
 )
 from kicad_skill.adapters.operations.proposal_files import (
     PROPOSAL_CHANGES,
@@ -44,7 +48,6 @@ from kicad_skill.adapters.operations.proposal_files import (
     REJUDGED_FOLDER,
     REJUDGED_RECORD,
     InputFile,
-    proposal_folder,
 )
 from kicad_skill.adapters.operations.results import RefusedData
 from kicad_skill.adapters.operations.review_apply import ApplyReviewData, ApplyStep, apply_review
@@ -509,23 +512,7 @@ def test_an_unrouted_list_that_ends_with_a_part_on_another_shows_its_key_names_i
 def _routed_proposal(pcb: Path, calls: Sequence[ChangeCall]) -> Proposal:
     """A proposal of the four-part board with one track drawn, so routed, as a review of it would record one."""
     pcb.write_text(pcb.read_text(encoding="utf-8").rsplit(")", 1)[0] + TRACK + ")\n", encoding="utf-8")
-    given = read_inputs(pcb)
-    key = MoveScore(unconnected=1, drc_errors=0, ground_necked=[], cost=10.0)
-    report = ProposalReport(
-        board=pcb.name,
-        inputs=given.inputs,
-        routed=True,
-        before=key,
-        after=key,
-        cumulative=(key,) * len(calls),
-        judged_sha256=hashlib.sha256(given.text.encode("utf-8")).hexdigest(),
-        changes_sha256=changes_digest(calls),
-        run=RUN,
-        model="opus",
-        created=NOW,
-    )
-    reviewed = ReviewedBoard(path=pcb, before=given.text, judged=given.text)
-    return write_proposal(proposal_folder(pcb, NOW), report=report, changes=calls, board=reviewed, render=render_stub)
+    return proposal_of(pcb, calls)
 
 
 TRACK = '\t(segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net "A"))\n'
@@ -557,6 +544,18 @@ def _rejudged(tmp_path: Path, proposal: Proposal, calls: Sequence[ChangeCall]) -
     """``calls`` written to the routed ``proposal``'s ``changes.json`` and judged again with the stand-in router."""
     _trim(proposal, calls)
     return _apply(proposal, _settings(tmp_path))
+
+
+@pytest.mark.os_posix
+def test_a_part_an_earlier_call_left_on_another_is_named_after_a_later_call_that_moves_others(tmp_path: Path) -> None:
+    pcb = four_board(tmp_path / "b")
+    before = pcb.read_bytes()
+    proposal = proposal_beside(pcb, (R2_IN, R4_IN))
+    onto_r1 = ChangeCall(moves=(PartMoveInput(reference="R2", shift=(-28.0, 0.0)),))
+    _trim(proposal, [onto_r1, R4_IN])
+    data = _apply(proposal, _settings(tmp_path))
+    assert (data.step, data.misfits) == (ApplyStep.NOT_BETTER, ["R2"])
+    assert pcb.read_bytes() == before
 
 
 def _undone_nets(log: Path) -> list[list[str]]:
@@ -706,3 +705,17 @@ def test_the_cli_exits_0_when_written_1_for_every_other_answer_and_2_for_a_damag
     (proposal.folder / PROPOSAL_CHANGES).write_text("[", encoding="utf-8")
     code, reply = _cli(str(proposal.folder))
     assert (code, reply["type"]) == (2, "InputError")
+
+
+@pytest.mark.os_posix
+@pytest.mark.kicad
+@pytest.mark.skipif(not HAVE_KICAD_CLI, reason="kicad-cli missing")
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "unlocked"])
+def test_a_routed_list_judged_again_names_the_net_the_user_locked(tmp_path: Path, *, locked: bool) -> None:
+    pcb = four_board(tmp_path / "b")
+    track = TRACK.replace(" (layer", " (locked yes) (layer") if locked else TRACK
+    pcb.write_text(pcb.read_text(encoding="utf-8").rsplit(")", 1)[0] + track + ")\n", encoding="utf-8")
+    proposal = proposal_of(pcb, (R4_IN,))
+    _trim(proposal, [R2_IN])
+    outcome = apply_review(proposal.folder, settings=_settings(tmp_path))
+    assert [entry.what for entry in outcome.skipped] == (["net A"] if locked else [])

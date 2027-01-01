@@ -25,6 +25,7 @@ import pytest
 from proposal_fixtures import RUN
 from test_input_files import GrowsWhenRead
 from test_schematic_judge import STAND_IN, TOP, Checks, attempt, change_list, move, workspace
+from time_limits import HANG_GUARD
 
 from kicad_skill.adapters.input_files import MAX_JSON_VALUES, InputError
 from kicad_skill.adapters.kicad_files.drag_receipt import RECEIPT
@@ -168,7 +169,7 @@ def design(tmp_path: Path, drawn: Drawn, *, approved: bool = True) -> GeneratorS
         root=str(real / TOP),
         netlist="board.net",
         changes=changes,
-        timeout=120,
+        timeout=HANG_GUARD,
     )
 
 

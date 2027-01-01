@@ -8,7 +8,9 @@ one without changing a single connection.
 KiCad does not care how a schematic looks; people do. A sheet where every pin ends in a label is electrically correct
 and unreadable. The goal is a page where each functional block is drawn as a circuit and only the connections between
 blocks use labels. The sources behind these rules, and where they disagree, are in the project's
-`docs/research/2026-12-04-schematic-rules.md`.
+`docs/research/2026-12-04-schematic-rules.md`. The rules on which parts to choose (switches, connectors, capacitors)
+and the checklist to go through before a sheet is shown are in the skill's `references/design-rules.md`: read that
+page first when you work with the skill. A review that has this page only goes by the rules below.
 
 ## Who checks a rule
 
@@ -64,7 +66,7 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
    pin (a regulator's OUT), else nearest the next part when its pin is (a regulator's IN); other columns (a diode
    `"D2"`, a series `("R1", "D3")`) keep their places, a capacitor whose value it cannot read goes farthest out, and
    `hang(..., keep_order=True)` keeps the order given. **lint()** `decoupling-distance`: the pins a capacitor `C<n>`
-   between a ground net (a name holding `GND` or starting with `VSS`) and another net serves are the pins on that net,
+   between a ground net (a name holding `GND` or starting with `VSS`, or `0V`) and another net serves are the pins on that net,
    on the same sheet, that are a `power_in` pin of any IC (any reference `U<n>`) or a `power_out` pin of any part (a
    regulator's output). A capacitor joined to one of them by wires passes whatever the wire's length; one reached only
    through a label or a power symbol, whose non-ground pin lies farther than 12.7 mm in a straight line from the nearest
@@ -85,11 +87,12 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
    `layout.pull("D6", (6 * GRID, y))` and `layout.pull("D5", (6 * GRID, y))`.
    **drawer** for series parts and filters.
 7. Design intent is written on the sheet: divider ratios and the voltage they set, the shunt voltage at full current,
-   LED current, jumper and solder-bridge settings and the mode each gives, why a value was chosen, every ERC warning
-   that stays. They go in the notes area left of the title block: `sheet.notes("Notes", [...])`. **drawer** for the
-   content; `notes()` refuses text that does not fit there (`ValueError`). Write an active-low name in a note as
-   plain words ("the reset pin"), not with KiCad's overbar markup: KiCad draws the bar in the gap between the note's
-   lines, where it reads as an underline of the line above.
+   LED current, switch and solder-bridge settings and the mode each gives, why a value or a part was chosen (heat and
+   lifetime included), every ERC warning that stays. Settings are made with DIP switches, not jumpers. They go in the
+   notes area left of the title block: `sheet.notes("Notes", [...])`. **drawer** for the content; `notes()` refuses text
+   that does not fit there (`ValueError`). Write an active-low name in a note as plain words ("the reset pin"), not with
+   KiCad's overbar markup: KiCad draws the bar in the gap between the note's lines, where it reads as an underline of
+   the line above.
 8. The title block: `Sheet` writes the sheet title (`title=...`) and nothing else. Revision, date and author are filled
    in KiCad (File > Page Settings). **drawer**.
 
@@ -131,17 +134,17 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
 16. Inside a block, wires; labels only between blocks and between sheets. Feedback dividers, gate networks, switching
     loops and filter chains are wired, never drawn as pairs of labels. **drawer**: a sheet where every pin ends in a
     label passes `problems()` and `lint()`.
-    - On one sheet: local labels (`sheet.label(name, at)`), at the block edge on a short wire, not at the pin. MCU and
-      connector pins may carry labels directly at the pin where the net goes to another block; group them by function
-      along the pin side. A part that belongs to an MCU pin on the same sheet (its reset pull-up, a status LED and its
-      resistor, a mode jumper) is wired to that pin: a reader takes two parts joined only by a label for unconnected.
-      Lead the wire out of the pin and around the pins between, on the side away from them: the top pin's part above
-      the MCU, the bottom pin's below it, a part on a middle pin out on that pin's own line. A header whose pins share
-      several nets with the MCU (an ISP header: MISO, MOSI, SCK, RESET) may stay joined by local labels, one on each
-      of those nets at the MCU, where wiring it would cross the other pins. **Layout** `edge_label(net, at,
-      hierarchical=False)` draws the stub and the label.
-      **lint()** `label-anchor` (warning): a hierarchical label on the middle of a wire, or a local label on the
-      middle of a vertical wire, instead of a wire end, pin or sheet pin.
+    - On one sheet: local labels (`sheet.label(name, at)`), at the block edge on a short wire, not at the pin. An MCU or
+      connector pin whose net goes to another block carries its label at the end of a stub of its own; group these
+      labels by function along the pin side. A part that belongs to an MCU pin on the same sheet (its reset pull-up, a
+      status LED and its resistor, a mode switch) is wired to that pin: a reader takes two parts joined only by a label
+      for unconnected. Lead the wire out of the pin and around the pins between, on the side away from them: the top
+      pin's part above the MCU, the bottom pin's below it, a part on a middle pin out on that pin's own line. A header
+      whose pins share several nets with the MCU (an ISP header: MISO, MOSI, SCK, RESET) may stay joined by local
+      labels, one on each of those nets at the MCU, where wiring it would cross the other pins. **Layout**
+      `edge_label(net, at, hierarchical=False)` draws the stub and the label. **lint()** `label-anchor` (warning): a
+      hierarchical label on the middle of a wire, or a local label on the middle of a vertical wire, instead of a wire
+      end, pin or sheet pin.
     - A local label that names a line drawn between parts, and whose name also joins labels elsewhere on the sheet
       (the MCU's reset line to its pull-up, which the ISP header's RESET label joins), sits on that line itself: on
       the middle of a horizontal wire, clear of pins, junctions and bends, its text above the line like a name, with
@@ -248,18 +251,19 @@ applied where the netlist is made (SKiDL, or the schematic being restructured).
     `+24V`; not `+3.3V`. **refused** for a name the library lacks: the stock library has no `3V3` symbol, and
     `sheet.power("3V3", at)` raises `LookupError` ("no symbol '3V3' in library 'power'"); **drawer** for choosing
     `+3V3` over `+3.3V`, which the library also has.
-26. One ground domain is `GND`. A design that splits grounds names each domain, instead of `GND`, with the library's
-    symbols `GNDA` (analog), `GNDD` (digital) and `GNDPWR` (power), and joins them at exactly one point, drawn as a net
-    tie (`Device:NetTie_2`, a part of the netlist placed with `place()` or `Layout.part()` like any other) with a note
-    saying why there. `GNDA` and `GNDD` are KiCad's names for the analog and digital grounds that most guides call
-    `AGND` and `DGND`. **refused** for `AGND`, `DGND` and `PGND`: the stock library has no such symbols, and
-    `sheet.power("AGND", at)` raises `LookupError` ("no symbol 'AGND' in library 'power'"); **problems()** for a wire
-    drawn from one ground to another ("a wire joins nets ..."); **drawer** for one tie and its note. KiCad's ERC does
-    not follow a net tie: a `PWR_FLAG` on one ground does not drive the other, and ERC reports `power_pin_not_driven` on
-    the other ground's power symbols. Put a `sheet.power_flag(at)` on the ground the connector's flag does not reach,
-    on that ground's line at the tie (`at`: a bend or the middle of the wire from the tie's pin; the flag stands on its
-    own wire off it, never on the power symbol's stub).
-    **ERC** for a missing flag.
+26. Use one ground, `GND`, for the whole design, analog parts included: the analog parts are grouped on the board, not
+    given a ground of their own. Split the grounds only when the user asks for it. A design that splits grounds names
+    each domain, instead of `GND`, with the library's symbols `GNDA` (analog), `GNDD` (digital) and `GNDPWR` (power),
+    and joins them at exactly one point, drawn as a net tie (`Device:NetTie_2`, a part of the netlist placed with
+    `place()` or `Layout.part()` like any other) with a note saying why there. `GNDA` and `GNDD` are KiCad's names for
+    the analog and digital grounds that most guides call `AGND` and `DGND`. **refused** for `AGND`, `DGND` and `PGND`:
+    the stock library has no such symbols, and `sheet.power("AGND", at)` raises `LookupError` ("no symbol 'AGND' in
+    library 'power'"); **problems()** for a wire drawn from one ground to another ("a wire joins nets ..."); **drawer**
+    for one tie and its note. KiCad's ERC does not follow a net tie: a `PWR_FLAG` on one ground does not drive the
+    other, and ERC reports `power_pin_not_driven` on the other ground's power symbols. Put a `sheet.power_flag(at)` on
+    the ground the connector's flag does not reach, on that ground's line at the tie (`at`: a bend or the middle of the
+    wire from the tie's pin; the flag stands on its own wire off it, never on the power symbol's stub). **ERC** for a
+    missing flag.
 27. Values in RKM notation (IEC 60062): `4k7`, `10k`, `100n`, `2R2`, `1M`. A rating only where it matters: `47u/50V`,
     the 1 % tolerance of a divider resistor. RKM covers resistance and capacitance; a fuse's value is its current
     rating (`0.5A`). **drawer**.
@@ -301,7 +305,7 @@ is skipped, not forced. The helpers do not apply them, and `lint()` does not rep
     **drawer** for choosing the height.
 
     ```python
-    divider = layout.chain(["R2", hang("R3")], start=start, ground="GNDA")
+    divider = layout.chain(["R2", hang("R3")], start=start, ground="GND")
     layout.power_pin("J2", "3", level=divider.ground_symbol[1])  # the connector's return, level with R3's symbol
     ```
 30. Where signals enter and leave, they line up. The hierarchical labels leaving one side of a block end in one

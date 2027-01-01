@@ -1,0 +1,2519 @@
+diff --git a/rust_router/src/calm_draw.rs b/rust_router/src/calm_draw.rs
+new file mode 100644
+index 0000000..d61d7dd
+--- /dev/null
++++ b/rust_router/src/calm_draw.rs
+@@ -0,0 +1,2282 @@
++//! Draws every net of a two-layer board in runs at 0 and 90 degrees with short 45s, room shared evenly.
++//!
++//! The nets are first drawn one over the other at a price that rises per round until no two touch,
++//! then each is drawn again among the others while the sum of all prices falls. Nothing here reads a
++//! clock: rounds, passes and retries bound the work, ties are broken by the state's number, and only
++//! `+ - * /` and `sqrt` are used on floats, so the same board gives the same tracks on every system.
++//!
++//! Lengths are millimetres from the grid's first cell; a price is the length of track at 0 or 90
++//! degrees on the front with room on both sides that costs the same.
++
++use std::cmp::Reverse;
++use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
++
++pub type Point = (f64, f64);
++type Segment = (Point, Point);
++type Bounds = (f64, f64, f64, f64);
++
++/// What a map holds where nothing is near.
++const FAR: f32 = f32::INFINITY;
++/// What a map holds where a centre line can never lie.
++const BARRED: f32 = -9.0;
++/// The least distance the maps of the fixed copper reach, so the widest way they tell is twice that.
++const REACH: f64 = 2.0;
++/// The eight directions, 45 degrees apart; the even ones are 0 and 90 degrees.
++const STEP_X: [i64; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
++const STEP_Y: [i64; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
++/// The state's direction where a track starts: at a terminal, a branch or a via.
++const NO_DIRECTION: usize = 8;
++const STATES: usize = 9;
++/// Lengths that differ by less are the same: KiCad's own unit, a nanometre.
++const SAME: f64 = 1e-6;
++/// The price of a slant where none may be.
++const NO_SLANT: f32 = f32::INFINITY;
++/// How often one way is searched anew because its exact lines did not fit.
++const SEARCHES_PER_BRANCH: usize = 12;
++/// The room a via of the net keeps to the net's own pads, mm.
++const VIA_OFF_PAD: f64 = 0.15;
++/// The price of placing a via at the end of a slanted piece.
++const VIA_AFTER_SLANT: f32 = 1.5;
++
++/// The most a cell held by another net costs, whatever the round.
++const MOST_PRESS: f32 = 1.0e6;
++/// Cells nearer to another net than this share of a step cost more once the two nets touched there.
++const NEARLY: f32 = 0.75;
++
++const DIAGONAL: f32 = std::f32::consts::SQRT_2;
++
++/// Why no drawing was made.
++#[derive(Debug, PartialEq)]
++pub enum DrawError {
++    /// The caller's problem is not one that can be drawn.
++    Input(String),
++    /// A drawing thread ended in a panic.
++    Stopped(String),
++}
++
++fn bad<T>(what: impl Into<String>) -> Result<T, DrawError> {
++    Err(DrawError::Input(what.into()))
++}
++
++/// What a shape keeps out.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Bars {
++    Tracks,
++    Vias,
++    Both,
++    /// A hole beside the vias of every net: what they keep to it is for [`Holes`] to say.
++    Holes,
++}
++
++impl Bars {
++    fn tracks(self) -> bool {
++        matches!(self, Bars::Tracks | Bars::Both)
++    }
++}
++
++/// Lines grown by `off`, filled when `solid` has corners.
++pub struct Outline {
++    pub off: f64,
++    pub lines: Vec<Segment>,
++    pub solid: Vec<Point>,
++}
++
++/// Something a centre line keeps clear of by half its width and a gap: `off` of the outline holds its
++/// own half width alone. A via goes through the board, so a shape that bars vias bars them whatever
++/// its layer.
++pub struct Shape {
++    pub owner: Option<usize>,
++    pub layer: usize,
++    pub bars: Bars,
++    pub outline: Outline,
++    /// What every net keeps to it: for copper the clearance of its own net, and `beyond`.
++    pub gap: f64,
++    /// For copper what it asks beyond a clearance: a net keeps at least its own clearance and that.
++    /// None for an edge, a hole and a keep-out, whose gap is the same for every net.
++    pub beyond: Option<f64>,
++}
++
++impl Shape {
++    /// The gap a net of the clearance `clearance` keeps to it, and the half width of its lines.
++    fn off(&self, clearance: f64) -> f64 {
++        let gap = match self.beyond {
++            Some(beyond) => self.gap.max(clearance + beyond),
++            None => self.gap,
++        };
++        self.outline.off + gap
++    }
++}
++
++/// What holes ask for, the same for every net: a hole to copper of another net, and two holes rim to
++/// rim.
++#[derive(Clone, Copy, Debug)]
++pub struct Holes {
++    pub to_copper: f64,
++    pub apart: f64,
++}
++
++impl Holes {
++    /// What a hole asks beyond a copper gap of `gap`; two holes share what they ask of each other.
++    fn beyond(&self, gap: f64) -> f64 {
++        (self.to_copper - gap).max((self.apart - gap) / 2.0)
++    }
++
++    /// The gap to a hole that stands, for a via of the radius [`Holes::radius`] tells for `gap`.
++    fn off(&self, gap: f64) -> f64 {
++        gap + self.beyond(gap)
++    }
++
++    /// Half of what a via of `net` needs of the room between two copper things that keep `gap`: its
++    /// copper, or its hole where that asks for more.
++    fn radius(&self, net: &Net, gap: f64) -> f64 {
++        (net.via / 2.0).max(net.drill / 2.0 + self.beyond(gap))
++    }
++}
++
++/// Copper of a net that none of its vias may stand in and that its tracks meet straight.
++pub struct Pad {
++    pub net: usize,
++    pub layer: usize,
++    pub outline: Outline,
++}
++
++#[derive(Clone, Copy)]
++pub struct Terminal {
++    pub at: Point,
++    pub layers: [bool; 2],
++    /// Terminals of one group count as joined already.
++    pub group: usize,
++}
++
++impl Terminal {
++    /// The nodes of the search the terminal stands at, one per layer it is on.
++    fn nodes(&self, grid: Grid) -> impl Iterator<Item = usize> {
++        let (cell, cells, layers) = (grid.cell(self.at), grid.cells(), self.layers);
++        (0..2)
++            .filter(move |&l| layers[l])
++            .map(move |l| l * cells + cell)
++    }
++}
++
++pub struct Net {
++    pub width: f64,
++    pub via: f64,
++    pub drill: f64,
++    pub terminals: Vec<Terminal>,
++    /// The clearance its class asks for.
++    pub gap: f64,
++}
++
++/// The gap between copper of two nets: the larger of their clearances.
++fn gap_between(a: &Net, b: &Net) -> f64 {
++    a.gap.max(b.gap)
++}
++
++#[derive(Clone, Debug)]
++pub struct Options {
++    /// Factor on a 45 degree piece.
++    pub slant: f32,
++    pub bend_45: f32,
++    pub bend_90: f32,
++    /// The room wanted beside a track, and the price per mm of track that has none.
++    pub room: f32,
++    pub room_price: f32,
++    /// Factor on the back.
++    pub back: f32,
++    pub via: f32,
++    /// How far from the net's own pads a slanted mm costs `pad_slant` more.
++    pub pad_zone: f32,
++    pub pad_slant: f32,
++    /// What a bend at the edge of the net's own pad costs more; it falls to 0 a track's width away.
++    pub pad_bend: f32,
++    pub branch_run: f32,
++    pub branch_via: f32,
++    pub rounds: usize,
++    pub tidy: usize,
++    pub better: usize,
++    pub holes: Holes,
++}
++
++#[derive(Clone, Copy)]
++pub struct Grid {
++    pub width: usize,
++    pub height: usize,
++    pub step: f64,
++}
++
++pub struct Problem {
++    pub grid: Grid,
++    pub shapes: Vec<Shape>,
++    pub pads: Vec<Pad>,
++    pub nets: Vec<Net>,
++}
++
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct Way {
++    pub found: bool,
++    pub price: f64,
++    pub lines: Vec<(usize, Vec<Point>)>,
++    pub vias: Vec<Point>,
++}
++
++pub struct Drawing {
++    pub ways: Vec<Way>,
++    /// Pairs of nets nearer to each other than the larger of their clearances, the lower number first.
++    pub touching: Vec<(usize, usize)>,
++    pub searches: usize,
++    pub log: Vec<String>,
++}
++
++fn length(a: Point, b: Point) -> f64 {
++    let (x, y) = (a.0 - b.0, a.1 - b.1);
++    (x * x + y * y).sqrt()
++}
++
++fn point_segment(p: Point, (a, b): Segment) -> f64 {
++    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
++    let squared = dx * dx + dy * dy;
++    let along = if squared > 0.0 {
++        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / squared).clamp(0.0, 1.0)
++    } else {
++        0.0
++    };
++    length(p, (a.0 + along * dx, a.1 + along * dy))
++}
++
++fn side(a: Point, b: Point, c: Point) -> f64 {
++    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
++}
++
++fn segment_segment(s: Segment, t: Segment) -> f64 {
++    let ((a, b), (c, d)) = (s, t);
++    if side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0 {
++        return 0.0;
++    }
++    point_segment(a, t)
++        .min(point_segment(b, t))
++        .min(point_segment(c, s))
++        .min(point_segment(d, s))
++}
++
++fn inside(p: Point, corners: &[Point]) -> bool {
++    let mut within = false;
++    let mut last = corners.len().wrapping_sub(1);
++    for (i, &a) in corners.iter().enumerate() {
++        let b = corners[last];
++        let spans = (a.1 > p.1) != (b.1 > p.1);
++        if spans && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
++            within = !within;
++        }
++        last = i;
++    }
++    within
++}
++
++fn segments(points: &[Point]) -> impl Iterator<Item = Segment> + '_ {
++    points.windows(2).map(|w| (w[0], w[1]))
++}
++
++impl Grid {
++    fn cells(&self) -> usize {
++        self.width * self.height
++    }
++
++    fn cell(&self, p: Point) -> usize {
++        let nearest =
++            |v: f64, count: usize| ((v / self.step + 0.5).floor().max(0.0) as usize).min(count - 1);
++        nearest(p.1, self.height) * self.width + nearest(p.0, self.width)
++    }
++
++    fn at(&self, cell: usize) -> Point {
++        (
++            (cell % self.width) as f64 * self.step,
++            (cell / self.width) as f64 * self.step,
++        )
++    }
++
++    fn column_row(&self, cell: usize) -> (i64, i64) {
++        ((cell % self.width) as i64, (cell / self.width) as i64)
++    }
++
++    /// Calls `each` with every cell of the box `bounds` grown by `reach`.
++    fn within(&self, bounds: Bounds, reach: f64, mut each: impl FnMut(usize, Point)) {
++        let low = |v: f64| ((v - reach) / self.step).ceil().max(0.0) as usize;
++        let high = |v: f64, count: usize| {
++            (((v + reach) / self.step).floor() + 1.0)
++                .max(0.0)
++                .min(count as f64) as usize
++        };
++        for y in low(bounds.1)..high(bounds.3, self.height) {
++            for x in low(bounds.0)..high(bounds.2, self.width) {
++                let at = (x as f64 * self.step, y as f64 * self.step);
++                each(y * self.width + x, at);
++            }
++        }
++    }
++
++    /// Calls `each` with every cell nearer than `reach` to the line grown by `off`, and how near.
++    fn near(&self, line: Segment, off: f64, reach: f64, mut each: impl FnMut(usize, f64)) {
++        self.within(bounds(&[line.0, line.1]), reach + off, |cell, at| {
++            let distance = point_segment(at, line) - off;
++            if distance < reach {
++                each(cell, distance);
++            }
++        });
++    }
++}
++
++fn bounds(points: &[Point]) -> Bounds {
++    points.iter().fold(
++        (
++            f64::INFINITY,
++            f64::INFINITY,
++            f64::NEG_INFINITY,
++            f64::NEG_INFINITY,
++        ),
++        |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)),
++    )
++}
++
++impl Outline {
++    /// Calls `each` with every cell nearer than `reach` to its lines grown by `off`, and how near:
++    /// [`BARRED`] inside.
++    fn cells(&self, grid: Grid, off: f64, reach: f64, mut each: impl FnMut(usize, f32)) {
++        for &line in &self.lines {
++            grid.near(line, off, reach, |cell, distance| {
++                each(cell, distance as f32)
++            });
++        }
++        if !self.solid.is_empty() {
++            grid.within(bounds(&self.solid), 0.0, |cell, at| {
++                if inside(at, &self.solid) {
++                    each(cell, BARRED);
++                }
++            });
++        }
++    }
++
++    fn bounds(&self) -> Bounds {
++        let ends: Vec<Point> = self.lines.iter().flat_map(|l| [l.0, l.1]).collect();
++        bounds(&ends)
++    }
++
++    /// How far `p` is from its lines grown by `off`; 0 inside.
++    fn distance(&self, p: Point, off: f64) -> f64 {
++        if inside(p, &self.solid) {
++            return 0.0;
++        }
++        let near = self.lines.iter().map(|&l| point_segment(p, l));
++        near.fold(f64::INFINITY, f64::min) - off
++    }
++
++    /// The straight from `s.0` to `s.1` stays at least `distance` from the lines and starts outside.
++    fn clear_of(&self, s: Segment, distance: f64) -> bool {
++        !inside(s.0, &self.solid)
++            && self
++                .lines
++                .iter()
++                .all(|&l| segment_segment(s, l) >= distance)
++    }
++}
++
++/// How far the nearest thing is, whose it is, and the same for the nearest of anybody else: one map
++/// serves every net.
++#[derive(Clone, Copy)]
++struct Nearest {
++    first: (f32, i32),
++    second: (f32, i32),
++}
++
++/// Whose a shape is that belongs to no net, and what stands where nothing is near.
++const NOBODY: i32 = -1;
++const NOTHING: i32 = -2;
++
++impl Nearest {
++    const NONE: Nearest = Nearest {
++        first: (FAR, NOTHING),
++        second: (FAR, NOTHING),
++    };
++
++    fn put(&mut self, distance: f32, owner: i32) {
++        if owner == self.first.1 {
++            self.first.0 = self.first.0.min(distance);
++        } else if distance < self.first.0 {
++            self.second = self.first;
++            self.first = (distance, owner);
++        } else if distance < self.second.0 {
++            self.second = (distance, owner);
++        }
++    }
++
++    fn foreign_to(&self, net: usize) -> f32 {
++        if self.first.1 == net as i32 {
++            self.second.0
++        } else {
++            self.first.0
++        }
++    }
++}
++
++/// The problem with the maps of its fixed copper, shared by all drawings.
++///
++/// A net keeps the larger of two clearances to copper, its own and that of the copper, and the nearer
++/// of `a` and `b` less the larger of two gaps is the least of `a` and `b` less either. So two maps
++/// serve nets of any number of clearances: copper less its own, and copper less none, off which each
++/// net takes its own.
++struct Fixed<'a> {
++    problem: &'a Problem,
++    holes: Holes,
++    /// How far the maps tell a distance, mm.
++    reach: f64,
++    /// Per layer and cell what bars tracks, less the gap every net keeps to it.
++    tracks: Vec<Nearest>,
++    /// Per cell the copper that bars vias, less the clearance of its own net.
++    vias: Vec<Nearest>,
++    /// Per layer and cell the copper less no clearance; none where all copper and all nets ask for one
++    /// and the same.
++    bare: Option<Vec<Nearest>>,
++    /// Per cell the edges and keep-outs that bar vias.
++    rims: Vec<f32>,
++    /// Per cell the standing holes, less what a via of the clearance `least` keeps to them.
++    bores: Vec<f32>,
++    /// The least clearance of the nets.
++    least: f64,
++    boxes: Vec<Bounds>,
++}
++
++/// What a via of one net takes off the maps of the fixed copper.
++struct ViaOffs {
++    clearance: f32,
++    /// What the via's copper needs less than its radius, which can hold a part for its hole.
++    ease: f32,
++    /// What it keeps to a standing hole more than a via of the least clearance does.
++    bore: f32,
++}
++
++impl<'a> Fixed<'a> {
++    fn new(problem: &'a Problem, holes: Holes, room: f64) -> Self {
++        let cells = problem.grid.cells();
++        let mut tracks = vec![Nearest::NONE; 2 * cells];
++        let mut vias = vec![Nearest::NONE; cells];
++        let (mut rims, mut bores) = (vec![FAR; cells], vec![FAR; cells]);
++        let nets = &problem.nets;
++        let widest = nets.iter().fold(0.0, |w: f64, n| w.max(n.width).max(n.via));
++        let reach = REACH.max(widest / 2.0 + room);
++        let least = nets.iter().map(|n| n.gap).reduce(f64::min).unwrap_or(0.0);
++        let most = nets.iter().fold(0.0, |m: f64, n| m.max(n.gap));
++        let is_other = |s: &Shape| {
++            let asks = |beyond| nets.iter().any(|n| n.gap + beyond != s.gap);
++            s.beyond.is_some_and(asks)
++        };
++        let mut bare = problem
++            .shapes
++            .iter()
++            .any(is_other)
++            .then(|| vec![Nearest::NONE; 2 * cells]);
++        for shape in &problem.shapes {
++            let owner = shape.owner.map_or(NOBODY, |net| net as i32);
++            let (outline, base) = (&shape.outline, shape.layer * cells);
++            if shape.bars == Bars::Holes {
++                let off = outline.off + holes.off(least);
++                outline.cells(problem.grid, off, reach, |cell, distance| {
++                    bores[cell] = bores[cell].min(distance);
++                });
++                continue;
++            }
++            let off = outline.off + shape.gap;
++            outline.cells(problem.grid, off, reach, |cell, distance| {
++                if shape.bars.tracks() {
++                    tracks[base + cell].put(distance, owner);
++                }
++                if shape.bars != Bars::Tracks {
++                    if shape.beyond.is_some() {
++                        vias[cell].put(distance, owner);
++                    } else {
++                        rims[cell] = rims[cell].min(distance);
++                    }
++                }
++            });
++            if let (Some(bare), Some(beyond)) = (&mut bare, shape.beyond) {
++                let off = outline.off + beyond;
++                outline.cells(problem.grid, off, reach + most, |cell, distance| {
++                    bare[base + cell].put(distance, owner);
++                });
++            }
++        }
++        let boxes = problem.shapes.iter().map(|s| s.outline.bounds()).collect();
++        Fixed {
++            problem,
++            holes,
++            reach,
++            tracks,
++            vias,
++            bare,
++            rims,
++            bores,
++            least,
++            boxes,
++        }
++    }
++
++    /// How far a track of `net` at `node` is from what bars it, less the gap it keeps to that.
++    #[inline]
++    fn to_track(&self, net: usize, node: usize) -> f32 {
++        let near = self.tracks[node].foreign_to(net);
++        match &self.bare {
++            Some(bare) => near.min(bare[node].foreign_to(net) - self.problem.nets[net].gap as f32),
++            None => near,
++        }
++    }
++
++    fn via_offs(&self, net: &Net) -> ViaOffs {
++        ViaOffs {
++            clearance: net.gap as f32,
++            ease: (self.holes.radius(net, net.gap) - net.via / 2.0) as f32,
++            bore: (self.holes.off(net.gap) - self.holes.off(self.least)) as f32,
++        }
++    }
++
++    /// How far the middle of a via of `net` in `cell` is from what bars it, less the gap: to be held
++    /// against the radius [`Holes::radius`] tells for the net's own clearance.
++    #[inline]
++    fn to_via(&self, net: usize, cell: usize, offs: &ViaOffs) -> f32 {
++        let near = self.vias[cell].foreign_to(net);
++        let copper = match &self.bare {
++            Some(bare) => {
++                let other = bare[self.problem.grid.cells() + cell].foreign_to(net);
++                let bare = bare[cell].foreign_to(net).min(other) - offs.clearance;
++                bare.min(near + offs.ease)
++            }
++            None => near,
++        };
++        copper
++            .min(self.rims[cell])
++            .min(self.bores[cell] - offs.bore)
++    }
++
++    /// The same for the copper of a via alone, and its own net's copper is in its way too.
++    fn to_via_copper(&self, cell: usize, offs: &ViaOffs) -> f32 {
++        let near = self.vias[cell].first.0;
++        let copper = match &self.bare {
++            Some(bare) => {
++                let other = bare[self.problem.grid.cells() + cell].first.0;
++                near.min(bare[cell].first.0.min(other) - offs.clearance)
++            }
++            None => near,
++        };
++        copper
++            .min(self.rims[cell])
++            .min(self.bores[cell] - offs.bore)
++    }
++}
++
++/// What one net meets, per layer and cell for its tracks and per cell for its vias: the distance to
++/// fixed copper, to the tracks and vias of the other nets, and what a slanted mm and a bend cost more
++/// there.
++struct Maps {
++    hard: Vec<f32>,
++    soft: Vec<f32>,
++    via_hard: Vec<f32>,
++    via_soft: Vec<f32>,
++    slant: Vec<f32>,
++    bend: Vec<f32>,
++}
++
++struct Query<'a> {
++    grid: Grid,
++    maps: &'a Maps,
++    sources: &'a BTreeMap<usize, Source>,
++    goal: &'a [bool],
++    goals: &'a [(i64, i64)],
++    half: f32,
++    via_radius: f32,
++    options: &'a Options,
++    history: &'a [f32],
++    press: f32,
++}
++
++/// The arrays of one search, kept so that a drawing asks for their memory once.
++#[derive(Default)]
++struct Scratch {
++    best: Vec<f32>,
++    from: Vec<u32>,
++    done: Vec<bool>,
++}
++
++const UNREACHED: f32 = f32::INFINITY;
++
++impl Query<'_> {
++    /// What stays to be paid at least, by the straight way to the nearest goal.
++    fn rest(&self, cell: usize) -> f32 {
++        let (x, y) = self.grid.column_row(cell);
++        let steps = self.goals.iter().fold(f32::MAX, |least, &(a, b)| {
++            let (p, q) = ((x - a).abs() as f32, (y - b).abs() as f32);
++            least.min(p.max(q) + 0.41421 * p.min(q))
++        });
++        steps * self.grid.step as f32 * 0.999
++    }
++
++    /// The price of `room` mm beside a track.
++    fn crowding(&self, room: f32) -> f32 {
++        let wanted = self.options.room;
++        if room < wanted {
++            let missing = 1.0 - room / wanted;
++            self.options.room_price * missing * missing
++        } else {
++            0.0
++        }
++    }
++
++    /// The cheapest way from any source to a goal, as layer times cells plus cell, and its price.
++    fn cheapest(&self, scratch: &mut Scratch) -> Option<(Vec<usize>, f32)> {
++        let cells = self.grid.cells();
++        let states = 2 * cells * STATES;
++        let Scratch { best, from, done } = scratch;
++        best.clear();
++        best.resize(states, UNREACHED);
++        from.clear();
++        from.resize(states, u32::MAX);
++        done.clear();
++        done.resize(states, false);
++        let mut heap = BinaryHeap::new();
++        for (node, source) in self.sources {
++            let state = node * STATES + NO_DIRECTION;
++            best[state] = source.price;
++            let key = (source.price + self.rest(node % cells)).to_bits();
++            heap.push(Reverse((key, state as u32)));
++        }
++        while let Some(Reverse((_, state))) = heap.pop() {
++            let state = state as usize;
++            if done[state] {
++                continue;
++            }
++            done[state] = true;
++            let (node, direction) = (state / STATES, state % STATES);
++            let first = from[state] == u32::MAX;
++            if self.goal[node] && !first {
++                return Some((trace(from, state), best[state]));
++            }
++            let paid = best[state];
++            let mut reach = |to: usize, price: f32| {
++                if price < best[to] {
++                    best[to] = price;
++                    from[to] = state as u32;
++                    let key = (price + self.rest(to / STATES % cells)).to_bits();
++                    heap.push(Reverse((key, to as u32)));
++                }
++            };
++            for next in 0..8 {
++                if let Some((to, price, bend)) = self.step(node, direction, first, next) {
++                    reach(to * STATES + next, paid + price + bend);
++                }
++            }
++            let other = (node + cells) % (2 * cells);
++            if let Some(price) = self.change_layer(other, direction) {
++                reach(other * STATES + NO_DIRECTION, paid + price);
++            }
++        }
++        None
++    }
++
++    /// The node one step on in the direction `next`, the price of the step and that of the bend before
++    /// it; none where no track may go.
++    #[inline]
++    fn step(
++        &self,
++        node: usize,
++        from: usize,
++        first: bool,
++        next: usize,
++    ) -> Option<(usize, f32, f32)> {
++        let cells = self.grid.cells();
++        let (cell, layer) = (node % cells, node / cells);
++        let slanted = next & 1 == 1;
++        let bend = if from == NO_DIRECTION {
++            let barred = first && !self.sources[&node].leave.allows(next);
++            if slanted || barred {
++                return None;
++            }
++            0.0
++        } else {
++            let turn = next.abs_diff(from);
++            match turn.min(8 - turn) {
++                0 => 0.0,
++                1 => self.options.bend_45 + self.maps.bend[node],
++                2 => self.options.bend_90 + self.maps.bend[node],
++                _ => return None,
++            }
++        };
++        let (x, y) = self.grid.column_row(cell);
++        let (x, y) = (x + STEP_X[next], y + STEP_Y[next]);
++        if x < 0 || y < 0 || x >= self.grid.width as i64 || y >= self.grid.height as i64 {
++            return None;
++        }
++        let to = layer * cells + y as usize * self.grid.width + x as usize;
++        let step = self.grid.step as f32;
++        let hard = self.maps.hard[to] - self.half;
++        // a goal's cell may lie off its centre, where the track ends
++        if hard < if self.goal[to] { -0.71 * step } else { -1e-5 } {
++            return None;
++        }
++        let soft = self.maps.soft[to] - self.half;
++        let mut price = if layer == 1 { self.options.back } else { 1.0 }
++            + self.crowding(hard.min(soft).max(0.0));
++        if soft < 0.0 {
++            price += self.press * (1.0 + self.history[to]);
++        } else if soft < NEARLY * step {
++            // the exact line can come nearer than its cells do
++            price += self.press * self.history[to];
++        }
++        if slanted {
++            let near_pad = self.maps.slant[to].max(self.maps.slant[node]);
++            if near_pad == NO_SLANT || self.goal[to] {
++                return None;
++            }
++            price = DIAGONAL * (price * self.options.slant + near_pad);
++        }
++        Some((to, step * price, bend))
++    }
++
++    /// The price of a via to the node `to` on the other layer; none where none may stand, or where the
++    /// track, which can be wider than the via, could not go on from it.
++    #[inline]
++    fn change_layer(&self, to: usize, from: usize) -> Option<f32> {
++        let cell = to % self.grid.cells();
++        let hard = self.maps.via_hard[cell] - self.via_radius;
++        if hard < 0.0 || self.maps.hard[to] - self.half < -1e-5 {
++            return None;
++        }
++        let soft = self.maps.via_soft[cell] - self.via_radius;
++        let slanted = from != NO_DIRECTION && from & 1 == 1;
++        let mut price = self.options.via
++            + if slanted { VIA_AFTER_SLANT } else { 0.0 }
++            + 2.0 * self.crowding(hard.min(soft).max(0.0));
++        if soft < 0.0 {
++            let history = self.history[cell] + self.history[self.grid.cells() + cell];
++            price += 3.0 * self.press * (1.0 + history);
++        }
++        Some(price)
++    }
++}
++
++fn trace(from: &[u32], last: usize) -> Vec<usize> {
++    let mut path = vec![last / STATES];
++    let mut state = last;
++    while from[state] != u32::MAX {
++        state = from[state] as usize;
++        path.push(state / STATES);
++    }
++    path.reverse();
++    path
++}
++
++/// How a source may be left: a terminal and a via in any straight direction, a run only across it.
++#[derive(Clone, Copy, PartialEq)]
++enum Leave {
++    AnyStraight,
++    UpOrDown,
++    LeftOrRight,
++}
++
++impl Leave {
++    fn allows(self, direction: usize) -> bool {
++        match self {
++            Leave::AnyStraight => direction & 1 == 0,
++            Leave::UpOrDown => direction & 3 == 2,
++            Leave::LeftOrRight => direction & 3 == 0,
++        }
++    }
++}
++
++/// A point of the net's own copper where a way may start; the cell is its node.
++#[derive(Clone, Copy)]
++struct Source {
++    at: Point,
++    price: f32,
++    leave: Leave,
++}
++
++/// What is drawn of a net: its lines so far and the terminals still to be joined.
++struct Tree {
++    way: Way,
++    /// By layer times cells plus cell.
++    sources: BTreeMap<usize, Source>,
++    left: Vec<Terminal>,
++}
++
++/// One more way from the tree to a terminal.
++struct Branch {
++    lines: Vec<(usize, Vec<Point>)>,
++    vias: Vec<Point>,
++    price: f64,
++    group: usize,
++}
++
++/// Nodes a way must not use again, because the exact lines through them do not keep their clearance.
++enum Refused {
++    Tracks(Vec<usize>),
++    Via(usize),
++}
++
++impl Tree {
++    /// Starts at the group of the terminal nearest to all others.
++    fn new(grid: Grid, terminals: Vec<Terminal>) -> Self {
++        let far = |k: &Terminal| -> f64 { terminals.iter().map(|o| length(k.at, o.at)).sum() };
++        let middle = terminals.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
++        let group = middle.map(|k| k.group);
++        let mut tree = Tree {
++            way: Way {
++                found: true,
++                ..Way::default()
++            },
++            sources: BTreeMap::new(),
++            left: terminals,
++        };
++        if let Some(group) = group {
++            tree.join(grid, group);
++        }
++        tree
++    }
++
++    fn offer(&mut self, node: usize, source: Source) {
++        let better = |old: &Source| match (source.leave, old.leave) {
++            (Leave::AnyStraight, Leave::AnyStraight) => source.price < old.price,
++            (Leave::AnyStraight, _) => true,
++            _ => false,
++        };
++        let kept = self.sources.get(&node).is_some_and(|old| !better(old));
++        if !kept {
++            self.sources.insert(node, source);
++        }
++    }
++
++    /// Takes the terminals of `group` as joined: ways may start there for nothing.
++    fn join(&mut self, grid: Grid, group: usize) {
++        let (now, left) = self.left.drain(..).partition(|k| k.group == group);
++        self.left = left;
++        let now: Vec<Terminal> = now;
++        for terminal in now {
++            for node in terminal.nodes(grid) {
++                let source = Source {
++                    at: terminal.at,
++                    price: 0.0,
++                    leave: Leave::AnyStraight,
++                };
++                self.offer(node, source);
++            }
++        }
++    }
++
++    /// Lets ways start on the straight pieces of a line, away from its corners and ends.
++    fn offer_run(&mut self, grid: Grid, layer: usize, points: &[Point], off: f64, price: f32) {
++        for (a, b) in segments(points) {
++            let flat = (a.1 - b.1).abs() < SAME;
++            if !flat && (a.0 - b.0).abs() >= SAME {
++                continue;
++            }
++            let (from, to) = if flat { (a.0, b.0) } else { (a.1, b.1) };
++            let first = ((from.min(to) + off) / grid.step).ceil() as i64;
++            let last = ((from.max(to) - off) / grid.step).floor() as i64;
++            for mark in first..=last {
++                let along = mark as f64 * grid.step;
++                let (at, leave) = if flat {
++                    ((along, a.1), Leave::UpOrDown)
++                } else {
++                    ((a.0, along), Leave::LeftOrRight)
++                };
++                let node = layer * grid.cells() + grid.cell(at);
++                self.offer(node, Source { at, price, leave });
++            }
++        }
++    }
++
++    /// The group of the first terminal still left whose centre lies in a track of the way.
++    fn passed(&self, half: f64) -> Option<usize> {
++        let covers = |k: &Terminal| {
++            self.way.lines.iter().any(|(layer, points)| {
++                k.layers[*layer]
++                    && segments(points).any(|s| point_segment(k.at, s) < half.min(0.06))
++            })
++        };
++        self.left.iter().find(|k| covers(k)).map(|k| k.group)
++    }
++}
++
++/// The lines through the grid points `raw` from `a` to `z`, both at most half a cell off the grid.
++/// Every piece keeps its direction, so what is off the grid is made up for by moving the first and
++/// the last piece sideways, or by a jog at the end itself, inside the pad: `jog_a` and `jog_z` say
++/// which. None where that turns a piece round.
++fn exact_lines(raw: &[Point], a: Point, z: Point, jog_a: bool, jog_z: bool) -> Option<Vec<Point>> {
++    let mut line = vec![a];
++    if raw.len() < 2 {
++        line.push(if jog_a { (z.0, a.1) } else { (a.0, z.1) });
++    } else {
++        let last = raw.len() - 1;
++        let way: Vec<Point> = segments(raw).map(|(p, q)| (q.0 - p.0, q.1 - p.1)).collect();
++        // one straight takes its level from the end that has no jog
++        let (level_a, level_z) = match (raw.len(), jog_a, jog_z) {
++            (2, false, true) => (a, a),
++            (2, true, false) => (z, z),
++            _ => (raw[0], raw[last]),
++        };
++        let from = if jog_a { foot(a, level_a, way[0])? } else { a };
++        let to = if jog_z {
++            foot(z, level_z, way[last - 1])?
++        } else {
++            z
++        };
++        line.push(from);
++        if way.len() == 1 {
++            let off = (to.0 - from.0) * way[0].1 - (to.1 - from.1) * way[0].0;
++            if off.abs() > SAME * grid_length(way[0]) {
++                return None;
++            }
++        }
++        let on = |i: usize| match i {
++            0 => from,
++            i if i + 1 == way.len() => to,
++            i => raw[i],
++        };
++        for i in 1..way.len() {
++            let ((p, d), (q, e)) = ((on(i - 1), way[i - 1]), (on(i), way[i]));
++            let t = ((q.0 - p.0) * e.1 - (q.1 - p.1) * e.0) / (d.0 * e.1 - d.1 * e.0);
++            line.push((p.0 + t * d.0, p.1 + t * d.1));
++        }
++        line.push(to);
++        let turned =
++            |(s, d): (Segment, &Point)| (s.1 .0 - s.0 .0) * d.0 + (s.1 .1 - s.0 .1) * d.1 < -SAME;
++        if segments(&line[1..]).zip(&way).any(turned) {
++            return None;
++        }
++    }
++    line.push(z);
++    line.dedup_by(|p, q| length(*p, *q) < SAME);
++    Some(line)
++}
++
++fn grid_length(way: Point) -> f64 {
++    length((0.0, 0.0), way)
++}
++
++/// The point beside `p` on the straight through `level` in the direction `way`; none for a slant.
++fn foot(p: Point, level: Point, way: Point) -> Option<Point> {
++    if way.1 == 0.0 {
++        Some((p.0, level.1))
++    } else if way.0 == 0.0 {
++        Some((level.0, p.1))
++    } else {
++        None
++    }
++}
++
++/// The corners and ends of a way through neighbouring grid points.
++fn corners(points: &[Point]) -> Vec<Point> {
++    let mut raw = vec![points[0]];
++    for w in points.windows(3) {
++        if side(w[0], w[1], w[2]).abs() > SAME {
++            raw.push(w[1]);
++        }
++    }
++    if points.len() > 1 {
++        raw.push(points[points.len() - 1]);
++    }
++    raw
++}
++
++/// One drawing: the ways as they stand and what they learnt about each other.
++struct Board<'a> {
++    fixed: &'a Fixed<'a>,
++    options: Options,
++    /// Per layer and cell how often two nets touched there.
++    history: Vec<f32>,
++    ways: Vec<Way>,
++    searches: usize,
++    scratch: Scratch,
++    log: Vec<String>,
++}
++
++impl<'a> Board<'a> {
++    fn new(fixed: &'a Fixed<'a>, options: Options) -> Self {
++        Board {
++            fixed,
++            options,
++            history: vec![0.0; 2 * fixed.problem.grid.cells()],
++            ways: vec![Way::default(); fixed.problem.nets.len()],
++            searches: 0,
++            scratch: Scratch::default(),
++            log: vec![],
++        }
++    }
++
++    fn grid(&self) -> Grid {
++        self.fixed.problem.grid
++    }
++
++    fn net(&self, net: usize) -> &'a Net {
++        &self.fixed.problem.nets[net]
++    }
++
++    /// The maps of one net, made anew for each way so that their memory does not grow with the nets.
++    fn maps(&self, net: usize) -> Maps {
++        let (grid, cells) = (self.grid(), self.grid().cells());
++        let own = self.net(net);
++        let (fixed, offs) = (self.fixed, self.fixed.via_offs(own));
++        let hard = (0..2 * cells).map(|n| fixed.to_track(net, n)).collect();
++        let mut via_hard: Vec<f32> = (0..cells).map(|c| fixed.to_via(net, c, &offs)).collect();
++        let mut slant = vec![0.0; 2 * cells];
++        let mut to_pad = vec![FAR; 2 * cells];
++        let (radius, zone) = (own.via / 2.0, self.options.pad_zone as f64);
++        let step = grid.step as f32;
++        for pad in self.fixed.problem.pads.iter().filter(|p| p.net == net) {
++            let reach = zone.max(radius + VIA_OFF_PAD).max(grid.step).max(own.width);
++            let outline = &pad.outline;
++            outline.cells(grid, outline.off, reach, |cell, distance| {
++                let near = &mut to_pad[pad.layer * cells + cell];
++                *near = near.min(distance);
++                let place = &mut slant[pad.layer * cells + cell];
++                if distance < step {
++                    *place = NO_SLANT;
++                } else if distance < self.options.pad_zone {
++                    *place = place.max(self.options.pad_slant);
++                }
++                if distance < (radius + VIA_OFF_PAD) as f32 {
++                    via_hard[cell] = BARRED;
++                }
++            });
++        }
++        let width = own.width as f32;
++        let bend = to_pad
++            .iter()
++            .map(|&off| {
++                if off > 0.0 && off < width {
++                    self.options.pad_bend * (1.0 - off / width)
++                } else {
++                    0.0 // inside the pad its copper covers the bend
++                }
++            })
++            .collect();
++        let (soft, via_soft) = self.others(net);
++        Maps {
++            hard,
++            soft,
++            via_hard,
++            via_soft,
++            slant,
++            bend,
++        }
++    }
++
++    /// Per layer and cell how far the tracks and vias of the other nets are, less the gap the two nets
++    /// keep, and per cell the same for a via of this one.
++    fn others(&self, net: usize) -> (Vec<f32>, Vec<f32>) {
++        let (grid, cells, own) = (self.grid(), self.grid().cells(), self.net(net));
++        let (mut map, mut via_map) = (vec![FAR; 2 * cells], vec![FAR; cells]);
++        let reach = self.fixed.reach;
++        for (other, way) in self.ways.iter().enumerate().filter(|(o, _)| *o != net) {
++            let size = self.net(other);
++            let gap = gap_between(own, size);
++            // the search takes the radius of the net's own clearance; beside a larger one it is less
++            let ease = self.via_radius(net, own.gap) - self.via_radius(net, gap);
++            let mut put = |layer: usize, cell: usize, distance: f64| {
++                let place = &mut map[layer * cells + cell];
++                *place = place.min(distance as f32);
++                via_map[cell] = via_map[cell].min((distance + ease) as f32);
++            };
++            for (layer, points) in &way.lines {
++                for line in segments(points) {
++                    grid.near(line, size.width / 2.0 + gap, reach, |cell, distance| {
++                        put(*layer, cell, distance);
++                    });
++                }
++            }
++            for &via in &way.vias {
++                let off = self.via_radius(other, gap) + gap;
++                grid.near((via, via), off, reach, |cell, distance| {
++                    (0..2).for_each(|layer| put(layer, cell, distance));
++                });
++            }
++        }
++        (map, via_map)
++    }
++
++    /// The terminals a track of this net may end on with its whole width, each on those layers; none
++    /// when a group has no such terminal.
++    fn usable(&self, net: usize) -> Option<Vec<Terminal>> {
++        let all = &self.net(net).terminals;
++        let ends =
++            |k: &Terminal, l: usize| k.layers[l] && self.offence(net, l, &[k.at, k.at]).is_none();
++        let usable: Vec<Terminal> = all
++            .iter()
++            .map(|k| Terminal {
++                layers: [ends(k, 0), ends(k, 1)],
++                ..*k
++            })
++            .filter(|k| k.layers != [false; 2])
++            .collect();
++        let groups = |list: &[Terminal]| list.iter().map(|k| k.group).collect::<BTreeSet<_>>();
++        let wanted = groups(all);
++        (wanted.len() < 2 || wanted == groups(&usable)).then_some(usable)
++    }
++
++    /// The first shape a track along `points` comes too near to; lengths are compared to a nanometre.
++    fn offence(&self, net: usize, layer: usize, points: &[Point]) -> Option<usize> {
++        let (half, clearance) = (self.net(net).width / 2.0, self.net(net).gap);
++        segments(points).find_map(|line| {
++            let own = bounds(&[line.0, line.1]);
++            let shapes = self.fixed.problem.shapes.iter().zip(&self.fixed.boxes);
++            shapes.enumerate().find_map(|(i, (s, b))| {
++                let r = s.off(clearance) + half;
++                let bars = s.layer == layer && s.bars.tracks() && s.owner != Some(net);
++                let near =
++                    own.0 - r <= b.2 && own.2 + r >= b.0 && own.1 - r <= b.3 && own.3 + r >= b.1;
++                (bars && near && !s.outline.clear_of(line, r - SAME)).then_some(i)
++            })
++        })
++    }
++
++    /// The room beside a piece of `net` beyond the clearance, to fixed copper and to the other ways.
++    fn room_beside(&self, net: usize, layer: usize, piece: Segment) -> f64 {
++        let (own, half) = (self.net(net), self.net(net).width / 2.0);
++        let bars = |s: &&Shape| s.layer == layer && s.bars.tracks() && s.owner != Some(net);
++        let shapes = self.fixed.problem.shapes.iter().filter(bars);
++        let to_shape = |s: &Shape| {
++            s.outline
++                .lines
++                .iter()
++                .map(|&l| segment_segment(piece, l))
++                .fold(FAR as f64, f64::min)
++                - s.off(own.gap)
++        };
++        let others = (0..self.ways.len()).filter(|&other| other != net);
++        let to_ways = others.flat_map(|other| {
++            let gap = gap_between(own, self.net(other));
++            let near = self
++                .items(other, gap)
++                .filter(move |(on, _, _)| on.unwrap_or(layer) == layer);
++            near.map(move |(_, line, half)| segment_segment(piece, line) - half - gap)
++        });
++        shapes
++            .map(to_shape)
++            .chain(to_ways)
++            .fold(f64::INFINITY, f64::min)
++            - half
++    }
++
++    /// A slant of `net` keeps off the net's own pads, which are met straight.
++    fn off_pads(&self, net: usize, layer: usize, slant: Segment) -> bool {
++        let step = self.grid().step;
++        let mut pads = self.fixed.problem.pads.iter();
++        pads.all(|p| {
++            let own = p.net == net && p.layer == layer;
++            !own || p.outline.clear_of(slant, p.outline.off + step)
++        })
++    }
++
++    /// Draws `net` among the others as they stand; `press` is the price of touching them.
++    fn draw(&mut self, net: usize, press: f32) -> Way {
++        let Some(terminals) = self.usable(net) else {
++            return Way::default();
++        };
++        let grid = self.grid();
++        let mut tree = Tree::new(grid, terminals);
++        if tree.left.is_empty() {
++            return tree.way;
++        }
++        let mut maps = self.maps(net);
++        while !tree.left.is_empty() {
++            let Some(branch) = self.branch(net, &mut maps, &tree, press) else {
++                return Way::default();
++            };
++            self.grow(net, &mut tree, branch);
++        }
++        tree.way
++    }
++
++    /// The cheapest way to a terminal still left whose exact lines keep every clearance. The grid's
++    /// cells can all be clear where the line between two of them is not: such cells are taken away
++    /// and the way is searched anew, a bounded number of times.
++    fn branch(&mut self, net: usize, maps: &mut Maps, tree: &Tree, press: f32) -> Option<Branch> {
++        let (grid, cells) = (self.grid(), self.grid().cells());
++        let mut goal = vec![false; 2 * cells];
++        for node in tree.left.iter().flat_map(|k| k.nodes(grid)) {
++            goal[node] = true;
++        }
++        let goals: Vec<(i64, i64)> = tree
++            .left
++            .iter()
++            .map(|k| grid.column_row(grid.cell(k.at)))
++            .collect();
++        for _ in 0..SEARCHES_PER_BRANCH {
++            self.searches += 1;
++            let query = Query {
++                grid,
++                maps,
++                sources: &tree.sources,
++                goal: &goal,
++                goals: &goals,
++                half: (self.net(net).width / 2.0) as f32,
++                via_radius: self.via_radius(net, self.net(net).gap) as f32,
++                options: &self.options,
++                history: &self.history,
++                press,
++            };
++            let (path, price) = query.cheapest(&mut self.scratch)?;
++            match self.exact(net, tree, &path, price as f64) {
++                Ok(branch) => return Some(branch),
++                Err(Refused::Tracks(nodes)) if nodes.is_empty() => return None,
++                Err(Refused::Tracks(nodes)) => {
++                    nodes.iter().for_each(|&node| maps.hard[node] = BARRED);
++                }
++                Err(Refused::Via(cell)) => maps.via_hard[cell] = BARRED,
++            }
++        }
++        None
++    }
++
++    /// The path of nodes as exact lines and vias, or what makes that impossible.
++    fn exact(
++        &self,
++        net: usize,
++        tree: &Tree,
++        path: &[usize],
++        price: f64,
++    ) -> Result<Branch, Refused> {
++        let (grid, cells) = (self.grid(), self.grid().cells());
++        let last = path[path.len() - 1];
++        let ends = |k: &&Terminal| k.nodes(grid).any(|node| node == last);
++        let end = tree.left.iter().find(ends).expect("a way ends at a goal");
++        let mut start = tree.sources[&path[0]];
++        let mut branch = Branch {
++            lines: vec![],
++            vias: vec![],
++            price,
++            group: end.group,
++        };
++        let mut parts = path.chunk_by(|a, b| a / cells == b / cells).peekable();
++        while let Some(part) = parts.next() {
++            let corner = grid.at(part[part.len() - 1] % cells);
++            let stop = if parts.peek().is_some() {
++                corner
++            } else {
++                end.at
++            };
++            let points: Vec<Point> = part.iter().map(|node| grid.at(node % cells)).collect();
++            if part.len() > 1 || length(start.at, stop) > SAME {
++                let layer = part[0] / cells;
++                let line = self.clear_line(net, layer, &corners(&points), start, stop);
++                let line = line.map_err(|shape| {
++                    let inner = part.iter().filter(|&&n| n != path[0] && n != last);
++                    Refused::Tracks(self.nearest_nodes(net, inner.copied(), shape))
++                })?;
++                branch.lines.push((layer, line));
++            }
++            if parts.peek().is_some() {
++                let own = tree.way.vias.iter().chain(&branch.vias);
++                let apart = self.net(net).drill + self.options.holes.apart;
++                if own.into_iter().any(|&v| length(v, stop) < apart - SAME) {
++                    return Err(Refused::Via(part[part.len() - 1] % cells));
++                }
++                branch.vias.push(stop);
++            }
++            start = Source {
++                at: stop,
++                price: 0.0,
++                leave: Leave::AnyStraight,
++            };
++        }
++        Ok(branch)
++    }
++
++    /// The first of the exact lines through `raw` that keeps every clearance, or a shape in its way.
++    fn clear_line(
++        &self,
++        net: usize,
++        layer: usize,
++        raw: &[Point],
++        start: Source,
++        stop: Point,
++    ) -> Result<Vec<Point>, usize> {
++        // a straight branch leaves its run just where it meets the terminal
++        let level = match start.leave {
++            _ if raw.len() != 2 => start.at,
++            Leave::AnyStraight => start.at,
++            Leave::UpOrDown => (stop.0, start.at.1),
++            Leave::LeftOrRight => (start.at.0, stop.1),
++        };
++        let choices = [(false, false), (false, true), (true, false), (true, true)];
++        let run = start.leave != Leave::AnyStraight;
++        let mut lines = std::iter::once((level, false, false))
++            .chain(choices.map(|(a, z)| (start.at, a, z)))
++            .filter(|&(_, jog_a, _)| !(jog_a && run))
++            .filter_map(|(from, jog_a, jog_z)| exact_lines(raw, from, stop, jog_a, jog_z));
++        let mut refused = 0;
++        lines
++            .find(|line| match self.offence(net, layer, line) {
++                Some(shape) => {
++                    refused = shape;
++                    false
++                }
++                None => true,
++            })
++            .ok_or(refused)
++    }
++
++    /// Those of `nodes` nearest to a shape.
++    fn nearest_nodes(
++        &self,
++        net: usize,
++        nodes: impl Iterator<Item = usize>,
++        shape: usize,
++    ) -> Vec<usize> {
++        let off = self.fixed.problem.shapes[shape].off(self.net(net).gap);
++        let (grid, outline) = (self.grid(), &self.fixed.problem.shapes[shape].outline);
++        let room: Vec<(usize, f64)> = nodes
++            .map(|node| (node, outline.distance(grid.at(node % grid.cells()), off)))
++            .collect();
++        let least = room.iter().fold(f64::INFINITY, |least, r| least.min(r.1));
++        let near = room.iter().filter(|r| r.1 <= least + 0.1 * grid.step);
++        near.map(|r| r.0).collect()
++    }
++
++    /// Adds a branch to the tree: later ways may start on it.
++    fn grow(&self, net: usize, tree: &mut Tree, branch: Branch) {
++        let (grid, cells, own) = (self.grid(), self.grid().cells(), self.net(net));
++        let (off, price) = (own.width + 0.4, self.options.branch_run);
++        for (layer, points) in &branch.lines {
++            tree.offer_run(grid, *layer, points, off, price);
++        }
++        for &at in &branch.vias {
++            let source = Source {
++                at,
++                price: self.options.branch_via,
++                leave: Leave::AnyStraight,
++            };
++            tree.offer(grid.cell(at), source);
++            tree.offer(cells + grid.cell(at), source);
++        }
++        tree.way.price += branch.price;
++        tree.way.lines.extend(branch.lines);
++        tree.way.vias.extend(branch.vias);
++        tree.join(grid, branch.group);
++        while let Some(group) = tree.passed(own.width / 2.0) {
++            tree.join(grid, group);
++        }
++    }
++
++    fn via_radius(&self, net: usize, gap: f64) -> f64 {
++        self.options.holes.radius(self.net(net), gap)
++    }
++
++    /// The tracks and vias of a way: the layer of a track, its middle line and its half width, that of
++    /// a via beside copper that keeps `gap`.
++    fn items(
++        &self,
++        net: usize,
++        gap: f64,
++    ) -> impl Iterator<Item = (Option<usize>, Segment, f64)> + '_ {
++        let (way, half) = (&self.ways[net], self.net(net).width / 2.0);
++        let tracks = way
++            .lines
++            .iter()
++            .flat_map(move |(layer, p)| segments(p).map(move |s| (Some(*layer), s, half)));
++        let radius = self.via_radius(net, gap);
++        tracks.chain(way.vias.iter().map(move |&v| (None, (v, v), radius)))
++    }
++
++    /// The two ways are nearer to each other than the larger of their clearances.
++    fn clash(&self, a: usize, b: usize) -> bool {
++        let gap = gap_between(self.net(a), self.net(b));
++        a != b
++            && self.items(a, gap).any(|(on, s, half)| {
++                self.items(b, gap).any(|(at, t, other)| {
++                    let meet = on.is_none() || at.is_none() || on == at;
++                    let apart = half + other + gap - SAME;
++                    meet && segment_segment(s, t) < apart
++                })
++            })
++    }
++
++    fn clashes(&self) -> Vec<(usize, usize)> {
++        let nets = 0..self.ways.len();
++        nets.flat_map(|b| (0..b).map(move |a| (a, b)))
++            .filter(|&(a, b)| self.clash(a, b))
++            .collect()
++    }
++
++    fn touches(&self, net: usize) -> bool {
++        (0..self.ways.len()).any(|other| self.clash(net, other))
++    }
++
++    /// Draws `net` anew; a way it had stays when there is none now.
++    fn redraw(&mut self, net: usize, press: f32) {
++        let way = self.draw(net, press);
++        if way.found || !self.ways[net].found {
++            self.ways[net] = way;
++        }
++    }
++
++    fn sum(&self) -> f64 {
++        self.ways.iter().map(|w| w.price).sum()
++    }
++
++    /// How many nets have no way or touch another.
++    fn faults(&self) -> usize {
++        let failed = self.ways.iter().enumerate().filter(|(_, w)| !w.found);
++        let mut nets: BTreeSet<usize> = failed.map(|(net, _)| net).collect();
++        nets.extend(both(&self.clashes()));
++        nets.len()
++    }
++
++    /// Draws at the price `start` per via, then betters the drawing at the price asked for.
++    fn run(&mut self, start: f32) {
++        let asked = std::mem::replace(&mut self.options.via, start);
++        let nets = &self.fixed.problem.nets;
++        let mut order: Vec<usize> = (0..nets.len()).collect();
++        order.sort_by(|&a, &b| {
++            let wider = nets[b].width.total_cmp(&nets[a].width);
++            let fewer = nets[a].terminals.len().cmp(&nets[b].terminals.len());
++            wider.then(fewer).then(a.cmp(&b))
++        });
++        self.part_nets(&order);
++        self.history.fill(0.0);
++        self.options.via = asked;
++        for way in &mut self.ways {
++            way.price += (asked - start) as f64 * way.vias.len() as f64;
++        }
++        self.tidy(&order);
++        self.better(&order);
++        let longer: usize = order.iter().map(|&net| self.lengthen_slants(net)).sum();
++        self.log.push(format!(
++            "slants lengthened {longer}, searches {}",
++            self.searches
++        ));
++    }
++
++    /// Draws all nets over each other, then those that touch again and again at a rising price.
++    fn part_nets(&mut self, order: &[usize]) {
++        let mut press = 0.5f32;
++        for round in 0..self.options.rounds {
++            let touching = if round > 0 { self.clashes() } else { vec![] };
++            if round > 0 && touching.is_empty() {
++                break;
++            }
++            for &(a, b) in &touching {
++                for &node in self.trail(a).intersection(&self.trail(b)) {
++                    self.history[node] += 1.0;
++                }
++            }
++            let hit = both(&touching);
++            for &net in order {
++                if round == 0 || hit.contains(&net) {
++                    self.redraw(net, press);
++                }
++            }
++            if round % 5 == 0 {
++                self.log
++                    .push(format!("round {round}: {} pairs touch", touching.len()));
++            }
++            press = (press * 1.35).min(MOST_PRESS);
++        }
++        let (left, sum) = (self.clashes(), self.sum());
++        self.log
++            .push(format!("still touching {left:?}, sum {sum:.1}"));
++    }
++
++    /// Draws each net again among the others as long as the sum falls.
++    fn tidy(&mut self, order: &[usize]) {
++        for _ in 0..self.options.tidy {
++            let before = self.sum();
++            for &net in order {
++                let (old, touched) = (self.ways[net].clone(), self.touches(net));
++                self.redraw(net, 500.0);
++                let dearer = old.found && self.ways[net].price > old.price;
++                if !touched && (dearer || self.touches(net)) {
++                    self.ways[net] = old;
++                }
++            }
++            if before - self.sum() < 0.5 {
++                break;
++            }
++        }
++        self.log.push(format!("tidied: sum {:.1}", self.sum()));
++    }
++
++    /// Lets each net, the dearest first, push others aside, and keeps what makes the whole cheaper.
++    fn better(&mut self, order: &[usize]) {
++        for pass in 0..self.options.better {
++            let before = self.sum();
++            let mut dearest = order.to_vec();
++            dearest.sort_by(|&a, &b| {
++                let price = self.ways[b].price.total_cmp(&self.ways[a].price);
++                price.then(a.cmp(&b))
++            });
++            for net in dearest {
++                let (ways, sum, faults) = (self.ways.clone(), self.sum(), self.faults());
++                self.redraw(net, 0.3);
++                self.push_aside(net, order);
++                let now = self.faults();
++                if now > faults || now == faults && self.sum() > sum - 0.3 {
++                    self.ways = ways;
++                }
++            }
++            self.log
++                .push(format!("better {pass}: sum {:.1}", self.sum()));
++            if before - self.sum() < 0.5 {
++                break;
++            }
++        }
++    }
++
++    /// Draws the nets that touch again; `net` itself has to give way only after four rounds.
++    fn push_aside(&mut self, net: usize, order: &[usize]) {
++        for round in 0..8u32 {
++            let mut hit = both(&self.clashes());
++            if round < 4 {
++                hit.remove(&net);
++            }
++            if hit.is_empty() {
++                break;
++            }
++            for &other in order.iter().filter(|n| hit.contains(n)) {
++                self.redraw(other, 3.0 * (1u32 << round) as f32);
++            }
++        }
++    }
++
++    /// The cells near the tracks of `net`.
++    fn trail(&self, net: usize) -> BTreeSet<usize> {
++        let (grid, cells, half) = (self.grid(), self.grid().cells(), self.net(net).width / 2.0);
++        let mut trail = BTreeSet::new();
++        for (layer, points) in &self.ways[net].lines {
++            for line in segments(points) {
++                grid.near(line, half, 0.35, |cell, _| {
++                    trail.insert(layer * cells + cell);
++                });
++            }
++        }
++        trail
++    }
++
++    /// A corner cut by a tiny slant gets a proper short one where there is room; how many got one.
++    fn lengthen_slants(&mut self, net: usize) -> usize {
++        let mut longer = 0;
++        for line in 0..self.ways[net].lines.len() {
++            for corner in 1..self.ways[net].lines[line].1.len().saturating_sub(2) {
++                longer += self.lengthen_slant(net, line, corner) as usize;
++            }
++        }
++        longer
++    }
++
++    /// Moves the two ends of the slant from point `corner` on outwards, as far as there is room.
++    fn lengthen_slant(&mut self, net: usize, line: usize, corner: usize) -> bool {
++        let (layer, points) = self.ways[net].lines[line].clone();
++        let (a, b, c, d) = (
++            points[corner - 1],
++            points[corner],
++            points[corner + 1],
++            points[corner + 2],
++        );
++        let (before, slant, after) = (length(a, b), length(b, c), length(c, d));
++        let (into, out) = ((b.0 - a.0, b.1 - a.1), (d.0 - c.0, d.1 - c.1));
++        let turns = (into.0 * out.0 + into.1 * out.1).abs() <= 1e-3;
++        let slanted = !straight(b, c) && straight(a, b) && straight(c, d);
++        if before.min(after) < 0.3 || slant < 1e-3 || !slanted || !turns {
++            return false;
++        }
++        let least = self.net(net).width / 2.0 + 0.7;
++        let replaced = [(a, b), (b, c), (c, d)].map(|s| self.room_beside(net, layer, s));
++        let wide = replaced
++            .iter()
++            .fold(self.options.room as f64 / 2.0, |m, r| m.min(*r));
++        for wanted in [1.8, 1.4, 1.0] {
++            let more = (wanted - slant) / std::f64::consts::SQRT_2;
++            if more <= 0.05 || before.min(after) - more < least {
++                continue;
++            }
++            let from = (b.0 - into.0 / before * more, b.1 - into.1 / before * more);
++            let to = (c.0 + out.0 / after * more, c.1 + out.1 / after * more);
++            let moved = |q: Point, corner: Point, new: Point, end: Point| {
++                point_segment(q, (corner, new)) < SAME && point_segment(q, (new, end)) > SAME
++            };
++            let branch = self.ways[net]
++                .lines
++                .iter()
++                .enumerate()
++                .any(|(other, (l, p))| {
++                    other != line
++                        && *l == layer
++                        && [p[0], p[p.len() - 1]]
++                            .iter()
++                            .any(|&q| moved(q, b, from, a) || moved(q, c, to, d))
++                });
++            if branch
++                || self.offence(net, layer, &[from, to]).is_some()
++                || !self.off_pads(net, layer, (from, to))
++                || self.room_beside(net, layer, (from, to)) < wide - SAME
++            {
++                continue;
++            }
++            let place = &mut self.ways[net].lines[line].1;
++            (place[corner], place[corner + 1]) = (from, to);
++            if !self.touches(net) {
++                return true;
++            }
++            self.ways[net].lines[line].1 = points.clone();
++        }
++        false
++    }
++}
++
++/// The straight from `a` to `b` runs at 0 or 90 degrees.
++fn straight(a: Point, b: Point) -> bool {
++    (a.0 - b.0).abs().min((a.1 - b.1).abs()) <= 1e-3
++}
++
++/// The nets named in `pairs`.
++fn both(pairs: &[(usize, usize)]) -> BTreeSet<usize> {
++    pairs.iter().flat_map(|&(a, b)| [a, b]).collect()
++}
++
++/// One drawing with what it is judged by.
++struct Trial {
++    ways: Vec<Way>,
++    touching: Vec<(usize, usize)>,
++    faults: usize,
++    sum: f64,
++    searches: usize,
++    log: Vec<String>,
++}
++
++/// One drawing per starting via price, each on its own thread. The one with the fewest nets that have
++/// no way or touch another wins, then the lowest sum, then the earlier start.
++pub fn best_drawing(
++    problem: &Problem,
++    starts: &[f32],
++    options: &Options,
++) -> Result<Drawing, DrawError> {
++    problem.check()?;
++    options.check()?;
++    if starts.is_empty() || starts.len() > MOST_STARTS {
++        return bad(format!(
++            "{} starting via prices, not 1 to {MOST_STARTS}",
++            starts.len()
++        ));
++    }
++    for &start in starts {
++        number("a starting via price", start as f64, 0.0)?;
++    }
++    let fixed = Fixed::new(problem, options.holes, options.room as f64);
++    let trials = in_threads(starts, |start| {
++        let mut board = Board::new(&fixed, options.clone());
++        board.run(start);
++        Trial {
++            touching: board.clashes(),
++            faults: board.faults(),
++            sum: board.sum(),
++            searches: board.searches,
++            log: board.log,
++            ways: board.ways,
++        }
++    })?;
++    let mut log: Vec<String> = trials
++        .iter()
++        .zip(starts)
++        .map(|(t, start)| format!("start {start}: faults {} sum {:.1}", t.faults, t.sum))
++        .collect();
++    let searches = trials.iter().map(|t| t.searches).sum();
++    let best = trials.into_iter().reduce(|a, b| {
++        let better = b.faults < a.faults || b.faults == a.faults && b.sum < a.sum;
++        if better {
++            b
++        } else {
++            a
++        }
++    });
++    let Some(best) = best else {
++        return bad("no starting via price");
++    };
++    log.extend(best.log);
++    Ok(Drawing {
++        ways: best.ways,
++        touching: best.touching,
++        searches,
++        log,
++    })
++}
++
++/// Runs `work` for each of `items` on a thread of its own; a panic in one is an error, not a crash.
++fn in_threads<T: Copy + Send, R: Send>(
++    items: &[T],
++    work: impl Fn(T) -> R + Sync,
++) -> Result<Vec<R>, DrawError> {
++    let work = &work;
++    std::thread::scope(|scope| {
++        let threads: Vec<_> = items
++            .iter()
++            .map(|&item| scope.spawn(move || work(item)))
++            .collect();
++        // every thread is joined before the first error is given: a scope panics over one left alone
++        let joined: Vec<_> = threads.into_iter().map(|t| t.join()).collect();
++        joined
++            .into_iter()
++            .map(|done| done.map_err(|cause| DrawError::Stopped(reason(&*cause))))
++            .collect()
++    })
++}
++
++fn reason(cause: &(dyn std::any::Any + Send)) -> String {
++    let text = cause.downcast_ref::<&str>().map(|s| s.to_string());
++    text.or_else(|| cause.downcast_ref::<String>().cloned())
++        .unwrap_or_else(|| "without a reason".to_string())
++}
++
++/// Every length and price is within this, so no sum or square of them can overflow.
++const MOST: f64 = 1e6;
++/// The most starting via prices: each one costs a thread and the maps of a whole drawing.
++const MOST_STARTS: usize = 64;
++
++fn number(what: &str, value: f64, least: f64) -> Result<(), DrawError> {
++    if (least..=MOST).contains(&value) {
++        Ok(())
++    } else {
++        bad(format!("{what} is {value}, not {least} to {MOST}"))
++    }
++}
++
++fn within(what: &str, number: usize, count: usize) -> Result<(), DrawError> {
++    if number < count {
++        Ok(())
++    } else {
++        bad(format!("{what} is none of the {count} there are"))
++    }
++}
++
++impl Outline {
++    fn check(&self, what: &str) -> Result<(), DrawError> {
++        number(&format!("{what}: off"), self.off, 0.0)?;
++        if self.lines.is_empty() || matches!(self.solid.len(), 1 | 2) {
++            return bad(format!(
++                "{what} has no lines, or a filled inside of less than three corners"
++            ));
++        }
++        let ends = self.lines.iter().flat_map(|l| [l.0, l.1]);
++        for p in ends.chain(self.solid.iter().copied()) {
++            number(&format!("{what}: x"), p.0, -MOST)?;
++            number(&format!("{what}: y"), p.1, -MOST)?;
++        }
++        Ok(())
++    }
++}
++
++impl Grid {
++    fn check(&self) -> Result<(), DrawError> {
++        number("the grid's step", self.step, SAME)?;
++        let states = self
++            .width
++            .checked_mul(self.height)
++            .and_then(|n| n.checked_mul(2 * STATES));
++        match states {
++            None => bad("the grid has too many cells"),
++            Some(0) => bad("the grid has no cells"),
++            Some(n) if n >= u32::MAX as usize => bad("the grid has too many cells"),
++            Some(_) => Ok(()),
++        }
++    }
++
++    /// The point is nearest to a cell of the grid, not beyond its rim.
++    fn holds(&self, p: Point) -> bool {
++        let along = |v: f64, count: usize| (-0.5..count as f64 - 0.5).contains(&(v / self.step));
++        along(p.0, self.width) && along(p.1, self.height)
++    }
++}
++
++impl Problem {
++    fn check(&self) -> Result<(), DrawError> {
++        self.grid.check()?;
++        for (i, shape) in self.shapes.iter().enumerate() {
++            let what = format!("shape {i}");
++            within(&format!("{what}: the layer"), shape.layer, 2)?;
++            if let Some(owner) = shape.owner {
++                within(&format!("{what}: the owner"), owner, self.nets.len())?;
++            }
++            number(&format!("{what}: the gap"), shape.gap, 0.0)?;
++            if let Some(beyond) = shape.beyond {
++                number(&format!("{what}: beyond"), beyond, 0.0)?;
++            } else if shape.owner.is_some() && shape.bars != Bars::Tracks {
++                return bad(format!("{what} bars vias, has an owner and is no copper"));
++            }
++            shape.outline.check(&what)?;
++        }
++        for (i, pad) in self.pads.iter().enumerate() {
++            let what = format!("pad {i}");
++            within(&format!("{what}: the layer"), pad.layer, 2)?;
++            within(&format!("{what}: the net"), pad.net, self.nets.len())?;
++            pad.outline.check(&what)?;
++        }
++        for (i, net) in self.nets.iter().enumerate() {
++            number(&format!("net {i}: the width"), net.width, SAME)?;
++            number(&format!("net {i}: the via"), net.via, SAME)?;
++            number(&format!("net {i}: the drill"), net.drill, 0.0)?;
++            number(&format!("net {i}: the clearance"), net.gap, 0.0)?;
++            for (k, terminal) in net.terminals.iter().enumerate() {
++                if !self.grid.holds(terminal.at) || terminal.layers == [false; 2] {
++                    return bad(format!(
++                        "net {i}: terminal {k} is off the grid or on no layer"
++                    ));
++                }
++            }
++        }
++        Ok(())
++    }
++}
++
++impl Options {
++    fn check(&self) -> Result<(), DrawError> {
++        // less than 1 would make a way cheaper than the search takes for the least
++        for (what, factor) in [("slant", self.slant), ("back", self.back)] {
++            number(what, factor as f64, 1.0)?;
++        }
++        for (what, price) in [
++            ("bend_45", self.bend_45),
++            ("bend_90", self.bend_90),
++            ("room", self.room),
++            ("room_price", self.room_price),
++            ("via", self.via),
++            ("pad_zone", self.pad_zone),
++            ("pad_slant", self.pad_slant),
++            ("pad_bend", self.pad_bend),
++            ("branch_run", self.branch_run),
++            ("branch_via", self.branch_via),
++        ] {
++            number(what, price as f64, 0.0)?;
++        }
++        number("hole_gap", self.holes.to_copper, 0.0)?;
++        number("hole_to_hole", self.holes.apart, 0.0)?;
++        if self.rounds == 0 {
++            return bad("rounds is 0: nothing would be drawn");
++        }
++        Ok(())
++    }
++}
++
++/// Per net the widest track, mm, the fixed copper leaves a way for, each group of its terminals
++/// joined: 0 where there is no way at all, and never more than twice [`REACH`]. The tracks of other
++/// nets do not count. A way between the grid's cells can be a little narrower than at them, so a
++/// drawing finds one at this width less a step of the grid.
++pub fn widest_ways(problem: &Problem, options: &Options) -> Result<Vec<f64>, DrawError> {
++    problem.check()?;
++    options.check()?;
++    let fixed = Fixed::new(problem, options.holes, 0.0);
++    Ok((0..problem.nets.len())
++        .map(|net| fixed.widest(net))
++        .collect())
++}
++
++impl Fixed<'_> {
++    /// Joins the cells from the widest to the narrowest until all groups are one piece.
++    fn widest(&self, net: usize) -> f64 {
++        let (grid, own) = (self.problem.grid, &self.problem.nets[net]);
++        let cells = grid.cells();
++        let offs = self.via_offs(own);
++        let mut room: Vec<f32> = (0..2 * cells).map(|n| self.to_track(net, n)).collect();
++        let mut pieces = Pieces::new(2 * cells);
++        // one terminal of each group stands for all of it
++        let mut groups: BTreeMap<usize, usize> = BTreeMap::new();
++        for terminal in &own.terminals {
++            for node in terminal.nodes(grid) {
++                room[node] = room[node].max(self.room_at(net, node / cells, terminal.at) as f32);
++                let first = *groups.entry(terminal.group).or_insert(node);
++                pieces.join(first, node);
++            }
++        }
++        let Some((_, &first)) = groups.first_key_value() else {
++            return 2.0 * REACH;
++        };
++        let mut order: Vec<u32> = (0..2 * cells as u32)
++            .filter(|&n| room[n as usize] > 0.0)
++            .collect();
++        order.sort_unstable_by(|&a, &b| {
++            let wider = room[b as usize].total_cmp(&room[a as usize]);
++            wider.then(a.cmp(&b))
++        });
++        let mut apart: Vec<usize> = groups.values().copied().collect();
++        apart.retain(|&node| pieces.find(node) != pieces.find(first));
++        let mut open = vec![false; 2 * cells];
++        let mut least = REACH as f32;
++        for node in order {
++            if apart.is_empty() {
++                break;
++            }
++            let node = node as usize;
++            least = least.min(room[node]);
++            open[node] = true;
++            for next in self.beside(node, own.via / 2.0, &offs) {
++                if open[next] {
++                    pieces.join(node, next);
++                }
++            }
++            apart.retain(|&other| pieces.find(other) != pieces.find(first));
++        }
++        if apart.is_empty() {
++            2.0 * least as f64
++        } else {
++            0.0
++        }
++    }
++
++    /// How far a point of `net` is from what bars its tracks.
++    fn room_at(&self, net: usize, layer: usize, at: Point) -> f64 {
++        let clearance = self.problem.nets[net].gap;
++        let bars = |s: &&Shape| s.layer == layer && s.bars.tracks() && s.owner != Some(net);
++        let shapes = self.problem.shapes.iter().filter(bars);
++        shapes.fold(REACH, |least, s| {
++            let inside = inside(at, &s.outline.solid);
++            let apart = s.outline.distance(at, s.off(clearance));
++            least.min(if inside { 0.0 } else { apart })
++        })
++    }
++
++    /// The nodes one step from `node`, and the one on the other layer where a via fits. A via keeps
++    /// off all copper, its own net's too: none stands in a pad.
++    fn beside(&self, node: usize, via: f64, offs: &ViaOffs) -> impl Iterator<Item = usize> + '_ {
++        let (grid, cells) = (self.problem.grid, self.problem.grid.cells());
++        let (cell, base) = (node % cells, node / cells * cells);
++        let (x, y) = grid.column_row(cell);
++        let steps = (0..8).filter_map(move |i| {
++            let (x, y) = (x + STEP_X[i], y + STEP_Y[i]);
++            let on = x >= 0 && y >= 0 && x < grid.width as i64 && y < grid.height as i64;
++            on.then(|| base + y as usize * grid.width + x as usize)
++        });
++        let through = self.to_via_copper(cell, offs) >= via as f32;
++        steps.chain(through.then_some(cells - base + cell))
++    }
++}
++
++/// Nodes joined to pieces.
++struct Pieces(Vec<u32>);
++
++impl Pieces {
++    fn new(count: usize) -> Self {
++        Pieces((0..count as u32).collect())
++    }
++
++    fn find(&mut self, node: usize) -> usize {
++        let mut node = node as u32;
++        while self.0[node as usize] != node {
++            let above = self.0[self.0[node as usize] as usize];
++            self.0[node as usize] = above;
++            node = above;
++        }
++        node as usize
++    }
++
++    fn join(&mut self, a: usize, b: usize) {
++        let (a, b) = (self.find(a), self.find(b));
++        self.0[a.max(b)] = a.min(b) as u32;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const OPTIONS: Options = Options {
++        slant: 2.5,
++        bend_45: 0.8,
++        bend_90: 9.0,
++        room: 1.0,
++        room_price: 3.0,
++        back: 1.6,
++        via: 18.0,
++        pad_zone: 0.5,
++        pad_slant: 6.0,
++        pad_bend: 1.0,
++        branch_run: 0.6,
++        branch_via: 0.3,
++        rounds: 40,
++        tidy: 4,
++        better: 1,
++        holes: Holes {
++            to_copper: 0.25,
++            apart: 0.25,
++        },
++    };
++    const GAP: f64 = 0.2;
++
++    /// One net of 0.4 mm, whose first line turns by a slant of 0.14 mm at (5, 5), and its other
++    /// `lines`, on a board with copper of nobody at the points `walls`: that first line after
++    /// lengthening its slant.
++    fn lengthened(lines: &[[Point; 2]], walls: &[Point]) -> Vec<Point> {
++        let wall = |&p: &Point| Shape {
++            owner: None,
++            layer: 0,
++            bars: Bars::Both,
++            outline: Outline {
++                off: 0.0,
++                lines: vec![(p, p)],
++                solid: vec![],
++            },
++            gap: GAP,
++            beyond: Some(0.0),
++        };
++        let problem = Problem {
++            grid: Grid {
++                width: 101,
++                height: 101,
++                step: 0.1,
++            },
++            shapes: walls.iter().map(wall).collect(),
++            pads: vec![],
++            nets: vec![Net {
++                width: 0.4,
++                via: 0.8,
++                drill: 0.4,
++                terminals: vec![],
++                gap: GAP,
++            }],
++        };
++        let fixed = Fixed::new(&problem, OPTIONS.holes, OPTIONS.room as f64);
++        let mut board = Board::new(&fixed, OPTIONS);
++        let turn = vec![(1.0, 5.0), (5.0, 5.0), (5.1, 5.1), (5.1, 9.0)];
++        board.ways[0].lines = vec![(0, turn)];
++        let others = lines.iter().map(|line| (0, line.to_vec()));
++        board.ways[0].lines.extend(others);
++        assert_eq!(board.lengthen_slants(0), 1);
++        board.ways[0].lines[0].1.clone()
++    }
++
++    fn slant_of(line: &[Point]) -> f64 {
++        length(line[1], line[2])
++    }
++
++    #[test]
++    fn a_slant_is_lengthened_where_there_is_room() {
++        assert!((slant_of(&lengthened(&[], &[])) - 1.8).abs() < SAME);
++    }
++
++    #[test]
++    fn a_lengthened_slant_leaves_a_branch_on_its_run() {
++        // the longest slant would begin 0.03 mm before the branch
++        let start = (3.86, 5.0);
++        let line = lengthened(&[[start, (3.86, 2.0)]], &[]);
++        let off = segments(&line).map(|s| point_segment(start, s));
++        assert!(off.fold(f64::INFINITY, f64::min) < SAME);
++    }
++
++    #[test]
++    fn a_lengthened_slant_leaves_half_the_room_wanted() {
++        let wall = (4.0, 6.0);
++        let line = lengthened(&[], &[wall]);
++        let room = point_segment(wall, (line[1], line[2])) - GAP - 0.2;
++        assert!(room >= OPTIONS.room as f64 / 2.0, "{room}");
++    }
++
++    /// Lines of `points` on `layer` as copper with the clearance `gap` of a net or of nobody.
++    fn copper(owner: Option<usize>, layer: usize, points: [Point; 2], gap: f64) -> Shape {
++        Shape {
++            owner,
++            layer,
++            bars: Bars::Both,
++            outline: Outline {
++                off: 0.1,
++                lines: vec![(points[0], points[1])],
++                solid: vec![],
++            },
++            gap,
++            beyond: Some(0.0),
++        }
++    }
++
++    fn net(gap: f64, via: f64, drill: f64) -> Net {
++        Net {
++            width: 0.3,
++            via,
++            drill,
++            terminals: vec![],
++            gap,
++        }
++    }
++
++    /// Three nets of three clearances, the first with a via whose hole asks for more than its copper,
++    /// among copper of nets and of nobody, a pad that asks for room, an edge, a keep-out and a hole.
++    fn mixed() -> Problem {
++        let mut roomy = copper(Some(2), 1, [(4.0, 4.0), (4.5, 4.0)], 0.35 + 0.5);
++        roomy.beyond = Some(0.5);
++        let fixed = |bars, points: [Point; 2], gap| Shape {
++            bars,
++            beyond: None,
++            ..copper(None, 0, points, gap)
++        };
++        let hole = [(2.0, 5.5), (2.0, 5.5)];
++        Problem {
++            grid: Grid {
++                width: 61,
++                height: 61,
++                step: 0.1,
++            },
++            shapes: vec![
++                copper(Some(0), 0, [(1.0, 1.0), (2.0, 1.0)], 0.1),
++                copper(Some(1), 0, [(3.0, 1.0), (3.0, 2.0)], 0.6),
++                copper(Some(1), 1, [(1.0, 3.0), (2.0, 3.0)], 0.6),
++                copper(None, 0, [(4.5, 1.0), (5.0, 1.0)], 0.2),
++                roomy,
++                fixed(Bars::Both, [(6.0, 0.0), (6.0, 6.0)], 0.5),
++                fixed(Bars::Vias, [(0.0, 4.5), (0.5, 4.5)], 0.0),
++                fixed(Bars::Tracks, hole, 0.25),
++                fixed(Bars::Holes, hole, 0.25),
++            ],
++            pads: vec![],
++            nets: vec![net(0.1, 0.5, 0.4), net(0.6, 0.8, 0.4), net(0.35, 0.6, 0.3)],
++        }
++    }
++
++    /// The least of `rooms`, or the map's own reach where nothing is that near.
++    fn least(rooms: impl Iterator<Item = f64>) -> f64 {
++        rooms.fold(REACH, f64::min)
++    }
++
++    fn assert_near(told: f32, room: f64, what: &str) {
++        let told = (told as f64).min(REACH);
++        assert!((told - room).abs() < SAME, "{what}: {told}, not {room}");
++    }
++
++    #[test]
++    fn the_maps_tell_of_every_net_the_larger_of_the_two_clearances() {
++        let problem = mixed();
++        let fixed = Fixed::new(&problem, OPTIONS.holes, OPTIONS.room as f64);
++        let mut board = Board::new(&fixed, OPTIONS);
++        let ways = [(0, 5.0, 2.5), (1, 5.5, 3.5), (1, 0.5, 2.0)];
++        for (net, (layer, y, x)) in ways.into_iter().enumerate() {
++            board.ways[net].lines = vec![(layer, vec![(x, y), (x + 1.5, y)])];
++            board.ways[net].vias = vec![(x + 1.5, y)];
++        }
++        let grid = problem.grid;
++        for (n, own) in problem.nets.iter().enumerate() {
++            let maps = board.maps(n);
++            let radius = board.via_radius(n, own.gap);
++            // what a via keeps to copper: its own by the gap, its hole by that of holes
++            let from = |gap: f64| (own.via / 2.0 + gap).max(own.drill / 2.0 + 0.25);
++            for cell in 0..grid.cells() {
++                let at = grid.at(cell);
++                let apart = |s: &Shape| point_segment(at, s.outline.lines[0]) - s.outline.off;
++                let gap_of = |s: &Shape| match s.beyond {
++                    Some(beyond) => own.gap.max(s.gap - beyond) + beyond,
++                    None => s.gap,
++                };
++                let foreign = || problem.shapes.iter().filter(|s| s.owner != Some(n));
++                for layer in 0..2 {
++                    let bars = |s: &&Shape| s.layer == layer && s.bars.tracks();
++                    let room = least(foreign().filter(bars).map(|s| apart(s) - gap_of(s)));
++                    assert_near(maps.hard[layer * grid.cells() + cell], room, "track");
++                }
++                let to_shape = |s: &Shape| match s.bars {
++                    Bars::Tracks => FAR as f64,
++                    Bars::Holes => apart(s) - radius - OPTIONS.holes.off(own.gap),
++                    _ if s.beyond.is_some() => apart(s) - from(gap_of(s)),
++                    _ => apart(s) - radius - s.gap,
++                };
++                let room = foreign().map(to_shape).fold(REACH - radius, f64::min);
++                assert_near(
++                    maps.via_hard[cell].min(REACH as f32) - radius as f32,
++                    room,
++                    "via",
++                );
++
++                let others = || (0..3).filter(|&o| o != n);
++                let gap = |o: usize| own.gap.max(problem.nets[o].gap);
++                let line = |o: usize| (board.ways[o].lines[0].1[0], board.ways[o].lines[0].1[1]);
++                let to_line = |o: usize| point_segment(at, line(o)) - 0.15;
++                let to_hole = |o: usize| length(at, board.ways[o].vias[0]);
++                let half = |o: usize, gap: f64| {
++                    let other = &problem.nets[o];
++                    (other.via / 2.0 + gap).max(other.drill / 2.0 + 0.25)
++                };
++                for layer in 0..2 {
++                    let on = |&o: &usize| board.ways[o].lines[0].0 == layer;
++                    let tracks = others().filter(on).map(|o| to_line(o) - gap(o));
++                    let vias = others().map(|o| to_hole(o) - half(o, gap(o)));
++                    let room = least(tracks.chain(vias));
++                    assert_near(
++                        maps.soft[layer * grid.cells() + cell],
++                        room,
++                        "track, others",
++                    );
++                }
++                let tracks = others().map(|o| to_line(o) - from(gap(o)));
++                let vias = others().map(|o| to_hole(o) - from(gap(o)) - half(o, gap(o)) + gap(o));
++                let room = tracks.chain(vias).fold(REACH - radius, f64::min);
++                assert_near(
++                    maps.via_soft[cell].min(REACH as f32) - radius as f32,
++                    room,
++                    "via, others",
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn nets_of_one_clearance_need_no_second_map() {
++        let mut problem = mixed();
++        assert!(Fixed::new(&problem, OPTIONS.holes, 1.0).bare.is_some());
++        for net in &mut problem.nets {
++            net.gap = 0.2;
++        }
++        for shape in &mut problem.shapes {
++            shape.gap = shape.beyond.map_or(shape.gap, |beyond| 0.2 + beyond);
++        }
++        assert!(Fixed::new(&problem, OPTIONS.holes, 1.0).bare.is_none());
++    }
++
++    /// A board of the nets of [`mixed`] and nothing else, each with a straight way and no via.
++    fn beside_each_other(problem: &Problem, apart: f64, test: impl Fn(&Board)) {
++        let fixed = Fixed::new(problem, OPTIONS.holes, OPTIONS.room as f64);
++        let mut board = Board::new(&fixed, OPTIONS);
++        board.ways[0].lines = vec![(0, vec![(1.0, 2.0), (5.0, 2.0)])];
++        board.ways[1].lines = vec![(0, vec![(1.0, 2.0 + apart), (5.0, 2.0 + apart)])];
++        test(&board);
++    }
++
++    #[test]
++    fn two_ways_clash_nearer_than_the_larger_of_their_clearances() {
++        let mut problem = mixed();
++        problem.shapes.clear();
++        // two tracks of 0.3 mm, the clearances 0.1 and 0.6
++        for (apart, clash) in [(0.3 + 0.59, true), (0.3 + 0.6, false)] {
++            beside_each_other(&problem, apart, |board| {
++                assert_eq!((board.clash(0, 1), board.clash(1, 0)), (clash, clash));
++                let room = board.room_beside(0, 0, ((1.0, 2.0), (5.0, 2.0)));
++                assert!((room - (apart - 0.9)).abs() < SAME, "{room}");
++            });
++        }
++        problem.nets[1].gap = 0.1;
++        beside_each_other(&problem, 0.3 + 0.1, |board| assert!(!board.clash(0, 1)));
++    }
++
++    #[test]
++    fn exact_lines_and_the_room_beside_them_keep_the_larger_clearance_to_standing_copper() {
++        let problem = mixed();
++        let fixed = Fixed::new(&problem, OPTIONS.holes, OPTIONS.room as f64);
++        let board = Board::new(&fixed, OPTIONS);
++        // beside the end of the copper of net 1 at (3, 2), 0.1 mm of half width
++        let past = |y: f64| [(2.0, y), (4.0, y)];
++        assert_eq!(board.offence(0, 0, &past(2.0 + 0.1 + 0.15 + 0.59)), Some(1));
++        assert_eq!(board.offence(0, 0, &past(2.0 + 0.1 + 0.15 + 0.6)), None);
++        // the copper of net 0 asks for 0.1, net 1 itself for 0.6
++        let below = |y: f64| ((1.0, y), (2.0, y));
++        assert_eq!(board.offence(1, 0, &[(1.0, 1.84), (2.0, 1.84)]), Some(0));
++        assert_eq!(board.offence(1, 0, &[(1.0, 1.85), (2.0, 1.85)]), None);
++        assert!((board.room_beside(1, 0, below(1.95)) - 0.1).abs() < SAME);
++    }
++
++    #[test]
++    fn a_panic_in_one_thread_is_an_error_that_tells_why() {
++        let done = in_threads(&[1, 2, 3], |n| if n == 2 { panic!("at {n}") } else { n });
++        assert_eq!(done, Err(DrawError::Stopped("at 2".to_string())));
++    }
++
++    #[test]
++    fn threads_answer_in_the_order_asked() {
++        assert_eq!(in_threads(&[3, 1, 2], |n| 2 * n), Ok(vec![6, 2, 4]));
++    }
++}
+diff --git a/rust_router/src/calm_draw_py.rs b/rust_router/src/calm_draw_py.rs
+new file mode 100644
+index 0000000..7cb8974
+--- /dev/null
++++ b/rust_router/src/calm_draw_py.rs
+@@ -0,0 +1,205 @@
++//! The Python face of `calm_draw`: the board as plain rows in, one row per net out.
++
++use crate::calm_draw::{
++    best_drawing, widest_ways as widest, Bars, DrawError, Grid, Holes, Net, Options, Outline, Pad,
++    Point, Problem, Shape, Terminal,
++};
++use pyo3::exceptions::{PyRuntimeError, PyValueError};
++use pyo3::prelude::*;
++use pyo3::types::PyDict;
++
++type Line = (f64, f64, f64, f64);
++type GridRow = (usize, usize, f64);
++/// Owner (none for copper of no net), layer (0 front, 1 back), what it bars, off, the gap every net
++/// keeps, what copper asks beyond a net's clearance (none for what is no copper), lines, corners.
++type ShapeRow = (
++    Option<i64>,
++    i64,
++    String,
++    f64,
++    f64,
++    Option<f64>,
++    Vec<Line>,
++    Vec<Point>,
++);
++/// Net, layer, off, lines, corners.
++type PadRow = (i64, i64, f64, Vec<Line>, Vec<Point>);
++/// x, y, on the front, on the back, group.
++type TerminalRow = (f64, f64, bool, bool, usize);
++/// Width, via diameter, via drill, terminals, clearance.
++type NetRow = (f64, f64, f64, Vec<TerminalRow>, f64);
++/// Found, price, lines as layer and points, vias.
++type WayRow = (bool, f64, Vec<(usize, Vec<Point>)>, Vec<Point>);
++type DrawingRow = (Vec<WayRow>, Vec<(usize, usize)>, usize, Vec<String>);
++
++impl From<DrawError> for PyErr {
++    fn from(error: DrawError) -> PyErr {
++        match error {
++            DrawError::Input(what) => PyValueError::new_err(what),
++            DrawError::Stopped(why) => {
++                PyRuntimeError::new_err(format!("a drawing thread stopped: {why}"))
++            }
++        }
++    }
++}
++
++/// An index given as a number: a negative one becomes one that no list has.
++fn index(number: i64) -> usize {
++    usize::try_from(number).unwrap_or(usize::MAX)
++}
++
++fn outline(off: f64, lines: Vec<Line>, solid: Vec<Point>) -> Outline {
++    let lines = lines
++        .into_iter()
++        .map(|l| ((l.0, l.1), (l.2, l.3)))
++        .collect();
++    Outline { off, lines, solid }
++}
++
++fn bars(word: &str) -> PyResult<Bars> {
++    match word {
++        "tracks" => Ok(Bars::Tracks),
++        "vias" => Ok(Bars::Vias),
++        "both" => Ok(Bars::Both),
++        "holes" => Ok(Bars::Holes),
++        _ => Err(PyValueError::new_err(format!(
++            "a shape bars tracks, vias, both or holes, not {word:?}"
++        ))),
++    }
++}
++
++fn shape((owner, layer, word, off, gap, beyond, lines, solid): ShapeRow) -> PyResult<Shape> {
++    Ok(Shape {
++        owner: owner.map(index),
++        layer: index(layer),
++        bars: bars(&word)?,
++        outline: outline(off, lines, solid),
++        gap,
++        beyond,
++    })
++}
++
++fn net((width, via, drill, terminals, gap): NetRow) -> Net {
++    let terminals = terminals
++        .into_iter()
++        .map(|(x, y, front, back, group)| Terminal {
++            at: (x, y),
++            layers: [front, back],
++            group,
++        })
++        .collect();
++    Net {
++        width,
++        via,
++        drill,
++        terminals,
++        gap,
++    }
++}
++
++fn problem(
++    grid: GridRow,
++    shapes: Vec<ShapeRow>,
++    pads: Vec<PadRow>,
++    nets: Vec<NetRow>,
++) -> PyResult<Problem> {
++    let pad = |(net, layer, off, lines, solid): PadRow| Pad {
++        net: index(net),
++        layer: index(layer),
++        outline: outline(off, lines, solid),
++    };
++    Ok(Problem {
++        grid: Grid {
++            width: grid.0,
++            height: grid.1,
++            step: grid.2,
++        },
++        shapes: shapes.into_iter().map(shape).collect::<PyResult<_>>()?,
++        pads: pads.into_iter().map(pad).collect(),
++        nets: nets.into_iter().map(net).collect(),
++    })
++}
++
++/// The prices and bounds by name: one that is missing and one that is unknown are both errors.
++fn options(given: &Bound<'_, PyDict>) -> PyResult<Options> {
++    let given = given.copy()?;
++    fn take<'py, T: FromPyObject<'py>>(given: &Bound<'py, PyDict>, name: &str) -> PyResult<T> {
++        let value = given
++            .get_item(name)?
++            .ok_or_else(|| PyValueError::new_err(format!("the option {name} is missing")))?;
++        given.del_item(name)?;
++        value
++            .extract()
++            .map_err(|e| PyValueError::new_err(format!("the option {name}: {e}")))
++    }
++    let options = Options {
++        slant: take(&given, "slant")?,
++        bend_45: take(&given, "bend_45")?,
++        bend_90: take(&given, "bend_90")?,
++        room: take(&given, "room")?,
++        room_price: take(&given, "room_price")?,
++        back: take(&given, "back")?,
++        via: take(&given, "via")?,
++        pad_zone: take(&given, "pad_zone")?,
++        pad_slant: take(&given, "pad_slant")?,
++        pad_bend: take(&given, "pad_bend")?,
++        branch_run: take(&given, "branch_run")?,
++        branch_via: take(&given, "branch_via")?,
++        rounds: take(&given, "rounds")?,
++        tidy: take(&given, "tidy")?,
++        better: take(&given, "better")?,
++        holes: Holes {
++            to_copper: take(&given, "hole_gap")?,
++            apart: take(&given, "hole_to_hole")?,
++        },
++    };
++    if !given.is_empty() {
++        let names = given.keys().repr()?;
++        return Err(PyValueError::new_err(format!("unknown options: {names}")));
++    }
++    Ok(options)
++}
++
++/// Draws all nets; see `calm_draw.rs`. Returns the ways, the pairs of nets that still touch, the
++/// number of searches and a log for people.
++#[pyfunction]
++#[pyo3(signature = (grid, shapes, pads, nets, starts, options))]
++fn calm_draw(
++    py: Python<'_>,
++    grid: GridRow,
++    shapes: Vec<ShapeRow>,
++    pads: Vec<PadRow>,
++    nets: Vec<NetRow>,
++    starts: Vec<f32>,
++    options: &Bound<'_, PyDict>,
++) -> PyResult<DrawingRow> {
++    let problem = problem(grid, shapes, pads, nets)?;
++    let options = self::options(options)?;
++    let drawing = py.allow_threads(|| best_drawing(&problem, &starts, &options))?;
++    let ways = drawing.ways.into_iter();
++    Ok((
++        ways.map(|w| (w.found, w.price, w.lines, w.vias)).collect(),
++        drawing.touching,
++        drawing.searches,
++        drawing.log,
++    ))
++}
++
++/// Per net the widest track, mm, the fixed copper leaves a way for: 0 where there is none.
++#[pyfunction]
++fn widest_ways(
++    py: Python<'_>,
++    grid: GridRow,
++    shapes: Vec<ShapeRow>,
++    nets: Vec<NetRow>,
++    options: &Bound<'_, PyDict>,
++) -> PyResult<Vec<f64>> {
++    let problem = problem(grid, shapes, vec![], nets)?;
++    let options = self::options(options)?;
++    Ok(py.allow_threads(|| widest(&problem, &options))?)
++}
++
++pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
++    m.add_function(wrap_pyfunction!(calm_draw, m)?)?;
++    m.add_function(wrap_pyfunction!(widest_ways, m)?)
++}
+diff --git a/rust_router/src/lib.rs b/rust_router/src/lib.rs
+index 61908df..0c2636c 100644
+--- a/rust_router/src/lib.rs
++++ b/rust_router/src/lib.rs
+@@ -21,6 +21,8 @@ mod lane_search;
+ mod placement_kernels;
+ mod pair_search;
+ mod geometry_kernels;
++mod calm_draw;
++mod calm_draw_py;
+ 
+ pub use obstacle_map::GridObstacleMap;
+ pub use router::GridRouter;
+@@ -172,5 +174,6 @@ fn grid_router(m: &Bound<'_, PyModule>) -> PyResult<()> {
+     m.add_function(wrap_pyfunction!(geometry_kernels::point_segment_distances, m)?)?;
+     m.add_function(wrap_pyfunction!(geometry_kernels::poly_keepout_cells, m)?)?;
+     m.add_function(wrap_pyfunction!(geometry_kernels::component_labels, m)?)?;
++    calm_draw_py::register(m)?;
+     Ok(())
+ }

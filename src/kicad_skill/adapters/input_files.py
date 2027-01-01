@@ -196,11 +196,11 @@ def _bounded_int(literal: str) -> int:
     return int(literal)
 
 
-def validated(model: type[_Model], data: object, *, source: Path) -> _Model:
+def validated(model: type[_Model], data: object, *, source: Path | str) -> _Model:
     """``data`` as ``model``.
 
     Raises:
-        InputError: ``data`` does not fit ``model``: one ``field: reason`` per problem, the file named; past
+        InputError: ``data`` does not fit ``model``: one ``field: reason`` per problem, ``source`` named; past
             :data:`MAX_SHOWN_PROBLEMS` the rest are counted.
     """
     try:

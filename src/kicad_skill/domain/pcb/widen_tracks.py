@@ -40,13 +40,18 @@ __all__ = [
     "DEFAULT_CAP",
     "DEFAULT_KEEP",
     "PourState",
+    "ShrunkPour",
     "WidenedNet",
     "Widening",
     "WidthCapError",
     "WidthCaps",
+    "order_by_width",
     "parse_cap",
     "pour_loss",
     "pour_state",
+    "room_beside",
+    "shapes_near",
+    "shrunk_pours",
     "widen_net",
     "widening_order",
 ]
@@ -167,13 +172,49 @@ def pour_loss(before: Mapping[str, PourState], after: Mapping[str, PourState], *
     return ""
 
 
-def widening_order(board: BoardGeometry, nets: Iterable[str]) -> list[str]:
-    """``nets`` that have tracks, widest-routed first (a stand-in for current: a board holds no current figures).
+@dataclass(frozen=True)
+class ShrunkPour:
+    """A net's poured copper that keeps less than it should: its area, mm2, ``before`` and ``after``."""
 
-    Ties go by name, so the order never depends on the board's item order.
+    net: str
+    before: float
+    after: float
+
+    @property
+    def percent(self) -> float:
+        """How much of its area it keeps, rounded down, so that it never reads as the share it falls short of.
+
+        Example:
+            >>> ShrunkPour("GND", 1000.0, 949.9).percent
+            94.9
+        """
+        return math.floor(round(1000 * self.after / self.before, 6)) / 10
+
+
+def shrunk_pours(before: Mapping[str, float], after: Mapping[str, float], *, keep: float) -> tuple[ShrunkPour, ...]:
+    """The nets whose pour keeps less than ``keep`` of its area, a gone one included, in the order of ``before``.
+
+    Exactly ``keep`` is enough. The areas are taken as they are told, mm2, so a reader who compares them finds the same.
+
+    Example:
+        >>> shrunk_pours({"GND": 100.0, "GNDA": 100.0}, {"GND": 95.0, "GNDA": 94.9}, keep=0.95)
+        (ShrunkPour(net='GNDA', before=100.0, after=94.9),)
+    """
+    return tuple(ShrunkPour(net, was, now) for net, was in before.items() if (now := after.get(net, 0.0)) < keep * was)
+
+
+def widening_order(board: BoardGeometry, nets: Iterable[str]) -> list[str]:
+    """``nets`` that have tracks on ``board``, in the order of :func:`order_by_width`."""
+    return order_by_width(board.tracks, nets)
+
+
+def order_by_width(tracks: Iterable[TrackView], nets: Iterable[str]) -> list[str]:
+    """``nets`` that have ``tracks``, widest-routed first (a stand-in for current: a board holds no current figures).
+
+    Ties go by name, so the order never depends on the order of the tracks.
     """
     widest: dict[str, float] = {}
-    for one in board.tracks:
+    for one in tracks:
         widest[one.net] = max(widest.get(one.net, 0.0), one.width)
     return sorted((net for net in set(nets) if net in widest), key=lambda net: (-widest[net], net))
 
@@ -260,13 +301,13 @@ def _new_width(one: TrackView, foreign: Sequence[Shape], *, cap: float) -> float
     line, slack = _centre_line(one)
     target = min(_GROWTH * one.width, cap)
     half = target / 2
-    for shape in _near(line, foreign, reach=half):
-        half = min(half, _room(line, shape) - slack)
+    for shape in shapes_near(line, foreign, reach=half):
+        half = min(half, room_beside(line, shape) - slack)
     width = math.floor(2 * half / _GRID + 1e-6) * _GRID
     return round(width, _DIGITS) if width > one.width else one.width
 
 
-def _near(line: Sequence[Point], foreign: Sequence[Shape], *, reach: float) -> Iterable[Shape]:
+def shapes_near(line: Sequence[Point], foreign: Sequence[Shape], *, reach: float) -> Iterable[Shape]:
     """The shapes whose box comes within ``reach`` plus their own gap of the line's box: no other can limit it."""
     x0, x1 = min(p.x for p in line), max(p.x for p in line)
     y0, y1 = min(p.y for p in line), max(p.y for p in line)
@@ -277,7 +318,7 @@ def _near(line: Sequence[Point], foreign: Sequence[Shape], *, reach: float) -> I
             yield shape
 
 
-def _room(line: Sequence[Point], shape: Shape) -> float:
+def room_beside(line: Sequence[Point], shape: Shape) -> float:
     """The half width the centre line can carry before its copper comes within the shape's gap."""
     if shape.solid is not None and any(shape.solid.contains(p) for p in line):
         return 0.0

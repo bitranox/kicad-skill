@@ -20,7 +20,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from kicad_skill.domain.board import BoardFileError
-from kicad_skill.domain.sexpr import Span, parse, spans
+from kicad_skill.domain.sexpr import Span, parse, spans, unescape_string
+from kicad_skill.domain.text_splice import TextEdit, splice
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -76,9 +77,12 @@ def _fields(item: list[Node]) -> dict[str, list[Node]]:
 
 def _mm(text: str) -> float:
     try:
-        return round(float(text), 6)
+        found = float(text)
     except ValueError:
-        raise BoardFileError(f"the board holds {text!r} where a number belongs") from None
+        found = math.nan
+    if not math.isfinite(found):
+        raise BoardFileError(f"the board holds {text!r} where a number belongs")
+    return round(found, 6)
 
 
 def _point(node: list[Node] | None) -> _Point:
@@ -268,12 +272,12 @@ def item_uuid(item: Span) -> str:
     return found.items[1].text if found is not None and len(found.items) > 1 else ""
 
 
-def _pad_net_cuts(board: Span, pads: Collection[str]) -> list[tuple[int, int]]:
-    """Where the ``(net ...)`` of each pad whose UUID is in ``pads`` sits in the text."""
-    cuts: list[tuple[int, int]] = []
+def _pad_net_cuts(board: Span, pads: Collection[str]) -> list[TextEdit]:
+    """The ``(net ...)`` of each pad whose UUID is in ``pads``, cut away."""
+    cuts: list[TextEdit] = []
     for footprint in (item for item in board.items if item.is_list and item.head == "footprint"):
         for pad in (c for c in footprint.items if c.is_list and c.head == "pad" and item_uuid(c) in pads):
-            cuts.extend((c.start, c.end) for c in pad.items if c.is_list and c.head == "net")
+            cuts.extend(TextEdit(c.start, c.end) for c in pad.items if c.is_list and c.head == "net")
     return cuts
 
 
@@ -281,7 +285,7 @@ def without_copper(
     text: str, *, nets: Collection[str], vias: Collection[str] = (), pads: Collection[str] = ()
 ) -> StrippedCopper:
     """The board ``text`` without the tracks and arcs of ``nets``, the vias whose UUID is in ``vias``, and the net
-    of each pad whose UUID is in ``pads``.
+    of each pad whose UUID is in ``pads``; ``nets`` are named as KiCad shows them (``A/B``, not ``A{slash}B``).
 
     Everything else stays byte for byte: pads, zones and their fill, the other nets' copper and the
     named nets' vias, unless named by UUID. Removing a net's tracks while its vias stay shows which of
@@ -298,20 +302,14 @@ def without_copper(
     """
     board = board_span(text)
     numbered = net_numbers(board)
-    cuts: list[tuple[int, int]] = []
+    cuts: list[TextEdit] = []
     tracks = taken_vias = 0
     for item in board.items:
-        if item.is_list and item.head in ("segment", "arc") and item_net(item, numbered) in nets:
-            cuts.append((item.start, item.end))
+        if item.is_list and item.head in ("segment", "arc") and unescape_string(item_net(item, numbered)) in nets:
+            cuts.append(TextEdit(item.start, item.end))
             tracks += 1
         elif item.is_list and item.head == "via" and item_uuid(item) in vias:
-            cuts.append((item.start, item.end))
+            cuts.append(TextEdit(item.start, item.end))
             taken_vias += 1
     cuts.extend(_pad_net_cuts(board, pads))
-    kept: list[str] = []
-    last = 0
-    for start, end in sorted(cuts):
-        kept.append(text[last:start])
-        last = end
-    kept.append(text[last:])
-    return StrippedCopper("".join(kept), tracks, taken_vias)
+    return StrippedCopper(splice(text, cuts), tracks, taken_vias)

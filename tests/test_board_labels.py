@@ -14,9 +14,11 @@ from click.testing import CliRunner
 from kicad_skill.adapters.cli.root import cli
 from kicad_skill.adapters.input_files import InputError
 from kicad_skill.adapters.operations.board_labels import LabelsData, place_board_labels
+from kicad_skill.adapters.operations.place_auto import label_run
 from kicad_skill.adapters.operations.results import RefusedData
 from kicad_skill.composition import build_testing
 from kicad_skill.domain.pcb.geometry import read_board
+from kicad_skill.domain.pcb.silk import SilkLimits
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -122,3 +124,30 @@ def test_the_cli_takes_repeated_refs_and_prints_the_envelope(tmp_path: Path) -> 
     data = json.loads(result.stdout)
     assert (data["placed"], data["total"], data["unchanged"]) == (2, 2, [])
     assert _label_at(board, "R3") == r3
+
+
+def _drawn_over(board: Path, *items: str) -> Path:
+    text = board.read_text(encoding="utf-8")
+    board.write_text(text.rstrip().removesuffix(")") + "\n".join(items) + ")\n", encoding="utf-8")
+    return board
+
+
+def test_the_answer_names_apart_the_labels_left_across_a_text_or_line_and_the_silk_it_cannot_read(
+    tmp_path: Path,
+) -> None:
+    # Neither label has room beside its part; only R1's lies on the line drawn over the board.
+    parts = (("R1", 2.1, 1.1), ("R2", 6.2, 1.1))
+    line = '(gr_line (start 1 1.1) (end 3 1.1) (stroke (width 0.15)) (layer "F.SilkS"))'
+    code = '(barcode (at 6 1) (layer "B.SilkS") (size 1 1) (text "A"))'
+    board = _drawn_over(_board(tmp_path / "p.kicad_pcb", (8.3, 2.2), *parts), line, code)
+    data = place_board_labels(board).data
+    assert isinstance(data, LabelsData)
+    assert (data.unchanged, data.across, data.not_read) == (["R1", "R2"], ["R1"], ["1 x barcode on B.SilkS"])
+
+
+def test_the_label_run_of_the_placer_and_the_moves_says_the_same(tmp_path: Path) -> None:
+    line = '(gr_line (start 1 1.1) (end 3 1.1) (stroke (width 0.15)) (layer "F.SilkS"))'
+    board = _drawn_over(_board(tmp_path / "p.kicad_pcb", (4.2, 2.2), ("R1", 2.1, 1.1)), line)
+    labels = label_run(board.read_text(encoding="utf-8"), limits=SilkLimits()).labels
+    assert labels is not None
+    assert (labels.unchanged, labels.across, labels.not_read) == (["R1"], ["R1"], [])

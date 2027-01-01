@@ -517,12 +517,12 @@ def test_a_label_reaching_a_pin_or_a_hierarchical_label_on_a_wire_is_no_problem(
 # --- decoupling-distance ----------------------------------------------------------------------
 
 
-def _regulator(*caps: tuple[str, str]) -> Netlist:
+def _regulator(*caps: tuple[str, str], ground: str = "GND") -> Netlist:
     parts = {"U1": ("Regulator_Linear:L7805", "L7805")} | {c: ("Device:C", "100n") for c, _ in caps}
-    nets: dict[str, set[tuple[str, str]]] = {"VIN": {("U1", "1")}, "GND": {("U1", "2")}, "+5V": {("U1", "3")}}
+    nets: dict[str, set[tuple[str, str]]] = {"VIN": {("U1", "1")}, ground: {("U1", "2")}, "+5V": {("U1", "3")}}
     for cap, net in caps:
         nets[net].add((cap, "1"))
-        nets["GND"].add((cap, "2"))
+        nets[ground].add((cap, "2"))
     return make_netlist(parts, nets)
 
 
@@ -536,6 +536,14 @@ def test_a_decoupling_capacitor_far_from_the_supply_pin_is_a_warning(library: Sy
     assert "C2 decouples VIN" in found[0].message
     assert "U1.1" in found[0].message
     assert _rules(sheet.lint(decoupling_distance=100.0), "decoupling-distance") == []
+
+
+def test_a_capacitor_to_a_ground_called_0v_decouples_like_one_to_gnd(library: SymbolLibrary) -> None:
+    sheet = _sheet(library, _regulator(("C2", "VIN"), ground="0V"))
+    sheet.place("U1", (50.8, 50.8))
+    sheet.place("C2", (101.6, 50.8))
+    found = _rules(sheet.lint(), "decoupling-distance")
+    assert ["C2 decouples VIN" in one.message for one in found] == [True]
 
 
 def test_a_capacitor_on_a_rail_without_an_ic_supply_pin_on_the_sheet_is_info(library: SymbolLibrary) -> None:

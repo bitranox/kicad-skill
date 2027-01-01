@@ -7,7 +7,10 @@ offset :func:`~kicad_skill.domain.pcb.silk.place_references` tries (0.25 mm out 
 centred on the part's pad span, on the first side that is free, in the order the label placement
 tries them (above, below, left, right; a connector's side facing the board's interior first), then
 the same turned a quarter. That box is the first spot the label placement takes when it is still
-free, so a free one means the label will find a spot.
+free, so a free one means the label will find a spot. That holds for a reference that reaches no further below its
+capitals than above them, as every one of capitals and digits does; ``(J2)`` or ``J_2`` may still find none beside a
+close neighbour: such a glyph lifts the capitals off the part, and a label belongs to the part nearest the middle of
+its capitals.
 
 A label box keeps clear of what would cost it the spot:
 
